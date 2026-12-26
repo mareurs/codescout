@@ -16,7 +16,7 @@ use std::path::Path;
 use serde_json::Value;
 
 use super::address::{parse_target, Address, Target};
-use super::box_folder::{collection_addresses, has_readme};
+use super::box_folder::{collection_addresses, has_readme, is_symlink, DANGLING_SYMLINK};
 use super::layout::{place, Role};
 use super::schema::{parse_schema, CollectionSchema, SchemaError, SCHEMA_KEYS};
 use super::tree::{CollectionNode, DocInput, LifecycleTree, TreeProblem};
@@ -318,7 +318,8 @@ fn list_files(
 /// In [`Mode::Lenient`] a Markdown file that `place` classes as an entry file of the collection
 /// `dir` itself (not of one nested below it), and that is not a
 /// folder index (`is_folder_index`: a readme, a nested one included), and that cannot be read is
-/// not an error: it gets empty text and is returned in the second list, in path order.
+/// not an error: it gets empty text and is returned in the second list, in path order. So is an
+/// entry file that is a symlink to nothing, which [`Mode::Strict`] skips as a file that is gone.
 fn read_docs(
     root: &Path,
     dir: &str,
@@ -344,15 +345,23 @@ fn read_docs(
         }
         match door.text(&root.join(&rel_path)) {
             Ok(text) => docs.push(DocInput { rel_path, text }),
-            Err(ReadError::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => {}
             Err(e) => {
-                let reason = portable_reason(&e.to_string(), &roots, &rel_path);
                 // An entry of this collection only: a file of a collection nested below it is
                 // that collection's, and refuses this load.
                 let is_entry_file = !is_folder_index(&rel_path)
                     && matches!(place(&rel_path), Some(Ok(p))
                         if p.role == Role::Entry && p.collection_dir == dir);
-                if mode == Mode::Lenient && is_entry_file {
+                let lenient_entry = mode == Mode::Lenient && is_entry_file;
+                let gone =
+                    matches!(&e, ReadError::Io(e) if e.kind() == std::io::ErrorKind::NotFound);
+                let reason = if !gone {
+                    portable_reason(&e.to_string(), &roots, &rel_path)
+                } else if lenient_entry && is_symlink(&root.join(&rel_path)) {
+                    DANGLING_SYMLINK.to_string()
+                } else {
+                    continue;
+                };
+                if lenient_entry {
                     docs.push(DocInput {
                         rel_path: rel_path.clone(),
                         text: String::new(),

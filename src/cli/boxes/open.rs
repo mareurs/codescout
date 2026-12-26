@@ -30,12 +30,14 @@ use crate::librarian::identity::repo_name;
 use crate::librarian::kg::repo_graph::RepoGraph;
 use crate::librarian::lifecycle::address::Address;
 use crate::librarian::lifecycle::box_folder::{
-    box_keys, collection_addresses, parse_box_readme, BoxReadme,
+    box_keys, boxes_dir_problem, collection_addresses, parse_box_readme, unlisted_folders,
+    BoxReadme, Unlisted,
 };
 use crate::librarian::lifecycle::collection::{
     load_collection_lenient, CollectionLoadError, LoadedCollection,
 };
 use crate::librarian::lifecycle::layout::BOXES_DIR;
+use crate::librarian::lifecycle::listing::unparsed_only;
 use crate::librarian::lifecycle::resident;
 use crate::librarian::lifecycle::schema::{CollectionSchema, FieldType, Lifetime};
 use crate::markdown::frontmatter;
@@ -743,6 +745,8 @@ struct CollectionLine {
     problem: Option<String>,
     /// How many entry files of it could not be read; the rest of it loaded.
     unread: usize,
+    /// How many entry files of it were read and do not parse as an entry.
+    unparsed: usize,
     /// What the root report says of a live stream ([`end::stream_view`]); `None` for the others.
     stream: Option<end::StreamView>,
     /// The first sentence of its readme body, at most [`SUMMARY_BYTES`]; empty when it has none.
@@ -762,13 +766,28 @@ fn count_files(n: usize) -> String {
     format!("{n} {}", if n == 1 { "file" } else { "files" })
 }
 
-/// Every live collection, by address, each under the shortest target that names it. A folder with
-/// no readme is no collection, and an ended collection is no longer listed.
-fn collections(graph: &RepoGraph, today: NaiveDate) -> Vec<CollectionLine> {
-    collection_lines(graph, collection_targets(graph.root()), today)
-        .into_iter()
-        .filter(|c| c.ended.is_none())
-        .collect()
+/// Every live collection, by address, each under the shortest target that names it, and each of
+/// `unlisted` that is no box folder, with its problem. An ended collection is no longer listed.
+fn collections(graph: &RepoGraph, unlisted: &[Unlisted], today: NaiveDate) -> Vec<CollectionLine> {
+    let mut lines: Vec<CollectionLine> =
+        collection_lines(graph, collection_targets(graph.root()), today)
+            .into_iter()
+            .filter(|c| c.ended.is_none())
+            .collect();
+    lines.extend(unlisted.iter().filter_map(|u| {
+        let address = unlisted_address(u)?;
+        Some(problem_line(address.to_string(), address, u.why.clone()))
+    }));
+    lines.sort_by(|a, b| a.address.cmp(&b.address));
+    lines
+}
+
+/// The address `u` would have as a collection; `None` for a box folder.
+fn unlisted_address(u: &Unlisted) -> Option<Address> {
+    Some(Address {
+        box_key: u.box_key.clone(),
+        collection: u.collection.clone()?,
+    })
 }
 
 /// The line of each target `(key, address)`. The collections are loaded first and the boxes that
@@ -823,6 +842,7 @@ fn collection_line(
                 .map(|v| v.hot),
             lifecycle: lifecycle_word(loaded.schema().lifetime),
             unread: loaded.unread.len(),
+            unparsed: unparsed_only(&loaded).len(),
             summary: collection_summary(graph.root(), &loaded.dir),
             hot_cap: loaded.schema().hot_cap,
             dir: Some(loaded.dir.clone()),
@@ -833,20 +853,26 @@ fn collection_line(
             problem: None,
         }),
         Err(e) if e.is_missing() => None,
-        Err(e) => Some(CollectionLine {
-            lifecycle: "unknown",
-            hot: None,
-            unread: 0,
-            stream: None,
-            summary: String::new(),
-            hot_cap: None,
-            dir: Some(address.dir()),
-            ended: None,
-            title: String::new(),
-            problem: Some(hot_view::one_line(&anyhow!(e))),
-            key,
-            address,
-        }),
+        Err(e) => Some(problem_line(key, address, hot_view::one_line(&anyhow!(e)))),
+    }
+}
+
+/// The line of a collection that could not be loaded, with the reason.
+fn problem_line(key: String, address: Address, problem: String) -> CollectionLine {
+    CollectionLine {
+        lifecycle: "unknown",
+        hot: None,
+        unread: 0,
+        unparsed: 0,
+        stream: None,
+        summary: String::new(),
+        hot_cap: None,
+        dir: Some(address.dir()),
+        ended: None,
+        title: String::new(),
+        problem: Some(problem),
+        key,
+        address,
     }
 }
 
@@ -1298,13 +1324,22 @@ fn box_list(root: &Path, cols: &[CollectionLine]) -> Vec<BoxItem> {
     lines
 }
 
-/// One object per box of `root` for the JSON view: `{key, title, summary, collections}`, where
-/// `collections` are the addresses of its live collections (`cols`). A box folder with no readme
-/// or one that does not parse has a `null` title and summary; `codescout box check` names why.
-fn box_facts(root: &Path, cols: &[CollectionLine]) -> Vec<Value> {
+/// One object per box of `root` for the JSON view: `{key, title, summary, collections, problem}`,
+/// where `collections` are the addresses of its live collections (`cols`). A box folder with no
+/// readme or one that does not parse has a `null` title and summary; `codescout box check` names
+/// why. `problem` names what of the box is not listed (`unlisted`) and why, the box folder itself or
+/// a folder below it: more collections may sit there than `collections` says. Else it is `null`.
+fn box_facts(root: &Path, cols: &[CollectionLine], unlisted: &[Unlisted]) -> Vec<Value> {
+    let mut broken: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+    for u in unlisted {
+        let place = unlisted_address(u).map_or(u.box_key.to_string(), |a| a.to_string());
+        let whys = broken.entry(u.box_key.as_str()).or_default();
+        whys.push(format!("{place}: {}", u.why));
+    }
     let mut keys: std::collections::BTreeSet<String> =
         box_keys(root).into_iter().map(|k| k.to_string()).collect();
     keys.extend(cols.iter().map(|c| c.address.box_key.to_string()));
+    keys.extend(broken.keys().map(ToString::to_string));
     keys.into_iter()
         .map(|key| {
             let readme = box_readme(root, &key).ok();
@@ -1317,6 +1352,7 @@ fn box_facts(root: &Path, cols: &[CollectionLine]) -> Vec<Value> {
                     .filter(|c| c.address.box_key.as_str() == key)
                     .map(|c| c.address.to_string())
                     .collect::<Vec<_>>(),
+                "problem": broken.get(key.as_str()).map(|whys| whys.join("; ")),
             })
         })
         .collect()
@@ -1456,7 +1492,8 @@ pub(super) struct ScratchSweep<'a> {
 }
 
 /// [`open_root`] with the scratch boxes given (`None`: no scratch report). Under `--json`, scratch
-/// boxes are reported read-only (never expired or deleted).
+/// boxes are reported read-only (never expired or deleted). A `docs/boxes/` that is there and cannot
+/// be read is a refusal.
 pub(super) fn open_root_in(
     root: &Path,
     exe: std::result::Result<&Path, &str>,
@@ -1464,6 +1501,9 @@ pub(super) fn open_root_in(
     json: bool,
     sweep: Option<&ScratchSweep<'_>>,
 ) -> Result<Outcome> {
+    if let Some(why) = boxes_dir_problem(root) {
+        return Ok(hot_view::not_shown(json, &why));
+    }
     let facts = gather_root(root, exe, today, !json, sweep);
     let stdout = if json {
         root_json(&facts)
@@ -1539,10 +1579,14 @@ fn gather_root(
     };
     let os = format!("{} {}", std::env::consts::OS, std::env::consts::ARCH);
     let graph = RepoGraph::new(root);
-    let cols = collections(&graph, today);
+    let unlisted = unlisted_folders(root);
+    let cols = collections(&graph, &unlisted, today);
     let stalled = stalled_streams(root, today, &cols);
-    let missing = missing_boxes(root, &collection_addresses(root));
-    let boxes = box_facts(root, &cols);
+    // The state of a collection that is there and cannot be listed is not left over.
+    let mut live = collection_addresses(root);
+    live.extend(unlisted.iter().filter_map(unlisted_address));
+    let missing = missing_boxes(root, &live);
+    let boxes = box_facts(root, &cols, &unlisted);
     RootFacts {
         index,
         repository,
@@ -1617,6 +1661,7 @@ fn root_json(f: &RootFacts) -> String {
             "hot": c.hot,
             "problem": c.problem,
             "unread": c.unread,
+            "unparsed": c.unparsed,
             "summary": c.summary,
             "dir": c.dir,
             "hot_cap": c.hot_cap,
@@ -2572,6 +2617,191 @@ mod tests {
         assert!(
             text.contains("\n  s (stream) 1 hot; 1 file not read\n"),
             "{text}"
+        );
+    }
+
+    /// The root view of `d`, as JSON.
+    fn root_answer(d: &tempfile::TempDir) -> Value {
+        let today = NaiveDate::from_ymd_opt(2026, 11, 18).unwrap();
+        let out = open_root_in(d.path(), Err("none"), today, true, None).unwrap();
+        serde_json::from_str(&out.stdout).unwrap()
+    }
+
+    /// The collection `address` of the root view `v`.
+    fn collection_of<'a>(v: &'a Value, address: &str) -> &'a Value {
+        let all = v["collections"].as_array().unwrap();
+        let found: Vec<&Value> = all.iter().filter(|c| c["address"] == address).collect();
+        assert_eq!(found.len(), 1, "{address}: {v}");
+        found[0]
+    }
+
+    #[test]
+    fn the_root_json_counts_the_entries_that_do_not_parse_apart_from_the_unread_ones() {
+        let d = checkout(&[
+            ("docs/boxes/s/s/readme.md", STREAM_README.as_bytes()),
+            ("docs/boxes/s/s/2026-11-17-first.md", OPEN_ENTRY.as_bytes()),
+            (
+                "docs/boxes/s/s/2026-11-17-a.md",
+                b"---\nkind: [entry\n---\n",
+            ),
+            (
+                "docs/boxes/s/s/2026-11-17-b.md",
+                b"---\nkind: [entry\n---\n",
+            ),
+            ("docs/boxes/s/s/bad.md", BAD),
+        ]);
+        let v = root_answer(&d);
+        let c = collection_of(&v, "s/s");
+        assert_eq!(
+            (&c["hot"], &c["unread"], &c["unparsed"], &c["problem"]),
+            (&json!(1), &json!(1), &json!(2), &Value::Null),
+            "{v}"
+        );
+        assert!(v["boxes"][0]["problem"].is_null(), "{v}");
+    }
+
+    #[test]
+    fn the_root_names_a_folder_with_entries_and_no_readme_and_no_group_folder() {
+        let d = checkout(&[
+            ("docs/boxes/s/s/readme.md", STREAM_README.as_bytes()),
+            (
+                "docs/boxes/s/lost/2026-11-17-first.md",
+                OPEN_ENTRY.as_bytes(),
+            ),
+            (
+                "docs/boxes/s/group/deep/readme.md",
+                STREAM_README.as_bytes(),
+            ),
+            ("docs/boxes/s/s/files/x/note.md", b"a file of an entry"),
+            (".codescout/box/state/s/lost/seen.json", b"{}"),
+        ]);
+        let v = root_answer(&d);
+        let lost = collection_of(&v, "s/lost");
+        assert!(
+            lost["problem"].as_str().unwrap().contains("no readme.md"),
+            "{v}"
+        );
+        assert_eq!(lost["key"], "s/lost", "{v}");
+        let of_box = v["boxes"][0]["problem"].as_str().unwrap();
+        assert!(of_box.starts_with("s/lost: no readme.md"), "{v}");
+        let mut addresses: Vec<&str> = v["collections"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c["address"].as_str().unwrap())
+            .collect();
+        addresses.sort_unstable();
+        assert_eq!(addresses, ["s/group/deep", "s/lost", "s/s"], "{v}");
+        assert_eq!(
+            v["missing_boxes"],
+            json!([]),
+            "the state of a collection that is there: {v}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_root_names_a_folder_that_is_a_symlink_to_nothing() {
+        let d = checkout(&[("docs/boxes/s/s/readme.md", STREAM_README.as_bytes())]);
+        let boxes = d.path().join("docs/boxes");
+        std::os::unix::fs::symlink("nowhere", boxes.join("s/issues")).unwrap();
+        std::os::unix::fs::symlink("nowhere", boxes.join("gone")).unwrap();
+        let v = root_answer(&d);
+        let issues = collection_of(&v, "s/issues");
+        assert!(
+            issues["problem"].as_str().unwrap().contains("symlink"),
+            "{v}"
+        );
+        let boxes = v["boxes"].as_array().unwrap();
+        let of = |key: &str| boxes.iter().find(|b| b["key"] == key).unwrap();
+        assert!(
+            of("gone")["problem"].as_str().unwrap().contains("symlink"),
+            "{v}"
+        );
+        let s = of("s")["problem"].as_str().unwrap();
+        assert!(s.starts_with("s/issues: a symlink"), "{v}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_root_names_a_linked_folder_and_leaves_a_link_of_a_collection_alone() {
+        let d = checkout(&[
+            ("docs/boxes/s/s/readme.md", STREAM_README.as_bytes()),
+            ("elsewhere/group/deep/readme.md", STREAM_README.as_bytes()),
+            ("elsewhere/data/x.csv", b"1"),
+        ]);
+        let from = |rel: &str| d.path().join("elsewhere").join(rel);
+        let boxes = d.path().join("docs/boxes");
+        std::os::unix::fs::symlink(from("group"), boxes.join("s/team")).unwrap();
+        std::os::unix::fs::symlink(from("group"), boxes.join("linked")).unwrap();
+        std::os::unix::fs::symlink(from("data"), boxes.join("s/s/data")).unwrap();
+        let v = root_answer(&d);
+        let team = collection_of(&v, "s/team");
+        assert!(
+            team["problem"].as_str().unwrap().contains("not follow"),
+            "{v}"
+        );
+        assert_eq!(v["collections"].as_array().unwrap().len(), 2, "{v}");
+        let boxes = v["boxes"].as_array().unwrap();
+        let linked = boxes.iter().find(|b| b["key"] == "linked").unwrap();
+        assert!(
+            linked["problem"].as_str().unwrap().contains("not follow"),
+            "{v}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_boxes_folder_that_cannot_be_read_is_refused_and_none_is_no_refusal() {
+        let today = NaiveDate::from_ymd_opt(2026, 11, 18).unwrap();
+        let open =
+            |d: &tempfile::TempDir| open_root_in(d.path(), Err("none"), today, true, None).unwrap();
+        let d = checkout(&[("docs/x.md", b"x")]);
+        assert_eq!(open(&d).code, 0, "a repository with no boxes");
+        // A link to nothing and a plain file fail the listing for every user, root included.
+        let boxes = d.path().join("docs/boxes");
+        std::os::unix::fs::symlink("nowhere", &boxes).unwrap();
+        let out = open(&d);
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(out.stdout.contains("docs/boxes is a symlink"), "{out:?}");
+        std::fs::remove_file(&boxes).unwrap();
+        std::fs::write(&boxes, "x").unwrap();
+        let out = open(&d);
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(
+            out.stdout.contains("docs/boxes cannot be read")
+                // A reader outside takes a refusal with these two words as a healthy repository.
+                && !out.stdout.contains("no boxes")
+                && !out.stdout.contains(&d.path().display().to_string()),
+            "{out:?}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_root_names_a_collection_folder_that_cannot_be_read() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = checkout(&[
+            ("docs/boxes/s/s/readme.md", STREAM_README.as_bytes()),
+            ("docs/boxes/s/shut/readme.md", STREAM_README.as_bytes()),
+        ]);
+        let shut = d.path().join("docs/boxes/s/shut");
+        let mode = |m: u32| {
+            std::fs::set_permissions(&shut, std::fs::Permissions::from_mode(m)).unwrap();
+        };
+        mode(0o000);
+        if std::fs::read_dir(&shut).is_ok() {
+            eprintln!("skipped: the test user can read a mode 000 folder (running as root)");
+            return;
+        }
+        let v = root_answer(&d);
+        mode(0o755);
+        let c = collection_of(&v, "s/shut");
+        let problem = c["problem"].as_str().unwrap();
+        assert!(problem.contains("cannot be read"), "{v}");
+        assert!(
+            !problem.contains(&d.path().display().to_string()),
+            "no machine path: {v}"
         );
     }
 

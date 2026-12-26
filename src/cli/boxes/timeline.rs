@@ -22,9 +22,9 @@ use serde_json::{json, Value};
 use super::core::CORE;
 use super::read::{clipped, with_notes, without_json};
 use crate::cli::hot_view::{not_shown, Outcome};
-use crate::librarian::identity::key::Key;
+use crate::librarian::identity::key::{folder_of, Key};
 use crate::librarian::kg::repo_graph::RepoGraph;
-use crate::librarian::lifecycle::address::CollectionPath;
+use crate::librarian::lifecycle::address::{Address, CollectionPath};
 use crate::librarian::lifecycle::anchor::AnchorTarget;
 use crate::librarian::lifecycle::collection::{load_collection_lenient, readme_schema};
 use crate::librarian::lifecycle::entry::{parse_date, EntryMeta};
@@ -716,7 +716,7 @@ fn line_json(l: &Line, is_proposed: bool) -> Value {
 
 /// The JSON of `decisions` without `--at` (`READ_SCHEMA_VERSION = 2`): separates `proposed` from
 /// `in_force`, includes `scope` (`"ledger"` vs `"staging"`) and `conflicts`.
-fn decisions_json(boxes: &[BoxReport]) -> Value {
+fn decisions_json(boxes: &[BoxReport], gaps: &Gaps) -> Value {
     let boxes: Vec<Value> = boxes
         .iter()
         .map(|b| {
@@ -735,7 +735,7 @@ fn decisions_json(boxes: &[BoxReport]) -> Value {
             })
         })
         .collect();
-    json!({"schema_version": READ_SCHEMA_VERSION, "shown": true, "verb": "decisions", "at": null, "boxes": boxes})
+    json!({"schema_version": READ_SCHEMA_VERSION, "shown": true, "verb": "decisions", "at": null, "boxes": boxes, "unparsed": gaps.unparsed, "unread": gaps.unread})
 }
 
 /// A decision that was in force on a date.
@@ -811,8 +811,8 @@ fn at_text(boxes: &[AtBox], date: NaiveDate) -> String {
 }
 
 /// The JSON of `decisions --at`: `{"schema_version", "shown", "verb", "at", "boxes": [{"key", "dir", "in_force",
-/// "decisions": [{"key", "title", "created", "path"}]}]}`.
-fn at_json(boxes: &[AtBox], date: NaiveDate) -> Value {
+/// "decisions": [{"key", "title", "created", "path"}]}], "unparsed", "unread"}` (the last two: [`Gaps`]).
+fn at_json(boxes: &[AtBox], date: NaiveDate, gaps: &Gaps) -> Value {
     let boxes: Vec<Value> = boxes
         .iter()
         .map(|b| {
@@ -836,7 +836,7 @@ fn at_json(boxes: &[AtBox], date: NaiveDate) -> Value {
             })
         })
         .collect();
-    json!({"schema_version": READ_SCHEMA_VERSION, "shown": true, "verb": "decisions", "at": day(date), "boxes": boxes})
+    json!({"schema_version": READ_SCHEMA_VERSION, "shown": true, "verb": "decisions", "at": day(date), "boxes": boxes, "unparsed": gaps.unparsed, "unread": gaps.unread})
 }
 
 // ---- loading -------------------------------------------------------------------------------------
@@ -870,6 +870,33 @@ fn load_scope(
     Ok((set, only, kinds))
 }
 
+/// The entry files that a call reached and could not read as entries, in the shape of
+/// `box <address> list --json`: `unparsed` holds paths, `unread` holds `{path, reason}`. Any of
+/// them may be a decision that the answer does not list. A call over every box names those of
+/// every collection, whatever kinds it holds: the kind of a file that does not parse is unknown.
+#[derive(Default)]
+struct Gaps {
+    unparsed: Vec<String>,
+    unread: Vec<Value>,
+}
+
+impl Gaps {
+    /// The gaps of `set` in the box `only` (`None`: in every box). A document that the box cites
+    /// from another box is loaded too, and is not a gap of this one.
+    fn of(set: &DocSet, only: Option<&Only>) -> Gaps {
+        let here = |path: &String| only.is_none_or(|(_, dir)| folder_of(path) == *dir);
+        Gaps {
+            unparsed: set.unparsed.iter().filter(|p| here(p)).cloned().collect(),
+            unread: set
+                .unread
+                .iter()
+                .filter(|(p, _)| here(p))
+                .map(|(path, reason)| json!({"path": path, "reason": reason}))
+                .collect(),
+        }
+    }
+}
+
 fn outcome(json: bool, value: Value, text: String) -> Outcome {
     Outcome {
         code: 0,
@@ -895,11 +922,16 @@ pub fn decisions(
     };
     let out = (|| -> Result<Outcome> {
         let (set, only, kinds) = load_scope(graph, key, false)?;
+        let gaps = Gaps::of(&set, only.as_ref());
         if let Some(date) = opts.at {
             // History is decision-only: what was in force on a date is a chain of decisions.
             let views = box_views(&set, only.as_ref(), &DECISIONS);
             let boxes = at_reports(&set, &views, only.as_ref(), date);
-            return Ok(outcome(json, at_json(&boxes, date), at_text(&boxes, date)));
+            return Ok(outcome(
+                json,
+                at_json(&boxes, date, &gaps),
+                at_text(&boxes, date),
+            ));
         }
         let views = if only.is_none() && opts.judged {
             box_views_judged(root, &set, only.as_ref())
@@ -912,7 +944,7 @@ pub fn decisions(
         let boxes = reports_in(Some(root), &set, &views, &hash);
         Ok(outcome(
             json,
-            decisions_json(&boxes),
+            decisions_json(&boxes, &gaps),
             decisions_text(&boxes),
         ))
     })()?;
@@ -923,17 +955,30 @@ pub fn decisions(
 
 /// What a history line says, with the box of a successor resolved.
 enum What {
-    Created { status: String },
-    Changed { from: String, to: String },
-    Confirmed { status: String },
-    Edited { field: String },
-    SupersededBy { by: String, by_box: Option<String> },
+    Created {
+        status: String,
+    },
+    Changed {
+        from: String,
+        to: String,
+    },
+    Confirmed {
+        status: String,
+    },
+    Edited {
+        field: String,
+    },
+    SupersededBy {
+        by: String,
+        /// Where the successor sits; `None` when `by` names no one decision.
+        by_address: Option<Address>,
+    },
 }
 
 struct Row {
     date: NaiveDate,
     key: String,
-    collection: String,
+    address: Address,
     title: Option<String>,
     summary: Option<String>,
     what: What,
@@ -957,10 +1002,10 @@ impl Row {
             },
             ItemKind::SupersededBy { by } => What::SupersededBy {
                 by: by.to_string(),
-                by_box: set
+                by_address: set
                     .decision_of(by)
                     .and_then(|d| d.placement.as_ref())
-                    .map(|p| p.address.collection.to_string()),
+                    .map(|p| p.address.clone()),
             },
         };
         let doc = set.decision_of(&item.key);
@@ -975,7 +1020,7 @@ impl Row {
         Row {
             date: item.date,
             key: item.key.to_string(),
-            collection: item.collection.to_string(),
+            address: item.address.clone(),
             title,
             summary,
             what,
@@ -990,8 +1035,8 @@ impl Row {
             What::Changed { from, to } => format!("{from} -> {to}"),
             What::Confirmed { status } => format!("confirmed {status}"),
             What::Edited { field } => format!("edited {field}"),
-            What::SupersededBy { by, by_box } => match by_box {
-                Some(b) => format!("superseded by [[{by}]] ({b})"),
+            What::SupersededBy { by, by_address } => match by_address {
+                Some(a) => format!("superseded by [[{by}]] ({})", a.collection),
                 None => format!("superseded by [[{by}]]"),
             },
         }
@@ -1021,7 +1066,7 @@ fn timeline_text(span: &Span, since: Option<NaiveDate>, rows: &[Row]) -> String 
             "{} [[{}]] ({}) {}\n",
             day(row.date),
             row.key,
-            row.collection,
+            row.address.collection,
             row.says()
         ));
     }
@@ -1031,8 +1076,10 @@ fn timeline_text(span: &Span, since: Option<NaiveDate>, rows: &[Row]) -> String 
 /// The JSON of `timeline`: `{"schema_version", "shown", "verb", "scope", "since", "items": [{"date", "key", "box",
 /// "kind", …}]}`. `scope` is `{"box", "dir"}` for one box, `{"box": null}` for every box, or
 /// `{"chain": [keys, oldest first]}`. An item's `kind` is `created` (`status`), `changed` (`from`,
-/// `to`), `confirmed` (`status`), `edited` (`field`) or `superseded_by` (`by`, `by_box`).
-fn timeline_json(span: &Span, since: Option<NaiveDate>, rows: &[Row]) -> Value {
+/// `to`), `confirmed` (`status`), `edited` (`field`) or `superseded_by` (`by`, `by_box`, `by_address`).
+/// `box` is the path of the collection below its box, `address` the whole `<box>/<path>`. `unparsed`
+/// and `unread` are the [`Gaps`].
+fn timeline_json(span: &Span, since: Option<NaiveDate>, rows: &[Row], gaps: &Gaps) -> Value {
     let scope = match span {
         Span::Box { key, dir } => json!({"box": key, "dir": dir}),
         Span::Everything => json!({"box": null}),
@@ -1044,7 +1091,8 @@ fn timeline_json(span: &Span, since: Option<NaiveDate>, rows: &[Row]) -> Value {
             let mut item = json!({
                 "date": day(row.date),
                 "key": row.key,
-                "box": row.collection,
+                "box": row.address.collection.to_string(),
+                "address": row.address.to_string(),
                 "title": row.title,
                 "summary": row.summary,
             });
@@ -1055,9 +1103,12 @@ fn timeline_json(span: &Span, since: Option<NaiveDate>, rows: &[Row]) -> Value {
                 }
                 What::Confirmed { status } => json!({"kind": "confirmed", "status": status}),
                 What::Edited { field } => json!({"kind": "edited", "field": field}),
-                What::SupersededBy { by, by_box } => {
-                    json!({"kind": "superseded_by", "by": by, "by_box": by_box})
-                }
+                What::SupersededBy { by, by_address } => json!({
+                    "kind": "superseded_by",
+                    "by": by,
+                    "by_box": by_address.as_ref().map(|a| a.collection.to_string()),
+                    "by_address": by_address.as_ref().map(ToString::to_string),
+                }),
             };
             if let (Value::Object(map), Value::Object(more)) = (&mut item, extra) {
                 map.extend(more);
@@ -1072,6 +1123,8 @@ fn timeline_json(span: &Span, since: Option<NaiveDate>, rows: &[Row]) -> Value {
         "scope": scope,
         "since": since.map(day),
         "items": items,
+        "unparsed": gaps.unparsed,
+        "unread": gaps.unread,
     })
 }
 
@@ -1199,6 +1252,8 @@ pub fn timeline(
     };
     let out = (|| -> Result<Outcome> {
         let (set, only, _) = load_scope(graph, key, opts.entry.is_some())?;
+        // A chain crosses boxes, so a gap in any of them may break it.
+        let gaps = Gaps::of(&set, only.as_ref().filter(|_| opts.entry.is_none()));
         let (span, items) = match &opts.entry {
             Some(wanted) => {
                 let views = box_views(&set, only.as_ref(), &DECISIONS);
@@ -1237,7 +1292,7 @@ pub fn timeline(
             .collect();
         Ok(outcome(
             json,
-            timeline_json(&span, opts.since, &rows),
+            timeline_json(&span, opts.since, &rows, &gaps),
             timeline_text(&span, opts.since, &rows),
         ))
     })()?;
@@ -1717,7 +1772,7 @@ mod tests {
             &box_views(&docs, Some(&o), &["decision", "law"]),
             &|_| panic!("no anchor"),
         );
-        let json = decisions_json(&boxes);
+        let json = decisions_json(&boxes, &Gaps::default());
         let kind_of = |key: &str| {
             json["boxes"][0]["decisions"]
                 .as_array()
@@ -1892,11 +1947,10 @@ mod tests {
         let docs = fixture();
         let o = only("s");
         let run = || {
-            decisions_json(&reports(
-                &docs,
-                &box_views(&docs, Some(&o), &DECISIONS),
-                &tree,
-            ))
+            decisions_json(
+                &reports(&docs, &box_views(&docs, Some(&o), &DECISIONS), &tree),
+                &Gaps::default(),
+            )
         };
         let first = run();
         assert_eq!(first.to_string(), run().to_string());
@@ -2030,6 +2084,7 @@ mod tests {
         let json = at_json(
             &at_reports(&docs, &views, Some(&o), date("2026-11-02")),
             date("2026-11-02"),
+            &Gaps::default(),
         );
         assert_eq!(json["at"], "2026-11-02");
         assert_eq!(json["boxes"][0]["in_force"], 2);
@@ -2086,12 +2141,148 @@ mod tests {
              2026-11-10 [[2026-11-01-old]] (a) superseded by [[2026-11-10-new]] (b)\n\
              2026-11-10 [[2026-11-10-new]] (b) created open\n"
         );
-        let json = timeline_json(&Span::Everything, Some(date("2026-11-05")), &rows);
+        let json = timeline_json(
+            &Span::Everything,
+            Some(date("2026-11-05")),
+            &rows,
+            &Gaps::default(),
+        );
         assert_eq!(json["since"], "2026-11-05");
         assert_eq!(json["scope"], json!({"box": null}));
         assert_eq!(json["items"][2]["kind"], "superseded_by");
         assert_eq!(json["items"][2]["by_box"], "b");
         assert_eq!(json["items"][1]["from"], "open");
+    }
+
+    // ---- what could not be read ----
+
+    fn address(name: &str) -> Address {
+        Address {
+            box_key: Key::parse(name).unwrap(),
+            collection: CollectionPath::single(Key::parse(name).unwrap()),
+        }
+    }
+
+    const LEDGER: &str = "---\nkind: collection\ntitle: L\nlifetime: ledger\n\
+        entry_kinds: [decision]\nstatuses: {open: open, done: terminal}\n\
+        initial_status: open\n---\n";
+    const GOOD: &str = "2026-11-01-good.md";
+    const BAD: &str = "2026-11-02-bad.md";
+
+    /// A git checkout with one good and one malformed decision in each of `k/adr` and `m/adr`.
+    fn gapped() -> tempfile::TempDir {
+        let d = tempfile::tempdir().unwrap();
+        let mut init = std::process::Command::new("git");
+        for var in crate::util::git_env::GIT_REDIRECTING_ENV {
+            init.env_remove(var);
+        }
+        let made = init.args(["init", "-q"]).arg(d.path()).status().unwrap();
+        assert!(made.success());
+        for name in ["k", "m"] {
+            let dir = d.path().join(format!("docs/boxes/{name}/adr"));
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("readme.md"), LEDGER).unwrap();
+            std::fs::write(
+                dir.join(GOOD),
+                decision("Good", "open", "2026-11-01", "", ""),
+            )
+            .unwrap();
+            std::fs::write(dir.join(BAD), "---\nkind: [entry\n---\n").unwrap();
+        }
+        d
+    }
+
+    /// The JSON answer of `verb` on `d`.
+    fn answer(d: &tempfile::TempDir, verb: Verb, key: Option<&str>, args: &[&str]) -> Value {
+        let graph = RepoGraph::new(d.path());
+        let out = match verb {
+            Verb::Decisions => decisions(&graph, key, &s(args), true),
+            Verb::Timeline => timeline(&graph, key, &s(args), true),
+        }
+        .unwrap();
+        assert_eq!(out.code, 0, "{out:?}");
+        serde_json::from_str(&out.stdout).unwrap()
+    }
+
+    #[test]
+    fn decisions_and_timeline_name_the_entries_that_do_not_parse() {
+        let d = gapped();
+        let (k, m) = (
+            format!("docs/boxes/k/adr/{BAD}"),
+            format!("docs/boxes/m/adr/{BAD}"),
+        );
+        let calls: [(Verb, &[&str]); 3] = [
+            (Verb::Decisions, &[]),
+            (Verb::Decisions, &["--at", "2026-11-03"]),
+            (Verb::Timeline, &[]),
+        ];
+        for (verb, args) in calls {
+            let all = answer(&d, verb, None, args);
+            assert_eq!(all["unparsed"], json!([k, m]), "{args:?}: {all}");
+            assert_eq!(all["unread"], json!([]), "{args:?}: {all}");
+            let one = answer(&d, verb, Some("k/adr"), args);
+            assert_eq!(
+                one["unparsed"],
+                json!([k]),
+                "the box alone, {args:?}: {one}"
+            );
+        }
+        for name in ["k", "m"] {
+            std::fs::remove_file(d.path().join(format!("docs/boxes/{name}/adr/{BAD}"))).unwrap();
+        }
+        let clean = answer(&d, Verb::Decisions, None, &[]);
+        assert_eq!(clean["unparsed"], json!([]), "{clean}");
+    }
+
+    /// The chain of an entry may run through any box, so its answer names the gaps of all of them.
+    #[test]
+    fn a_chain_names_the_gaps_of_every_box() {
+        let d = gapped();
+        let other = d.path().join("docs/boxes/m/adr");
+        std::fs::rename(other.join(GOOD), other.join("2026-11-01-other.md")).unwrap();
+        let v = answer(
+            &d,
+            Verb::Timeline,
+            Some("k/adr"),
+            &["--entry", "2026-11-01-good"],
+        );
+        assert_eq!(v["unparsed"].as_array().unwrap().len(), 2, "{v}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn decisions_and_timeline_name_an_entry_that_is_a_symlink_to_nothing() {
+        let d = gapped();
+        let bad = d.path().join(format!("docs/boxes/k/adr/{BAD}"));
+        std::fs::remove_file(&bad).unwrap();
+        std::os::unix::fs::symlink("nowhere.md", &bad).unwrap();
+        for verb in [Verb::Decisions, Verb::Timeline] {
+            let v = answer(&d, verb, Some("k/adr"), &[]);
+            assert_eq!(v["unparsed"], json!([]), "{v}");
+            assert_eq!(v["unread"].as_array().unwrap().len(), 1, "{v}");
+            assert_eq!(v["unread"][0]["path"], format!("docs/boxes/k/adr/{BAD}"));
+            assert!(
+                v["unread"][0]["reason"]
+                    .as_str()
+                    .unwrap()
+                    .contains("symlink"),
+                "{v}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_timeline_item_carries_the_address_that_tells_two_collections_of_one_name_apart() {
+        let d = gapped();
+        let v = answer(&d, Verb::Timeline, None, &[]);
+        let mut places: Vec<(&str, &str)> = v["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|i| (i["box"].as_str().unwrap(), i["address"].as_str().unwrap()))
+            .collect();
+        places.sort_unstable();
+        assert_eq!(places, [("adr", "k/adr"), ("adr", "m/adr")], "{v}");
     }
 
     // ---- the read contract ----
@@ -2111,15 +2302,22 @@ mod tests {
     fn the_read_json_of_decisions_and_timeline_carries_its_schema_version_and_pinned_keys() {
         let docs = fixture();
         let o = only("s");
-        let now = decisions_json(&reports(
-            &docs,
-            &box_views(&docs, Some(&o), &DECISIONS),
-            &tree,
-        ));
+        let now = decisions_json(
+            &reports(&docs, &box_views(&docs, Some(&o), &DECISIONS), &tree),
+            &Gaps::default(),
+        );
         assert_eq!(now["schema_version"], 2, "{now}");
         assert_eq!(
             keys_of(&now),
-            ["at", "boxes", "schema_version", "shown", "verb"],
+            [
+                "at",
+                "boxes",
+                "schema_version",
+                "shown",
+                "unparsed",
+                "unread",
+                "verb"
+            ],
             "{ON_CHANGE}"
         );
         let b = &now["boxes"][0];
@@ -2176,11 +2374,20 @@ mod tests {
                 }],
             }],
             date("2026-11-02"),
+            &Gaps::default(),
         );
         assert_eq!(at["schema_version"], 2, "{at}");
         assert_eq!(
             keys_of(&at),
-            ["at", "boxes", "schema_version", "shown", "verb"],
+            [
+                "at",
+                "boxes",
+                "schema_version",
+                "shown",
+                "unparsed",
+                "unread",
+                "verb"
+            ],
             "{ON_CHANGE}"
         );
         assert_eq!(
@@ -2197,7 +2404,7 @@ mod tests {
         let row = |what: What| Row {
             date: date("2026-11-01"),
             key: "2026-11-01-a".into(),
-            collection: "s".into(),
+            address: address("s"),
             title: Some("Decision A".into()),
             summary: Some("First sentence.".into()),
             what,
@@ -2218,7 +2425,7 @@ mod tests {
             }),
             row(What::SupersededBy {
                 by: "2026-11-02-b".into(),
-                by_box: Some("s".into()),
+                by_address: Some(address("s")),
             }),
         ];
         let spans = [
@@ -2236,25 +2443,49 @@ mod tests {
             ),
         ];
         for (span, scope_keys) in &spans {
-            let t = timeline_json(span, None, &rows);
+            let t = timeline_json(span, None, &rows, &Gaps::default());
             assert_eq!(t["schema_version"], 2, "{t}");
             assert_eq!(
                 keys_of(&t),
-                ["items", "schema_version", "scope", "shown", "since", "verb"],
+                [
+                    "items",
+                    "schema_version",
+                    "scope",
+                    "shown",
+                    "since",
+                    "unparsed",
+                    "unread",
+                    "verb"
+                ],
                 "{ON_CHANGE}"
             );
             assert_eq!(keys_of(&t["scope"]), *scope_keys, "{ON_CHANGE}");
         }
-        let t = timeline_json(&Span::Everything, None, &rows);
+        let t = timeline_json(&Span::Everything, None, &rows, &Gaps::default());
         let per_kind: [&[&str]; 5] = [
-            &["box", "date", "key", "kind", "status", "summary", "title"],
             &[
-                "box", "date", "from", "key", "kind", "summary", "title", "to",
+                "address", "box", "date", "key", "kind", "status", "summary", "title",
             ],
-            &["box", "date", "key", "kind", "status", "summary", "title"],
-            &["box", "date", "field", "key", "kind", "summary", "title"],
             &[
-                "box", "by", "by_box", "date", "key", "kind", "summary", "title",
+                "address", "box", "date", "from", "key", "kind", "summary", "title", "to",
+            ],
+            &[
+                "address", "box", "date", "key", "kind", "status", "summary", "title",
+            ],
+            &[
+                "address", "box", "date", "field", "key", "kind", "summary", "title",
+            ],
+            &[
+                "address",
+                "box",
+                "by",
+                "by_address",
+                "by_box",
+                "date",
+                "key",
+                "kind",
+                "summary",
+                "title",
             ],
         ];
         let items = t["items"].as_array().unwrap();
@@ -2305,11 +2536,14 @@ mod tests {
             ),
         ]);
         let o = only("s");
-        let out = decisions_json(&reports(
-            &docs,
-            &box_views(&docs, Some(&o), &["decision", "law"]),
-            &|_| panic!("no anchor"),
-        ));
+        let out = decisions_json(
+            &reports(
+                &docs,
+                &box_views(&docs, Some(&o), &["decision", "law"]),
+                &|_| panic!("no anchor"),
+            ),
+            &Gaps::default(),
+        );
         let lines = out["boxes"][0]["decisions"].as_array().unwrap();
         let by_key = |k: &str| {
             lines
@@ -2386,7 +2620,7 @@ mod tests {
             text.contains("- [[2026-11-02-prop]] proposed since 2026-11-02: Proposal against Rule A\n    conflicts with [[2026-11-01-rule]]\n"),
             "{text}"
         );
-        let out = decisions_json(&boxes);
+        let out = decisions_json(&boxes, &Gaps::default());
         let b = &out["boxes"][0];
         assert_eq!(b["in_force"], 3);
         assert_eq!(b["conflicts"], 2);
@@ -2444,7 +2678,7 @@ mod tests {
                 text.contains("superseded by [[2026-11-10-new]] (b)\n"),
                 "{how}: {text}"
             );
-            let json = timeline_json(&Span::Everything, None, &rows);
+            let json = timeline_json(&Span::Everything, None, &rows, &Gaps::default());
             let by: Vec<&Value> = json["items"]
                 .as_array()
                 .unwrap()

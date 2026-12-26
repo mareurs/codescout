@@ -159,6 +159,117 @@ pub fn collection_addresses(root: &Path) -> Vec<Address> {
     out
 }
 
+/// Why a link that leads nowhere could not be read.
+pub(crate) const DANGLING_SYMLINK: &str = "a symlink to a file or folder that does not exist";
+
+/// Why a folder that is there is not listed: no walk of `docs/boxes/` enters a link.
+const LINKED_FOLDER: &str =
+    "a symlink to a folder, which codescout does not follow; put the folder itself here";
+
+/// Whether `path` itself is a symlink, whatever it leads to.
+pub(crate) fn is_symlink(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink())
+}
+
+/// A place below `docs/boxes/` where a box or a collection should be and [`box_keys`] and
+/// [`collection_addresses`] list none.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Unlisted {
+    pub box_key: Key,
+    /// `None` when it is the box folder itself.
+    pub collection: Option<CollectionPath>,
+    /// Why it is not listed; it names no machine path.
+    pub why: String,
+}
+
+/// Why `docs/boxes/` itself cannot be listed, though something is there; `None` when it can, and
+/// when there is none. No box is known then, so an answer without this reads as "no boxes".
+pub fn boxes_dir_problem(root: &Path) -> Option<String> {
+    let boxes = root.join(BOXES_DIR);
+    let e = std::fs::read_dir(&boxes).err()?;
+    if e.kind() != std::io::ErrorKind::NotFound {
+        return Some(format!("{BOXES_DIR} cannot be read: {e}"));
+    }
+    is_symlink(&boxes).then(|| format!("{BOXES_DIR} is {DANGLING_SYMLINK}"))
+}
+
+/// What the walk of [`collection_addresses`] passes over without a word: a folder that cannot be
+/// listed, a folder with entry files and no readme, and a symlink named like a folder, to nothing
+/// or to a folder (no walk enters a link). A link to a folder in a collection counts only when its
+/// target has a readme: a collection may link its other files.
+/// Sorted by path. A group folder (no readme, no entry file) is none of them.
+pub fn unlisted_folders(root: &Path) -> Vec<Unlisted> {
+    let mut out = Vec::new();
+    walk_unlisted(&root.join(BOXES_DIR), &mut Vec::new(), &mut out);
+    out.sort_by(|a, b| (&a.box_key, &a.collection).cmp(&(&b.box_key, &b.collection)));
+    out
+}
+
+/// Push what [`unlisted_folders`] names at or below `dir`, whose path below `docs/boxes/` is
+/// `path` (empty for `docs/boxes/` itself).
+fn walk_unlisted(dir: &Path, path: &mut Vec<Key>, out: &mut Vec<Unlisted>) {
+    let listed = match std::fs::read_dir(dir).and_then(Iterator::collect::<Result<Vec<_>, _>>) {
+        Ok(listed) => listed,
+        Err(e) => {
+            out.extend(unlisted(path, format!("the folder cannot be read: {e}")));
+            return;
+        }
+    };
+    // Below a box: a file directly in the box folder belongs to no collection.
+    let below_box = path.len() > 1;
+    let in_collection = below_box && has_readme(dir);
+    if below_box && !in_collection {
+        let entries = listed
+            .iter()
+            .filter(|e| e.file_type().is_ok_and(|t| !t.is_dir()))
+            .filter(|e| {
+                e.file_name()
+                    .to_str()
+                    .is_some_and(|n| n.to_ascii_lowercase().ends_with(".md"))
+            })
+            .count();
+        if entries > 0 {
+            let files = if entries == 1 { "file" } else { "files" };
+            out.extend(unlisted(
+                path,
+                format!("no readme.md, so its {entries} entry {files} belong to no collection"),
+            ));
+        }
+    }
+    for entry in listed {
+        let Some(name) = entry
+            .file_name()
+            .to_str()
+            .and_then(|n| Key::parse(n).ok())
+            .filter(|n| !RESERVED_SEGMENTS.contains(&n.as_str()))
+        else {
+            continue;
+        };
+        let child = entry.path();
+        path.push(name);
+        if entry.file_type().is_ok_and(|t| t.is_dir()) {
+            walk_unlisted(&child, path, out);
+        } else if is_symlink(&child) {
+            if !child.exists() {
+                out.extend(unlisted(path, DANGLING_SYMLINK.to_string()));
+            } else if child.is_dir() && (!in_collection || has_readme(&child)) {
+                out.extend(unlisted(path, LINKED_FOLDER.to_string()));
+            }
+        }
+        path.pop();
+    }
+}
+
+/// The [`Unlisted`] of `path` below `docs/boxes/`; `None` for `docs/boxes/` itself.
+fn unlisted(path: &[Key], why: String) -> Option<Unlisted> {
+    let (box_key, rest) = path.split_first()?;
+    Some(Unlisted {
+        box_key: box_key.clone(),
+        collection: CollectionPath::new(rest.to_vec()),
+        why,
+    })
+}
+
 /// Push every collection at or below `dir`, whose path below its box is `path`.
 fn walk_collections(dir: &Path, box_key: &Key, path: &mut Vec<Key>, out: &mut Vec<Address>) {
     for folder in key_folders(dir) {

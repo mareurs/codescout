@@ -1122,3 +1122,20 @@ fn an_address_that_holds_a_readme_resolves_to_itself_before_a_suffix_does() {
         address("other/x/y")
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn an_entry_that_is_a_symlink_to_nothing_is_unread_to_the_lenient_load_only() {
+    let t = checkout(&[
+        ("docs/boxes/a/a/readme.md", LEDGER),
+        ("docs/boxes/a/a/2026-10-01-one.md", &entry("open", "", "")),
+    ]);
+    std::os::unix::fs::symlink("nowhere.md", t.path().join(BAD_ENTRY)).unwrap();
+    let loaded = load_collection_lenient(t.path(), "a").unwrap();
+    assert_eq!(loaded.node().entries.len(), 1);
+    assert_eq!(loaded.unread.len(), 1, "{:?}", loaded.unread);
+    assert_eq!(loaded.unread[0].rel_path, BAD_ENTRY);
+    assert!(loaded.unread[0].reason.contains("symlink"));
+    let strict = load_collection(t.path(), "a").unwrap();
+    assert!(strict.unread.is_empty() && strict.node().unparsed.is_empty());
+}
