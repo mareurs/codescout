@@ -682,7 +682,7 @@ fn parse_decorator_ident(rest: &str) -> Option<&str> {
 
 /// Whether a `#`-prefixed line (already known not to be a Rust `#[...]` / `#![...]` attribute)
 /// is a comment or preprocessor directive rather than code (such as a JS/TS private class member
-/// `#compute() {` or `#x = 1`).
+/// `#compute() {`, `#error(msg) {`, or `#x = 1`).
 fn is_hash_trivia(rest: &str) -> bool {
     let Some(after) = rest.strip_prefix('#') else {
         return false;
@@ -690,7 +690,9 @@ fn is_hash_trivia(rest: &str) -> bool {
     let Some(first) = after.chars().next() else {
         return true;
     };
-    if first.is_whitespace() || first == '!' || first == '#' {
+    // Any character that cannot start a JS/TS private identifier (whitespace, `!`, `#`, `-`,
+    // `:`, `%`, `/`, digits, etc.) is safely a comment or heading line.
+    if !(first.is_alphabetic() || first == '_' || first == '$') {
         return true;
     }
     const DIRECTIVES: &[&str] = &[
@@ -698,23 +700,48 @@ fn is_hash_trivia(rest: &str) -> bool {
         "ifdef",
         "ifndef",
         "elif",
+        "elifdef",
+        "elifndef",
         "else",
         "endif",
         "define",
         "undef",
         "include",
+        "import",
         "pragma",
         "error",
         "warning",
         "line",
         "region",
         "endregion",
+        "nullable",
     ];
-    DIRECTIVES.iter().any(|kw| {
-        after.strip_prefix(kw).is_some_and(|tail| {
-            tail.is_empty()
-                || tail.starts_with(|c: char| c.is_whitespace() || matches!(c, '(' | '<' | '"'))
-        })
+    DIRECTIVES.iter().any(|&kw| {
+        let Some(tail) = after.strip_prefix(kw) else {
+            return false;
+        };
+        let trimmed = tail.trim_start();
+        if trimmed.is_empty() {
+            return true;
+        }
+        if trimmed.starts_with('=') {
+            return false;
+        }
+        if let Some(after_open) = trimmed.strip_prefix('(') {
+            return matches!(kw, "if" | "elif")
+                && !after_open.trim().is_empty()
+                && !after_open.contains('{');
+        }
+        if trimmed.starts_with('<') {
+            return matches!(kw, "include" | "import");
+        }
+        if trimmed.starts_with('"') {
+            if tail.len() == trimmed.len() {
+                return matches!(kw, "include" | "import");
+            }
+            return matches!(kw, "include" | "import" | "error" | "warning");
+        }
+        tail.len() != trimmed.len()
     })
 }
 
@@ -728,12 +755,12 @@ fn is_hash_trivia(rest: &str) -> bool {
 /// Any line where non-comment code follows a closed comment, attribute, or decorator on the SAME
 /// line (e.g. `/* n */ run(x)`, `#[inline] pub fn foo()`, `@Override public void run()`) IS the
 /// declaration line and returns its leading whitespace. Non-directive `#ident` lines (such as
-/// JS/TS private class members `#compute() {` or `#x = 1`) are likewise kept as code. In
-/// indentation-sensitive languages such as Python, decorators must share their declaration's
-/// column (so col-0 decorator + col-0 `def` shifts the whole block together); skipping col-0
-/// decorators applies to whitespace-insensitive / brace languages (TypeScript, Java, Kotlin) and
-/// leading comments. A block with no declaration line (or an unclosed prefix reaching EOF) falls
-/// back to the indentation of its first non-blank line.
+/// JS/TS private class members `#compute() {`, `#error(msg) {`, or `#x = 1`) are likewise kept as
+/// code. Because this scanner is language-agnostic, it skips `@...` decorators uniformly (it
+/// cannot prevent an `IndentationError` if a caller supplies a column-0 Python decorator above an
+/// already-indented `def`/`class`, though Python's syntax check still catches that; valid Python
+/// edits place both at the same column and shift together). A block with no declaration line (or
+/// an unclosed prefix reaching EOF) falls back to the indentation of its first non-blank line.
 fn first_code_base(block: &str) -> Option<&str> {
     let mut state = PrefixState::None;
     let mut first_non_blank = None;
@@ -1774,17 +1801,27 @@ mod tests {
         let py_indented = "# helper\n    def run(self):\n        return 1";
         assert_eq!(reindent_to(py_indented, "    "), py_indented);
 
-        // Bare `#`, shebang `#!`, heading `##`, and C/C++/C# preprocessor directives all skip.
+        // Bare `#`, non-identifier `#` comment markers (`#!`, `##`, `#-----`, `#:`, `#%%`), and
+        // C/C++/C# preprocessor directives all skip as trivia.
         for prefix in [
             "#",
             "#!/usr/bin/env bash",
             "## section",
+            "#-----",
+            "#: note",
+            "#%%",
             "#ifdef DEBUG",
+            "#elif (BAR)",
+            "#elifdef FOO",
+            "#elifndef BAR",
             "#pragma once",
             "#region helpers",
+            "#nullable enable",
             "#if(FOO)",
             "#include<stdio.h>",
             "#include\"local.h\"",
+            "#import \"Foo.h\"",
+            "#error \"unsupported\"",
         ] {
             let block = format!("{prefix}\n    void run() {{\n        work();\n    }}");
             assert_eq!(reindent_to(&block, "    "), block, "prefix {prefix:?}");
@@ -1821,6 +1858,35 @@ mod tests {
         assert_eq!(
             reindent_to(directive_prefix, "  "),
             "  #if_ready() {\n    return true;\n  }"
+        );
+
+        // Private members whose EXACT name matches a C/C++ directive (`#error`, `#line`):
+        // method calls, arrow-function initializers, multi-line signatures, and TS generics must
+        // all stay code and shift onto `target_base`.
+        let error_method = "#error(msg) {\n  console.error(msg);\n}";
+        assert_eq!(
+            reindent_to(error_method, "  "),
+            "  #error(msg) {\n    console.error(msg);\n  }"
+        );
+        let error_field = "#error = (msg) => {\n  return msg;\n};";
+        assert_eq!(
+            reindent_to(error_field, "  "),
+            "  #error = (msg) => {\n    return msg;\n  };"
+        );
+        let line_method = "#line (x) {\n  return x;\n}";
+        assert_eq!(
+            reindent_to(line_method, "  "),
+            "  #line (x) {\n    return x;\n  }"
+        );
+        let error_multiline = "#error(\n  msg,\n) {\n  return msg;\n}";
+        assert_eq!(
+            reindent_to(error_multiline, "  "),
+            "  #error(\n    msg,\n  ) {\n    return msg;\n  }"
+        );
+        let error_generic = "#error<T>(x: T) {\n  return x;\n}";
+        assert_eq!(
+            reindent_to(error_generic, "  "),
+            "  #error<T>(x: T) {\n    return x;\n  }"
         );
     }
 
@@ -2030,15 +2096,15 @@ mod tests {
 
     #[test]
     fn reindent_to_handles_escaped_rust_char_literals_and_block_comments_inside_delimiters() {
-        // Unicode, hex, escaped-quote, and escaped-backslash char literals inside `#[...]`:
-        // none of them may prematurely close the attribute or open a runaway single-quoted string.
+        // Each fixture puts a closing `']'` right after the escaped char literal (or embeds `\"`
+        // inside `'\"'`), so deleting the matching branch in `rust_char_literal_len` mispairs
+        // quotes, exposes `]` (or opens an unclosed `"`), and causes double-indentation.
         for attr in [
-            "#[attr('\\u{1F600}')]",
-            "#[attr('\\u{7d}')]",
-            "#[attr('\\u{5d}')]",
-            "#[attr('\\x5d')]",
-            "#[attr('\\'')]",
-            "#[attr('\\\\')]",
+            "#[attr('\\u{41}',']')]",
+            "#[attr('\\x41',']')]",
+            "#[attr('\\'',']')]",
+            "#[attr('\\\\',']')]",
+            "#[attr('\\\"')]",
         ] {
             let block = format!("{attr}\n    fn run() {{\n        work();\n    }}");
             assert_eq!(reindent_to(&block, "    "), block, "attr {attr}");
@@ -2108,9 +2174,21 @@ mod tests {
         // `\"` stays escaped and `]` stays inside the string rather than closing `#[...]` early.
         let ident_before_r = "#[attr(foo_r\"a\\\"b]\")]\n    fn run() {\n        work();\n    }";
         assert_eq!(reindent_to(ident_before_r, "    "), ident_before_r);
-        // Contrast: genuine raw string `r"a\]b"` (`r` follows space, escapes disabled).
-        let genuine_raw = "#[doc = r\"a\\]b\"]\n    fn run() {\n        work();\n    }";
-        assert_eq!(reindent_to(genuine_raw, "    "), genuine_raw);
+
+        // Contrast: genuine Rust raw strings where ordinary `"..."` scanning fails loudly:
+        // - `r"a\"` ends with `\"`, which an ordinary string treats as escaped (unclosed to EOF).
+        // - `r#"a"]b"#` holds `"]`, which an ordinary string closes at `"` so `]` ends `#[...]` early.
+        let raw_trailing_backslash = "#[doc = r\"a\\\"]\n    fn run() {\n        work();\n    }";
+        assert_eq!(
+            reindent_to(raw_trailing_backslash, "    "),
+            raw_trailing_backslash
+        );
+        let raw_embedded_quote_bracket =
+            "#[doc = r#\"a\"]b\"#]\n    fn run() {\n        work();\n    }";
+        assert_eq!(
+            reindent_to(raw_embedded_quote_bracket, "    "),
+            raw_embedded_quote_bracket
+        );
 
         // Multi-byte UTF-8 text across comments, attributes, decorators, and declarations.
         let utf8_rust =
