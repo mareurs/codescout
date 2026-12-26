@@ -7,7 +7,7 @@ anchors:
 
 # One incremental slot in the gate pool: design
 
-Status: proposed 2026-12-26, waits for the operator. Size: small (`scripts/slot-pool.sh`, `scripts/with-slot.sh`, `tests/gate-slot.sh`).
+Status: approved 2026-12-26 and built the same day; the one-week check is open. Size: small (`scripts/slot-pool.sh`, `scripts/with-slot.sh`, `tests/gate-slot.sh`).
 
 ## Intent
 

@@ -58,6 +58,16 @@ SLOT_CEILING_MB_DEFAULT=49152
 # CODESCOUT_SLOT_IDLE_DAYS (whole days) is still read; CODESCOUT_SLOT_IDLE_MIN wins when both are set.
 SLOT_IDLE_MIN_DEFAULT=360
 
+# Disk slot 1 is the incremental slot: a lease that ends in it leaves CARGO_INCREMENTAL unset, every other slot gets
+# CARGO_INCREMENTAL=0. The setting belongs to the slot number, so no slot is emptied for a change of settings
+# (slot_reset_on_settings_change), and a caller that sets SLOT_PREFER_INCR=1 (with-slot.sh, for `cargo test --lib`)
+# is offered slot 1 first; it takes the other one when slot 1 is held. 2026-12-26, pool log: a rebuild after an edit of
+# one file took 91 to 113 s with incremental state and 203 to 242 s without. CODESCOUT_GATE_INCR_SLOT=off turns it off.
+# A slot 1 over CODESCOUT_SLOT_INCR_LIMIT_MB (0 = no limit) loses its `incremental` directories at the next lease and
+# keeps its compiled units. Design: docs/superpowers/specs/2026-12-26-one-incremental-slot-design.md
+SLOT_INCR_N=1
+SLOT_INCR_LIMIT_MB_DEFAULT=16384
+
 # The pool log (scripts/gate_pool_log.py, bug 1a6ad4aa9d098477): what each lease decided and how its slot grew, so a
 # full pool can be explained afterwards. The path is fixed when this file is sourced, because a caller may `cd`.
 GATE_POOL_LOG_PY="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)/gate_pool_log.py"
@@ -102,8 +112,9 @@ gate_pool_watch() {
 # With <max> (a whole number) and no <slot> the search is bounded: it tries 0 … max-1 only,
 # opens no lock file for a slot numbered <max> or higher, and returns 1, holding nothing, when
 # every one of them is held. <max> is ignored for a named slot; the caller range-checks that.
+# <first> (a slot number, for an unnamed lease) is tried before slot 0, unless <max> excludes it.
 slot_lease() {
-    local pool="$1" prefix="$2" who="$3" only="${4:-}" max="${5:-}" rc
+    local pool="$1" prefix="$2" who="$3" only="${4:-}" max="${5:-}" first="${6:-}" rc
     mkdir -p "$pool" || return 2
     SLOT=0
     if [ -n "$only" ]; then
@@ -122,6 +133,11 @@ slot_lease() {
         fi
         SLOT_DIR="$pool/$prefix$SLOT"
         return 0
+    fi
+    if [ -n "$first" ] && { [ -z "$max" ] || [ "$first" -lt "$max" ]; }; then
+        exec {SLOT_FD}>"$pool/$prefix$first.lock" || return 2
+        if flock -n "$SLOT_FD"; then SLOT="$first"; SLOT_DIR="$pool/$prefix$SLOT"; return 0; fi
+        exec {SLOT_FD}>&-   # held, or no flock: the search below tells the two apart
     fi
     while :; do
         # Checked before the open: the bound must also keep the lock file from being created.
@@ -930,6 +946,16 @@ slot_reset_on_settings_change() {
 
 lease_gate_target() {
     local who="$1" slot="${2:-}" n disk_pool rc cargo_env=0 max waited refused first_refused
+    local incr="$SLOT_INCR_N" incr_limit="${CODESCOUT_SLOT_INCR_LIMIT_MB:-$SLOT_INCR_LIMIT_MB_DEFAULT}" first=""
+    case "${CODESCOUT_GATE_INCR_SLOT:-on}" in on) ;; off) incr="" ;; *)
+        echo "$who: CODESCOUT_GATE_INCR_SLOT must be on or off, got '$CODESCOUT_GATE_INCR_SLOT'; nothing was run" >&2
+        return 2 ;;
+    esac
+    case "$incr_limit" in ''|*[!0-9]*)
+        echo "$who: CODESCOUT_SLOT_INCR_LIMIT_MB must be a whole number of MiB (0 turns the limit off), got '$incr_limit'; nothing was run" >&2
+        return 2 ;;
+    esac
+    [ "${SLOT_PREFER_INCR:-0}" != 1 ] || first="$incr"
     GATE_POOL="${CODESCOUT_GATE_POOL:-$HOME/.cache/codescout-gate}"
     disk_pool="$GATE_POOL"
     GATE_TIER=disk
@@ -1006,7 +1032,7 @@ lease_gate_target() {
         waited=0
         while :; do
             refused=""
-            rc=0; slot_lease "$GATE_POOL" slot- "$who" "$slot" "$max" || rc=$?
+            rc=0; slot_lease "$GATE_POOL" slot- "$who" "$slot" "$max" "$first" || rc=$?
             if [ "$rc" -eq 1 ]; then
                 refused="all $max disk slots are held (CODESCOUT_GATE_POOL_MAX)"
                 POOL_REFUSAL_MSG="$who: all $max disk slots are held by other runs (CODESCOUT_GATE_POOL_MAX); nothing was run. Run again when one ends, or raise the setting"
@@ -1016,6 +1042,11 @@ lease_gate_target() {
                 # KEEP follows the bound: a free slot numbered 2 or higher is a burst's leftover.
                 slot_tend "$who" "$GATE_POOL" slot- CODESCOUT_GATE_POOL_KEEP 2 "$SLOT_DIR" slot_remove_dir || return 2
                 lease_evict_lessee "$who"
+                if [ -z "$slot" ] && [ "$SLOT" = "$incr" ] && [ "$incr_limit" -gt 0 ]; then
+                    n=$(du -sm "$SLOT_DIR" 2>/dev/null | cut -f1)
+                    [ "${n:-0}" -le "$incr_limit" ] || slot_drop_incremental "$who" "$SLOT_DIR" \
+                        "the slot is ${n}M, over the ${incr_limit}M limit (CODESCOUT_SLOT_INCR_LIMIT_MB)"
+                fi
                 # A NAMED slot is the operator's choice and is never budgeted, as a named ram-N slot is not.
                 if [ -z "$slot" ]; then
                     rc=0; disk_budget_admit "$who" "$GATE_POOL" || rc=$?
@@ -1060,7 +1091,8 @@ lease_gate_target() {
     fi
     if [ "$cargo_env" -eq 1 ]; then
         [ -n "${CARGO_PROFILE_DEV_DEBUG+x}" ] || export CARGO_PROFILE_DEV_DEBUG=line-tables-only
-        [ -n "${CARGO_INCREMENTAL+x}" ] || export CARGO_INCREMENTAL=0
+        # Unset, not 1, in the incremental slot: sccache refuses an explicit CARGO_INCREMENTAL.
+        [ -n "${CARGO_INCREMENTAL+x}" ] || { [ "$GATE_TIER" = disk ] && [ "$SLOT" = "$incr" ]; } || export CARGO_INCREMENTAL=0
     fi
     gate_rustflags_apply "$who"
     # A NAMED slot is the operator's, to repair or inspect: it is never emptied for a change of settings.
@@ -1095,8 +1127,8 @@ ram_tier_report() {
     printf 'gate.sh: tier RAM (%s): %s\n' "$RAM_DEV" "$(ram_tier_figures)"
 }
 
-# slot_drop_incremental <who> <tree> — call it where the lessee of <tree> has just changed, before the
-# new stamp is written. It removes every `incremental` directory that sits next to a `.fingerprint`
+# slot_drop_incremental <who> <tree> [why] — call it where the lessee of <tree> has just changed, before the
+# new stamp is written, or with a <why> for another cause (the limit of the incremental slot). It removes every `incremental` directory that sits next to a `.fingerprint`
 # (`<profile>` and `<triple>/<profile>`, depth 3, as in the eviction above). It leaves `deps`, `build`
 # and `.fingerprint`: a registry crate is meant to be shared.
 #
@@ -1110,13 +1142,14 @@ ram_tier_report() {
 # `.codescout-canon-path`, and nothing is removed there. CODESCOUT_SLOT_GC=off keeps everything.
 slot_drop_incremental() {
     local who="$1" tree="$2" d n=0
+    local why="${3:-its lessee changed, and a new checkout does not use it}"
     [ "${CODESCOUT_SLOT_GC:-on}" != off ] || return 0
     [ ! -e "$tree/.codescout-canon-path" ] || return 0
     while IFS= read -r d; do
         [ -d "${d%/incremental}/.fingerprint" ] || continue
         rm -rf -- "$d"; n=$((n + 1))
     done < <(find "$tree" -maxdepth 3 -type d -name incremental -prune -print 2>/dev/null)
-    [ "$n" -eq 0 ] || echo "$who: removed the incremental state of $tree (directories: $n): its lessee changed, and a new checkout does not use it (CODESCOUT_SLOT_GC=off keeps it)" >&2
+    [ "$n" -eq 0 ] || echo "$who: removed the incremental state of $tree (directories: $n): $why (CODESCOUT_SLOT_GC=off keeps it)" >&2
 }
 
 # slot_drop_pins <who> <tree> — call it holding a lease. tests/cli_doc.rs links the `codescout` binary

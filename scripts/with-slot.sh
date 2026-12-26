@@ -15,6 +15,9 @@
 # command. The lock fd survives the exec, so the lease lasts exactly as long as the
 # command does, and the command's exit status is this script's.
 #
+# `cargo test --lib` (or nextest) is offered disk slot 1 first, the slot that keeps rustc's incremental state;
+# every other command is offered slot 0 first (SLOT_INCR_N in scripts/slot-pool.sh; CODESCOUT_GATE_INCR_SLOT=off).
+#
 # A preset CARGO_TARGET_DIR is honoured untouched, as in gate.sh: whoever set it chose.
 #
 # TMPDIR. Test code that takes any `.git` it finds for a repository root fails when the temp
@@ -140,6 +143,20 @@ if why=$(manifest_outside_checkout "$@"); then
     echo "with-slot.sh: --manifest-path $why; the slot is leased for the checkout of the working directory, so a scratch build would leave units there that the next real run takes as fresh. Run it from inside the scratch directory; nothing was run." >&2
     exit 2
 fi
+
+# prefers_incr_slot <command...> — true for `cargo [+toolchain] test|nextest … --lib …`, with --lib before any `--`:
+# the run that compiles the whole crate again after an edit. lease_gate_target then offers it disk slot 1, the
+# incremental one, first (scripts/slot-pool.sh, SLOT_INCR_N).
+prefers_incr_slot() {
+    local a test=0 lib=0
+    [ "${1##*/}" = cargo ] || return 1
+    for a in "$@"; do
+        case "$a" in --) break ;; test|nextest) test=1 ;; --lib) lib=1 ;; esac
+    done
+    [ "$test$lib" = 11 ]
+}
+SLOT_PREFER_INCR=0
+[ -n "$slot" ] || ! prefers_incr_slot "$@" || SLOT_PREFER_INCR=1
 
 lease_gate_target with-slot.sh "$slot" || exit 2
 echo "with-slot.sh: CARGO_TARGET_DIR=$CARGO_TARGET_DIR (leased until this command exits)" >&2
