@@ -70,6 +70,15 @@ pub struct MapSources {
     pub root_ledger: bool,
 }
 
+impl MapSources {
+    /// Whether the project keeps its memories in a `memories/` box, not in the topic store.
+    pub fn has_memories_box(&self) -> bool {
+        self.boxes
+            .iter()
+            .any(|b| b.address.starts_with("memories/"))
+    }
+}
+
 /// The collection that answers one question: a template match or a key match, the one
 /// called `preferred` first, else the first by address.
 fn pick<'a>(
@@ -161,7 +170,7 @@ pub fn render(src: &MapSources) -> String {
 
 /// Both renderings: the names are added after the rows are settled, so the rows are the same.
 fn render_rows(src: &MapSources, with_names: bool) -> String {
-    let has_memories_box = src.boxes.iter().any(|b| b.address.starts_with("memories/"));
+    let has_memories_box = src.has_memories_box();
     let (memory, has_gotchas_row) = if has_memories_box {
         (vec!["memories: codescout box memories".to_string()], false)
     } else {

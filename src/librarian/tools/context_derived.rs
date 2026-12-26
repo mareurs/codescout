@@ -31,7 +31,7 @@ use crate::librarian::tools::find_semantic_derived::{
 };
 use crate::librarian::tools::get_derived::read_fresh;
 use crate::librarian::tools::link_scan::extract::{entry_sections, EntrySection};
-use crate::librarian::tools::scope::{Member, Members, Scope};
+use crate::librarian::tools::scope::{Members, Scope};
 use crate::librarian::tools::ToolContext;
 
 /// One document of a pack: what the index says of it and the old id the answer names it by.
@@ -197,27 +197,23 @@ pub(super) async fn call(
         );
     }
 
-    let (documents, capped, text_only) = discover(ctx, project, a, scope).await?;
-    let shapes = read_fresh(project, |fresh| {
-        Ok(query::augmentation_shapes(&fresh.conn)?)
-    })
-    .await?;
+    let discovered = discover(ctx, project, a, scope).await?;
     let source = PackSource {
         git_root: project.git_root.clone(),
-        documents,
-        shapes,
+        documents: discovered.documents,
+        shapes: discovered.shapes,
     };
     let mut response = pack_derived(
         ctx,
         &[source],
         a,
         None,
-        capped,
+        discovered.capped,
         char_cap,
         scope,
         Some(project),
     )?;
-    mark_text_only(&mut response, text_only);
+    mark_text_only(&mut response, discovered.text_only);
     Ok(response)
 }
 
@@ -236,9 +232,9 @@ pub(super) async fn call_members(
         let project = crate::librarian::tools::derived_checkout_for_read(ctx)?;
         return call(ctx, project, a, scope, char_cap).await;
     }
-    let (found, capped, notes, text_only) = discover_members(ctx, members, a).await?;
+    let mut discovered = discover_members(ctx, members, a).await?;
     let mut by_member: Vec<Vec<PackDoc>> = members.checkouts.iter().map(|_| Vec::new()).collect();
-    for (at, doc) in found {
+    for (at, doc) in discovered.found {
         by_member[at].push(doc);
     }
     let mut sources = Vec::new();
@@ -246,11 +242,10 @@ pub(super) async fn call_members(
         if documents.is_empty() {
             continue;
         }
-        let project = member_project(ctx, member);
-        let shapes = read_fresh(&project, |fresh| {
-            Ok(query::augmentation_shapes(&fresh.conn)?)
-        })
-        .await?;
+        let shapes = discovered
+            .shapes
+            .remove(&member.git_root)
+            .unwrap_or_default();
         sources.push(PackSource {
             git_root: member.git_root.clone(),
             documents,
@@ -262,41 +257,47 @@ pub(super) async fn call_members(
         &sources,
         a,
         None,
-        capped,
+        discovered.capped,
         char_cap,
         scope,
         ctx.current_project.as_deref(),
     )?;
-    mark_text_only(&mut response, text_only);
+    mark_text_only(&mut response, discovered.text_only);
     if !members.not_opted_in.is_empty() {
         mark_skipped_members(&mut response, &members.not_opted_in, &members.no_git);
     }
-    if let Some(partial) = notes.partial_hints_covering("the pack's documents") {
+    if let Some(partial) = discovered
+        .notes
+        .partial_hints_covering("the pack's documents")
+    {
         mark_partial(&mut response, partial);
     }
     Ok(response)
 }
 
-/// The project that opens `member`'s index: the session's own when it is the member (a linked
-/// worktree session reads its own checkout), else a bare one at the member's root.
-fn member_project(ctx: &ToolContext, member: &Member) -> CurrentProject {
-    match ctx
-        .current_project
-        .as_deref()
-        .filter(|cp| cp.git_root == member.git_root)
-    {
-        Some(cp) => cp.clone(),
-        None => CurrentProject {
-            abs_path: member.git_root.clone(),
-            git_root: member.git_root.clone(),
-            main_root: None,
-            umbrella: None,
-        },
-    }
+type MemberShapes = HashMap<PathBuf, HashMap<String, AugmentationShape>>;
+
+/// Candidates discovered for a single checkout, together with the sidecar shapes read in the same
+/// index snapshot.
+struct Discovered {
+    documents: Vec<PackDoc>,
+    shapes: HashMap<String, AugmentationShape>,
+    capped: bool,
+    text_only: Option<String>,
 }
 
-/// The title/topic substring of `topic` over the members' indexes, at most 50 items, and whether
-/// that cap was hit.
+/// Candidates discovered across member checkouts, together with each answering member's sidecar
+/// shapes read in the same index snapshot as its candidates.
+struct DiscoveredMembers {
+    found: Vec<(usize, PackDoc)>,
+    shapes: MemberShapes,
+    capped: bool,
+    notes: FanoutNotes,
+    text_only: Option<String>,
+}
+
+/// The title/topic substring of `topic` over the members' indexes, at most 50 items, their
+/// per-checkout sidecar shapes from the same snapshot, and whether that cap was hit.
 async fn substring_topic(
     ctx: &ToolContext,
     members: &Members,
@@ -304,6 +305,7 @@ async fn substring_topic(
     include_archived: bool,
 ) -> Result<(
     Vec<crate::librarian::tools::find::PageItem>,
+    MemberShapes,
     bool,
     FanoutNotes,
 )> {
@@ -318,20 +320,26 @@ async fn substring_topic(
     )
     .await?;
     let capped = page.items.len() > 50;
-    Ok((page.items.into_iter().take(50).collect(), capped, notes))
+    Ok((
+        page.items.into_iter().take(50).collect(),
+        page.shapes,
+        capped,
+        notes,
+    ))
 }
 
 /// [`discover`] over the members: the candidates, each with the index of the member (of
-/// `members.checkouts`) that holds it, in the order of the merged page, ranked by that order; whether
-/// discovery hit its cap; what the fan-out left out; and the [`text_only_hint`] of a topic that was
-/// not matched by meaning.
+/// `members.checkouts`) that holds it, in the order of the merged page, ranked by that order;
+/// each answering member's sidecar shapes from the same snapshot; whether discovery hit its cap;
+/// what the fan-out left out; and the [`text_only_hint`] of a topic that was not matched by
+/// meaning.
 async fn discover_members(
     ctx: &ToolContext,
     members: &Members,
     a: &Args,
-) -> Result<(Vec<(usize, PackDoc)>, bool, FanoutNotes, Option<String>)> {
+) -> Result<DiscoveredMembers> {
     let mut text_only = None;
-    let (items, capped, notes) = match a.topic.as_deref() {
+    let (items, shapes, capped, notes) = match a.topic.as_deref() {
         None => {
             let (page, notes) = derived_page_scoped(
                 ctx,
@@ -346,6 +354,7 @@ async fn discover_members(
             let capped = page.items.len() > 10;
             (
                 page.items.into_iter().take(10).collect::<Vec<_>>(),
+                page.shapes,
                 capped,
                 notes,
             )
@@ -367,7 +376,12 @@ async fn discover_members(
                     }
                     Ok((page, notes, _)) => {
                         let capped = page.items.len() > 50 || page.candidates_capped;
-                        (page.items.into_iter().take(50).collect(), capped, notes)
+                        (
+                            page.items.into_iter().take(50).collect(),
+                            page.shapes,
+                            capped,
+                            notes,
+                        )
                     }
                     // Every member's vector backend cannot be reached: the members answer as
                     // ones with no vectors, the title/topic substring below.
@@ -396,21 +410,28 @@ async fn discover_members(
             Some((at, doc))
         })
         .collect();
-    Ok((found, capped, notes, text_only))
+    Ok(DiscoveredMembers {
+        found,
+        shapes,
+        capped,
+        notes,
+        text_only,
+    })
 }
 
 /// The candidates of a call with no anchor: a topic (semantic with an embedder and a reachable
-/// derived vector store, else a title/topic substring) or the active goal trackers, whether
-/// discovery hit its cap, and the [`text_only_hint`] of a topic that was not matched by meaning.
+/// derived vector store, else a title/topic substring) or the active goal trackers, the checkout's
+/// sidecar shapes from the same index snapshot, whether discovery hit its cap, and the
+/// [`text_only_hint`] of a topic that was not matched by meaning.
 async fn discover(
     ctx: &ToolContext,
     project: &CurrentProject,
     a: &Args,
     scope: Scope,
-) -> Result<(Vec<PackDoc>, bool, Option<String>)> {
+) -> Result<Discovered> {
     let Some(topic) = a.topic.as_deref() else {
         // No anchor, no topic: the active goal trackers, 10 and one more to see the cap.
-        let page = derived_page(
+        let mut page = derived_page(
             project,
             scope,
             Some(&goal_filter(a.include_archived)),
@@ -421,13 +442,19 @@ async fn discover(
         )
         .await?;
         let capped = page.items.len() > 10;
-        let docs = page
+        let shapes = page.shapes.remove(&project.git_root).unwrap_or_default();
+        let documents = page
             .items
             .into_iter()
             .take(10)
             .map(|i| item_doc(i.row.id.clone(), &i))
             .collect();
-        return Ok((docs, capped, None));
+        return Ok(Discovered {
+            documents,
+            shapes,
+            capped,
+            text_only: None,
+        });
     };
     let archived = (!a.include_archived).then(hidden_clause);
     let mut text_only = no_embedder_hint();
@@ -442,15 +469,21 @@ async fn discover(
             Ok(page) if page.items.is_empty() && page.embedded == 0 && page.chunks > 0 => {
                 text_only = no_vectors_hint(page.chunks);
             }
-            Ok(page) => {
+            Ok(mut page) => {
                 let capped = page.items.len() > 50 || page.candidates_capped;
-                let docs = page
+                let shapes = page.shapes.remove(&project.git_root).unwrap_or_default();
+                let documents = page
                     .items
                     .into_iter()
                     .take(50)
                     .map(|i| item_doc(i.row.id.clone(), &i))
                     .collect();
-                return Ok((docs, capped, None));
+                return Ok(Discovered {
+                    documents,
+                    shapes,
+                    capped,
+                    text_only: None,
+                });
             }
             // A checkout whose vector backend cannot be reached answers as one with no vectors:
             // the title/topic substring below.
@@ -459,7 +492,7 @@ async fn discover(
         }
     }
 
-    let page = derived_page(
+    let mut page = derived_page(
         project,
         scope,
         Some(&topic_filter(topic, a.include_archived)),
@@ -470,13 +503,19 @@ async fn discover(
     )
     .await?;
     let capped = page.items.len() > 50;
-    let docs = page
+    let shapes = page.shapes.remove(&project.git_root).unwrap_or_default();
+    let documents = page
         .items
         .into_iter()
         .take(50)
         .map(|i| item_doc(i.row.id.clone(), &i))
         .collect();
-    Ok((docs, capped, Some(text_only)))
+    Ok(Discovered {
+        documents,
+        shapes,
+        capped,
+        text_only: Some(text_only),
+    })
 }
 
 /// The pack document of a page item: its path comes from the derived facts every derived item has.

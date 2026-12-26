@@ -12,7 +12,7 @@ The five default boxes (`codescout`, `quality`, `knowledge`, `runtime`, `knowled
 
 Committed:
 
-- `memories/`: legacy codescout memories of this repository; repo memories live in `docs/boxes/memories/`. `projects/`: the memories of the other projects of this workspace (the example projects and the crates).
+- `memories/`: legacy codescout memories of this repository; repo memories live in `docs/boxes/memories/`. `projects/`: the memories of the workspace members (`codescout-embed`).
 - `box/templates/`: the templates of this repository. The verbs are not here: they live in the boxes ("Add a verb").
 - `py/requirements.txt`: the manifest of the Python environment, when the repository has one.
 - `key-space.toml`, `librarian.toml`, `repo.toml`, `requirements.toml`: the configuration.

@@ -19,7 +19,9 @@ index status) and one prompt:
 
 - **One project:** `agent_prompt`. The calling agent follows it itself. It
   asks for two memories, `development-commands` and `gotchas`, and nothing
-  else.
+  else. They go into the memories box, `docs/boxes/memories/core/`, which the
+  agent makes once you agree to the commit. Without your yes, or outside the
+  root of a git repository, they go to `.codescout/memories/`.
 - **A workspace of several projects:** `subagent_prompt`. The calling agent
   passes it verbatim to a subagent, which explores and writes the memories, so
   the main agent's context stays clean.
@@ -35,7 +37,8 @@ Agent runs codescout onboard
 
 If the project is already onboarded, `codescout onboard` prints one line that
 points at the project map in the instructions. The map names the memories
-that matter; `memory(action="list")` lists the rest. The command takes one
+that matter; the line names the command that lists them all: `codescout box
+memories`, or `memory(action="list")` for a project that keeps topics. The command takes one
 optional flag, `--repo-name`, and no `--force`: a project is onboarded once.
 
 ---
@@ -60,8 +63,8 @@ state of the repository cannot drift from it.
 
 Onboarding writes the two memories above and, when `.gitignore` lacks them,
 adds the derived-index and lock lines. It reports that edit and does not
-commit it: the user commits it. The first `codescout box` after the committed
-`.gitignore` line makes the root ledger.
+commit it: the agent does, after your yes. The memories box and the root ledger
+both need that committed line.
 
 When the map does not fit the persistent channel, it arrives whole in the first
 tool response, and the note that trims the instructions names it.

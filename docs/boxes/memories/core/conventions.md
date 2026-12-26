@@ -3,19 +3,15 @@ kind: entry
 status: in-force
 title: Conventions
 anchors:
-- CLAUDE.md sha256:e6cc951cd4d3d397f4017611fee0e68d66b390b5f1dde71cda0711b722947dc4
 - docs/boxes/knowledge/adr/2026-11-23-a-tool-repairs-an-input-with-one-correct-reading-runs-it-and.md sha256:b80040f4fdc2049e637dc05b1cf83c876102b36ea5a9e74095cd4973b478c9ee
-- src/tools/core/types.rs sha256:e4d1140f67bbc83d811b5b0f629f8db533bf8850be55bd09408f2b18e26966f5
 - docs/PROGRESSIVE_DISCOVERABILITY.md sha256:3bb2521e9e18f622d510b0f98cccaca536326332041c9912837922f044b830e3
-- src/prompts/mod.rs sha256:95e9a43bfe0da88df771361bf68060032bc93863969d70d4fe39d0e6443db239
-- src/prompts/README.md sha256:9693ec72acb349e320606d04484882f09e6df68bf38a82d02c3871d6c3ca15e1
-- src/prompts/source.md sha256:6dd901b115a49b62f0dda697d475806f2ebf98d28bbc37789863f75fbb72b41b
-- src/prompts/builders.rs sha256:490049a96ed9dde7ccec824ff31d80152c25df568456c47b8e02a5a77f381efe
-- '.codescout/system-prompt.md sha256:a92da99702f248dd76e62f4390e44958d6c39f7159487f19aeb9788081dfea9b'
-- docs/RELEASE.md sha256:54afb3540d6cb8d1dda557721384ee85228fdf96a19518e4473358bda16594f7
-- docs/conventions/gate-ordering.md sha256:5f85128dfb237e07e772712a9eb1c931488d724e3342a02279ea01f07a545bf0
+- docs/conventions/error-handling-derivations.md sha256:b587228b078ff6854118e3eea8b1f7e50c488cef464dba1a2399dae210497855
 - docs/conventions/test-env-isolation.md sha256:5891367f5d8c1866cc9b9690da68363f6f9f72f95944f03783730b66416ae316
-- src/tools/output.rs sha256:6630f22cab5214e5dd95d9a7e23eb6c13af3525b3ff9f7f3db49e7fd62cadf67
+- docs/RELEASE.md#The gate runs once per release sha256:c895f8e2b78ea6fd573769ee2fd2e82df095f0b44500c9bd4f534a50192e7222
+- src/prompts/README.md#Surfaces sha256:5b8f46a85bd34ff25f021fb5ab83831a9ca8e85660b3f800bc7649f8228cc6d0
+- src/prompts/mod.rs#redesign_invariants/STATIC_SLICE_CHAR_BUDGET sha256:0d6e1162eb12733b9616a87c6f93807e63e85aba58ebbef0a4d0b8f282879346
+- src/prompts/mod.rs#CLIENT_INSTRUCTIONS_CHAR_LIMIT sha256:c3b50b02933bcd1e4b7ec57307f93de1716dc22129d53a533ff4125ad11ab662
+- src/tools/core/types.rs#annotate_write_path sha256:3d07145a710bb4c5d6ea505b3e14258a2584559c5a29a00b723646d99373dd10
 - src/tools/write_report.rs sha256:94859a655e8c7423f7dcf1c5e145eaba034cc911ea779fe602896dbdacdde880
 created: 2026-12-21
 entry_kind: memory
@@ -25,8 +21,9 @@ log:
 - '2026-12-23 in-force confirmed codescout:9bb52739-139c-415c-b94d-93334dcc2d2c'
 - '2026-12-24 in-force confirmed codescout:9bb52739-139c-415c-b94d-93334dcc2d2c'
 - '2026-12-25 in-force confirmed codescout:9bb52739-139c-415c-b94d-93334dcc2d2c'
+- '2026-12-26 in-force confirmed codescout:59df1e7e-f75a-4a41-b086-16e868a5d3b5'
 revisit_by: 2027-03-21
-status_since: 2026-12-25
+status_since: 2026-12-26
 ---
 
 ## Pre-Commit Requirements
@@ -37,7 +34,7 @@ Before a commit, run the targeted tests (`scripts/with-slot.sh cargo test …`);
 - `RecoverableError` for expected, input-driven failures → `isError: false` (sibling calls survive)
 - `anyhow::bail!` for genuine tool failures → `isError: true` (fatal)
 - Write tools return `json!("ok")`, which `annotate_write_path` (`src/tools/core/types.rs`) promotes to `{"status":"ok", "abs_path"|"rel_path": …}` naming the path written — never echo content back. Reserve richer responses only for genuinely new info (e.g. LSP diagnostics after a write). The writers of file content (`create_file`, `edit_file`, `edit_code` replace/insert/remove) also answer `lines` (post-write ranges) and `checked` (the checks that ran and passed), set through `tools::write_report::annotate`; a new success path of those tools must go through it.
-- See `get_guide("error-handling")` for the full decision tree
+- The full decision tree: `docs/conventions/error-handling-derivations.md`
 
 ## Repair-and-Continue Input Handling
 
@@ -98,10 +95,4 @@ Full release + ship procedures: `docs/RELEASE.md`. SHA-citation and cross-repo-p
 
 ## Reaffirmed
 
-2026-12-21: Repointed moved memory-topic citations in CLAUDE.md, docs/RELEASE.md, and src/prompts/README.md to [[...]] box links; no rule or fact in this entry changed.
-
-2026-12-23: Audited all changed anchors (`2b196ea73` single default-features gate test lane in `CLAUDE.md`/`gate-ordering.md`/`src/prompts/mod.rs`, `1f18709ee` `annotate_write_path` before `annotate_write_root` in `src/tools/core/types.rs`, `d3d878939` harness TOC in `src/prompts/README.md`, and `24c33dd32` F-5 Option A scratch friction rule in `CLAUDE.md`/`.codescout/system-prompt.md`): every rule and invariant in this entry still holds.
-
-2026-12-24: Re-read after strengthening `the_openers_prefer_the_memories_box_and_keep_the_box_line_under_withholding` in `src/prompts/mod.rs` (93195b018); all conventions hold.
-
-2026-12-25: Audited `src/prompts/mod.rs` (`421b16bee`: updated `subagent_opening_body_is_a_pointer_and_keeps_always_verify` from retired `EXPLORATION PROTOCOL` to `STEP 1–4`) and `src/tools/core/types.rs` (`849ee2ee7`: added `ToolContext::caller_session_for_overlay`; `3661a76ef`: added `resolve_anchored_path` and linked-worktree `path_facts_in` dispatch in `Tool::call_content`). All conventions and invariants in this entry still hold.
+2026-12-26: Checked against 8b8bec805. Changed: the pointer to the error-handling guide, which `get_guide` no longer serves. Anchors name symbols and sections, not whole files.

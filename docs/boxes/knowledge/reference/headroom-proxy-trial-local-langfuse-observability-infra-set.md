@@ -70,8 +70,8 @@ Confirmed by real 200s in Headroom's forward log (this session's own traffic).
   `~/.local/share/langfuse/{postgres,clickhouse,minio}` (NOT removed by `down -v`); `restart: unless-stopped`
   (crash + boot via Docker daemon); headless seed.
 - Headless seed: `~/agents/llm-proxy/.env.langfuse-init` (GITIGNORED, holds API secret) re-creates on empty DB:
-  org `local`, project `llm-proxy-local`, API key public `pk-lf-ab107f81-51f1-4252-a214-3b6168cb8e93`
-  (matches llm-proxy/.env LANGFUSE_* keys so proxy auths unchanged), login `marius-traian.mart@stefanini.com` / `langfuse-dev`.
+  org `local`, project `llm-proxy-local`, API keys as in
+  llm-proxy/.env LANGFUSE_* so proxy auths unchanged; the login is not written here.
 - Manage: `docker compose -f ~/agents/llm-proxy/docker-compose.langfuse.yml up -d|down`.
 
 ## Metrics

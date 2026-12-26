@@ -1,54 +1,33 @@
 # codescout-embed — Project Overview
 
+Checked against the code on 2026-12-26.
+
 ## Purpose
 
-Shared embedding primitives crate used by both `codescout` (the main MCP server) and
-`librarian-mcp`. Provides text chunking, the `Embedder` trait, and concrete backends for
-local CPU embeddings (fastembed/ONNX) and remote HTTP embeddings (OpenAI-compatible APIs,
-Ollama). Also provides `chunk_size_for_model` to derive safe chunk sizes from model specs.
+The embedding primitives of codescout: text chunking, the `Embedder` trait, a remote backend (OpenAI-compatible HTTP,
+Ollama), a local backend (fastembed/ONNX) and the chunk size of a model. Its one consumer in this repository is the root
+crate `codescout`, whose librarian is a module (`src/librarian/`), no crate of its own. The crate owns the remote dense
+transport ([[2026-11-23-codescout-embed-owns-the-remote-dense-embedding-transport]]).
 
 ## Package
 
-- Crate: `codescout-embed` v0.1.0
-- Path: `crates/codescout-embed/`
-- Manifest: `crates/codescout-embed/Cargo.toml`
+- Crate `codescout-embed` v0.2.1, at `crates/codescout-embed/`.
 
-## Features (opt-in)
+## Features (none is on by default)
 
-- `remote-embed` — HTTP-based embedding via OpenAI-compatible APIs (Ollama, OpenAI, llama.cpp,
-  etc.). Pulls in `reqwest` (0.13, rustls-no-provider) + `rustls` (ring provider).
-- `local-embed` — CPU-based ONNX embedding via `fastembed` v5. Downloads models to
-  `~/.cache/huggingface/hub/` on first use (22 MB–547 MB depending on model).
+- `remote-embed`: HTTP embeddings (`reqwest` 0.13, `rustls` with ring). The root crate has it in its default set.
+- `local-embed`: ONNX through `fastembed` 5, with a static ONNX Runtime.
+- `local-embed-dynamic`: the same with `onnxruntime` loaded at run time (windows-gnu). Not together with `local-embed`.
 
-Neither feature is enabled by default; callers choose what they need.
+Local weights (22 to 547 MB) download on first use to `<user cache dir>/codescout/fastembed`. `FASTEMBED_CACHE_DIR`
+overrides it, and `HF_HOME`, when set, replaces both.
 
-## Key Dependencies
+## Local models
 
-- `anyhow` — error propagation throughout
-- `async-trait` — `Embedder` trait is `async`
-- `serde` / `serde_json` — HTTP request/response serialisation
-- `tokio` — async runtime (workspace dependency)
-- `reqwest` (optional, remote) — HTTP client with TLS, per-request 300s timeout
-- `rustls` (optional, remote) — TLS with ring provider, installed once via `Once`
-- `fastembed` v5 (optional, local) — ONNX Runtime wrapping HuggingFace models
+`local:AllMiniLML6V2Q` (384 dims, about 22 MB) is the recommended one. The full list is in the error of `parse_model`
+(`src/local.rs`). `BGESmallENV15Q` is deprecated: it is GPU-only and crashes on CPU.
 
-## Supported Local Models
+## Model spec
 
-| Model ID | Dims | Size | Notes |
-|---|---|---|---|
-| `local:AllMiniLML6V2Q` | 384 | ~22 MB | Recommended default, quantized |
-| `local:NomicEmbedTextV15Q` | 768 | ~158 MB | Higher quality, quantized |
-| `local:NomicEmbedTextV15` | 768 | ~547 MB | Full f32 precision |
-| `local:JinaEmbeddingsV2BaseCode` | 768 | ~300 MB | Code-specialized |
-| `local:AllMiniLML6V2` | 384 | — | Full f32 precision |
-| `local:BGESmallENV15Q` | 384 | — | Deprecated — GPU-only, crashes on CPU |
-| `local:BGESmallENV15` | 384 | — | Full f32 precision |
-
-## Model Spec Format
-
-`create_embedder_with_config` and `chunk_size_for_model` accept a model spec string:
-- `local:<ModelId>` — local ONNX backend
-- `ollama:<model-name>` — Ollama running at `$OLLAMA_HOST` (default `localhost:11434`)
-- `openai:<model-name>` — OpenAI API (needs `api_key` or `OPENAI_API_KEY`)
-- `custom:` — **removed**; use explicit `url` field instead
-- Bare string — treated as a local model name; `custom:` emits a migration hint
+`local:<Variant>`, `local-dir:<path>`, `ollama:<name>` (`$OLLAMA_HOST`), `openai:<name>` (`api_key` or `OPENAI_API_KEY`),
+or any name with an explicit `url`. The resolution order is in the `architecture` memory.
