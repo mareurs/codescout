@@ -966,15 +966,42 @@ fn set_repo_name(root: &std::path::Path, raw: &str, edge: &NameEdge) -> anyhow::
 /// The memories the agent writes after the server's part of onboarding.
 const AGENT_MEMORIES: [&str; 2] = ["development-commands", "gotchas"];
 
+/// The topics the server writes itself; any other topic was written by an agent or a person.
+const SERVER_MEMORIES: [&str; 2] = ["onboarding", "language-patterns"];
+
+/// Where a project keeps its memories.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MemoryHome {
+    /// It has a `memories/` box.
+    Box,
+    /// No memory is written yet and a box can be made: the root of a git repository.
+    NewBox,
+    /// The topic store: the project has topics of its own, or no box can be made there.
+    Topics,
+}
+
+impl MemoryHome {
+    fn of(root: &std::path::Path, topics: &[String]) -> Self {
+        if crate::map::gather::gather(root).has_memories_box() {
+            Self::Box
+        } else if topics.iter().all(|t| SERVER_MEMORIES.contains(&t.as_str()))
+            && git2::Repository::open(root).is_ok()
+        {
+            Self::NewBox
+        } else {
+            Self::Topics
+        }
+    }
+}
+
 /// The one line an onboarded project gets. `missing` names the memories of [`AGENT_MEMORIES`]
 /// that do not exist: the server wrote the `onboarding` memory before the agent's part, so a run
-/// that stopped there is finished by writing them, and no second onboarding call can. With
-/// `memories_box` the project keeps its memories in the box and `missing` is empty.
-fn already_onboarded_message(missing: &[&str], memories_box: bool) -> String {
-    let lister = if memories_box {
-        "codescout box memories"
-    } else {
-        "memory(action=\"list\")"
+/// that stopped there is finished by writing them, and no second onboarding call can. It is empty
+/// for a project with a memories box.
+fn already_onboarded_message(missing: &[&str], home: MemoryHome) -> String {
+    let lister = match home {
+        MemoryHome::Topics => "memory(action=\"list\")",
+        MemoryHome::Box | MemoryHome::NewBox => "codescout box memories",
     };
     let base = format!(
         "Already onboarded. Where to look: the map headed \"{}\"; `{lister}` lists the memories.",
@@ -988,7 +1015,15 @@ fn already_onboarded_message(missing: &[&str], memories_box: bool) -> String {
         .map(|m| format!("`{m}`"))
         .collect::<Vec<_>>()
         .join(" and ");
-    format!("{base} Not written yet: {names}; write them with `memory(action=\"write\")`.")
+    let how = match home {
+        MemoryHome::Topics => "write them with `memory(action=\"write\")`.",
+        MemoryHome::Box | MemoryHome::NewBox => {
+            "make their box with `codescout box new memory memories/core --title \"Core repository \
+             memories\"`, then file each with `codescout box memories/core add --title <name> \
+             --text body -`."
+        }
+    };
+    format!("{base} Not written yet: {names}; {how}")
 }
 
 /// Returns `Some(response)` if the project is already onboarded (caller should return it),
@@ -996,18 +1031,18 @@ fn already_onboarded_message(missing: &[&str], memories_box: bool) -> String {
 ///
 /// The answer is one line with no topic lists: the map in the instructions says where to look.
 async fn handle_already_onboarded(ctx: &ToolContext) -> anyhow::Result<Option<Value>> {
-    let (has_config, has_onboarding_memory, missing, memories_box) = ctx
+    let (has_config, has_onboarding_memory, missing, home) = ctx
         .agent
         .with_project_at(ctx.workspace_override.as_deref(), |p| {
             let has_config = p.root.join(".codescout").join("project.toml").exists();
             let topics = p.memory.list()?;
             let has_onboarding_memory = topics.iter().any(|m| m == "onboarding");
-            let memories_box = crate::map::gather::gather(&p.root).has_memories_box();
+            let home = MemoryHome::of(&p.root, &topics);
             let missing: Vec<&'static str> = AGENT_MEMORIES
                 .into_iter()
-                .filter(|m| !memories_box && !topics.iter().any(|t| t == m))
+                .filter(|m| home != MemoryHome::Box && !topics.iter().any(|t| t == m))
                 .collect();
-            Ok((has_config, has_onboarding_memory, missing, memories_box))
+            Ok((has_config, has_onboarding_memory, missing, home))
         })
         .await?;
     if !has_config || !has_onboarding_memory {
@@ -1017,7 +1052,7 @@ async fn handle_already_onboarded(ctx: &ToolContext) -> anyhow::Result<Option<Va
         "onboarded": true,
         "has_config": true,
         "has_onboarding_memory": true,
-        "message": already_onboarded_message(&missing, memories_box),
+        "message": already_onboarded_message(&missing, home),
     })))
 }
 
@@ -2203,17 +2238,69 @@ mod tests {
         assert_eq!(message.lines().count(), 1, "{message}");
     }
 
+    /// A new repository (a git root whose topic store holds only what the server wrote) is sent to
+    /// the memories box, not to the topic store.
+    #[tokio::test]
+    async fn an_interrupted_onboarding_of_a_new_repository_is_sent_to_the_memories_box() {
+        let d = fresh_repo();
+        let root = d.path().canonicalize().unwrap();
+        let ctx = project_ctx(&root).await;
+        Onboarding.call(json!({}), &ctx).await.unwrap();
+        let out = Onboarding.call(json!({}), &ctx).await.unwrap();
+        let message = out["message"].as_str().expect("a message");
+        for present in [
+            "`development-commands` and `gotchas`",
+            "codescout box new memory memories/core",
+            "codescout box memories/core add",
+        ] {
+            assert!(message.contains(present), "`{present}`: {message}");
+        }
+        assert!(!message.contains("memory(action="), "{message}");
+    }
+
+    /// The topic store stays the home where a box cannot be made (no git repository) and where the
+    /// project already keeps a topic of its own: onboarding migrates nothing.
+    #[tokio::test]
+    async fn a_project_with_topics_or_without_git_keeps_the_topic_store() {
+        let with_topic = fresh_repo();
+        let no_git = tempfile::tempdir().unwrap();
+        std::fs::write(no_git.path().join("main.rs"), "fn main() {}\n").unwrap();
+        for (dir, topic) in [
+            (with_topic.path(), Some("architecture")),
+            (no_git.path(), None),
+        ] {
+            let root = dir.canonicalize().unwrap();
+            let ctx = project_ctx(&root).await;
+            Onboarding.call(json!({}), &ctx).await.unwrap();
+            if let Some(topic) = topic {
+                ctx.agent
+                    .with_project_at(ctx.workspace_override.as_deref(), |p| {
+                        p.memory.write(topic, "x")
+                    })
+                    .await
+                    .unwrap();
+            }
+            let out = Onboarding.call(json!({}), &ctx).await.unwrap();
+            let message = out["message"].as_str().expect("a message");
+            assert!(
+                message.contains("`memory(action=\"write\")`"),
+                "{topic:?}: {message}"
+            );
+            assert!(!message.contains("codescout box"), "{topic:?}: {message}");
+        }
+    }
+
     /// The one line points at the map by the header the map really carries, and the real map
     /// starts with that header.
     #[test]
     fn the_one_line_names_the_header_the_map_carries() {
-        for (missing, memories_box) in [
-            (&[][..], false),
-            (&["gotchas"][..], false),
-            (&AGENT_MEMORIES[..], false),
-            (&[][..], true),
+        for (missing, home) in [
+            (&[][..], MemoryHome::Topics),
+            (&["gotchas"][..], MemoryHome::Topics),
+            (&AGENT_MEMORIES[..], MemoryHome::NewBox),
+            (&[][..], MemoryHome::Box),
         ] {
-            let message = already_onboarded_message(missing, memories_box);
+            let message = already_onboarded_message(missing, home);
             assert!(message.contains(crate::map::MAP_HEADER), "{message}");
             assert_eq!(message.lines().count(), 1, "{message}");
         }

@@ -5362,10 +5362,28 @@ mod redesign_invariants {
                 "`{other}` is not written by onboarding: {prompt}"
             );
         }
+        // The memories go into the box; the topic store is named once, for a project with no box.
+        let finish = prompt.split("## Finish").nth(1).expect("a Finish section");
+        let steps: Vec<usize> = [
+            "`gitignore_commit`",
+            "codescout box new memory memories/core",
+            "codescout box memories/core add",
+        ]
+        .iter()
+        .map(|step| {
+            finish
+                .find(step)
+                .unwrap_or_else(|| panic!("`{step}`: {finish}"))
+        })
+        .collect();
+        assert!(
+            steps.is_sorted(),
+            "the box needs the committed `.gitignore` line first: {finish}"
+        );
         assert_eq!(
             prompt.matches("memory(action=\"write\"").count(),
             1,
-            "one write form, used for both topics: {prompt}"
+            "the topic store is the one fallback: {prompt}"
         );
     }
 
