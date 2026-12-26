@@ -2283,3 +2283,110 @@ impl EditCode {
         ))
     }
 }
+
+#[cfg(test)]
+mod checked_rebase_tests {
+    use super::{anchor_indent, checked_rebase};
+
+    // mutation: revert 9ade814a7 by replacing `first_code_base(block)` in
+    // `src/util/text.rs::shift_source` with the first non-blank line's `leading_ws` —
+    // `shift_source` returns `Some("")`, `checked_rebase` shifts every line by two spaces,
+    // and `run(` lands at column 4 (`return` at column 6) instead of column 2.
+    #[test]
+    fn checked_rebase_preserves_ts_method_with_col0_doc_and_member_column_body() {
+        let file_lines = [
+            "class Svc {",
+            "  /** old doc */",
+            "  run(x: number): number {",
+            "    return x;",
+            "  }",
+            "}",
+        ];
+        let target_base = anchor_indent(&file_lines, 2);
+        assert_eq!(target_base, "  ");
+
+        // Load-bearing: `/** mixed doc */` sits at column 0 while `run(` sits at column 2
+        // (`target_base`) — the exact 4th shape produced by a `symbols include_body` copy.
+        // Indenting the doc to column 2 would make `min_indent` equal `target_base` and hide
+        // a revert of `first_code_base`.
+        let body = "/** mixed doc */\n  run(x: number): number {\n    return x + 1;\n  }";
+        let (rebased, note) =
+            checked_rebase(body, &target_base, true, "replace", "Svc/run", &file_lines)
+                .expect("4th TS shape must not fail");
+        assert_eq!(
+            rebased, body,
+            "run( must stay at member column 2, not double-indent to column 4"
+        );
+        assert_eq!(note, None);
+
+        // Load-bearing: multi-line `/** ... */` at column 0 before `  run(` at column 2;
+        // catches a partial revert of `first_code_base` that skips only single-line `/* ... */`.
+        let multiline_doc =
+            "/**\n * mixed doc\n */\n  run(x: number): number {\n    return x + 1;\n  }";
+        let (rebased_multi, note_multi) = checked_rebase(
+            multiline_doc,
+            &target_base,
+            true,
+            "replace",
+            "Svc/run",
+            &file_lines,
+        )
+        .expect("multi-line doc 4th TS shape must not fail");
+        assert_eq!(rebased_multi, multiline_doc);
+        assert_eq!(note_multi, None);
+    }
+
+    // mutation: make `checked_rebase` skip rebasing (or make `shift_source` return `None`
+    // whenever a block opens with `/**`) — this dedented method stays at column 0 instead of
+    // shifting onto member column 2.
+    #[test]
+    fn checked_rebase_still_shifts_dedented_ts_method_with_doc_comment() {
+        let file_lines = [
+            "class Svc {",
+            "  /** old doc */",
+            "  run(x: number): number {",
+            "    return x;",
+            "  }",
+            "}",
+        ];
+        let target_base = anchor_indent(&file_lines, 2);
+        // Load-bearing: both `/** doc */` and `run(` sit at column 0, unlike the 4th shape above.
+        let body = "/** doc */\nrun(x: number): number {\n  return x + 1;\n}";
+        let (rebased, note) =
+            checked_rebase(body, &target_base, true, "replace", "Svc/run", &file_lines)
+                .expect("dedented doc-leading method must rebase cleanly");
+        assert_eq!(
+            rebased,
+            "  /** doc */\n  run(x: number): number {\n    return x + 1;\n  }"
+        );
+        assert_eq!(note, None);
+    }
+
+    // mutation: revert 9ade814a7 (`first_base` measured on the first non-blank line instead of
+    // `first_code_base`) — `shift_source` returns `Some("")`, `indent_unit_conflict` flags the
+    // single leading space on ` * doc` against the tab target, `convert_indent_unit` refuses
+    // step < 2, and `checked_rebase` returns `Err` instead of `Ok((body, None))`.
+    #[test]
+    fn checked_rebase_does_not_flag_unit_conflict_on_col0_jsdoc_in_tab_indented_ts_file() {
+        let file_lines = [
+            "class Svc {",
+            "\t/** old doc */",
+            "\trun(x: number): number {",
+            "\t\treturn x;",
+            "\t}",
+            "}",
+        ];
+        let target_base = anchor_indent(&file_lines, 2);
+        assert_eq!(target_base, "\t");
+
+        // Load-bearing: `/**` at column 0, ` * doc` with one leading space (standard JSDoc),
+        // and `\trun(` already at the tab member column.
+        let body = "/**\n * doc\n */\n\trun(x: number): number {\n\t\treturn x + 1;\n\t}";
+        let (rebased, note) =
+            checked_rebase(body, &target_base, true, "replace", "Svc/run", &file_lines).expect(
+                "tab-indented method with col-0 JSDoc must not trigger unit-conflict refusal",
+            );
+        assert_eq!(rebased, body);
+        assert_eq!(note, None);
+    }
+}
