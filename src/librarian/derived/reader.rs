@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use anyhow::Context;
-use rusqlite::Connection;
+use rusqlite::{Connection, DropBehavior};
 
 use super::build::{BuildInput, BuildReport, HistoryWork, RefreshWork, PARSER_VERSION};
 use super::build_lock;
@@ -32,6 +32,9 @@ const OPEN_PREFIX: &str = "the derived index of this checkout cannot be opened: 
 
 /// An open derived index that was current, or was made current, when [`open_fresh`] returned.
 pub(crate) struct Fresh {
+    /// It is in a read transaction that began before [`open_fresh`] returned, so every query
+    /// answers from one state of the index, whatever another process refreshes meanwhile. Only
+    /// read on it: a write is rolled back when it is dropped.
     pub conn: Connection,
     /// The checkout's canonical root, the text `checkout.root` holds.
     pub root: PathBuf,
@@ -280,7 +283,7 @@ fn open_fresh_body(git_root: &Path, seeding: bool) -> anyhow::Result<Fresh> {
     let mut conn = schema::open(&derived_catalog_in(&root)).map_err(|e| {
         LibrarianRecoverableError::new(format!("{OPEN_PREFIX}{}", open_refusal(&e)))
     })?;
-    let mut current = is_current(&conn, &repo, &head, &root)?;
+    let mut current = pin_current(&conn, &repo, &head, &root)?;
     // An index that is not current is built by one process at a time: the others wait here, then
     // find it built (`build_lock`). The look after the lock is the one that matters: a process that
     // waited usually finds the index current.
@@ -288,7 +291,7 @@ fn open_fresh_body(git_root: &Path, seeding: bool) -> anyhow::Result<Fresh> {
         None
     } else {
         let lock = build_lock::acquire(&repo, &root, build_lock::BUILD_LOCK_WAIT);
-        current = is_current(&conn, &repo, &head, &root)?;
+        current = pin_current(&conn, &repo, &head, &root)?;
         lock
     };
     let refresh = if current {
@@ -310,6 +313,8 @@ fn open_fresh_body(git_root: &Path, seeding: bool) -> anyhow::Result<Fresh> {
             ?refresh,
             "derived index refreshed"
         );
+        // The state just written, or a newer one of another process that built without the lock.
+        pin(&conn)?;
         refresh
     };
     Ok(Fresh {
@@ -361,6 +366,41 @@ fn is_current(
     root: &Path,
 ) -> anyhow::Result<bool> {
     let tx = conn.unchecked_transaction()?;
+    holds_current(&tx, repo, head, root)
+}
+
+/// [`is_current`], and when it is, `conn` stays in the read transaction of the check: what the
+/// caller reads is the state that was checked.
+fn pin_current(
+    conn: &Connection,
+    repo: &git2::Repository,
+    head: &git2::Commit,
+    root: &Path,
+) -> anyhow::Result<bool> {
+    let mut tx = conn.unchecked_transaction()?;
+    let current = holds_current(&tx, repo, head, root)?;
+    if current {
+        tx.set_drop_behavior(DropBehavior::Ignore);
+    }
+    Ok(current)
+}
+
+/// Leave `conn` in a read transaction on the state of now. The transaction begins at its first
+/// read, so it makes one.
+fn pin(conn: &Connection) -> rusqlite::Result<()> {
+    let mut tx = conn.unchecked_transaction()?;
+    tx.query_row("SELECT count(*) FROM checkout", [], |_| Ok(()))?;
+    tx.set_drop_behavior(DropBehavior::Ignore);
+    Ok(())
+}
+
+/// The checks of [`is_current`], inside its transaction.
+fn holds_current(
+    tx: &Connection,
+    repo: &git2::Repository,
+    head: &git2::Commit,
+    root: &Path,
+) -> anyhow::Result<bool> {
     let head_sha = head.id().to_string();
     let checkouts: Vec<(String, String)> = tx
         .prepare("SELECT root, commit_sha FROM checkout")?
@@ -376,7 +416,7 @@ fn is_current(
     if history != [(head_sha, PARSER_VERSION.to_owned())] {
         return Ok(false);
     }
-    layer_matches(&tx, repo, head)
+    layer_matches(tx, repo, head)
 }
 
 /// Bring the index to `head` with the working tree laid over it; what the update reported.
@@ -744,6 +784,71 @@ mod tests {
         assert_eq!(refresh_of(&fx.root), Refresh::Current);
     }
 
+    fn text(conn: &Connection, sql: &str) -> String {
+        conn.query_row(sql, [], |r| r.get(0)).unwrap()
+    }
+
+    fn title(conn: &Connection) -> String {
+        text(
+            conn,
+            "SELECT title FROM document WHERE rel_path = 'docs/a.md'",
+        )
+    }
+
+    fn cited(conn: &Connection) -> String {
+        text(
+            conn,
+            "SELECT target_key FROM edge WHERE src_rel_path = 'docs/a.md'",
+        )
+    }
+
+    /// `docs/a.md` with the title and the citation of state `n`, uncommitted.
+    fn write_state(root: &Path, n: usize) {
+        let text = format!("---\ntitle: Title {n}\n---\n# A\n\nSee [[b{n}]].\n");
+        write(root, "docs/a.md", &text);
+    }
+
+    /// A reader asks several questions of one [`Fresh`]. A refresh by another process between two of
+    /// them must not show: the new citation beside the old title is a state that never was.
+    #[test]
+    fn a_fresh_index_answers_from_one_state_while_another_process_refreshes_it() {
+        for was_current in [true, false] {
+            let fx = checkout_of(&two_commits());
+            write_state(&fx.root, 0);
+            if was_current {
+                drop(open_fresh(&fx.root).unwrap());
+            }
+            let fresh = open_fresh(&fx.root).unwrap();
+            assert_eq!(fresh.refresh == Refresh::Current, was_current);
+            assert_eq!(title(&fresh.conn), "Title 0");
+            write_state(&fx.root, 1);
+            // The refresh is not held back by the reader: it returns with the new state.
+            let other = open_fresh(&fx.root).unwrap();
+            assert_ne!(other.refresh, Refresh::Current);
+            assert_eq!(cited(&other.conn), "b1");
+            assert_eq!(cited(&fresh.conn), "b0", "was current: {was_current}");
+            drop(fresh);
+            assert_eq!(title(&open_fresh(&fx.root).unwrap().conn), "Title 1");
+        }
+    }
+
+    /// The state is the one that was checked, so it is taken before [`open_fresh`] returns and not at
+    /// the caller's first query.
+    #[test]
+    fn a_fresh_index_holds_its_state_from_before_the_first_query() {
+        for was_current in [true, false] {
+            let fx = checkout_of(&two_commits());
+            write_state(&fx.root, 0);
+            if was_current {
+                drop(open_fresh(&fx.root).unwrap());
+            }
+            let fresh = open_fresh(&fx.root).unwrap();
+            write_state(&fx.root, 1);
+            drop(open_fresh(&fx.root).unwrap());
+            assert_eq!(title(&fresh.conn), "Title 0", "was current: {was_current}");
+        }
+    }
+
     // mutation: leave untracked files out of the layer comparison.
     #[test]
     fn an_untracked_markdown_file_is_a_document() {
@@ -787,12 +892,12 @@ mod tests {
     #[test]
     fn an_index_from_another_parser_version_is_rebuilt() {
         let fx = checkout_of(&two_commits());
-        let fresh = open_fresh(&fx.root).unwrap();
-        fresh
-            .conn
+        drop(open_fresh(&fx.root).unwrap());
+        // Not through the `Fresh`: what is written on its connection is rolled back.
+        Connection::open(index_file(&fx.root))
+            .unwrap()
             .execute("UPDATE history_meta SET parser_version = 'older'", [])
             .unwrap();
-        drop(fresh);
         let fresh = open_fresh(&fx.root).unwrap();
         assert!(matches!(fresh.refresh, Refresh::Updated { .. }));
         let version: String = fresh
@@ -1082,7 +1187,8 @@ mod tests {
     /// lock each builds the whole index and waits for the one write lock, and from five processes
     /// one can be passed over until its busy timeout ends and fail with `database is locked`
     /// (docs/boxes/quality/bugs/2026-12-01-concurrent-cold-codescout-doc-processes-on-one-opted-in.md).
-    // mutation: take no build lock; look again for a current index before the lock, not after it.
+    // mutation: take no build lock; look again for a current index before the lock, not after it;
+    // look with `is_current` after the lock.
     #[test]
     fn concurrent_cold_opens_build_the_index_once() {
         const OPENS: usize = 6;
@@ -1095,7 +1201,11 @@ mod tests {
                 let root = fx.root.clone();
                 std::thread::spawn(move || {
                     barrier.wait();
-                    open_fresh(&root).map(|fresh| fresh.refresh)
+                    open_fresh(&root).map(|fresh| {
+                        // An open that waited for the lock holds its state as the others do.
+                        assert!(!fresh.conn.is_autocommit(), "{:?}", fresh.refresh);
+                        fresh.refresh
+                    })
                 })
             })
             .collect();
