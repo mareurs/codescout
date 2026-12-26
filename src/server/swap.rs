@@ -1,12 +1,17 @@
-//! What this server tells the launcher that it runs under: whether a new release may take its
-//! place now.
+//! A server under a launcher: what it tells the launcher (whether a new release may take its
+//! place now) and the agent (what a swap took away, and which release waits).
 
-use std::sync::{Mutex, MutexGuard};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
+use rmcp::model::CallToolResult;
 use serde_json::{json, Value};
 
 use super::CodeScoutServer;
-use crate::agent::{IndexingState, LibraryIndexState};
+use crate::agent::{Agent, IndexingState, LibraryIndexState};
+use crate::launcher::marker;
+use crate::tools::guide_emit::trailing_block;
+use crate::tools::output_buffer::OutputBuffer;
 
 /// The private method by which the launcher asks.
 pub(super) const SWAP_READY: &str = "codescout/swapReady";
@@ -35,7 +40,16 @@ pub(super) async fn answer(server: &CodeScoutServer) -> Value {
 /// A root that a subagent was given does not count: it is saved on disk, where the next server
 /// reads it.
 pub async fn blockers(server: &CodeScoutServer) -> Vec<String> {
-    let agent = &server.agent;
+    let start_root = server.start_root.as_deref();
+    blockers_of(&server.agent, &server.output_buffer, start_root).await
+}
+
+/// [`blockers`], from the parts that a tool call holds too.
+async fn blockers_of(
+    agent: &Agent,
+    output_buffer: &OutputBuffer,
+    start_root: Option<&Path>,
+) -> Vec<String> {
     // Both under one lock: a reindex that starts between two looks would be in neither.
     let (building, reindex_pending) = {
         let auto = locked(&agent.auto_reindex);
@@ -50,10 +64,10 @@ pub async fn blockers(server: &CodeScoutServer) -> Vec<String> {
             )
         });
     let (checking, undelivered) = agent.build_check.busy_and_notice();
-    let moved = agent.project_root().await != server.start_root;
+    let moved = agent.project_root().await.as_deref() != start_root;
     let looks = [
         (
-            server.output_buffer.has_running_job(),
+            output_buffer.has_running_job(),
             "a background job is running",
         ),
         (indexing, "an index build is running"),
@@ -72,6 +86,113 @@ pub async fn blockers(server: &CodeScoutServer) -> Vec<String> {
         .collect()
 }
 
+/// What a launched server compares to name a release that waits.
+pub struct ReleaseWatch {
+    /// The release marker.
+    marker: PathBuf,
+    /// The program that this server runs.
+    program: PathBuf,
+    /// The project that the server started with.
+    start_root: Option<PathBuf>,
+    /// SHA-256 of `program`, once it was read.
+    build: OnceLock<Option<String>>,
+}
+
+impl ReleaseWatch {
+    pub(crate) fn new(marker: PathBuf, program: PathBuf) -> Self {
+        Self {
+            marker,
+            program,
+            start_root: None,
+            build: OnceLock::new(),
+        }
+    }
+
+    /// The marker of this user and the program of this process.
+    pub(super) fn of_this_process() -> Option<Self> {
+        Some(Self::new(marker::default_path()?, running_program()?))
+    }
+
+    /// Reads the whole program the first time: not for an async thread.
+    fn running_build(&self) -> Option<String> {
+        self.build
+            .get_or_init(|| marker::sha256_of(&self.program).ok())
+            .clone()
+    }
+}
+
+/// On Linux this link opens the file that runs, also after a release replaced it.
+fn running_program() -> Option<PathBuf> {
+    if cfg!(target_os = "linux") {
+        Some(PathBuf::from("/proc/self/exe"))
+    } else {
+        std::env::current_exe().ok()
+    }
+}
+
+impl CodeScoutServer {
+    /// Takes in how the launcher started this server.
+    pub(super) fn with_launched(self, launched: Launched, watch: Option<ReleaseWatch>) -> Self {
+        if let Some(at) = launched.swapped_at {
+            let since = local_hour_minute(at);
+            *locked(&self.swap_line) = Some(swap_line(&since));
+            self.output_buffer.note_swap(since);
+        }
+        if let Some(mut watch) = watch {
+            watch.start_root = self.start_root.clone();
+            let watch = Arc::new(watch);
+            // Without `/proc` the path holds this program only until the next release.
+            #[cfg(not(target_os = "linux"))]
+            {
+                let early = watch.clone();
+                tokio::task::spawn_blocking(move || early.running_build());
+            }
+            self.agent.watch_releases(watch);
+        }
+        self
+    }
+
+    /// The first tool result after a swap ends with the line that says so.
+    pub(super) fn end_with_swap_line(&self, mut result: CallToolResult) -> CallToolResult {
+        if let Some(line) = locked(&self.swap_line).take() {
+            result.content.push(trailing_block(line));
+        }
+        result
+    }
+}
+
+fn local_hour_minute(unix_seconds: i64) -> String {
+    let at = chrono::DateTime::from_timestamp(unix_seconds, 0).unwrap_or_default();
+    at.with_timezone(&chrono::Local).format("%H:%M").to_string()
+}
+
+/// What the agent reads after a swap. It names the build of this binary: the marker can name a
+/// newer one by now.
+fn swap_line(since: &str) -> String {
+    let sha = env!("CODESCOUT_GIT_SHA_FULL");
+    format!(
+        "codescout now runs {} (since {since}, no /mcp needed); handles (@cmd_, @tool_, @bg_, \
+         @file_, @ack_) and write approvals from before are gone.",
+        sha.get(..9).unwrap_or(sha)
+    )
+}
+
+/// The release that waits to replace this server, for `workspace(action="status")`. `None`: no
+/// launcher, no marker, or the marker names the running build.
+pub(crate) async fn release_waiting(agent: &Agent, output_buffer: &OutputBuffer) -> Option<Value> {
+    let watch = agent.release_watch()?;
+    let named = marker::read(&watch.marker)?;
+    let hashing = watch.clone();
+    let running = tokio::task::spawn_blocking(move || hashing.running_build())
+        .await
+        .ok()??;
+    if running == named.sha256 {
+        return None;
+    }
+    let blocked_by = blockers_of(agent, output_buffer, watch.start_root.as_deref()).await;
+    Some(json!({"git_sha": named.git_sha, "blocked_by": blocked_by}))
+}
+
 fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|e| e.into_inner())
 }
@@ -81,11 +202,15 @@ mod tests {
     use std::path::Path;
     use std::time::Duration;
 
-    use super::super::test_support::make_server;
+    use chrono::TimeZone;
+
+    use super::super::test_support::{make_server, shared_ctx};
     use super::*;
     use crate::agent::auto_reindex::{note_write, AutoReindexEnv, Building};
     use crate::agent::build_check::BuildCheckState;
-    use crate::tools::output_buffer::{BackgroundJob, JobState};
+    use crate::tools::config::Workspace;
+    use crate::tools::output_buffer::{ref_gone_hint, BackgroundJob, JobState};
+    use crate::tools::Tool;
 
     const JOB: &str = "a background job is running";
     const INDEX: &str = "an index build is running";
@@ -293,5 +418,196 @@ mod tests {
         assert_eq!(answer(&server).await, ready);
         let changed = server.rendezvous.lock().poll();
         assert_eq!(changed.as_deref(), Some("after-clear"));
+    }
+
+    const SWAPPED_AT: i64 = 1_700_000_000;
+
+    fn hour_minute() -> String {
+        let at = chrono::Local.timestamp_opt(SWAPPED_AT, 0).unwrap();
+        at.format("%H:%M").to_string()
+    }
+
+    fn launched(server: CodeScoutServer, swapped_at: Option<i64>) -> CodeScoutServer {
+        let how = Launched {
+            client_pid: std::process::id(),
+            swapped_at,
+        };
+        server.with_launched(how, None)
+    }
+
+    /// The text blocks of one tool call.
+    async fn call(server: &CodeScoutServer, tool: &str, input: Value) -> Vec<String> {
+        let result = server.call_tool_by_name(tool, input).await.unwrap();
+        result
+            .content
+            .iter()
+            .map(|block| block.as_text().unwrap().text.clone())
+            .collect()
+    }
+
+    /// The hint of the refusal that the call gets.
+    async fn hint_of(server: &CodeScoutServer, tool: &str, input: Value) -> String {
+        let blocks = call(server, tool, input.clone()).await;
+        let body: Value = serde_json::from_str(&blocks[0]).unwrap_or_default();
+        let hint = body["hint"].as_str().map(str::to_string);
+        hint.unwrap_or_else(|| panic!("no hint: {tool} {input}: {}", blocks[0]))
+    }
+
+    fn says_the_swap(blocks: &[String]) -> usize {
+        let says = |block: &&String| block.contains("codescout now runs");
+        blocks.iter().filter(says).count()
+    }
+
+    #[tokio::test]
+    async fn the_first_result_after_a_swap_names_the_build_once() {
+        let line = format!(
+            "\ncodescout now runs {} (since {}, no /mcp needed); handles (@cmd_, @tool_, @bg_, \
+             @file_, @ack_) and write approvals from before are gone.",
+            &env!("CODESCOUT_GIT_SHA_FULL")[..9],
+            hour_minute()
+        );
+        let tree = || json!({"path": "."});
+
+        let (_dir, server) = make_server().await;
+        let server = launched(server, Some(SWAPPED_AT));
+        // Neither the launcher's question nor a protocol error is a tool result.
+        answer(&server).await;
+        let unknown = server.call_tool_by_name("no_such_tool", json!({})).await;
+        assert!(unknown.is_err());
+        let first = call(&server, "tree", tree()).await;
+        assert_eq!(first.last(), Some(&line));
+        assert_eq!(says_the_swap(&first), 1);
+        assert_eq!(says_the_swap(&call(&server, "tree", tree()).await), 0);
+
+        // A first result that is an error ends with it too.
+        let (_dir, server) = make_server().await;
+        let server = launched(server, Some(SWAPPED_AT));
+        let refused = call(&server, "read_file", json!({"path": "no/such/file"})).await;
+        assert!(refused[0].contains("error"), "{}", refused[0]);
+        assert_eq!(refused.last(), Some(&line));
+        assert_eq!(says_the_swap(&call(&server, "tree", tree()).await), 0);
+    }
+
+    #[tokio::test]
+    async fn a_server_that_was_not_swapped_says_nothing() {
+        let (_dir, server) = make_server().await;
+        let server = launched(server, None);
+        let tree = call(&server, "tree", json!({"path": "."})).await;
+        assert_eq!(says_the_swap(&tree), 0);
+        let gone = json!({"path": "@cmd_0000abcd"});
+        let hint = hint_of(&server, "read_file", gone).await;
+        assert_eq!(hint, ref_gone_hint("@cmd_0000abcd"));
+    }
+
+    #[tokio::test]
+    async fn an_old_handle_after_a_swap_says_run_it_again() {
+        let (_dir, server) = make_server().await;
+        let server = launched(server, Some(SWAPPED_AT));
+        let note = format!(
+            "from before the swap to a new codescout at {}; run the command again. ",
+            hour_minute()
+        );
+        let run = |command: &str| ("run_command", json!({ "command": command }));
+        let read = |path: &str| ("read_file", json!({ "path": path }));
+        let calls = [
+            run("cat @cmd_0000abcd"),
+            run("cat @cmd_0000abcd.err"),
+            run("cat @tool_0000abcd"),
+            run("cat @file_0000abcd"),
+            run("tail @bg_0000abcd"),
+            run("@ack_0000abcd"),
+            read("@cmd_0000abcd"),
+            read("@bg_0000abcd"),
+            read("@file_0000abcd"),
+            ("grep", json!({"pattern": "x", "path": "@tool_0000abcd"})),
+            (
+                "create_file",
+                json!({"path": "@ack_0000abcd", "content": "x"}),
+            ),
+            ("create_file", json!({"ack": "@ack_0000abcd"})),
+        ];
+        for (tool, input) in calls {
+            let hint = hint_of(&server, tool, input.clone()).await;
+            assert!(hint.starts_with(&note), "{tool} {input}: {hint}");
+        }
+
+        // It takes the place of the guess at a near handle.
+        let buffer = &server.output_buffer;
+        let held = buffer.store("cmd".into(), "out".into(), String::new(), 0);
+        let other = if held.ends_with('0') { "1" } else { "0" };
+        let near = format!("{}{other}", &held[..held.len() - 1]);
+        let hint = hint_of(&server, "run_command", run(&format!("cat {near}")).1).await;
+        assert!(hint.starts_with(&note), "{hint}");
+        assert!(!hint.contains("Closest live handle"), "{hint}");
+
+        // A word that has not the form of a handle keeps the present hint.
+        for word in ["@cmd_xyz", "@cmd_0000ABCD", "@tool_0000abcde"] {
+            let hint = hint_of(&server, "read_file", read(word).1).await;
+            assert_eq!(hint, ref_gone_hint(word));
+        }
+
+        // Nor is a handle that this server holds from before it, of whatever kind it is.
+        let dangerous = buffer.store_dangerous("rm -rf x".into(), None, 1, false);
+        let hint = hint_of(&server, "create_file", json!({ "ack": dangerous })).await;
+        assert!(!hint.contains("before the swap"), "{hint}");
+    }
+
+    /// A server that a launcher started, with a marker that names a build of the bytes
+    /// `marked`; the program that runs holds `this build`.
+    async fn watched_server(marked: &str) -> (tempfile::TempDir, CodeScoutServer) {
+        let (dir, server) = make_server().await;
+        let write = |name: &str, bytes: &str| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, bytes).unwrap();
+            path
+        };
+        let program = write("running", "this build");
+        let installed = write("installed", marked);
+        let marker_path = dir.path().join("release.json");
+        marker::write(&marker_path, &installed, "0123abcde").unwrap();
+        let how = Launched {
+            client_pid: std::process::id(),
+            swapped_at: None,
+        };
+        let watch = ReleaseWatch::new(marker_path, program);
+        (dir, server.with_launched(how, Some(watch)))
+    }
+
+    async fn release_in_status(server: &CodeScoutServer) -> Option<Value> {
+        let input = json!({"action": "status"});
+        let status = Workspace.call(input, &shared_ctx(server)).await.unwrap();
+        status["server"].get("release_waiting").cloned()
+    }
+
+    #[tokio::test]
+    async fn status_names_a_waiting_release_and_what_blocks_it() {
+        let (_dir, server) = watched_server("the next build").await;
+        let waiting =
+            |blocked_by: &[&str]| Some(json!({"git_sha": "0123abcde", "blocked_by": blocked_by}));
+        assert_eq!(release_in_status(&server).await, waiting(&[]));
+        let job = start_job(&server);
+        assert_eq!(release_in_status(&server).await, waiting(&[JOB]));
+        end_job(&server, &job);
+        let other = tempfile::tempdir().unwrap();
+        let elsewhere = other.path().to_path_buf();
+        server.agent.activate(elsewhere).await.unwrap();
+        assert_eq!(release_in_status(&server).await, waiting(&[PROJECT]));
+    }
+
+    #[tokio::test]
+    async fn status_is_silent_when_the_running_build_is_the_marked_one() {
+        let (_dir, server) = watched_server("this build").await;
+        assert_eq!(release_in_status(&server).await, None);
+
+        // No marker, or a file that is none.
+        let (dir, server) = watched_server("the next build").await;
+        std::fs::write(dir.path().join("release.json"), "{}").unwrap();
+        assert_eq!(release_in_status(&server).await, None);
+        std::fs::remove_file(dir.path().join("release.json")).unwrap();
+        assert_eq!(release_in_status(&server).await, None);
+
+        // No launcher: no release comes by itself.
+        let (_dir, server) = make_server().await;
+        assert_eq!(release_in_status(&server).await, None);
     }
 }

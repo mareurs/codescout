@@ -42,7 +42,10 @@ pub async fn maybe_replay_ack(
     let stored = ctx.output_buffer.get_pending_write(path).ok_or_else(|| {
         RecoverableError::with_hint(
             "ack handle expired or unknown",
-            "Regenerate the write to get a fresh handle.",
+            format!(
+                "{}Regenerate the write to get a fresh handle.",
+                ctx.output_buffer.before_swap(path).unwrap_or_default()
+            ),
         )
     })?;
     if stored.tool_name != tool_name {

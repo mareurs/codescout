@@ -22,7 +22,7 @@ async fn resolve_markdown_source(
         let buf = ctx.output_buffer.get(path).ok_or_else(|| {
             RecoverableError::with_hint(
                 format!("buffer reference not found: '{}'", path),
-                crate::tools::output_buffer::ref_gone_hint(path),
+                ctx.output_buffer.gone_hint(path),
             )
         })?;
         let resolved = buf

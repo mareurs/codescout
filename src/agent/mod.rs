@@ -103,6 +103,9 @@ pub struct Agent {
     /// librarian adapters. It stays empty when the librarian runtime did not start, and in a test
     /// that never sets it; the box actions then refuse and the topic actions still work.
     box_doc: Arc<std::sync::OnceLock<Arc<dyn crate::tools::Tool>>>,
+    /// What `workspace(action="status")` compares to name a release that waits. Filled once, by
+    /// a server that a launcher started; empty in every other one.
+    release_watch: Arc<std::sync::OnceLock<Arc<crate::server::swap::ReleaseWatch>>>,
     /// Memory embedders by the config that identifies them (url, model, dimension pin, key),
     /// for [`Agent::memory_embedder_for`]. Holds one entry per distinct embedding config the
     /// session's memory calls resolved to, normally one.
@@ -1203,6 +1206,7 @@ impl Agent {
             semantic_memory: Arc::new(tokio::sync::OnceCell::new()),
             memory_embedder: Arc::new(tokio::sync::OnceCell::new()),
             box_doc: Arc::new(std::sync::OnceLock::new()),
+            release_watch: Arc::new(std::sync::OnceLock::new()),
             guard_mode: crate::util::path_security::GuardMode::default(),
             search_served: Arc::new(std::sync::atomic::AtomicBool::new(true)),
             memory_embedders_by_config: Arc::new(std::sync::Mutex::new(HashMap::new())),
@@ -3202,6 +3206,18 @@ impl Agent {
     /// start (see [`Agent::set_box_doc`]).
     pub fn box_doc(&self) -> Option<Arc<dyn crate::tools::Tool>> {
         self.box_doc.get().cloned()
+    }
+
+    /// Sets what names a release that waits. The first call holds.
+    pub(crate) fn watch_releases(&self, watch: Arc<crate::server::swap::ReleaseWatch>) {
+        if self.release_watch.set(watch).is_err() {
+            tracing::warn!("Agent::watch_releases called twice; the first one is kept");
+        }
+    }
+
+    /// `None`: no launcher started this server, so no release comes to it by itself.
+    pub(crate) fn release_watch(&self) -> Option<Arc<crate::server::swap::ReleaseWatch>> {
+        self.release_watch.get().cloned()
     }
 
     /// Resolve the code-chunk search used by memory anchor creation.

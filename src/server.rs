@@ -412,6 +412,9 @@ pub struct CodeScoutServer {
     read_only: bool,
     /// The active project when this server was made: the one a server started in its place gets.
     start_root: Option<PathBuf>,
+    /// The line that the next tool result ends with: set in a server that took over from
+    /// another one, taken by its first result. See [`swap`].
+    swap_line: Arc<std::sync::Mutex<Option<String>>>,
 }
 
 impl CodeScoutServer {
@@ -675,6 +678,7 @@ impl CodeScoutServer {
             locked_project_root: None,
             read_only: false,
             start_root: guide_project_root,
+            swap_line: Arc::default(),
         }
     }
 
@@ -1033,7 +1037,10 @@ impl CodeScoutServer {
         let Some(kept) = kept else {
             return Err(crate::error::RecoverableError::with_hint(
                 "ack handle expired or unknown",
-                "Send the write again. A handle is held for the server's lifetime only, and the oldest are dropped first.",
+                format!(
+                    "{}Send the write again. A handle is held for the server's lifetime only, and the oldest are dropped first.",
+                    self.output_buffer.before_swap(&handle).unwrap_or_default()
+                ),
             ));
         };
         if kept.tool_name != tool_name {
@@ -2046,7 +2053,7 @@ impl CodeScoutServer {
             (context, invocation, fingerprint)
         };
         let dispatch = async {
-            match self
+            let result = match self
                 .dispatch_tool_call(req, who, progress, peer, cancel_token)
                 .await
             {
@@ -2055,7 +2062,9 @@ impl CodeScoutServer {
                     self.record_unrecorded(&name, &exit).await;
                     exit.result
                 }
-            }
+            };
+            // Here, where every way out of a call passes: an error result ends with it too.
+            result.map(|result| self.end_with_swap_line(result))
         };
         #[cfg(target_os = "linux")]
         {
@@ -4542,6 +4551,9 @@ pub async fn run_with_options(
             }
             if security.read_only {
                 server = server.with_read_only(true);
+            }
+            if let Some(launched) = launched {
+                server = server.with_launched(launched, swap::ReleaseWatch::of_this_process());
             }
             server.select_tools(&selection).await?;
             drop(server.spawn_concept_warm_up());

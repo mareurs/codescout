@@ -638,6 +638,9 @@ pub struct OutputBuffer {
     /// `Some(std::env::temp_dir())` in a server, `None` in a test build (see
     /// [`default_log_dir`]), so no test can reach the real temp directory.
     log_dir: Option<PathBuf>,
+    /// The time (`HH:MM`) at which this server took over from another one. Unset in a server
+    /// that took nobody's place.
+    swapped_since: std::sync::OnceLock<String>,
 }
 
 struct BufferInner {
@@ -720,7 +723,37 @@ impl OutputBuffer {
             record_token: uuid::Uuid::new_v4().simple().to_string()[..8].to_string(),
             record_sweep: std::sync::Once::new(),
             log_dir: default_log_dir(),
+            swapped_since: std::sync::OnceLock::new(),
         }
+    }
+
+    /// This server took over from another one at `since`.
+    pub(crate) fn note_swap(&self, since: String) {
+        let _ = self.swapped_since.set(since);
+    }
+
+    /// What the hint about `handle` starts with in a server that took over from another one and
+    /// does not hold it. `None` without a swap, for a handle that is held, and for a word that
+    /// has not the form of a handle.
+    pub(crate) fn before_swap(&self, handle: &str) -> Option<String> {
+        let since = self.swapped_since.get()?;
+        let handle = in_handle_form(handle)?;
+        let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let held = inner.entries.contains_key(handle)
+            || inner.pending_acks.contains_key(handle)
+            || inner.background_jobs.contains_key(handle);
+        (!held).then(|| {
+            format!("from before the swap to a new codescout at {since}; run the command again. ")
+        })
+    }
+
+    /// The hint of a "buffer reference not found" refusal of `handle`.
+    pub(crate) fn gone_hint(&self, handle: &str) -> String {
+        format!(
+            "{}{}",
+            self.before_swap(handle).unwrap_or_default(),
+            ref_gone_hint(handle)
+        )
     }
     /// Let the loose-log sweep scan `dir` (a test's own temp dir). Test builds default to no
     /// log directory, so a test must opt in, and only ever with a directory it created.
@@ -1892,7 +1925,7 @@ impl OutputBuffer {
         });
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         inner.counter = inner.counter.wrapping_add(1);
-        let id = format!("@bg_{:08x}", inner.counter as u32);
+        let id = format!("@bg_{:08x}", now_ms().wrapping_add(inner.counter) as u32);
 
         if inner.background_jobs.len() >= inner.max_pending {
             // Oldest job that CANNOT still be writing, if any — see
@@ -2252,9 +2285,14 @@ impl OutputBuffer {
                         base_id,
                         pid_alive,
                     );
+                    let hint = format!(
+                        "{}{}",
+                        self.before_swap(base_id).unwrap_or_default(),
+                        expired_background_hint(&orphans, &ended)
+                    );
                     RecoverableError::with_hint(
                         format!("background job ref not found: {}", token),
-                        mention_escape_hint(token, &expired_background_hint(&orphans, &ended)),
+                        mention_escape_hint(token, &hint),
                     )
                 })?;
                 // Substitute the LIVE log file directly, not a point-in-time
@@ -2290,7 +2328,9 @@ impl OutputBuffer {
                         token,
                         &format!(
                             "{}{}",
-                            self.closest_live_note(base_id),
+                            // After a swap, a handle that is near can name other output.
+                            self.before_swap(base_id)
+                                .unwrap_or_else(|| self.closest_live_note(base_id)),
                             ref_gone_hint(base_id)
                         ),
                     ),
@@ -2587,6 +2627,19 @@ fn shell_words(s: &str) -> Vec<String> {
     }
     words
 }
+/// `word` without its `.err`, when it has the form of a handle that a buffer gives.
+fn in_handle_form(word: &str) -> Option<&str> {
+    let word = word.trim();
+    let handle = word.strip_suffix(".err").unwrap_or(word);
+    let (kind, digits) = handle.split_once('_')?;
+    let real = ["@cmd", "@tool", "@file", "@bg", "@ack"].contains(&kind)
+        && digits.len() == 8
+        && digits
+            .bytes()
+            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+    real.then_some(handle)
+}
+
 /// Returns true when `s` is a bare `@ack_<8hex>` handle.
 pub(crate) fn looks_like_ack_handle(s: &str) -> bool {
     let s = s.trim();
@@ -2967,6 +3020,22 @@ mod tests {
             path.exists(),
             "a live job's record must survive its handle's eviction"
         );
+    }
+
+    /// A second server must not give the ids of the first one again: `@bg_` ids are made
+    /// like the other handles.
+    #[test]
+    fn bg_ids_do_not_restart_from_one() {
+        let tmp = tempfile::tempdir().unwrap();
+        let first = record_buffer(&tmp).store_background(running_job(tmp.path()));
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        let second = record_buffer(&tmp).store_background(running_job(tmp.path()));
+        assert_ne!(first, second);
+        let digits = first.strip_prefix("@bg_").unwrap();
+        assert_eq!(digits.len(), 8, "{first}");
+        let made_at = u32::from_str_radix(digits, 16).unwrap();
+        let age = (now_ms() as u32).wrapping_sub(made_at);
+        assert!(age < 60_000, "{first} is not made from the clock");
     }
 
     #[test]
