@@ -115,8 +115,19 @@ pub fn rel_of_label(label: &str) -> String {
 
 /// Every `File` or `Entry` citation in `doc` that lies in the paragraph of a declaring line,
 /// labelled with that line's label. Bare tokens and malformed targets are not relations.
+///
+/// The Markdown parser runs only when a labelled line holds `[[`. Every `File` and `Entry` citation
+/// is a wiki link, and its line is the line of its `[[`, so no other document has a relation. Most
+/// box entries have none, and the views of every box read all of them.
 pub fn relations(doc: &str) -> Vec<Relation> {
     let labels = relation_labels(doc);
+    let may_cite = doc
+        .lines()
+        .zip(1u32..)
+        .any(|(line, n)| line.contains("[[") && labels.contains_key(&n));
+    if !may_cite {
+        return Vec::new();
+    }
     extract(doc)
         .into_iter()
         .filter(|c| {
@@ -142,11 +153,14 @@ pub fn relations(doc: &str) -> Vec<Relation> {
 /// the same rule as the derived index's (`derived::build::relation_rels`).
 pub fn relations_outside_events(doc: &str) -> Vec<Relation> {
     use crate::librarian::text::event_text::parse_event_sections_spanned;
+    let mut all = relations(doc);
+    if all.is_empty() {
+        return all;
+    }
     let spans: Vec<_> = parse_event_sections_spanned(doc)
         .into_iter()
         .map(|(_, span)| span)
         .collect();
-    let mut all = relations(doc);
     if !spans.is_empty() {
         all.retain(|r| {
             !spans
@@ -249,6 +263,47 @@ mod tests {
         let rs = relations("**Rests on:** [[a]]\r\n  [[b]]\r\n");
         let got: Vec<(u32, &str)> = rs.iter().map(|r| (r.line, r.label.as_str())).collect();
         assert_eq!(got, vec![(1, "Rests on"), (2, "Rests on")]);
+    }
+
+    // `relations` does not run the parser on a text with no `[[` on a labelled line. The answer must
+    // be the one the parser gives, wherever the link and the label stand.
+    // mutation: number the lines from 0, or look for `[[` on the declaring line only.
+    #[test]
+    fn the_answer_is_the_same_as_with_the_parser_run_on_every_text() {
+        let parsed = |doc: &str| -> Vec<Relation> {
+            let labels = relation_labels(doc);
+            extract(doc)
+                .into_iter()
+                .filter(|c| !matches!(c.reference, Reference::Bare { .. }))
+                .filter(|c| !matches!(c.reference, Reference::Malformed { .. }))
+                .filter_map(|c| {
+                    labels.get(&c.line).map(|label| Relation {
+                        label: label.clone(),
+                        reference: c.reference,
+                        line: c.line,
+                    })
+                })
+                .collect()
+        };
+        for (doc, found) in [
+            ("**Rests on:** [[a]]\n", 1),
+            ("**Rests on:** see\n  the next line [[a]]\n", 1),
+            (
+                "---\ntitle: x\n---\n\n**Rests on:** x\r\n  y [[a:R-1]], ![[b]]\r\n",
+                1,
+            ),
+            ("**Rests on:** **[[a\nb]]** and [[c]]\n", 1),
+            ("**Rests on:** [\n[a]]\n", 0),
+            ("**Rests on:** [a](b.md), R-1 and [ref]\n\n[ref]: b.md\n", 0),
+            ("**Rests on:** nothing\n\nSee [[a]].\n", 0),
+            ("---\nnote: '[[a]]'\n---\n**Rests on:** none\n", 0),
+            ("no label [[a]]\n", 0),
+            ("", 0),
+        ] {
+            let got = relations(doc);
+            assert_eq!(got, parsed(doc), "{doc:?}");
+            assert_eq!(got.len(), found, "{doc:?}: {got:?}");
+        }
     }
 
     #[test]

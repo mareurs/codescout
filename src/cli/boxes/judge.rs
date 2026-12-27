@@ -28,7 +28,7 @@ pub struct Judged {
 }
 
 /// Whether the box `loaded` holds an entry of a kind it judges, in force or not.
-fn holds_judged(loaded: &LoadedCollection) -> bool {
+pub(super) fn holds_judged(loaded: &LoadedCollection) -> bool {
     let kinds = loaded.schema().judged();
     loaded
         .node()
@@ -39,14 +39,14 @@ fn holds_judged(loaded: &LoadedCollection) -> bool {
 
 /// The entries in force of the box `loaded` that it judges, judged against the working tree, newest
 /// first. Only the box's own entries: an entry of another box is that box's. The documents come from
-/// `load_for_box`, so a citation into another folder is followed. A box whose tree holds no
+/// `load_for_loaded`, so a citation into another folder is followed. A box whose tree holds no
 /// judged entry costs no repository listing: the answer is empty and nothing is read.
 pub fn judge_box(graph: &RepoGraph, loaded: &LoadedCollection) -> Result<Vec<Judged>> {
     let hasher = load::WorktreeHasher::new(graph.root());
     let hash = memoised(|target| hasher.hash(target));
     judge_box_with(
         loaded,
-        || load::load_for_box(graph, std::slice::from_ref(&loaded.dir)),
+        || load::load_for_loaded(graph, &[loaded], &[loaded]),
         &hash,
     )
 }
@@ -144,8 +144,7 @@ pub fn suspects_by_box(
     if judged.is_empty() {
         return BTreeMap::new();
     }
-    let dirs: Vec<String> = judged.iter().map(|loaded| loaded.dir.clone()).collect();
-    let Ok(set) = load::load_for_box(graph, &dirs) else {
+    let Ok(set) = load::load_for_loaded(graph, &judged, boxes) else {
         return BTreeMap::new();
     };
     let hasher = load::WorktreeHasher::new(graph.root());
