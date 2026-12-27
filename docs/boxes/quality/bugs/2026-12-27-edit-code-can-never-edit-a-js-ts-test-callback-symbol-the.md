@@ -24,6 +24,6 @@ status_since: 2026-12-27
 
 **Cause (read):** `validate_symbol_position` (`src/symbol/query.rs`) accepts the start line only when it contains `sym.name`. The TypeScript language server makes up the name `test("adds two numbers") callback`; the source line holds `test("adds two numbers", () => {`, so the text is never there.
 
-**Field:** 9 of 9 `edit_code` calls on a `… callback` symbol failed in 30 days (4 sessions, one TypeScript project); no such call succeeded.
+**Field:** 9 of 9 `edit_code` calls on a `… callback` symbol failed in 30 days (at least 3 sessions, one TypeScript project); no such call succeeded.
 
 **Wanted:** the check accepts a synthesized callback name when the line holds its call head (`test("adds two numbers"`). A test with a really stale position must stay refused.

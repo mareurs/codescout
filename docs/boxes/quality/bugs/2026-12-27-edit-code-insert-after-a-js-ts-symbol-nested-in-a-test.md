@@ -12,7 +12,7 @@ status_since: 2026-12-27
 
 **Symptom:** `edit_code(insert, position=after)` on a `const` inside a `test("…", () => { … })` body is refused: "cannot determine end of 'sum' for insert-after — the file parses cleanly, but the AST does not pinpoint this symbol's end".
 
-**Reproduction (0.15.0, 2026-12-28):** the file of [[edit-code-can-never-edit-a-js-ts-test-callback-symbol]]; symbol `sum`.
+**Reproduction (0.15.0, 2026-12-28):** the file of [[2026-12-27-edit-code-can-never-edit-a-js-ts-test-callback-symbol-the]]; symbol `sum`.
 
 **Field:** 15 refusals with this message in 30 days, each in its own symbol: 12 on JavaScript or TypeScript names, 3 on Rust `impl` blocks. Only the callback case is reproduced here; the other causes are not read.
 
