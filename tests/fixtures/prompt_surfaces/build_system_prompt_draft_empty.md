@@ -31,4 +31,4 @@ Extended docs and project context are available via MCP resources (`resources/re
 - `project://summary` — active project + index + LSP snapshot
 
 ## Project Rules
-- [Fill from Phase 2 exploration: linting, formatting, commit conventions]
+- [Fill from exploration: linting, formatting, commit conventions]

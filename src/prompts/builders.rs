@@ -329,7 +329,7 @@ pub(crate) fn build_system_prompt_draft(
 
     // Project rules — empty section for the LLM to fill from exploration
     draft.push_str("## Project Rules\n");
-    draft.push_str("- [Fill from Phase 2 exploration: linting, formatting, commit conventions]\n");
+    draft.push_str("- [Fill from exploration: linting, formatting, commit conventions]\n");
 
     // Workspace projects table — only for multi-project repos
     if projects_slice.len() > 1 {
@@ -471,93 +471,71 @@ async fn append_preferences_from_store(
     }
 }
 
-/// Build the preamble prepended to the onboarding prompt for the subagent.
-/// Instructs the subagent to activate the project before following the exploration steps.
-pub(crate) fn build_subagent_preamble() -> String {
-    let mut s = String::new();
-    s.push_str("You are an onboarding subagent for codescout. ");
-    s.push_str("Your job is to thoroughly explore this codebase and write project memories ");
-    s.push_str("that will be used by every future session.\n\n");
-    s.push_str("FIRST ACTION: Call workspace(action=\"activate\", path=\".\") to initialize the ");
-    s.push_str("project context. All subsequent tool calls depend on this.\n\n");
-    s.push_str("You cannot ask the user anything. Where the instructions below offer a choice, take the default they name, and list every such choice in your final summary.\n\n");
-    s.push_str("Then follow the exploration and memory-writing instructions below exactly.\n\n");
-    s.push_str("---\n\n");
-    s
-}
-
-/// Build the epilogue appended to the onboarding prompt for the subagent.
-/// Defines the return contract: what the subagent must include in its final response.
-pub(crate) fn build_subagent_epilogue() -> String {
-    let mut s = String::new();
-    s.push_str("\n---\n\n");
-    s.push_str("## Return Contract\n\n");
-    s.push_str(
-        "When you have completed ALL exploration steps and written ALL memories, end your \
-response with this structured summary:\n\n",
-    );
-    s.push_str("**Exploration Summary:**\n");
-    s.push_str("- What this system does (your own words, not the README's)\n");
-    s.push_str("- The 5 most important types/modules (name, file, role)\n");
-    s.push_str("- How a typical operation flows (concrete function names)\n");
-    s.push_str("- What surprised you (things docs didn't mention)\n\n");
-    s.push_str("**Memories Written:**\n");
-    s.push_str(
-        "- List each memory topic you wrote (e.g., \"architecture\", \"conventions\", etc.)\n\n",
-    );
-    s.push_str("**Warnings:**\n");
-    s.push_str(
-        "- Any issues encountered (index not built, LSP failures, files that couldn't be read)\n",
-    );
-    s.push_str("- Steps you couldn't fully complete and why\n\n");
-    s.push_str(
-        "This summary is returned to the main agent and shown to the user. Make it \
-informative but concise — aim for 300-500 tokens total.\n\n",
-    );
-    s.push_str(
-        "LAST ACTION: Unless the activate response said `moved: this subagent`, call \
-workspace(action=\"activate\", path=<the original project root>) before returning.",
-    );
-    s
-}
-
-/// Extract level-2 headings from markdown content with numbered line counts.
-pub(crate) fn build_heading_map(prompt: &str) -> Vec<String> {
-    let lines: Vec<&str> = prompt.lines().collect();
-    let mut headings: Vec<(String, usize)> = Vec::new();
-    for (i, line) in lines.iter().enumerate() {
-        if line.starts_with("## ") {
-            headings.push((line.to_string(), i));
+/// Wrap `body` in a fenced `markdown` code block whose backtick fence is strictly longer than
+/// any consecutive backtick run in `body`. Keeps headings inside an embedded document invisible
+/// to `markdown::headings::parse_all_headings` so `read_file(..., heading="...")` returns the
+/// entire embedded document intact.
+pub(crate) fn fence_markdown_block(body: &str) -> String {
+    let mut max_run = 0usize;
+    let mut current = 0usize;
+    for b in body.bytes() {
+        if b == b'`' {
+            current += 1;
+            if current > max_run {
+                max_run = current;
+            }
+        } else {
+            current = 0;
         }
     }
-    headings
-        .iter()
-        .enumerate()
-        .map(|(idx, (heading, start))| {
-            let end = headings
-                .get(idx + 1)
-                .map(|(_, s)| *s)
-                .unwrap_or(lines.len());
-            format!("{}. {} ({} lines)", idx + 1, heading, end - start)
-        })
-        .collect()
+    let fence = "`".repeat(max_run.max(2) + 1);
+    let trimmed = body.trim_end_matches('\n');
+    format!("{fence}markdown\n{trimmed}\n{fence}\n")
 }
 
 /// Build a self-contained onboarding prompt for one project in a workspace.
 ///
 /// Each per-project subagent gets this prompt. It includes:
-/// - Iron Law, exploration steps, red flags (from the shared template)
-/// - Project-specific context (id, root, languages, siblings)
-/// - Per-project memory writing instructions (scoped with project_id= param)
+/// - Iron Law, exploration steps, and red flags
+/// - Project-specific context (id, root, languages, nested members and/or siblings)
+/// - Per-project protected memory topics and existing content (merge, do not overwrite)
+/// - Per-project memory writing instructions (scoped with `project_id=`)
 /// - Return contract
-#[allow(dead_code)]
 pub(crate) fn build_per_project_prompt(
     project: &crate::workspace::DiscoveredProject,
-    siblings: &[(String, Vec<String>)],
+    other_projects: &[crate::workspace::DiscoveredProject],
+    protected_memories: Option<&serde_json::Value>,
 ) -> String {
     let mut prompt = String::new();
 
-    // Iron Law (from shared template)
+    let project_root = crate::util::fs::to_forward_slash(&project.relative_root);
+    let is_root = project_root.is_empty() || project_root == ".";
+    let nested_prefix = if is_root {
+        String::new()
+    } else {
+        format!("{}/", project_root.trim_end_matches('/'))
+    };
+
+    let mut nested: Vec<(&crate::workspace::DiscoveredProject, String)> = Vec::new();
+    let mut siblings: Vec<(&crate::workspace::DiscoveredProject, String)> = Vec::new();
+    for other in other_projects {
+        if other.id == project.id {
+            continue;
+        }
+        let other_root = crate::util::fs::to_forward_slash(&other.relative_root);
+        let is_nested = if is_root {
+            !other_root.is_empty() && other_root != "."
+        } else {
+            other_root.starts_with(&nested_prefix)
+        };
+        if is_nested {
+            nested.push((other, other_root));
+        } else {
+            siblings.push((other, other_root));
+        }
+    }
+
+    // Iron Law
     prompt.push_str("## THE IRON LAW\n\n");
     prompt.push_str(
         "```\nNO MEMORIES WRITTEN WITHOUT COMPLETING ALL EXPLORATION STEPS FIRST\n```\n\n",
@@ -570,10 +548,7 @@ pub(crate) fn build_per_project_prompt(
     // Project context
     prompt.push_str("## Your Project\n\n");
     prompt.push_str(&format!("- **ID:** {}\n", project.id));
-    prompt.push_str(&format!(
-        "- **Root:** {}\n",
-        crate::util::fs::to_forward_slash(&project.relative_root)
-    ));
+    prompt.push_str(&format!("- **Root:** {project_root}\n"));
     prompt.push_str(&format!(
         "- **Languages:** {}\n",
         project.languages.join(", ")
@@ -582,33 +557,88 @@ pub(crate) fn build_per_project_prompt(
         prompt.push_str(&format!("- **Manifest:** {}\n", manifest));
     }
 
+    if !nested.is_empty() {
+        prompt.push_str(
+            "\n**Nested member projects** (handled separately — Do NOT deep-dive or explore these directories):\n",
+        );
+        for (other, other_root) in &nested {
+            let dir = other_root.trim_end_matches('/');
+            prompt.push_str(&format!(
+                "- `{dir}/` — {} ({})\n",
+                other.id,
+                other.languages.join(", ")
+            ));
+        }
+    }
+
     if !siblings.is_empty() {
         prompt.push_str("\n**Sibling projects** (for context — Do NOT deep-dive these):\n");
-        for (id, langs) in siblings {
-            prompt.push_str(&format!("- {} ({})\n", id, langs.join(", ")));
+        for (other, other_root) in &siblings {
+            if other_root.is_empty() || other_root == "." {
+                prompt.push_str(&format!(
+                    "- {} (workspace root `.`, {})\n",
+                    other.id,
+                    other.languages.join(", ")
+                ));
+            } else {
+                let dir = other_root.trim_end_matches('/');
+                prompt.push_str(&format!(
+                    "- {} (`{dir}/`, {})\n",
+                    other.id,
+                    other.languages.join(", ")
+                ));
+            }
         }
     }
     prompt.push_str("\n---\n\n");
 
     // Phase 2: Explore (scoped to this project)
     prompt.push_str("## Phase 2: Explore the Code\n\n");
-    prompt.push_str("Explore ONLY your project root. Do NOT explore sibling projects.\n\n");
-    prompt.push_str(&format!(
-        "### Step 1: Map the Codebase Structure\n\n\
-         - `tree({root})` — top-level structure\n\
-         - `tree` on each subdirectory\n\
-         - `read_file` on the build config\n\
-         - `read_file(\"README.md\")` if present\n\n",
-        root = crate::util::text::json_quote(&crate::util::fs::to_forward_slash(
-            &project.relative_root
-        ))
-    ));
-    prompt.push_str(
-        "### Step 2: Full Symbol Survey\n\n\
-         - Run `symbols` on the main source directory\n\
-         - Run `symbols` on EACH subdirectory individually\n\
-         - Survey at least 5 distinct source files\n\n",
-    );
+    let excluded_dirs: Vec<String> = nested
+        .iter()
+        .map(|(_, r)| format!("`{}/`", r.trim_end_matches('/')))
+        .collect();
+    if !excluded_dirs.is_empty() {
+        let excluded_list = excluded_dirs.join(", ");
+        prompt.push_str(&format!(
+            "This project lives at `{project_root}` and contains nested member projects. \
+             Explore ONLY files belonging to this project (including its own source directories, \
+             build config, scripts, and docs), while explicitly skipping the nested member \
+             project directories: {excluded_list}.\n\n"
+        ));
+        prompt.push_str(&format!(
+            "### Step 1: Map the Codebase Structure\n\n\
+             - `tree({root})` — top-level structure\n\
+             - `tree` on each subdirectory belonging to this project (skipping nested member directories: {excluded_list})\n\
+             - `read_file` on the build config\n\
+             - `read_file(\"README.md\")` if present\n\n",
+            root = crate::util::text::json_quote(&project_root),
+        ));
+        prompt.push_str(&format!(
+            "### Step 2: Full Symbol Survey\n\n\
+             - Run `symbols` on this project's main source directory\n\
+             - Run `symbols` on EACH source subdirectory belonging to this project individually (skipping nested member directories: {excluded_list})\n\
+             - Survey at least 5 distinct source files\n\n"
+        ));
+    } else {
+        prompt.push_str(&format!(
+            "Explore ONLY your project root (`{project_root}`). Do NOT explore sibling projects.\n\n"
+        ));
+        prompt.push_str(&format!(
+            "### Step 1: Map the Codebase Structure\n\n\
+             - `tree({root})` — top-level structure\n\
+             - `tree` on each subdirectory\n\
+             - `read_file` on the build config\n\
+             - `read_file(\"README.md\")` if present\n\n",
+            root = crate::util::text::json_quote(&project_root),
+        ));
+        prompt.push_str(
+            "### Step 2: Full Symbol Survey\n\n\
+             - Run `symbols` on the main source directory\n\
+             - Run `symbols` on EACH subdirectory individually\n\
+             - Survey at least 5 distinct source files\n\n",
+        );
+    }
     prompt.push_str(
         "### Step 3: Read Core Implementations\n\n\
          - Identify 5+ central types/functions from Step 2\n\
@@ -662,18 +692,54 @@ pub(crate) fn build_per_project_prompt(
 
     // Phase 3: Write per-project memories
     prompt.push_str("## Phase 3: Write the Memories\n\n");
+    if let Some(serde_json::Value::Object(protected)) = protected_memories {
+        if !protected.is_empty() {
+            prompt.push_str("### Protected Memories — Preserve and Merge, Do NOT Overwrite\n\n");
+            prompt.push_str(
+                "These topics are configured as protected for this project. Before writing any \
+                 protected topic that already exists, preserve existing user-authored notes and \
+                 merge new findings into it rather than blindly overwriting it:\n\n",
+            );
+            let mut topics: Vec<&String> = protected.keys().collect();
+            topics.sort();
+            for topic in topics {
+                let state = &protected[topic];
+                if state["unreadable"].as_bool().unwrap_or(false) {
+                    let err = state["error"].as_str().unwrap_or("unreadable");
+                    prompt.push_str(&format!(
+                        "- `{topic}`: **unreadable** ({err}) — do NOT overwrite it.\n"
+                    ));
+                } else if state["exists"].as_bool().unwrap_or(false) {
+                    prompt.push_str(&format!(
+                        "- `{topic}`: **exists** — preserve existing content and merge new findings:\n\n"
+                    ));
+                    if let Some(content) = state["content"].as_str() {
+                        prompt.push_str(&fence_markdown_block(content));
+                        prompt.push('\n');
+                    }
+                } else {
+                    prompt.push_str(&format!(
+                        "- `{topic}`: protected (not yet written — safe to create fresh if listed below; future runs will merge rather than overwrite).\n"
+                    ));
+                }
+            }
+            prompt.push('\n');
+        }
+    }
     prompt.push_str(&format!(
         "Write these memories using `memory(action=\"write\", project_id=\"{id}\", topic=\"...\", content=\"...\")`.\n\n",
         id = project.id
     ));
     prompt.push_str(&format!(
         "### 1. `project-overview`\n\
-         Purpose, tech stack, key dependencies, runtime requirements. 15-30 lines.\n\n\
+         Purpose, tech stack, key dependencies, runtime requirements, per-project build/test/run commands, \
+         and project-specific domain terms. 15-30 lines.\n\n\
          ### 2. `architecture`\n\
-         Module structure, key abstractions, data flow, design patterns. 20-40 lines.\n\
+         Module structure, key abstractions, data flow, design patterns, and project-specific terminology \
+         where it names core concepts. 20-40 lines.\n\
          Include 3-5 good `search_by_description(query, project_id=\"{id}\")` examples.\n\n\
          ### 3. `conventions`\n\
-         Language/framework patterns, naming, testing approach. 15-30 lines.\n\n",
+         Language/framework patterns, naming, testing approach, and project-specific gotchas. 15-30 lines.\n\n",
         id = project.id
     ));
 
@@ -692,14 +758,13 @@ pub(crate) fn build_per_project_prompt(
     prompt
 }
 
-/// Build the workspace synthesis prompt that runs after all per-project subagents complete.
+/// Build the workspace synthesis prompt that runs after all per-project explorations complete.
 ///
-/// The main agent (or a synthesis subagent) reads this to:
-/// 1. Read back all per-project memories
+/// The main agent reads this to:
+/// 1. Read back all per-project memories (3 per project)
 /// 2. Write 5 workspace-level memories
-/// 3. Generate the system prompt
+/// 3. Generate `.codescout/system-prompt.md` from the draft appended to this file
 /// 4. Offer to refresh CLAUDE.md with memory references
-#[allow(dead_code)]
 pub(crate) fn build_synthesis_prompt(projects: &[(String, Vec<String>)]) -> String {
     let mut prompt = String::new();
 
@@ -738,22 +803,28 @@ pub(crate) fn build_synthesis_prompt(projects: &[(String, Vec<String>)]) -> Stri
          Per-project: reference `memory(action=\"read\", project_id=\"<id>\", topic=\"conventions\")`.\n\
          15-30 lines.\n\n\
          ### 3. `development-commands`\n\
-         Workspace-level build/test/lint commands. Per-project commands go in per-project memories.\n\
+         Workspace-level build/test/lint commands. Per-project build/test/run commands live in each project's `project-overview` memory.\n\
          10-20 lines.\n\n\
          ### 4. `domain-glossary`\n\
-         Terms used across multiple projects. Project-specific terms go in per-project memories.\n\
+         Terms used across multiple projects. Project-specific terms live in each project's `project-overview` / `architecture` memory.\n\
          10-20 lines.\n\n\
          ### 5. `gotchas`\n\
-         Cross-project pitfalls, version mismatches, integration gotchas.\n\
+         Cross-project pitfalls, version mismatches, integration gotchas. Project-specific gotchas live in each project's `conventions` memory.\n\
          10-20 lines.\n\n",
     );
 
     // Step 3: System prompt
     prompt.push_str("---\n\n## Generate System Prompt\n\n");
     prompt.push_str(
-        "Write the system prompt directly to `.codescout/system-prompt.md` with `create_file` (NOT `memory(action=\"write\", topic=\"system-prompt\")` — it is the always-on root file injected into every session, not a memory topic).\n\
+        "Start from the `## System Prompt Draft` section below, fill in the bracketed placeholders \
+         from the memories you just read, and write the result directly to `.codescout/system-prompt.md` \
+         with `create_file` (NOT `memory(action=\"write\", topic=\"system-prompt\")` — it is the \
+         always-on root file injected into every session, not a memory topic).\n\
          Include: entry points per project, key abstractions, search tips scoped by project,\n\
-         navigation strategy for the workspace.\n\n",
+         navigation strategy for the workspace, and project rules.\n\n\
+         Put these lines, word for word, in `## Project Rules`:\n\n\
+         Tracking work goes to a box: run `codescout box`, and get_guide(\"box\") shows the card and the citation grammar.\n\n\
+         A tracker job of about ten entries or twenty box writes, with work left for you, goes to a background fork. See get_guide(\"scribe\").\n\n",
     );
 
     // Step 4: CLAUDE.md refresh
@@ -785,6 +856,7 @@ pub(crate) fn build_synthesis_prompt(projects: &[(String, Vec<String>)]) -> Stri
     prompt.push_str(
         "Return a summary with:\n\
          - Workspace-level memories written (list topics)\n\
+         - System prompt written (`.codescout/system-prompt.md`)\n\
          - Cross-project patterns discovered\n\
          - CLAUDE.md changes proposed/applied\n\
          - Any issues or gaps\n",
@@ -794,15 +866,11 @@ pub(crate) fn build_synthesis_prompt(projects: &[(String, Vec<String>)]) -> Stri
 }
 
 /// Build dispatch instructions for workspace onboarding.
-#[allow(dead_code)]
 pub(crate) fn build_workspace_instructions(
-    main_prompt_path: &str,
     project_prompts: &[(String, String)],
     synthesis_path: &str,
     subagent_capable: bool,
 ) -> String {
-    let p = main_prompt_path;
-
     if subagent_capable {
         let mut instructions = format!(
             "\
@@ -811,8 +879,6 @@ Onboarding required — this is a workspace with {} projects.
 Step 1: Ask the user, in one message, whether you may commit what onboarding writes:
   `.gitignore` when it changed, `.codescout/`, and the memories box.
   With the yes, run the `gitignore_commit` of this response when present: the box needs it.
-  These steps are the flow. read_file(\"{p}\") is reference: a draft of the system prompt and the
-  gathered data are at its end. Where it differs from these steps, follow these steps.
 
 Step 2: Spawn {} subagents IN PARALLEL — one per project:",
             project_prompts.len(),
@@ -834,8 +900,8 @@ Step 3: Wait for ALL subagents to complete.\n\n\
 Step 4: Read the synthesis prompt and write workspace memories:\n\
   read_file(\"{synthesis_path}\")\n\n\
 Follow the synthesis instructions to read back per-project memories,\n\
-write workspace-level memories, generate the system prompt, and\n\
-offer to refresh CLAUDE.md."
+write workspace-level memories, generate `.codescout/system-prompt.md`\n\
+from the draft in that file, and offer to refresh CLAUDE.md."
         ));
 
         instructions
@@ -847,8 +913,6 @@ Onboarding required — this is a workspace with {} projects.
 Step 1: Ask the user, in one message, whether you may commit what onboarding writes:
   `.gitignore` when it changed, `.codescout/`, and the memories box.
   With the yes, run the `gitignore_commit` of this response when present: the box needs it.
-  These steps are the flow. read_file(\"{p}\") is reference: a draft of the system prompt and the
-  gathered data are at its end. Where it differs from these steps, follow these steps.
 
 Step 2: Explore each project one at a time:",
             project_prompts.len(),
@@ -909,7 +973,6 @@ mod route_path_tests {
             .collect();
         for subagent_capable in [true, false] {
             let text = build_workspace_instructions(
-                ".codescout/tmp/onboarding-prompt.md",
                 &project_prompts,
                 ".codescout/tmp/onboarding-workspace-synthesis.md",
                 subagent_capable,
@@ -950,7 +1013,7 @@ mod route_path_tests {
                 languages: vec!["rust".to_string()],
                 manifest: None,
             };
-            let text = super::build_per_project_prompt(&project, &[]);
+            let text = super::build_per_project_prompt(&project, &[], None);
             let (got, rest) = json_string_after(&text, "- `tree(");
             assert_eq!(got, root.replace('\\', "/"), "{root:?}");
             assert!(
@@ -958,6 +1021,119 @@ mod route_path_tests {
                 "{root:?}: {rest:.80}"
             );
         }
+    }
+
+    #[test]
+    fn nested_detection_distinguishes_prefix_siblings_from_nested_members_and_normalizes_backslashes(
+    ) {
+        let api = crate::workspace::DiscoveredProject {
+            id: "api".to_string(),
+            relative_root: std::path::PathBuf::from("api"),
+            languages: vec!["rust".to_string()],
+            manifest: Some("Cargo.toml".to_string()),
+        };
+        let api_v2 = crate::workspace::DiscoveredProject {
+            id: "api-v2".to_string(),
+            relative_root: std::path::PathBuf::from("api-v2"),
+            languages: vec!["rust".to_string()],
+            manifest: Some("Cargo.toml".to_string()),
+        };
+        let api_worker = crate::workspace::DiscoveredProject {
+            id: "worker".to_string(),
+            relative_root: std::path::PathBuf::from("api/worker"),
+            languages: vec!["python".to_string()],
+            manifest: Some("pyproject.toml".to_string()),
+        };
+        let api_worker_win = crate::workspace::DiscoveredProject {
+            id: "worker-win".to_string(),
+            relative_root: std::path::PathBuf::from(r"api\worker-win"),
+            languages: vec!["python".to_string()],
+            manifest: None,
+        };
+
+        // api vs api-v2 only: api-v2 is a sibling, NOT nested under api.
+        let sibling_only =
+            super::build_per_project_prompt(&api, &[api.clone(), api_v2.clone()], None);
+        assert!(
+            sibling_only.contains("Sibling projects") && sibling_only.contains("api-v2"),
+            "api-v2 must be treated as a sibling of api:\n{sibling_only}"
+        );
+        assert!(
+            !sibling_only.contains("Nested member projects"),
+            "api-v2 must NOT be treated as nested inside api:\n{sibling_only}"
+        );
+        assert!(
+            sibling_only.contains("Do NOT explore sibling projects"),
+            "{sibling_only}"
+        );
+
+        // api vs api/worker and api\worker-win + api-v2: worker and worker-win are nested,
+        // api-v2 stays a sibling.
+        let mixed = super::build_per_project_prompt(
+            &api,
+            &[api.clone(), api_v2, api_worker, api_worker_win],
+            None,
+        );
+        assert!(
+            mixed.contains("Nested member projects")
+                && mixed.contains("`api/worker/`")
+                && mixed.contains("`api/worker-win/`"),
+            "nested children (including backslash-separated paths) must be listed:\n{mixed}"
+        );
+        assert!(
+            mixed.contains("Sibling projects") && mixed.contains("api-v2"),
+            "api-v2 must remain under Sibling projects:\n{mixed}"
+        );
+        assert!(
+            mixed.contains("including its own source directories")
+                && mixed.contains(
+                    "EACH source subdirectory belonging to this project individually (skipping nested member directories: `api/worker/`, `api/worker-win/`)"
+                ),
+            "Step 2 and Phase 2 must preserve own source dirs while skipping nested members:\n{mixed}"
+        );
+    }
+
+    #[test]
+    fn fence_markdown_block_hides_embedded_headings_from_section_resolution() {
+        let draft = super::build_system_prompt_draft(
+            &["rust".into()],
+            &["src/main.rs".into()],
+            None,
+            None,
+            &[],
+        );
+        let doc = format!(
+            "## Before\n\ntext\n\n## System Prompt Draft\n\n{}\n## Optional: FEATURES.md\n\n> note\n",
+            super::fence_markdown_block(&draft)
+        );
+        let range =
+            crate::markdown::headings::resolve_section_range(&doc, "## System Prompt Draft")
+                .expect("resolve System Prompt Draft");
+        let lines: Vec<&str> = doc.lines().collect();
+        let slice = lines[range.heading_line - 1..range.end_line].join("\n");
+        assert!(
+            slice.contains("# Project — Code Explorer Guidance")
+                && slice.contains("## Project Rules"),
+            "resolved section must include the complete draft:\n{slice}"
+        );
+        assert!(
+            !slice.contains("## Optional: FEATURES.md"),
+            "resolved section must stop before Optional: FEATURES.md:\n{slice}"
+        );
+
+        // A draft containing triple backticks gets a 4-backtick outer fence so headings after
+        // the inner fence remain hidden too.
+        let with_inner_fence = "# Inner\n\n```rust\nfn x() {}\n```\n\n## After Inner Fence\nbody\n";
+        let fenced = super::fence_markdown_block(with_inner_fence);
+        assert!(fenced.starts_with("````markdown\n"), "{fenced}");
+        let doc2 =
+            format!("## System Prompt Draft\n\n{fenced}\n## Gathered Workspace Data\n\ndata\n");
+        let r2 = crate::markdown::headings::resolve_section_range(&doc2, "## System Prompt Draft")
+            .expect("resolve with inner fence");
+        let lines2: Vec<&str> = doc2.lines().collect();
+        let slice2 = lines2[r2.heading_line - 1..r2.end_line].join("\n");
+        assert!(slice2.contains("## After Inner Fence"), "{slice2}");
+        assert!(!slice2.contains("## Gathered Workspace Data"), "{slice2}");
     }
 }
 

@@ -18,7 +18,6 @@ pub const BOX_TEXT_DIR: &str = "docs/boxes/context-engineering/composition/files
 /// The segmented prompt files, relative to the manifest folder.
 pub const PROMPT_SOURCES: &[&str] = &[
     "src/prompts/source.md",
-    "src/prompts/workspace_onboarding_prompt.md",
     "src/prompts/guides/iron-laws-detail.md",
     "src/prompts/guides/librarian.md",
     "src/prompts/guides/librarian-runtime.md",

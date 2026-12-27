@@ -17,7 +17,6 @@ anchors:
 - src/librarian/derived/build_lock.rs#VectorsLock sha256:34a19bd819086237b6853ba2a92433499b22ea51d35988e63262eaa94e6fbc80
 - src/prompts/source.md sha256:6dd901b115a49b62f0dda697d475806f2ebf98d28bbc37789863f75fbb72b41b
 - src/prompts/retired_names.rs sha256:3e56cad8f6c2a7a0b695456b75a1fa9a567287abbdde0441cc33b26a05a11e1b
-- src/prompts/workspace_onboarding_prompt.md sha256:58345da0fe64c497b08e98389e055a80daa673d790305686175eb8878440aef7
 created: 2026-12-21
 entry_kind: memory
 log:
@@ -114,10 +113,8 @@ segmented prompt file at build time (a `<!-- @box -->` body takes its text from 
 are removed); the crate reads only the assembled files, through `assembled!`:
 - **`server_instructions`** slice — injected at every MCP session start; no cache, no version bump needed
 - **`onboarding_prompt`** slice — returned by the `Onboarding` tool for one project (run from the shell as `codescout onboard`; it is not in the MCP registry): the agent writes two memories (`development-commands`, `gotchas`), asks the user, commits the `.gitignore` change; no version, no stored copy
-- **`build_system_prompt_draft()`** in `builders.rs` — draft of the workspace flow's system prompt
-- **`.codescout/system-prompt.md`** — tracked in git, generated once by `Onboarding` (workspace
-  flow: `src/prompts/workspace_onboarding_prompt.md`), injected into every codescout session in
-  this repo at project activation. Sweep it whenever the other three are swept.
+- **`build_system_prompt_draft()`** in `builders.rs` — draft of the workspace system prompt, embedded in `onboarding-workspace-synthesis.md`
+- **`.codescout/system-prompt.md`** — tracked in git, generated once by workspace `Onboarding` (synthesis step in `src/prompts/builders.rs`), injected into every codescout session in this repo at project activation. Sweep it whenever the other three are swept.
 
 Tests `server::tests::prompt_surfaces_reference_only_real_tools`,
 `prompts::tests::claude_md_contains_no_deprecated_tool_names`, and

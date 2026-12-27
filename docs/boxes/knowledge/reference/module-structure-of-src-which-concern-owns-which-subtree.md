@@ -102,7 +102,7 @@ separate modules declared in `src/lib.rs` (`src/usage/` is the MCP-call-only usa
   retrieval/         — vector backends, embedding config, reranker, transport
   prompts/           — source.md (two `@surface` blocks, each a run of `@seg` segments), builders.rs,
                        source.rs (surface extractor), retired_names.rs, guide_index.rs, guides/,
-                       workspace_onboarding_prompt.md, README.md
+                       README.md
   embed/             — embedding integration (delegates to codescout-embed crate)
   operator_rules/    — operator profiles + compiled-in rule ledger
   usage/             — usage.db recorder (MCP calls only — Bash work is invisible to it)

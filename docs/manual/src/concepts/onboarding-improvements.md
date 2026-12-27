@@ -22,14 +22,20 @@ index status) and one prompt:
   else. They go into the memories box, `docs/boxes/memories/core/`, which the
   agent makes once you agree to the commit. Without your yes, or outside the
   root of a git repository, they go to `.codescout/memories/`.
-- **A workspace of several projects:** `subagent_prompt`. The calling agent
-  passes it verbatim to a subagent, which explores and writes the memories, so
-  the main agent's context stays clean.
+- **A workspace of several projects:** `codescout onboard` prints the dispatch
+  steps and writes one prompt file per project
+  (`.codescout/tmp/onboarding-project-<id>.md`) plus one synthesis file
+  (`.codescout/tmp/onboarding-workspace-synthesis.md`) carrying the
+  system-prompt draft and gathered workspace data. Each project is explored in
+  isolation (in parallel via subagents when the client supports them, or
+  sequentially otherwise), writing 3 per-project memories; synthesis then files
+  the 5 workspace memories in `docs/boxes/memories/core/` and generates
+  `.codescout/system-prompt.md`.
 
 ```
 Agent runs codescout onboard
-  -> receives the gathered facts + agent_prompt (or subagent_prompt)
-  -> writes development-commands and gotchas
+  -> single project: receives gathered facts + agent_prompt, writes development-commands and gotchas
+  -> workspace: explores per-project prompt files, then follows synthesis file
   -> main agent continues
 ```
 
@@ -77,8 +83,8 @@ Onboarding picks the starting value for `[embeddings]` from the machine it runs
 on. It writes the recommended option into `.codescout/project.toml` only when
 that option needs no URL and no key; otherwise the built-in default stays and
 the response names the line to set. The full ranked list — every option, with
-the reason it was ranked where it was — travels only in the workspace prompt
-(`subagent_prompt`) under **Model options**.
+the reason it was ranked where it was — travels only in the workspace synthesis
+file (`onboarding-workspace-synthesis.md`) under **Model options**.
 
 ### What each probe is evidence for
 

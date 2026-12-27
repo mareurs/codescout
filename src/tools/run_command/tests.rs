@@ -7,8 +7,7 @@ use super::inner::classify_slow_command;
 use super::*;
 use crate::agent::Agent;
 use crate::prompts::builders::{
-    build_heading_map, build_language_patterns_memory, build_per_project_prompt,
-    build_subagent_epilogue, build_subagent_preamble, build_synthesis_prompt,
+    build_language_patterns_memory, build_per_project_prompt, build_synthesis_prompt,
     build_system_prompt_draft, build_workspace_instructions, language_patterns,
 };
 #[cfg(unix)]
@@ -45,41 +44,6 @@ fn system_prompt_draft_includes_per_project_memory_refs() {
     );
     assert!(draft.contains("api"), "should mention api project");
     assert!(draft.contains("web"), "should mention web project");
-}
-
-#[test]
-fn subagent_preamble_contains_activate_project() {
-    let preamble = build_subagent_preamble();
-    assert!(
-        preamble.contains("onboarding subagent"),
-        "preamble must identify the subagent role"
-    );
-    assert!(
-        preamble.contains("workspace(action=\"activate\""),
-        "preamble must instruct subagent to activate project"
-    );
-    // `workspace(action="activate")` ignores `read_only`: every activation is read-write.
-    assert!(
-        !preamble.contains("read_only"),
-        "preamble must not order a read_only switch the tool ignores"
-    );
-}
-
-#[test]
-fn subagent_epilogue_contains_return_contract() {
-    let epilogue = build_subagent_epilogue();
-    assert!(
-        epilogue.contains("Exploration Summary"),
-        "epilogue must define exploration summary format"
-    );
-    assert!(
-        epilogue.contains("Memories Written"),
-        "epilogue must request memory list"
-    );
-    assert!(
-        epilogue.contains("workspace(action=\"activate\""),
-        "epilogue must instruct subagent to restore project state"
-    );
 }
 
 #[test]
@@ -127,40 +91,46 @@ fn a_foreground_call_that_the_client_would_cut_is_refused() {
 }
 
 #[test]
-fn build_heading_map_extracts_level2_headings() {
-    let prompt = "# Title\n\nIntro text.\n\n## Phase 1: Explore\nStep 1.\nStep 2.\nMore.\n\n## Phase 2: Write\nA.\nB.\n\n## After\nFinal.\n";
-    let sections = build_heading_map(prompt);
-    assert_eq!(sections.len(), 3);
-    assert!(sections[0].starts_with("1. ## Phase 1: Explore"));
-    assert!(sections[0].contains("lines)"));
-    assert!(sections[1].starts_with("2. ## Phase 2: Write"));
-    assert!(sections[2].starts_with("3. ## After"));
-}
-
-#[test]
 fn build_per_project_prompt_contains_project_context() {
-    let project = crate::workspace::DiscoveredProject {
+    let root_project = crate::workspace::DiscoveredProject {
         id: "backend".to_string(),
         relative_root: std::path::PathBuf::from("."),
         languages: vec!["kotlin".to_string(), "java".to_string()],
         manifest: Some("build.gradle.kts".to_string()),
     };
-    let siblings = vec![
-        ("mcp-server".to_string(), vec!["rust".to_string()]),
-        ("python-svc".to_string(), vec!["python".to_string()]),
-    ];
-    let prompt = build_per_project_prompt(&project, &siblings);
+    let mcp_project = crate::workspace::DiscoveredProject {
+        id: "mcp-server".to_string(),
+        relative_root: std::path::PathBuf::from("mcp-server"),
+        languages: vec!["rust".to_string()],
+        manifest: Some("Cargo.toml".to_string()),
+    };
+    let py_project = crate::workspace::DiscoveredProject {
+        id: "python-svc".to_string(),
+        relative_root: std::path::PathBuf::from("python-svc"),
+        languages: vec!["python".to_string()],
+        manifest: Some("pyproject.toml".to_string()),
+    };
+    let all = vec![root_project.clone(), mcp_project.clone(), py_project];
+    let prompt = build_per_project_prompt(&root_project, &all, None);
 
     // Must contain project identity
     assert!(prompt.contains("backend"), "must contain project id");
     assert!(prompt.contains("kotlin"), "must contain languages");
     assert!(prompt.contains("build.gradle.kts"), "must contain manifest");
 
-    // Must contain sibling info (for context, not deep-diving)
-    assert!(prompt.contains("mcp-server"), "must mention siblings");
+    // Root project contains nested members: must list them to skip, NOT say "Do NOT explore sibling projects"
+    assert!(prompt.contains("mcp-server"), "must mention nested member");
+    assert!(
+        prompt.contains("`mcp-server/`") && prompt.contains("`python-svc/`"),
+        "must name nested member directories to skip"
+    );
     assert!(
         prompt.contains("Do NOT deep-dive"),
-        "must warn against sibling deep-dives"
+        "must warn against nested-member deep-dives"
+    );
+    assert!(
+        !prompt.contains("Do NOT explore sibling projects"),
+        "root project prompt must not say 'Do NOT explore sibling projects': {prompt}"
     );
 
     // Must contain exploration steps
@@ -201,6 +171,17 @@ fn build_per_project_prompt_contains_project_context() {
     assert!(
         !prompt.contains("Workspace Memory Synthesis"),
         "must NOT contain workspace synthesis"
+    );
+
+    // A nested member project gets sibling-scoped wording
+    let member_prompt = build_per_project_prompt(&mcp_project, &all, None);
+    assert!(
+        member_prompt.contains("Do NOT explore sibling projects"),
+        "nested member prompt should forbid exploring sibling projects: {member_prompt}"
+    );
+    assert!(
+        member_prompt.contains("python-svc") && member_prompt.contains("backend"),
+        "nested member prompt should list sibling projects: {member_prompt}"
     );
 }
 
@@ -255,9 +236,7 @@ fn build_workspace_instructions_claude_contains_parallel_dispatch() {
         ),
     ];
     let synthesis_path = ".codescout/tmp/onboarding-workspace-synthesis.md";
-    let main_prompt_path = ".codescout/tmp/onboarding-prompt.md";
-    let instructions =
-        build_workspace_instructions(main_prompt_path, &project_prompts, synthesis_path, true);
+    let instructions = build_workspace_instructions(&project_prompts, synthesis_path, true);
 
     // Must mention parallel dispatch
     assert!(instructions.contains("parallel") || instructions.contains("PARALLEL"));
@@ -268,22 +247,17 @@ fn build_workspace_instructions_claude_contains_parallel_dispatch() {
     assert!(instructions.contains("onboarding-workspace-synthesis.md"));
     // Must mention subagent
     assert!(instructions.contains("subagent"));
+    // Must NOT reference a second flow file
+    assert!(!instructions.contains("onboarding-prompt.md"));
 }
 
 /// The memories box needs the committed `.gitignore` line, and only the agent that reads these
 /// instructions can ask the user, so the yes and the commit come before any memory is written.
-/// A heading the instructions name is one the prompt file has.
 #[test]
 fn build_workspace_instructions_ask_and_commit_before_the_first_memory() {
     let project_prompts = vec![("backend".to_string(), "PROJECT-PROMPT.md".to_string())];
-    let main_prompt = crate::prompts::load_prompt("workspace_onboarding_prompt.md");
     for subagent_capable in [true, false] {
-        let text = build_workspace_instructions(
-            "MAIN-PROMPT.md",
-            &project_prompts,
-            "SYNTHESIS.md",
-            subagent_capable,
-        );
+        let text = build_workspace_instructions(&project_prompts, "SYNTHESIS.md", subagent_capable);
         let at = |needle: &str| {
             text.find(needle)
                 .unwrap_or_else(|| panic!("`{needle}` is missing: {text}"))
@@ -291,12 +265,6 @@ fn build_workspace_instructions_ask_and_commit_before_the_first_memory() {
         assert!(at("Ask the user") < at("`gitignore_commit`"), "{text}");
         assert!(at("`gitignore_commit`") < at("PROJECT-PROMPT.md"), "{text}");
         assert!(at("PROJECT-PROMPT.md") < at("SYNTHESIS.md"), "{text}");
-        for heading in text.split('"').filter(|s| s.starts_with("## ")) {
-            assert!(
-                main_prompt.contains(heading),
-                "no `{heading}` in the prompt"
-            );
-        }
     }
 }
 
@@ -321,15 +289,6 @@ fn build_synthesis_prompt_files_the_workspace_memories_in_the_box() {
         1,
         "{prompt}"
     );
-    for phase in ["## Phase 5", "## Workspace-Scope Memories"] {
-        let main = crate::prompts::load_prompt("workspace_onboarding_prompt.md");
-        let section = main.split(phase).nth(1).expect(phase);
-        let section = section.split("\n## ").next().unwrap();
-        assert!(
-            section.contains("codescout box memories/core add"),
-            "{phase}: {section}"
-        );
-    }
 }
 
 /// The names a prompt gives its memories, from its `### <n>. `<name>`` headings.
@@ -352,7 +311,7 @@ fn no_workspace_memory_has_the_name_of_a_member_memory() {
         languages: vec!["rust".to_string()],
         manifest: None,
     };
-    let member = build_per_project_prompt(&project, &[]);
+    let member = build_per_project_prompt(&project, &[], None);
     let member = memory_names(&member);
     let synthesis = build_synthesis_prompt(&[("backend".to_string(), vec!["rust".to_string()])]);
     let shared = memory_names(&synthesis);
@@ -360,17 +319,6 @@ fn no_workspace_memory_has_the_name_of_a_member_memory() {
     assert_eq!(shared.len(), 5, "{shared:?}");
     for name in &shared {
         assert!(!member.contains(name), "`{name}` is a member memory too");
-    }
-    // The other places that name the five say the same names.
-    let main = crate::prompts::load_prompt("workspace_onboarding_prompt.md");
-    let phase = main.split("## Phase 5").nth(1).expect("Phase 5");
-    let phase = phase.split("\n## ").next().unwrap();
-    for name in &shared {
-        assert!(phase.contains(&format!("- `{name}`")), "`{name}`: {phase}");
-        assert!(
-            main.contains(&format!("### workspace-scope: {name}\n")),
-            "no template for `{name}`"
-        );
     }
 }
 
@@ -396,14 +344,13 @@ fn build_workspace_instructions_generic_is_sequential() {
         ".codescout/tmp/onboarding-project-backend.md".to_string(),
     )];
     let synthesis_path = ".codescout/tmp/onboarding-workspace-synthesis.md";
-    let main_prompt_path = ".codescout/tmp/onboarding-prompt.md";
-    let instructions =
-        build_workspace_instructions(main_prompt_path, &project_prompts, synthesis_path, false);
+    let instructions = build_workspace_instructions(&project_prompts, synthesis_path, false);
 
     assert!(!instructions.contains("subagent"));
     assert!(instructions.contains("onboarding-project-backend.md"));
     // Task 7: read_markdown was folded into read_file (heading-addressed by default).
     assert!(instructions.contains("read_file"));
+    assert!(!instructions.contains("onboarding-prompt.md"));
 }
 
 use std::path::PathBuf;
@@ -582,8 +529,8 @@ async fn onboarding_returns_the_agent_prompt_for_one_project() {
         .as_str()
         .expect("agent_prompt string");
     assert!(
-        result["subagent_prompt"].is_null(),
-        "a single project has no subagent prompt"
+        result["synthesis_prompt"].is_null(),
+        "a single project has no synthesis prompt"
     );
     assert!(prompt.contains("## Gathered Project Data"));
     for gone in [
@@ -4866,11 +4813,11 @@ async fn onboarding_discovers_sub_projects() {
         projects_arr.len()
     );
 
-    // System prompt draft is now inside subagent_prompt
-    let prompt = result["subagent_prompt"].as_str().unwrap();
+    // System prompt draft is inside synthesis_prompt
+    let prompt = result["synthesis_prompt"].as_str().unwrap();
     assert!(
         prompt.contains("mcp-server"),
-        "subagent_prompt should mention mcp-server"
+        "synthesis_prompt should mention mcp-server"
     );
 }
 
@@ -9234,29 +9181,20 @@ async fn onboarding_call_content_includes_workspace_info() {
         "summary should mention workspace mode, got: {summary}"
     );
 
-    // prompt_path must point at the markdown file
-    let prompt_path = parsed["prompt_path"].as_str().unwrap_or("");
+    // Must NOT have prompt_path or onboarding-prompt.md (single flow only)
     assert!(
-        prompt_path.contains("onboarding-prompt.md"),
-        "must have prompt_path pointing to onboarding-prompt.md, got: {prompt_path:?}"
+        parsed.get("prompt_path").is_none(),
+        "workspace call_content must NOT emit a separate prompt_path"
+    );
+    assert!(
+        !root.join(".codescout/tmp/onboarding-prompt.md").exists(),
+        "onboarding-prompt.md must NOT be written"
     );
 
     // Must NOT have output_id
     assert!(
         parsed.get("output_id").is_none(),
         "must NOT have output_id (old buffer pattern removed)"
-    );
-
-    // The file content itself should contain workspace instructions.
-    let full_path = root.join(prompt_path);
-    assert!(
-        full_path.exists(),
-        "onboarding-prompt.md must exist on disk"
-    );
-    let file_content = std::fs::read_to_string(&full_path).unwrap();
-    assert!(
-        file_content.contains("Workspace Survey"),
-        "file content should include workspace instructions"
     );
 
     // Must have project_prompts array (workspace parallel dispatch)
@@ -9269,10 +9207,20 @@ async fn onboarding_call_content_includes_workspace_info() {
         project_prompts.len()
     );
 
-    // Must have synthesis_prompt_path
+    // Must have synthesis_prompt_path, and that file holds the system prompt draft & gathered data
+    let synthesis_path = parsed["synthesis_prompt_path"]
+        .as_str()
+        .expect("workspace call_content must have synthesis_prompt_path");
+    let synthesis_full = root.join(synthesis_path);
     assert!(
-        parsed["synthesis_prompt_path"].as_str().is_some(),
-        "workspace call_content must have synthesis_prompt_path"
+        synthesis_full.exists(),
+        "onboarding-workspace-synthesis.md must exist on disk"
+    );
+    let file_content = std::fs::read_to_string(&synthesis_full).unwrap();
+    assert!(
+        file_content.contains("## System Prompt Draft")
+            && file_content.contains("## Gathered Workspace Data"),
+        "synthesis file must include system prompt draft and gathered workspace data"
     );
 }
 
@@ -9378,13 +9326,13 @@ async fn onboarding_includes_workspace_mode_and_per_project_protected() {
     let result = Onboarding.call(json!({}), &ctx).await.unwrap();
 
     assert_eq!(result["workspace_mode"], true);
-    // per_project_protected_memories is now inside subagent_prompt
+    // per_project_protected_memories is inside synthesis_prompt
     assert!(result.get("per_project_protected_memories").is_none());
-    let prompt = result["subagent_prompt"].as_str().unwrap();
+    let prompt = result["synthesis_prompt"].as_str().unwrap();
     // Each discovered project should have an entry in the serialized protected memories
     assert!(
         prompt.contains("**Per-project protected memories:**"),
-        "subagent_prompt must contain per-project protected memories"
+        "synthesis_prompt must contain per-project protected memories"
     );
     assert!(prompt.contains("api"), "api project must be mentioned");
     assert!(prompt.contains("web"), "web project must be mentioned");
@@ -9446,25 +9394,26 @@ async fn workspace_onboarding_full_flow() {
     // workspace.toml created
     assert!(crate::config::workspace::workspace_config_path(root).exists());
 
-    // subagent_prompt contains workspace sections and system prompt draft
-    let prompt = result["subagent_prompt"].as_str().unwrap();
+    // synthesis_prompt contains workspace synthesis steps, system prompt draft, and gathered data
+    let prompt = result["synthesis_prompt"].as_str().unwrap();
     assert!(
-        prompt.contains("Workspace"),
-        "subagent_prompt should contain workspace content"
+        prompt.contains("## Write Workspace Memories"),
+        "synthesis_prompt should contain workspace memory instructions"
     );
     assert!(
-        prompt.contains("Workspace Survey"),
-        "subagent_prompt should contain Phase 1A"
+        prompt.contains("## Gathered Workspace Data"),
+        "synthesis_prompt should contain gathered workspace data"
     );
 
-    // System prompt draft is inside subagent_prompt
+    // System prompt draft is inside synthesis_prompt
     assert!(prompt.contains("## System Prompt Draft"));
     assert!(prompt.contains("api"));
     assert!(prompt.contains("web"));
     assert!(prompt.contains("memory(project_id="));
 
-    // call_content delivers 1 structured JSON block with prompt_path. The project is onboarded
-    // by the call above, which left its marker; without the marker it is onboarded afresh.
+    // answer_blocks delivers 1 structured JSON block with project_prompts and synthesis_prompt_path.
+    // The project is onboarded by the call above, which left its marker; without the marker it is
+    // onboarded afresh.
     std::fs::remove_file(root.join(".codescout/memories/onboarding.md")).unwrap();
     let content = onboarding_own_blocks(json!({}), &ctx).await.unwrap();
     assert_eq!(
@@ -9475,11 +9424,14 @@ async fn workspace_onboarding_full_flow() {
     let text = content[0].as_text().map(|t| t.text.as_str()).unwrap_or("");
     let parsed: serde_json::Value = serde_json::from_str(text).expect("block must be valid JSON");
 
-    // prompt_path must point to the markdown file
-    let prompt_path = parsed["prompt_path"].as_str().unwrap_or("");
+    // Must NOT have a second flow prompt_path or onboarding-prompt.md
     assert!(
-        prompt_path.contains("onboarding-prompt.md"),
-        "must have prompt_path pointing to onboarding-prompt.md, got: {prompt_path:?}"
+        parsed.get("prompt_path").is_none(),
+        "must NOT emit prompt_path"
+    );
+    assert!(
+        !root.join(".codescout/tmp/onboarding-prompt.md").exists(),
+        "onboarding-prompt.md must NOT exist on disk"
     );
 
     // Must NOT have output_id
@@ -9495,19 +9447,7 @@ async fn workspace_onboarding_full_flow() {
         "summary should mention workspace, got: {summary}"
     );
 
-    // The file on disk has workspace content
-    let full_path = root.join(prompt_path);
-    assert!(
-        full_path.exists(),
-        "onboarding-prompt.md must exist on disk"
-    );
-    let file_content = std::fs::read_to_string(&full_path).unwrap();
-    assert!(
-        file_content.contains("Workspace Survey"),
-        "file content must contain workspace content"
-    );
-
-    // Must have project_prompts (new parallel dispatch fields)
+    // Must have project_prompts (parallel dispatch fields)
     let project_prompts = parsed["project_prompts"]
         .as_array()
         .expect("workspace full flow must have project_prompts");
@@ -9532,13 +9472,17 @@ async fn workspace_onboarding_full_flow() {
         );
     }
 
-    // Must have synthesis_prompt_path
+    // Must have synthesis_prompt_path, with draft and gathered data on disk
     let synthesis_path = parsed["synthesis_prompt_path"]
         .as_str()
         .expect("must have synthesis_prompt_path");
+    let synthesis_full = root.join(synthesis_path);
+    assert!(synthesis_full.exists(), "synthesis file must exist on disk");
+    let file_content = std::fs::read_to_string(&synthesis_full).unwrap();
     assert!(
-        root.join(synthesis_path).exists(),
-        "synthesis file must exist on disk"
+        file_content.contains("## System Prompt Draft")
+            && file_content.contains("## Gathered Workspace Data"),
+        "synthesis file must contain system prompt draft and gathered workspace data"
     );
 
     // format_compact shows workspace info

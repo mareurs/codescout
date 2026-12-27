@@ -5,9 +5,8 @@
 use crate::hardware::{detect_hardware_context, model_options_for_hardware, ModelOption};
 use crate::librarian::identity::repo_name::{self, RepoName, REPO_FILE_REL};
 use crate::prompts::builders::{
-    build_heading_map, build_language_patterns_memory, build_per_project_prompt,
-    build_subagent_epilogue, build_subagent_preamble, build_synthesis_prompt,
-    build_system_prompt_draft, build_workspace_instructions,
+    build_language_patterns_memory, build_per_project_prompt, build_synthesis_prompt,
+    build_system_prompt_draft, build_workspace_instructions, fence_markdown_block,
 };
 use serde_json::{json, Value};
 
@@ -411,9 +410,9 @@ impl Onboarding {
                 ));
             }
 
-            // A workspace: write the prompt to a temp markdown file and return compact
-            // instructions with heading navigation.
-            if let Some(prompt) = val["subagent_prompt"].as_str() {
+            // A workspace: write per-project prompt files and one synthesis file (which carries
+            // the system-prompt draft and gathered workspace data), and return the single flow.
+            if let Some(synthesis_prompt) = val["synthesis_prompt"].as_str() {
                 let compact = format_onboarding(&val);
 
                 let root = ctx
@@ -422,99 +421,56 @@ impl Onboarding {
                     .await?;
                 let tmp_dir = root.join(".codescout").join("tmp");
                 std::fs::create_dir_all(&tmp_dir)?;
-                let prompt_path = tmp_dir.join("onboarding-prompt.md");
-                std::fs::write(&prompt_path, prompt)?;
-                let rel_path = ".codescout/tmp/onboarding-prompt.md";
-                let sections = build_heading_map(prompt);
 
                 let subagent = ctx.client_can_spawn_subagents();
 
-                // For workspaces, also write per-project and synthesis prompt files.
-                let workspace_fields = if val["workspace_mode"].as_bool().unwrap_or(false) {
-                    let projects_val = val["projects"].as_array();
-                    if let Some(projects) = projects_val {
-                        let mut project_prompts = Vec::new();
-                        let all_projects: Vec<(String, Vec<String>)> = projects
-                            .iter()
-                            .filter_map(|p| {
-                                let id = p["id"].as_str()?.to_string();
-                                let langs: Vec<String> = p["languages"]
-                                    .as_array()?
-                                    .iter()
+                let projects = val["projects"].as_array().ok_or_else(|| {
+                    anyhow::anyhow!("a workspace onboarding response lists no projects")
+                })?;
+
+                let discovered: Vec<crate::workspace::DiscoveredProject> = projects
+                    .iter()
+                    .map(|p| crate::workspace::DiscoveredProject {
+                        id: p["id"].as_str().unwrap_or("unknown").to_string(),
+                        relative_root: std::path::PathBuf::from(p["root"].as_str().unwrap_or(".")),
+                        languages: p["languages"]
+                            .as_array()
+                            .map(|a| {
+                                a.iter()
                                     .filter_map(|l| l.as_str().map(String::from))
-                                    .collect();
-                                Some((id, langs))
+                                    .collect()
                             })
-                            .collect();
+                            .unwrap_or_default(),
+                        manifest: p["manifest"].as_str().map(String::from),
+                    })
+                    .collect();
 
-                        for p in projects {
-                            let id = p["id"].as_str().unwrap_or("unknown");
-                            let project = crate::workspace::DiscoveredProject {
-                                id: id.to_string(),
-                                relative_root: std::path::PathBuf::from(
-                                    p["root"].as_str().unwrap_or("."),
-                                ),
-                                languages: p["languages"]
-                                    .as_array()
-                                    .map(|a| {
-                                        a.iter()
-                                            .filter_map(|l| l.as_str().map(String::from))
-                                            .collect()
-                                    })
-                                    .unwrap_or_default(),
-                                manifest: p["manifest"].as_str().map(String::from),
-                            };
-                            let siblings: Vec<(String, Vec<String>)> = all_projects
-                                .iter()
-                                .filter(|(sid, _)| sid != id)
-                                .cloned()
-                                .collect();
+                let mut project_prompts = Vec::with_capacity(discovered.len());
+                for (project, raw_project) in discovered.iter().zip(projects.iter()) {
+                    let protected = raw_project.get("protected_memories");
+                    let prompt_content = build_per_project_prompt(project, &discovered, protected);
+                    let file_name = format!("onboarding-project-{}.md", project.id);
+                    let file_path = tmp_dir.join(&file_name);
+                    std::fs::write(&file_path, &prompt_content)?;
 
-                            let prompt_content = build_per_project_prompt(&project, &siblings);
-                            let file_name = format!("onboarding-project-{}.md", id);
-                            let file_path = tmp_dir.join(&file_name);
-                            std::fs::write(&file_path, &prompt_content)?;
+                    let rel = format!(".codescout/tmp/{}", file_name);
+                    project_prompts.push((project.id.clone(), rel));
+                }
 
-                            let rel = format!(".codescout/tmp/{}", file_name);
-                            project_prompts.push((id.to_string(), rel));
-                        }
+                // Write synthesis prompt (includes system-prompt draft and gathered workspace data)
+                let synthesis_file = tmp_dir.join("onboarding-workspace-synthesis.md");
+                std::fs::write(&synthesis_file, synthesis_prompt)?;
+                let synthesis_path = ".codescout/tmp/onboarding-workspace-synthesis.md".to_string();
 
-                        // Write synthesis prompt
-                        let synthesis_content = build_synthesis_prompt(&all_projects);
-                        let synthesis_file = tmp_dir.join("onboarding-workspace-synthesis.md");
-                        std::fs::write(&synthesis_file, &synthesis_content)?;
-                        let synthesis_rel =
-                            ".codescout/tmp/onboarding-workspace-synthesis.md".to_string();
+                let ws_instructions =
+                    build_workspace_instructions(&project_prompts, &synthesis_path, subagent);
 
-                        // Build workspace-specific instructions (overrides the single-project ones)
-                        let ws_instructions = build_workspace_instructions(
-                            rel_path,
-                            &project_prompts,
-                            &synthesis_rel,
-                            subagent,
-                        );
-
-                        Some((project_prompts, synthesis_rel, ws_instructions))
-                    } else {
-                        None
-                    }
-                } else {
-                    None
-                };
-
-                // A subagent prompt exists only in workspace mode, whose response lists the projects.
-                let (project_prompts, synthesis_path, ws_instructions) = workspace_fields
-                    .ok_or_else(|| {
-                        anyhow::anyhow!("a workspace onboarding response lists no projects")
-                    })?;
                 let pp_json: Vec<Value> = project_prompts
                     .iter()
                     .map(|(id, path)| serde_json::json!({ "id": id, "path": path }))
                     .collect();
                 let mut response = serde_json::json!({
-                    "prompt_path": rel_path,
                     "summary": compact,
-                    "sections": sections,
                     "project_prompts": pp_json,
                     "synthesis_prompt_path": synthesis_path,
                     "instructions": ws_instructions,
@@ -524,8 +480,9 @@ impl Onboarding {
 
                 return Ok((
                     vec![rmcp::model::Content::text(
-                        serde_json::to_string_pretty(&response)
-                            .unwrap_or_else(|_| format!("{{\"prompt_path\":\"{rel_path}\"}}")),
+                        serde_json::to_string_pretty(&response).unwrap_or_else(|_| {
+                            format!("{{\"synthesis_prompt_path\":\"{synthesis_path}\"}}")
+                        }),
                     )],
                     val,
                 ));
@@ -1314,12 +1271,34 @@ async fn gather_per_project_protected(
             Some(project.relative_root.as_path()),
         );
         let project_root = root.join(&project.relative_root);
+        // Merge workspace-level protected topics with any configured in this member's own
+        // `.codescout/project.toml` (`[memory].protected`).
+        let mut effective_protected = protected.clone();
+        let member_config_path = project_root.join(PROJECT_TOML_REL);
+        if member_config_path != root.join(PROJECT_TOML_REL) {
+            if let Ok(text) = crate::util::fs::read_regular_config_text(&member_config_path) {
+                if let Ok(doc) = toml::from_str::<toml::Table>(&text) {
+                    if let Some(arr) = doc
+                        .get("memory")
+                        .and_then(|m| m.get("protected"))
+                        .and_then(|p| p.as_array())
+                    {
+                        for topic in arr.iter().filter_map(|v| v.as_str()) {
+                            if !effective_protected.iter().any(|t| t == topic) {
+                                effective_protected.push(topic.to_string());
+                            }
+                        }
+                    }
+                }
+            }
+        }
         // Read-only: `gather_protected_memory_state` only calls `read` and
         // `exists`. `from_dir`'s `create_dir_all` made this loop materialise
         // `projects/<id>/memories` for every project in the workspace as a
         // side effect of reporting staleness.
         let store = crate::memory::MemoryStore::from_dir_readonly(mem_dir.clone());
-        let state = gather_protected_memory_state(&store, &mem_dir, &project_root, &protected);
+        let state =
+            gather_protected_memory_state(&store, &mem_dir, &project_root, &effective_protected);
         map.insert(project.id.clone(), state);
     }
     (true, Some(Value::Object(map)))
@@ -1550,9 +1529,9 @@ async fn perform_full_onboarding(
     // Build the key-files manifest for the prompt (paths only, no content)
     let key_files = build_key_files(&gathered);
 
-    // Build the onboarding instruction prompt
+    // Context shared between the single-project prompt and the workspace synthesis file
     let is_workspace = gathered.projects.len() > 1;
-    let prompt = crate::prompts::build_onboarding_prompt(&crate::prompts::OnboardingContext {
+    let onboarding_ctx = crate::prompts::OnboardingContext {
         languages: &lang_list,
         top_level: &top_level,
         key_files: &key_files,
@@ -1565,20 +1544,7 @@ async fn perform_full_onboarding(
         index_unchecked: index_status["unchecked"].as_str(),
         projects: &gathered.projects,
         is_workspace,
-    });
-
-    let discovered_projects: Vec<serde_json::Value> = gathered
-        .projects
-        .iter()
-        .map(|p| {
-            serde_json::json!({
-                "id": p.id,
-                "root": crate::util::fs::to_forward_slash(&p.relative_root),
-                "languages": p.languages,
-                "manifest": p.manifest,
-            })
-        })
-        .collect();
+    };
 
     let features_suggestion = gathered.features_md.is_none().then_some(
         "No FEATURES.md found. Consider creating docs/FEATURES.md to document \
@@ -1590,10 +1556,31 @@ async fn perform_full_onboarding(
     let (workspace_mode, per_project_protected) =
         gather_per_project_protected(ctx, &root, &gathered).await;
 
+    let discovered_projects: Vec<serde_json::Value> = gathered
+        .projects
+        .iter()
+        .map(|p| {
+            let mut obj = serde_json::json!({
+                "id": p.id,
+                "root": crate::util::fs::to_forward_slash(&p.relative_root),
+                "languages": p.languages,
+                "manifest": p.manifest,
+            });
+            if let Some(pm) = per_project_protected
+                .as_ref()
+                .and_then(|map| map.get(&p.id))
+                .filter(|v| v.as_object().is_some_and(|o| !o.is_empty()))
+            {
+                obj["protected_memories"] = pm.clone();
+            }
+            obj
+        })
+        .collect();
+
     // One project: the agent that reads the response follows the prompt itself. A workspace:
-    // a subagent prompt (preamble + prompt + system prompt draft + gathered data + epilogue)
-    // that the workspace flow reads from a file.
-    let (agent_prompt, subagent_prompt) = if workspace_mode {
+    // the synthesis file carries the synthesis steps, the system-prompt draft, and the gathered
+    // workspace data; per-project prompt files are written beside it by `answer_blocks`.
+    let (agent_prompt, synthesis_prompt) = if workspace_mode {
         let libraries: Vec<crate::library::registry::LibraryEntry> = ctx
             .agent
             .with_project_at(ctx.workspace_override.as_deref(), |p| {
@@ -1614,17 +1601,24 @@ async fn perform_full_onboarding(
             &mut system_prompt_draft,
         )
         .await;
-        let mut sp = build_subagent_preamble();
-        sp.push_str(&prompt);
+        let all_projects: Vec<(String, Vec<String>)> = gathered
+            .projects
+            .iter()
+            .map(|p| (p.id.clone(), p.languages.clone()))
+            .collect();
+        let mut sp = build_synthesis_prompt(&all_projects);
         if !system_prompt_draft.is_empty() {
-            sp.push_str("\n\n## System Prompt Draft\n\n");
-            sp.push_str(&system_prompt_draft);
+            sp.push_str("\n---\n\n## System Prompt Draft\n\n");
+            sp.push_str(&fence_markdown_block(&system_prompt_draft));
         }
         if let Some(suggestion) = features_suggestion {
-            sp.push_str(&format!("\n\n> {suggestion}"));
+            sp.push_str("\n---\n\n## Optional: FEATURES.md\n\n");
+            sp.push_str(&format!("> {suggestion}\n"));
         }
-        // Append gathered data that the subagent needs
-        sp.push_str("\n\n## Gathered Data\n\n");
+        sp.push_str("\n---\n\n## Gathered Workspace Data\n\n");
+        sp.push_str(&crate::prompts::format_gathered_project_data(
+            &onboarding_ctx,
+        ));
         sp.push_str(&format!(
             "**Hardware:** {}\n\n",
             serde_json::to_string_pretty(&hw).unwrap_or_default()
@@ -1647,10 +1641,9 @@ async fn perform_full_onboarding(
                 ));
             }
         }
-        sp.push_str(&build_subagent_epilogue());
         (None, Some(sp))
     } else {
-        let mut ap = prompt;
+        let mut ap = crate::prompts::build_onboarding_prompt(&onboarding_ctx);
         if !protected_memories.is_null() {
             ap.push_str(&format!(
                 "\n\n**Protected memories:** {}\n",
@@ -1692,7 +1685,7 @@ async fn perform_full_onboarding(
         "workspace_mode": workspace_mode,
         "projects": discovered_projects,
         "agent_prompt": agent_prompt,
-        "subagent_prompt": subagent_prompt,
+        "synthesis_prompt": synthesis_prompt,
     }))
 }
 
@@ -2085,7 +2078,7 @@ mod tests {
 
         let out = perform_full_onboarding(pinned.clone(), &ctx).await.unwrap();
 
-        let prompt = out["subagent_prompt"].as_str().expect("workspace mode");
+        let prompt = out["synthesis_prompt"].as_str().expect("workspace mode");
         assert!(prompt.contains("pinnedlib"), "{prompt}");
         assert!(!prompt.contains("defaultlib"), "{prompt}");
     }
@@ -2345,8 +2338,49 @@ mod tests {
         );
         let call = regex::Regex::new(r"codescout onboard\b([^`\n]*)").unwrap();
         let flag = regex::Regex::new(r"(?:^|\s)(--?[A-Za-z][-A-Za-z]*)").unwrap();
-        for prompt in ["onboarding_prompt.md", "workspace_onboarding_prompt.md"] {
-            let text = crate::prompts::load_prompt(prompt);
+        let sample_project = crate::workspace::DiscoveredProject {
+            id: "api".to_string(),
+            relative_root: std::path::PathBuf::from("api"),
+            languages: vec!["rust".to_string()],
+            manifest: Some("Cargo.toml".to_string()),
+        };
+        let surfaces = [
+            (
+                "onboarding_prompt.md",
+                crate::prompts::load_prompt("onboarding_prompt.md"),
+            ),
+            (
+                "per_project_prompt",
+                build_per_project_prompt(&sample_project, &[], None),
+            ),
+            (
+                "synthesis_prompt",
+                build_synthesis_prompt(&[("api".to_string(), vec!["rust".to_string()])]),
+            ),
+            (
+                "workspace_instructions_parallel",
+                build_workspace_instructions(
+                    &[(
+                        "api".to_string(),
+                        ".codescout/tmp/onboarding-project-api.md".to_string(),
+                    )],
+                    ".codescout/tmp/onboarding-workspace-synthesis.md",
+                    true,
+                ),
+            ),
+            (
+                "workspace_instructions_sequential",
+                build_workspace_instructions(
+                    &[(
+                        "api".to_string(),
+                        ".codescout/tmp/onboarding-project-api.md".to_string(),
+                    )],
+                    ".codescout/tmp/onboarding-workspace-synthesis.md",
+                    false,
+                ),
+            ),
+        ];
+        for (prompt, text) in surfaces {
             for c in call.captures_iter(&text) {
                 for f in flag.captures_iter(&c[1]) {
                     assert!(
@@ -2394,6 +2428,292 @@ mod tests {
         assert!(
             !root.join(".codescout/tmp/onboarding-prompt.md").exists(),
             "no prompt file is written"
+        );
+    }
+
+    /// Workspace onboarding emits ONE coherent flow: the printed steps, one prompt file per
+    /// project, and one synthesis file carrying the system-prompt draft and gathered workspace
+    /// data. Pins all five contradictions from the two-flow bug:
+    /// 1. Consistent 3 memories per project (no "6/6" / "6 memories").
+    /// 2. Root project (`root == "."`) explicitly skips nested member directories instead of
+    ///    saying "Do NOT explore sibling projects".
+    /// 3. Consistent memory lengths (no competing "40-80" template).
+    /// 4. No fake `"System prompt v<old> -> v<new>"` version string.
+    /// 5. Zero references to codescout-repo-internal files (`memory-templates.md`,
+    ///    `onboarding_prompt.md`, `workspace_onboarding_prompt.md`) or `onboarding-prompt.md`.
+    #[tokio::test]
+    async fn workspace_onboarding_ships_one_coherent_flow() {
+        let d = fresh_repo();
+        let root = d.path().canonicalize().unwrap();
+
+        // Root project (Rust) containing two nested member projects (Rust + Python).
+        std::fs::write(
+            root.join("Cargo.toml"),
+            "[package]\nname = \"root-app\"\nversion = \"0.1.0\"\n",
+        )
+        .unwrap();
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(root.join("src/main.rs"), "fn main() {}\n").unwrap();
+
+        std::fs::create_dir_all(root.join("api/src")).unwrap();
+        std::fs::write(
+            root.join("api/Cargo.toml"),
+            "[package]\nname = \"api\"\nversion = \"0.1.0\"\n",
+        )
+        .unwrap();
+        std::fs::write(root.join("api/src/lib.rs"), "pub fn serve() {}\n").unwrap();
+
+        std::fs::create_dir_all(root.join("worker")).unwrap();
+        std::fs::write(
+            root.join("worker/pyproject.toml"),
+            "[project]\nname = \"worker\"\n",
+        )
+        .unwrap();
+        std::fs::write(root.join("worker/app.py"), "def run(): pass\n").unwrap();
+
+        let ctx = project_ctx(&root).await;
+        let blocks = Onboarding.answer_blocks(json!({}), &ctx).await.unwrap().0;
+        assert_eq!(blocks.len(), 1, "{blocks:?}");
+        let text = blocks[0].as_text().map(|t| t.text.as_str()).unwrap_or("");
+        let parsed: Value = serde_json::from_str(text).expect("one JSON block");
+
+        // No second flow file (`onboarding-prompt.md`, `prompt_path`, or `sections`).
+        assert!(
+            parsed.get("prompt_path").is_none(),
+            "workspace onboarding must not emit a competing prompt_path: {text}"
+        );
+        assert!(
+            parsed.get("sections").is_none(),
+            "workspace onboarding must not emit sections for a removed prompt file: {text}"
+        );
+        assert!(
+            !root.join(".codescout/tmp/onboarding-prompt.md").exists(),
+            "onboarding-prompt.md must not be written"
+        );
+
+        let instructions = parsed["instructions"]
+            .as_str()
+            .expect("workspace instructions");
+        let synthesis_rel = parsed["synthesis_prompt_path"]
+            .as_str()
+            .expect("synthesis_prompt_path");
+        let synthesis_text = std::fs::read_to_string(root.join(synthesis_rel))
+            .expect("synthesis file exists on disk");
+
+        let project_prompts = parsed["project_prompts"]
+            .as_array()
+            .expect("project_prompts array");
+        assert_eq!(
+            project_prompts.len(),
+            3,
+            "root + api + worker: {project_prompts:?}"
+        );
+
+        let mut all_texts: Vec<(&str, String)> = vec![
+            ("instructions", instructions.to_string()),
+            ("synthesis", synthesis_text.clone()),
+        ];
+
+        let mut saw_root = false;
+        let mut saw_nested_member = false;
+        for pp in project_prompts {
+            let id = pp["id"].as_str().expect("project id");
+            let rel = pp["path"].as_str().expect("project path");
+            let body = std::fs::read_to_string(root.join(rel))
+                .unwrap_or_else(|e| panic!("missing per-project prompt {rel}: {e}"));
+
+            // Exactly 3 per-project memories matching synthesis readback, with explicit
+            // homes for per-project build/test commands, domain terms, and gotchas.
+            for required in [
+                "`project-overview`",
+                "`architecture`",
+                "`conventions`",
+                "per-project build/test/run commands",
+                "project-specific domain terms",
+                "project-specific gotchas",
+            ] {
+                assert!(body.contains(required), "{id} missing {required}:\n{body}");
+            }
+
+            if body.contains("- **Root:** .\n") {
+                saw_root = true;
+                assert!(
+                    !body.contains("Do NOT explore sibling projects"),
+                    "root project prompt must not tell the root to avoid sibling projects:\n{body}"
+                );
+                assert!(
+                    body.contains("Nested member projects")
+                        && body.contains("`api/`")
+                        && body.contains("`worker/`")
+                        && body.contains("including its own source directories"),
+                    "root project prompt must preserve its own source dirs and list nested member directories to skip:\n{body}"
+                );
+            } else {
+                saw_nested_member = true;
+                assert!(
+                    body.contains("Do NOT explore sibling projects"),
+                    "nested member prompt should scope to its own root:\n{body}"
+                );
+            }
+
+            all_texts.push(("project", body));
+        }
+        assert!(saw_root, "expected a root (`.`) project in the workspace");
+        assert!(saw_nested_member, "expected nested member projects");
+
+        // Synthesis file carries the system-prompt draft and gathered workspace data, and
+        // names the exact per-project memory homes matching `build_per_project_prompt`.
+        for required in [
+            "## Generate System Prompt",
+            "## System Prompt Draft",
+            "## Optional: FEATURES.md",
+            "## Gathered Workspace Data",
+            "**Discovered projects:**",
+            "**Hardware:**",
+            "**Model options:**",
+            "**Protected memories:**",
+            "**Per-project protected memories:**",
+            ".codescout/system-prompt.md",
+            "get_guide(\"scribe\")",
+            "get_guide(\"box\")",
+            "live in each project's `project-overview` memory",
+            "live in each project's `project-overview` / `architecture` memory",
+            "live in each project's `conventions` memory",
+        ] {
+            assert!(
+                synthesis_text.contains(required),
+                "synthesis file missing {required:?}"
+            );
+        }
+
+        // `read_file(..., heading="## System Prompt Draft")` must return the complete draft
+        // (not cut off at the draft's `# Project — Code Explorer Guidance` H1) and exclude
+        // `## Optional: FEATURES.md` and `## Gathered Workspace Data`.
+        let draft_range = crate::markdown::headings::resolve_section_range(
+            &synthesis_text,
+            "## System Prompt Draft",
+        )
+        .expect("resolve_section_range for ## System Prompt Draft");
+        let synthesis_lines: Vec<&str> = synthesis_text.lines().collect();
+        let draft_section =
+            synthesis_lines[draft_range.heading_line - 1..draft_range.end_line].join("\n");
+        for in_draft in [
+            "# Project — Code Explorer Guidance",
+            "## Entry Points",
+            "## Project Rules",
+            "## Workspace Projects",
+        ] {
+            assert!(
+                draft_section.contains(in_draft),
+                "resolved ## System Prompt Draft section missing {in_draft:?}:\n{draft_section}"
+            );
+        }
+        for outside_draft in [
+            "## Optional: FEATURES.md",
+            "No FEATURES.md found",
+            "## Gathered Workspace Data",
+        ] {
+            assert!(
+                !draft_section.contains(outside_draft),
+                "resolved ## System Prompt Draft section must not contain {outside_draft:?}:\n{draft_section}"
+            );
+        }
+
+        // No forbidden contradictions or unreadable codescout-repo-internal file names anywhere.
+        for (label, body) in &all_texts {
+            for forbidden in [
+                "memory-templates.md",
+                "onboarding_prompt.md",
+                "workspace_onboarding_prompt.md",
+                "onboarding-prompt.md",
+                "6/6",
+                "6 memories",
+                "40-80",
+                "40–80",
+                "v<old>",
+                "System prompt v",
+                "Workspace Survey",
+            ] {
+                assert!(
+                    !body.contains(forbidden),
+                    "{label} must not contain {forbidden:?}:\n{body}"
+                );
+            }
+        }
+    }
+
+    /// A project's protected memories must be surfaced in its OWN per-project prompt BEFORE
+    /// the subagent writes, with preserve/merge guidance (not buried only in the synthesis
+    /// file that runs after every subagent has already written).
+    #[tokio::test]
+    async fn per_project_prompt_surfaces_protected_memories_before_writing() {
+        let d = fresh_repo();
+        let root = d.path().canonicalize().unwrap();
+
+        std::fs::create_dir_all(root.join(".codescout")).unwrap();
+        std::fs::write(
+            root.join(".codescout/project.toml"),
+            "[project]\nname = \"ws\"\n\n[memory]\nprotected = [\"conventions\"]\n",
+        )
+        .unwrap();
+
+        std::fs::create_dir_all(root.join("api/src")).unwrap();
+        std::fs::write(
+            root.join("api/Cargo.toml"),
+            "[package]\nname = \"api\"\nversion = \"0.1.0\"\n",
+        )
+        .unwrap();
+        std::fs::write(root.join("api/src/lib.rs"), "pub fn api() {}\n").unwrap();
+
+        std::fs::create_dir_all(root.join("web")).unwrap();
+        std::fs::write(root.join("web/package.json"), "{\"name\":\"web\"}\n").unwrap();
+        std::fs::write(root.join("web/index.ts"), "export const x = 1;\n").unwrap();
+
+        // Pre-populate an existing user-authored `conventions` memory for `api`.
+        let api_mem = root.join(".codescout/projects/api/memories");
+        std::fs::create_dir_all(&api_mem).unwrap();
+        std::fs::write(
+            api_mem.join("conventions.md"),
+            "# API Conventions\n\nAlways wrap errors with anyhow::Context.\n",
+        )
+        .unwrap();
+
+        let ctx = project_ctx(&root).await;
+        let blocks = Onboarding.answer_blocks(json!({}), &ctx).await.unwrap().0;
+        let text = blocks[0].as_text().map(|t| t.text.as_str()).unwrap_or("");
+        let parsed: Value = serde_json::from_str(text).expect("one JSON block");
+
+        let api_prompt_path = parsed["project_prompts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|pp| pp["id"].as_str() == Some("api"))
+            .and_then(|pp| pp["path"].as_str())
+            .expect("api project prompt");
+        let api_prompt = std::fs::read_to_string(root.join(api_prompt_path)).unwrap();
+
+        assert!(
+            api_prompt.contains("Protected Memories"),
+            "api prompt must include Protected Memories guidance:\n{api_prompt}"
+        );
+        assert!(
+            api_prompt.contains("`conventions`")
+                && api_prompt.contains("preserve")
+                && api_prompt.contains("merge"),
+            "api prompt must name `conventions` and instruct preserve/merge:\n{api_prompt}"
+        );
+        assert!(
+            api_prompt.contains("Always wrap errors with anyhow::Context."),
+            "api prompt must include the existing protected memory content:\n{api_prompt}"
+        );
+        // The protected guidance must appear BEFORE the write instructions for the 3 memories.
+        let protected_at = api_prompt.find("Protected Memories").unwrap();
+        let write_at = api_prompt
+            .find("Write these memories using `memory(action=\"write\"")
+            .unwrap();
+        assert!(
+            protected_at < write_at,
+            "protected memory guidance must precede the write instructions"
         );
     }
 
