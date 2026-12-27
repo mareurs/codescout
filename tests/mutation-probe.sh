@@ -621,6 +621,7 @@ eq   "31 no sibling pool created beside linked worktree" "$([ -e "$WT.worktrees"
 has  "31 probes linked worktree's own committed files" "$OUT" "COMMITTED-ON-BRANCH"
 has  "31 carries linked worktree's uncommitted tracked edit" "$OUT" "DIRTY-IN-LINKED-WT"
 has  "31 carries linked worktree's untracked file" "$OUT" "UNTRACKED-IN-LINKED-WT"
+eq   "31 main checkout has no dirty src files" "$(git -C "$R" status --short -- src)" ""
 eq   "31 main checkout is untouched" "$(grep -c 'guard();' "$R/src/lib.rs")" "1"
 eq   "31 linked worktree is untouched" "$(grep -c 'branch_guard();' "$WT/src/lib.rs")" "1"
 # A subsequent probe from the main checkout reuses the same slot and resets it to main's HEAD.
@@ -635,24 +636,41 @@ git -C "$WT" checkout -- . && rm -f "$WT/src/wt_untracked.rs"
 git -C "$R" worktree remove "$WT" 2>/dev/null; RM_RC=$?
 eq   "31 git worktree remove succeeds cleanly" "$RM_RC" "0"
 eq   "31 linked worktree is gone" "$([ -e "$WT" ] && echo exists || echo gone)" "gone"
-eq   "31 no orphan .worktrees dir beside removed worktree" "$([ -e "$WT.worktrees" ] && echo exists || echo absent)" "absent"
 eq   "31 git worktree list holds only main and main's slot-0" "$(git -C "$R" worktree list | wc -l | tr -d ' ')" "2"
 
 # 32. Reusing an ALREADY-EXISTING main-created slot from a linked worktree resets it to
-#     the linked worktree's own HEAD (the `else` branch of slot creation).
+#     the linked worktree's own HEAD (the `else` branch of slot creation), verified on
+#     non-`--file` committed files (not only `--file`, which is copied unconditionally).
+#     A failed reset (e.g. stale index.lock) refuses cleanly instead of probing a stale tree.
 R=$(newrepo)
+printf '// MAIN-HEAD-OTHER\n' > "$R/src/other.rs"
+git -C "$R" add -A >/dev/null; git -C "$R" commit -qm main-other
 run "$R" "$SID" --file src/lib.rs --find 'guard();' --replace '' -- true
 eq   "32 main creates slot-0 first" "$(tree_of "$OUT")" "$R.worktrees/mutation-slot-0"
 WT="$R/.worktrees/wt-reuse"
 git -C "$R" worktree add -q -b wt-reuse "$WT" HEAD
 printf 'fn a() {\n    wt_reuse_guard();\n    return;\n}\n' > "$WT/src/lib.rs"
+printf '// WT-REUSE-BRANCH-OTHER\n' > "$WT/src/other.rs"
+printf '// WT-REUSE-BRANCH-NEW\n' > "$WT/src/wt_reuse_only.rs"
 git -C "$WT" add -A >/dev/null; git -C "$WT" commit -qm wt-reuse-commit
-run "$WT" "$SID" --file src/lib.rs --find 'wt_reuse_guard();' --replace '' \
-    -- sh -c 'cat src/lib.rs; echo "running 1 test"'
+run "$WT" "$SID" --file src/lib.rs --find 'wt_reuse_guard();' --replace 'MUTATED_LINE();' \
+    -- sh -c 'cat src/lib.rs src/other.rs src/wt_reuse_only.rs 2>/dev/null; echo "running 1 test"'
 eq   "32 linked worktree reuses slot-0 and probes its own HEAD" "$RC" "0"
 eq   "32 reused tree is main's slot-0" "$(tree_of "$OUT")" "$R.worktrees/mutation-slot-0"
 eq   "32 no sibling pool created beside linked worktree" "$([ -e "$WT.worktrees" ] && echo exists || echo absent)" "absent"
-hasnt "32 mutation applied in reused slot" "$OUT" "wt_reuse_guard();"
+has  "32 positive content check: replacement is present in reused slot" "$OUT" "MUTATED_LINE();"
+hasnt "32 mutation removed original guard in reused slot" "$OUT" "wt_reuse_guard();"
+has  "32 reused slot reset non---file modified file to linked worktree HEAD" "$OUT" "WT-REUSE-BRANCH-OTHER"
+hasnt "32 reused slot dropped main HEAD version of non---file" "$OUT" "MAIN-HEAD-OTHER"
+has  "32 reused slot checked out non---file committed only on linked branch" "$OUT" "WT-REUSE-BRANCH-NEW"
+# Stale index.lock in the reused slot must refuse with exit 2 and never run the test command.
+SLOT_LOCK32="$R/.git/worktrees/mutation-slot-0/index.lock"
+: > "$SLOT_LOCK32"
+run "$WT" "$SID" --file src/lib.rs --find 'wt_reuse_guard();' --replace '' -- touch "$WORK/ran32"
+rm -f "$SLOT_LOCK32"
+eq   "32 failed slot reset exits 2" "$RC" "2"
+has  "32 failed slot reset says why" "$OUT" "could not reset isolated worktree"
+eq   "32 failed slot reset did not run test command" "$([ -e "$WORK/ran32" ] && echo ran || echo none)" "none"
 
 # 33. Concurrent runs from main checkout and a linked worktree share the main pool without
 #     colliding, and tending from the linked worktree reclaims extra slots in the main pool.
@@ -692,6 +710,20 @@ eq   "34 slot lives beside the bare repo" "$(tree_of "$OUT")" "$BARE34.worktrees
 eq   "34 no sibling pool created beside bare-repo linked worktree" "$([ -e "$BWT34.worktrees" ] && echo exists || echo absent)" "absent"
 git -C "$BARE34" worktree remove "$BWT34" 2>/dev/null; RM34_RC=$?
 eq   "34 bare-repo linked worktree removes cleanly" "$RM34_RC" "0"
+
+# 35. Paths with spaces in both main checkout and linked worktree resolve the main pool cleanly.
+SREPO35="$WORK/space repo $RANDOM"
+mkdir -p "$SREPO35/src"
+git -C "$SREPO35" init -q
+git -C "$SREPO35" config user.email t@t; git -C "$SREPO35" config user.name t
+printf 'fn a() {\n    guard();\n    return;\n}\n' > "$SREPO35/src/lib.rs"
+git -C "$SREPO35" add -A >/dev/null; git -C "$SREPO35" commit -qm init
+SWT35="$SREPO35/.worktrees/wt with space"
+git -C "$SREPO35" worktree add -q -b space-wt "$SWT35" HEAD
+run "$SWT35" "$SID" --file src/lib.rs --find 'guard();' --replace '' -- true
+eq   "35 linked worktree with spaces in path succeeds" "$RC" "0"
+eq   "35 slot lives in main checkout's pool with spaces" "$(tree_of "$OUT")" "$SREPO35.worktrees/mutation-slot-0"
+eq   "35 no sibling pool beside linked worktree with spaces" "$([ -e "$SWT35.worktrees" ] && echo exists || echo absent)" "absent"
 
 echo
 echo "mutation-probe: $PASS passed, $FAIL failed"

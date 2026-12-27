@@ -162,27 +162,27 @@ mkdir -p "$MARKER_DIR"
 . "$(dirname "${BASH_SOURCE[0]}")/slot-pool.sh" || exit 2
 gate_turn_take mutation-probe || exit 2
 
-# Resolve the root that owns the slot pool. When invoked from a linked worktree
-# (`.worktrees/<name>` or elsewhere), return the main checkout root so slots live
-# in `<main>.worktrees` and are shared and tended across the repository instead of
-# leaving an orphaned `<linked>.worktrees` tree and lock file behind after
-# `git worktree remove`. When not in a linked worktree (`git_dir == common`, including
-# the main checkout and a submodule's primary tree), return `$root`. For a linked
-# worktree of a bare repository, return the bare common dir so slots sit beside it.
+# Resolve the root that owns the slot pool. When not in a linked worktree
+# (`git_dir == common`, including the main checkout and a submodule's or
+# `--separate-git-dir` repo's primary tree), return `$root`. When invoked from
+# a linked worktree (`git_dir != common`):
+#   - if `common` ends in `/.git` (standard non-bare repo), return the main
+#     checkout root (`${common%/.git}`) so slots live in `<main>.worktrees`,
+#     shared and tended across the repository instead of leaving an orphaned
+#     `<linked>.worktrees` tree and lock file behind after `git worktree remove`;
+#   - otherwise (bare repository, or a linked worktree of a submodule or
+#     `--separate-git-dir` repo), return `$common` so slots live beside the
+#     common git dir in `<common>.worktrees` rather than beside the linked tree.
+# Uses plain `--git-common-dir` / `--git-dir` + `cd && pwd -P` (not
+# `--path-format=absolute`, which git < 2.31 echoes literally with exit 0).
 resolve_pool_root() {
     local root="$1" common git_dir
-    common=$(git -C "$root" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || {
-        common=$(git -C "$root" rev-parse --git-common-dir 2>/dev/null) || { printf '%s\n' "$root"; return 0; }
-        if [ "${common#/}" = "$common" ]; then
-            common=$(cd "$root" && cd "$common" 2>/dev/null && pwd -P) || { printf '%s\n' "$root"; return 0; }
-        fi
-    }
-    git_dir=$(git -C "$root" rev-parse --path-format=absolute --git-dir 2>/dev/null) || {
-        git_dir=$(git -C "$root" rev-parse --git-dir 2>/dev/null) || git_dir=""
-        if [ -n "$git_dir" ] && [ "${git_dir#/}" = "$git_dir" ]; then
-            git_dir=$(cd "$root" && cd "$git_dir" 2>/dev/null && pwd -P) || git_dir=""
-        fi
-    }
+    common=$(git -C "$root" rev-parse --git-common-dir 2>/dev/null) || { printf '%s\n' "$root"; return 0; }
+    common=$(cd -- "$root" && cd -- "$common" 2>/dev/null && pwd -P) || { printf '%s\n' "$root"; return 0; }
+    git_dir=$(git -C "$root" rev-parse --git-dir 2>/dev/null) || git_dir=""
+    if [ -n "$git_dir" ]; then
+        git_dir=$(cd -- "$root" && cd -- "$git_dir" 2>/dev/null && pwd -P) || git_dir=""
+    fi
     common="${common%/}"
     git_dir="${git_dir%/}"
     if [ -n "$git_dir" ] && [ "$git_dir" = "$common" ]; then
@@ -257,8 +257,15 @@ if [ "$MODE" = "isolated" ]; then
     else
         # Re-point an existing probe worktree at current HEAD so the mutation is
         # measured against the tree you are actually working on.
-        git -C "$TREE" checkout --detach HEAD >/dev/null 2>&1
-        git -C "$TREE" reset --hard "$(git -C "$ROOT" rev-parse HEAD)" >/dev/null 2>&1
+        head_sha=$(git -C "$ROOT" rev-parse HEAD 2>/dev/null) || {
+            echo "mutation-probe: REFUSING — could not resolve HEAD of $ROOT." >&2
+            exit 2
+        }
+        if ! git -C "$TREE" checkout --detach --force "$head_sha" >/dev/null 2>&1; then
+            echo "mutation-probe: REFUSING — could not reset isolated worktree $TREE to $head_sha." >&2
+            echo "  A verdict from a stale slot would be about another commit. Nothing armed, nothing run." >&2
+            exit 2
+        fi
     fi
 
     # A worktree is created at HEAD, so it does NOT carry your uncommitted work —
