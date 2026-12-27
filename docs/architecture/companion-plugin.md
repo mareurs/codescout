@@ -117,7 +117,8 @@ it, with no notice to a call already in flight.
   the move affected everyone.
 - A subagent cannot move focus to a member of the current workspace; it passes `project_id=` or
   `workspace=`.
-- A subagent that never activates follows the main agent (in OpenCode, its parent).
+- A subagent that never activates keeps the root of its first call: the project of the main agent
+  at that moment (in OpenCode, of its parent).
 - **Codex, and any client without identity:** pass `workspace=<absolute root>` on each call.
 
 After any `workspace(activate, path=foreign)` issued by the top-level session itself,

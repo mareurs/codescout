@@ -55,6 +55,8 @@ writes it in the same side record.
    The response says whom it moved: this subagent, or every caller.
 5. **No `activate`, no change.** A subagent that never activates follows the main agent's project,
    including a later change of it, as today.
+   *Replaced 2026-12-27 (`115752ee8`):* the server stores the root that its first call resolves to, so
+   a later change by the main agent no longer moves it.
 6. **Paths.** A relative path resolves against the caller's root; an absolute path stays as is.
    Both are accepted on every tool that takes a path, and in `run_command`'s `cwd`.
 7. **Surfaces** that say "pass `workspace=` on each call, never `activate`" change in the same
@@ -73,7 +75,8 @@ writes it in the same side record.
 - No companion, or a client without a tool use id: today's behaviour.
 - If the hook fails, a subagent's unpinned call resolves to the main agent's project. The
   `activate` response (point 4) shows this at activation; a later failure stays silent.
-- A fork starts with no root of its own and follows the main agent's project.
+- A fork starts with no root of its own. Its first call gives it the main agent's project of that
+  moment (since `115752ee8`).
 
 ## The plan must verify
 
