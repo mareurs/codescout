@@ -9783,6 +9783,21 @@ mod promote_dead_tests {
         assert!(p.filed("runtime/residuals").is_empty());
     }
 
+    // mutation: ask for the missing target of a fixed kind in place of the kind of the entry.
+    #[tokio::test]
+    async fn a_question_with_no_root_ledger_names_the_missing_ledger() {
+        let p = P::new();
+        p.commit_all();
+        p.add("gone-1", "question", "Keep X?").await;
+        assert_eq!(
+            p.promote(None, &dead, &Recorder::none()).await,
+            [
+                "scratch: gone-1: promoted 0, left open 1 (no target for kind question)",
+                "scratch: no target for question here: runtime/runtime is missing; codescout box scratch --session <id> promote <entry> --to <box>/<collection>",
+            ]
+        );
+    }
+
     // mutation: keep the first line of a refusal only (its hint holds the fix), one reason per
     // target, no cap of the reasons, or no count of the ones left out.
     #[tokio::test]
