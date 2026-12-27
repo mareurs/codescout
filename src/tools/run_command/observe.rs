@@ -8,10 +8,13 @@
 //!    command wrote".
 //! 2. **Live overlay recording (`effect: "write"` / omitted, with an active session)**: snapshots
 //!    dirty working-tree entries before and after the command and records ONLY paths whose on-disk
-//!    `(len, mtime_ns)` actually changed (newly appeared in `git status`, or present in `before`
-//!    with a different on-disk stat afterwards, including deletions/reverts). Index-only transitions
-//!    such as `git add` (` M` -> `M `) and commits (including a peer committing its own dirty file
-//!    mid-command) leave on-disk `(len, mtime_ns)` unchanged and are NOT recorded.
+//!    [`FileStat`] (`len`, `mtime_ns`, plus `ctime_ns` and `ino` on Unix) actually changed (newly
+//!    appeared in `git status` with a fresh inode change timestamp, or present in `before` with a
+//!    different on-disk stat afterwards, including deletions/reverts; note `chmod` and hard-link
+//!    changes also update `ctime` on Unix). Index-only transitions such as `git add` (` M` -> `M `),
+//!    `git reset --soft HEAD~1`, `git reset HEAD~1`, `git rm --cached`, and commits (including a
+//!    peer committing its own dirty file mid-command) leave on-disk [`FileStat`] unchanged and are
+//!    NOT recorded.
 //!    Clean-tree `HEAD` moves (e.g. `git checkout` / `git pull` on a clean tree) are intentionally
 //!    not tracked by write-overlay diffing: in a shared checkout a peer committing mid-command
 //!    advances `HEAD` without this command touching any files.
@@ -19,7 +22,8 @@
 //! # What a value does and does not mean
 //!
 //! The telemetry snapshot sees two things: where HEAD points, and every path `git status` lists
-//! (status letters, size, mtime). A value is a statement about THAT and nothing wider.
+//! (status letters, plus [`FileStat`]: size, `mtime`, and on Unix `ctime` and `ino`). A value is
+//! a statement about THAT and nothing wider.
 //!
 //! - `true` — HEAD moved, or a listed path differed, between the two snapshots. It does NOT
 //!   say the command did it: on a checkout shared with other sessions a peer's edit or commit
@@ -31,8 +35,9 @@
 //!   pinned or named: gitignored paths (`target/`, `.codescout/`); anything outside the
 //!   repository (a write to `$HOME` or `/tmp`); a change that was undone before the second
 //!   snapshot; a write the command made and a peer session reverted (or the reverse); a
-//!   branch switch to the same commit; and a rewrite of an already-dirty file that leaves
-//!   size and mtime unchanged.
+//!   branch switch to the same commit; and on non-Unix a rewrite of an already-dirty file that
+//!   leaves size and mtime unchanged (on Unix `ctime` and `ino` catch in-place writes, renames,
+//!   and `chmod`/hard-link changes too).
 //! - no value — nothing was observed for `usage::observed`: the call declared `write`, ran in the
 //!   background (the call returns before the command finishes, so "unchanged" would be a false
 //!   reassurance), named a buffer handle (a query of captured output, not a tree operation), was
@@ -276,7 +281,7 @@ fn stat_path(top: &Path, rel_path: &str) -> Option<FileStat> {
 }
 
 /// Snapshot every dirty/untracked path `git status` lists under `top`, along with its status
-/// letters and `(len, mtime_ns)`.
+/// letters and [`FileStat`] (`len`, `mtime_ns`, plus `ctime_ns` and `ino` on Unix).
 ///
 /// `--no-renames` turns every rename/copy (even when `status.renames=copies` is configured) into
 /// plain delete + add records, so each `-z` record is exactly `XY<space>path` with no look-ahead.
@@ -347,7 +352,9 @@ pub(super) async fn fingerprint(top: &Path) -> Option<TreeFingerprint> {
 /// - paths newly appearing in `after` whose on-disk inode change timestamp (`ctime` on Unix,
 ///   `mtime` off Unix) is `>= started_ns - COARSE_CLOCK_TOLERANCE_NS`, OR whose stat is `None`
 ///   (a clean tracked file was deleted, leaving no inode to stat — note the inherent ambiguity
-///   that an unattributed peer deletion mid-command looks identical),
+///   that both an unattributed peer deletion mid-command and a `git reset --soft HEAD~1` / mixed
+///   reset undoing a commit that deleted a file make the path newly appear with `stat: None`,
+///   indistinguishable from a real `rm` without inspecting git history, so it is recorded),
 /// - paths present in `before` whose on-disk [`FileStat`] changed (including vanishing from disk
 ///   on delete, or reverting on disk via `git checkout -- <f>` / `git reset --hard`).
 ///
@@ -1344,8 +1351,8 @@ mod tests {
     }
 
     /// Staging (`git add -A`) or committing (including a peer committing its own dirty file
-    /// mid-command) leaves the file's on-disk `(len, mtime)` untouched and must NOT record an
-    /// `overlay_edit` row for it.
+    /// mid-command) leaves the file's on-disk [`FileStat`] (`len`, `mtime_ns`, and on Unix
+    /// `ctime_ns` + `ino`) untouched and must NOT record an `overlay_edit` row for it.
     #[tokio::test]
     async fn git_add_and_commit_of_untouched_peer_dirty_file_does_not_record_overlay_edit() {
         let dir = repo();
@@ -1527,6 +1534,16 @@ mod tests {
             "unresolvable leading `cd` must not snapshot or record into the starting checkout"
         );
 
+        // Positive control: a plain write in the same checkout & session without an unresolvable
+        // `cd` DOES record a row, proving the negative check above was not vacuous.
+        call_in(&ctx, json!({ "command": "echo ok > plain_write.txt" }))
+            .await
+            .0
+            .unwrap();
+        let edits = crate::librarian::kg::overlay::active_edits_readonly(p, &peer_overlay_ctx());
+        let paths: Vec<String> = edits.into_iter().map(|e| e.rel_path).collect();
+        assert_eq!(paths, vec!["plain_write.txt".to_owned()]);
+
         // `.git/` internals are also rejected by `write_toplevel`.
         assert_eq!(
             write_toplevel(p, Some(".git"), "touch x"),
@@ -1570,14 +1587,25 @@ mod tests {
             "failed before snapshot returns None"
         );
 
-        // Non-tautological failed `after` snapshot on a LIVE checkout: `begin()` succeeds on `p`,
-        // then the command creates `after_fail.txt` AND corrupts `.git/index` so the `after`
-        // `git status` genuinely fails on `p`. `finish()` must bail cleanly and record zero rows
-        // in `p`'s overlay.
+        // Positive baseline in the same checkout & session BEFORE corrupting `.git/index`:
+        // proves `begin()` and overlay recording work on `p`.
         let ctx = ctx_with_session(p, "sess-after-fail").await;
+        call_in(&ctx, json!({ "command": "echo ok > baseline.txt" }))
+            .await
+            .0
+            .unwrap();
+
+        // Non-tautological failed `after` snapshot on a LIVE checkout: `begin()` succeeds on `p`
+        // (capturing pre-existing `dirty1.txt` in `before`), then the command modifies already-dirty
+        // `dirty1.txt`, creates `after_fail.txt`, AND corrupts `.git/index` so the `after`
+        // `git status` genuinely fails on `p`. If `finish()` mistakenly treated a failed `after`
+        // snapshot as an empty list instead of returning early, `dirty1.txt` would be re-statted,
+        // found changed, and falsely recorded. Only `baseline.txt` may exist in `p`'s overlay.
         call_in(
             &ctx,
-            json!({ "command": "echo written > after_fail.txt && printf 'corrupt' > .git/index" }),
+            json!({
+                "command": "echo more >> dirty1.txt && echo written > after_fail.txt && printf 'corrupt' > .git/index"
+            }),
         )
         .await
         .0
@@ -1596,9 +1624,12 @@ mod tests {
             .is_none(),
             "premise: after git status must fail on corrupt .git/index"
         );
-        assert!(
-            crate::librarian::kg::overlay::active_edits_readonly(p, &peer_overlay_ctx()).is_empty(),
-            "failed after snapshot must record zero rows in the same checkout's overlay"
+        let edits = crate::librarian::kg::overlay::active_edits_readonly(p, &peer_overlay_ctx());
+        let paths: Vec<String> = edits.into_iter().map(|e| e.rel_path).collect();
+        assert_eq!(
+            paths,
+            vec!["baseline.txt".to_owned()],
+            "failed after snapshot must bail early and record neither dirty1.txt nor after_fail.txt"
         );
     }
 
