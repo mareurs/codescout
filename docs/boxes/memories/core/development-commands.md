@@ -3,7 +3,7 @@ kind: entry
 status: in-force
 title: Development commands
 anchors:
-- CLAUDE.md#Development Commands sha256:744167139972a66c5febd60d0a9f47cbaf3a9d19485862aa876a7fdd4866cc8a
+- CLAUDE.md#Development Commands sha256:9e69f3ebb0c1e1d47260e65870c484b086307b9b2b6497229a6b464636ea87e8
 - docs/RELEASE.md#The gate runs once per release sha256:c895f8e2b78ea6fd573769ee2fd2e82df095f0b44500c9bd4f534a50192e7222
 - scripts/rb.sh sha256:8fea85aa06574ffa20431a492733d0fd45243d280299ffb431570931c8327ef5
 - '.cargo/config.toml sha256:6cb5e9afd3a7d0c88f7ae1b7e010095583a1c8e852325bf59be7bf94974bb4d3'
@@ -16,13 +16,14 @@ log:
 - '2026-12-23 in-force confirmed codescout:9bb52739-139c-415c-b94d-93334dcc2d2c'
 - '2026-12-26 in-force confirmed codescout:59df1e7e-f75a-4a41-b086-16e868a5d3b5'
 - '2026-12-26 in-force confirmed codescout:097928bc-cddd-4b86-94ea-4b1edcde9ae7'
+- '2026-12-27 in-force confirmed codescout:59df1e7e-f75a-4a41-b086-16e868a5d3b5'
 revisit_by: 2027-03-21
-status_since: 2026-12-26
+status_since: 2026-12-27
 ---
 
 ## The pre-commit gate — `./scripts/gate.sh`
 
-Before completing a task, run the targeted tests (`scripts/with-slot.sh cargo test …`); the full `./scripts/gate.sh` runs once per release (`docs/RELEASE.md`). CLAUDE.md § Development Commands has the commands and their order, and the order is load-bearing. In a linked worktree `gate.sh` exits 2 on a branch's own work (`CODESCOUT_GATE_BRANCH=1` runs it anyway). How the script behaves, its options, why each Cargo command has its wide form and the linked-worktree rule: `codescout box knowledge/reference show the-pre-commit-gate-how-gate-sh-runs-and-why-the-order-of`. The evidence: `docs/conventions/gate-ordering.md`.
+Before completing a task, run the targeted tests (`scripts/with-slot.sh cargo test …`); the full `./scripts/gate.sh` runs once per release (`docs/RELEASE.md`). A docs-only change runs just the tests that name the file (`git grep -l <file> -- src tests`). CLAUDE.md § Development Commands has the commands and their order, and the order is load-bearing. In a linked worktree `gate.sh` exits 2 on a branch's own work (`CODESCOUT_GATE_BRANCH=1` runs it anyway). How the script behaves, its options, why each Cargo command has its wide form and the linked-worktree rule: `codescout box knowledge/reference show the-pre-commit-gate-how-gate-sh-runs-and-why-the-order-of`. The evidence: `docs/conventions/gate-ordering.md`.
 
 ## codescout (main MCP server) — builds
 
