@@ -4640,8 +4640,8 @@ mod tests {
     /// features in the shared `target/`, so ending on it arms a trap for the next session. See
     /// CLAUDE.md § Development Commands.
     ///
-    /// Step 1 is `./bundled/fmt-mine.sh`, never bare `cargo fmt`: the gate is the contract every
-    /// session pays on every task, and `cargo fmt` rewrites other sessions' uncommitted Rust. If
+    /// Step 1 is `./bundled/fmt-mine.sh`, never bare `cargo fmt`: the gate runs on a shared
+    /// checkout, and `cargo fmt` rewrites other sessions' uncommitted Rust. If
     /// the first command reverts to bare `cargo fmt`, this test must red.
     ///
     /// Two traps this test is shaped around:
@@ -4678,12 +4678,12 @@ mod tests {
 
         // Scope first — see trap 2 above.
         const START: &str = "**Run `./scripts/gate.sh`";
-        const END: &str = "before completing any task.**";
+        const END: &str = "once per release.**";
 
         let start = claude_md.find(START).unwrap_or_else(|| {
             panic!(
                 "CLAUDE.md has no gate directive: expected a run beginning {START:?}. \
-                 The gate is the contract every session pays on every task, so if it \
+                 The gate is the contract every release pays, so if it \
                  moved, move this test with it — do not delete it. Two regressions this \
                  needle catches, and they are different: the directive leads with the four \
                  bare commands instead of the script (the script is the only form that keeps \

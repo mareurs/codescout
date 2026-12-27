@@ -26,7 +26,7 @@ A line stays only if a session that opens no other doc would act wrongly without
 
 ## Development Commands
 
-**Run `./scripts/gate.sh`: Python tests, then `./bundled/fmt-mine.sh`, `cargo clippy --workspace --all-targets --features local-embed -- -D warnings` (and with `--no-default-features`), `cargo nextest run --workspace` (then `cargo test --doc`) in a leased `target/`, before completing any task.** A docs-only change skips it: run just the tests that name the file (`git grep -l <file> -- src tests`). A `cfg(not(feature…))` diff also tests with `--no-default-features`. Use `--check` without identity; [[harness-neutral-session-context|context/modes]]. Worktree: targeted tests (`scripts/with-slot.sh cargo test`), the gate once per release ([[release]]). [[gate-ordering|Order and limits]]. Release: `./scripts/rb.sh`; `/mcp` if no launcher ([[development-commands]] in `memories/core`).
+**Before completing any task, run the tests of your change: `scripts/with-slot.sh cargo test <filter>`, for a script its own suite.** Docs only: the tests that name the file (`git grep -l <file> -- src tests`). A `cfg(not(feature…))` diff also tests with `--no-default-features`. **Run `./scripts/gate.sh`: Python tests, then `./bundled/fmt-mine.sh`, `cargo clippy --workspace --all-targets --features local-embed -- -D warnings` (and with `--no-default-features`), `cargo nextest run --workspace` (then `cargo test --doc`) in a leased `target/`, once per release.** Use `--check` without identity; [[harness-neutral-session-context|context/modes]]. [[gate-ordering|Order and limits]]; [[release]]: `./scripts/rb.sh`; `/mcp` if no launcher ([[development-commands]] in `memories/core`).
 
 ## Testing Discipline — what a green suite is evidence for
 
