@@ -1,11 +1,13 @@
 ---
 kind: entry
-status: open
+status: fixed
 title: box check of one box says a cited key names 2 documents when one of them is tracked and gone from disk; the root view counts one
+closed: 2026-12-27
 created: 2026-12-27
 entry_kind: bug
 log:
 - '2026-12-27 open created codescout:fa612236-1abb-479c-8c03-015abbe31113'
+- '2026-12-27 open -> fixed codescout:9bb52739-139c-415c-b94d-93334dcc2d2c'
 severity: low
 status_since: 2026-12-27
 ---
@@ -19,3 +21,10 @@ status_since: 2026-12-27
 **Right answer:** the one of the listing, because the key names one existing file. From branch `perf/box-root-relations` on, the root ledger of the root view comes from the listing, so the root view agrees with itself; `check` and the view of one box are still wrong.
 
 **Possible fix:** test the paths of a `Many` key for existence before it counts as two documents.
+
+## Fixed (2026-12-27)
+
+Merged in `5a9cffe4e` (`86f34ffe8`):
+- Added `KeyIndex::prune_missing_many` and `Loader::prune_missing_many` in `src/librarian/lifecycle/timeline/load.rs` (testing `is_missing_on_disk` only for keys with `paths.len() > 1`, recording newly discovered missing paths in `loader.missing`, and dropping empty sets so 2-of-2 deleted resolves to `Resolution::None`, 1-of-2 deleted resolves to `Resolution::One`, and 1-of-3 deleted resolves to `Resolution::Many` of 2).
+- Called in `load_with`, `load_for_entry_from_conn`, and `resolve_olds` (`src/memory/intent/decisions.rs`).
+- Verified in worktree: `78/78` `librarian::lifecycle::timeline::`, `21/21` `memory::intent::decisions::`, `8/8` `cli::boxes::judge::`, `tests/cli_box` (`box_check_open_and_root_agree_when_a_duplicate_cited_file_is_deleted_from_disk`), clippy default and `--no-default-features` clean.
