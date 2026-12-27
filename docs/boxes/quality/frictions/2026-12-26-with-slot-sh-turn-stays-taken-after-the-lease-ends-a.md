@@ -1,12 +1,14 @@
 ---
 kind: entry
-status: fixing
+status: fixed-verified
 title: 'with-slot.sh turn stays taken after the lease ends: a language-server mux a test started inherits the lock'
+closed: 2026-12-27
 created: 2026-12-26
 entry_kind: friction
 log:
 - '2026-12-26 inbox created codescout:097928bc-cddd-4b86-94ea-4b1edcde9ae7'
 - '2026-12-27 inbox -> fixing codescout:9bb52739-139c-415c-b94d-93334dcc2d2c'
+- '2026-12-27 fixing -> fixed-verified codescout:9bb52739-139c-415c-b94d-93334dcc2d2c'
 severity: low
 status_since: 2026-12-27
 ---
@@ -21,9 +23,8 @@ Seen 2026-12-26 17:48 in a linked worktree: a `with-slot.sh` lease that ran `car
 
 ## Now
 
-Fixed in `f6da49b1d` and `ea8f404f9` (merged into `experiments` at `db7f69175`).
+Fixed in `f6da49b1d` and `ea8f404f9` (merged into `experiments` at `db7f69175`; full gate green on `95cede0bf` with `15,571` Rust + `3,461` Python tests, `0 failed`, installed via `./scripts/rb.sh` at 06:41 local).
 
-- Added shared `#[cfg(unix)]` helpers `platform::close_inherited_fds_on_exec` (precomputing `open_max` before fork; Linux `SYS_close_range(..., CLOSE_RANGE_CLOEXEC)` with `fcntl(F_SETFD, FD_CLOEXEC)` fallback, preserving Rust's exec-error pipe) and `platform::close_inherited_fds_now`.
-- Applied `close_inherited_fds_on_exec` to detached daemon spawns in `src/lsp/manager.rs::get_or_start_via_mux_waiting`, `src/peer/launch.rs::ensure_peer_serve`, `src/lsp/mux/process.rs::run` (LSP child), and deduplicated `src/librarian/tools/reindex_derived.rs::detach`.
-- Added startup defense-in-depth `close_inherited_fds_now()` in `src/main.rs` before Tokio starts for `mux` and `peer-serve` invocations (`is_detached_daemon_invocation`).
-- Verified: `tests/mux_inherited_fds.rs` (1/1), `tests/safety_comments.rs` (3/3), `is_detached_daemon_invocation` (1/1), `platform::unix` + `lsp::manager` + `peer::` (128/128, with the two flock lib tests isolated in `test_child::run`), `cargo clippy --lib --bins --tests` and `--no-default-features --lib --bins` (0 warnings), `rustfmt --check` clean. Awaits next `./scripts/rb.sh` rebuild for live `fixed-verified` closure.
+- Added shared `#[cfg(unix)]` helpers `platform::close_inherited_fds_on_exec` (Linux `SYS_close_range(..., CLOSE_RANGE_CLOEXEC)` with precomputed `open_max` + `fcntl(F_SETFD, FD_CLOEXEC)` fallback, preserving Rust's exec-error pipe) and `platform::close_inherited_fds_now`.
+- Applied `close_inherited_fds_on_exec` to detached daemon spawns in `src/lsp/manager.rs`, `src/peer/launch.rs`, `src/lsp/mux/process.rs`, and `src/librarian/tools/reindex_derived.rs`, plus startup `close_inherited_fds_now()` in `src/main.rs` for `mux` and `peer-serve`.
+- Live-verified on 2026-12-27 against the installed release binary `~/.cargo/bin/codescout` (`95cede0bf`): spawned `codescout mux` directly with an inherited non-CLOEXEC `LOCK_EX` flock fd (`close_fds=False`), waited for `ready`, closed the parent's fd, and confirmed `LOCK_EX | LOCK_NB` immediately succeeded (`FREE`) while `codescout mux` and its fake LSP child remained alive (and exited `rc=0` in `515.9 ms` on `SIGTERM`).
