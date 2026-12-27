@@ -7,8 +7,9 @@
 //! - whether there was any, in `usage.db`'s `observed_changed` through `usage::observed`.
 //!
 //! No caller declares what its command does: the snapshots answer for every command they can see
-//! (ADR `knowledge/adr`, "run_command observes what changed; the caller declares nothing"). One key
-//! is still read: `effect: "read"`, which the schema does not list, means "take no snapshot".
+//! (`2026-12-27-run-command-observes-what-changed-the-caller-declares` in
+//! `knowledge/adr`). One key is still read: `effect: "read"`, which the schema does not list, means
+//! "take no snapshot".
 //!
 //! # What is recorded and what is not
 //!

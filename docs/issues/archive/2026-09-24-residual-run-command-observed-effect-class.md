@@ -127,3 +127,9 @@ a write-declared replay.
 ## References
 
 - `docs/issues/archive/2026-09-20-run-command-never-overrides-is-write.md` — parent
+
+## Note 2026-12-28
+
+Replaced: the server now observes every foreground command that has a session and the caller declares
+nothing, so "observe ONLY calls declared `read`" and the read fingerprint are gone. Decision:
+[[2026-12-27-run-command-observes-what-changed-the-caller-declares]].

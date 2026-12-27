@@ -203,3 +203,8 @@ N/A for what was ruled. The observed-effect half is open work, not an obligation
   instance differs from its siblings in one way worth recording: the others omitted an entry from
   an enumeration they could have completed, whereas here the prescribed technique — "inspect
   `input` to decide" — is not available at all.
+
+## Note 2026-12-28
+
+The no-lock ruling stands. The declared effect is no longer recorded (`effect` left the schema and
+`effect_class` is NULL): [[2026-12-27-run-command-observes-what-changed-the-caller-declares]].
