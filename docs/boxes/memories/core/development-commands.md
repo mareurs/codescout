@@ -3,7 +3,7 @@ kind: entry
 status: in-force
 title: Development commands
 anchors:
-- CLAUDE.md#Development Commands sha256:9e69f3ebb0c1e1d47260e65870c484b086307b9b2b6497229a6b464636ea87e8
+- CLAUDE.md#Development Commands sha256:e2fb3a457b0ee3561904dfc6ab25f4c2f5b43f30793b881bbf01ca7cf25eafad
 - docs/RELEASE.md#The gate runs once per release sha256:c895f8e2b78ea6fd573769ee2fd2e82df095f0b44500c9bd4f534a50192e7222
 - scripts/rb.sh sha256:8fea85aa06574ffa20431a492733d0fd45243d280299ffb431570931c8327ef5
 - '.cargo/config.toml sha256:6cb5e9afd3a7d0c88f7ae1b7e010095583a1c8e852325bf59be7bf94974bb4d3'
@@ -17,6 +17,7 @@ log:
 - '2026-12-26 in-force confirmed codescout:59df1e7e-f75a-4a41-b086-16e868a5d3b5'
 - '2026-12-26 in-force confirmed codescout:097928bc-cddd-4b86-94ea-4b1edcde9ae7'
 - '2026-12-27 in-force confirmed codescout:59df1e7e-f75a-4a41-b086-16e868a5d3b5'
+- '2026-12-27 in-force confirmed codescout:a703132e-7c6c-4bb0-a792-a09ab1016d6e'
 revisit_by: 2027-03-21
 status_since: 2026-12-27
 ---
@@ -131,3 +132,5 @@ tsc    # compile src/ → dist/ (no test runner configured)
 2026-12-26: Checked against 8b8bec805. Changed: the crate's test commands, what `rb.sh` checks, the linked-worktree refusal of `gate.sh`. Anchored at `scripts/rb.sh`, whose changes no anchor saw.
 
 2026-12-26: Checked for the release launcher: `rb.sh` marks the release and tells the session's launcher, `rb.sh --mark` only marks, and CLAUDE.md now says `/mcp` only without a launcher. The builds section already says all three. Nothing else changed.
+
+2026-12-27: CLAUDE.md § Development Commands now states the same rule as this memory: targeted tests per task, the full gate once per release (d900a010d).
