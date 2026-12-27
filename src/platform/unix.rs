@@ -346,6 +346,118 @@ pub fn lsp_binary_name(base: &str) -> String {
     base.to_string()
 }
 
+/// Upper bound used when falling back to a per-fd loop on platforms without `close_range`.
+///
+/// Called outside `pre_exec` (before `fork`) so the post-fork closure never calls `sysconf`.
+/// Caps the fallback scan at `65_536` descriptors when `close_range` is unavailable so huge
+/// `RLIMIT_NOFILE` limits (e.g. `1_048_576`) do not stall spawn.
+fn fallback_open_max() -> libc::c_int {
+    // SAFETY: `sysconf(_SC_OPEN_MAX)` takes an integer constant and has no preconditions.
+    let raw = unsafe { libc::sysconf(libc::_SC_OPEN_MAX) };
+    if raw < 0 {
+        4096
+    } else {
+        raw.clamp(256, 65_536) as libc::c_int
+    }
+}
+
+/// Mark every open file descriptor `>= 3` close-on-exec (`FD_CLOEXEC`).
+///
+/// Uses only POSIX.1-2008 async-signal-safe syscalls (`close_range` on Linux, `fcntl` fallback up
+/// to the pre-computed `open_max`, capped at `65_536` when `close_range` is unavailable), with no
+/// allocation, locks, or `sysconf` calls post-fork, so it is safe inside `CommandExt::pre_exec`.
+/// Marks descriptors `FD_CLOEXEC` rather than calling `close(2)` because Rust's
+/// `std::process::Command` relies on an internal `O_CLOEXEC` pipe to report `execve` failures back
+/// to the parent; closing that pipe would break spawn error reporting.
+fn mark_inherited_fds_cloexec(open_max: libc::c_int) {
+    #[cfg(target_os = "linux")]
+    {
+        // SAFETY: plain syscall with integer arguments. Invoked via `libc::syscall` because the
+        // `close_range` C wrapper requires glibc 2.34; `CLOSE_RANGE_CLOEXEC` requires Linux 5.11,
+        // and any older kernel returns an error and falls through to the `fcntl` loop below.
+        let marked = unsafe {
+            libc::syscall(
+                libc::SYS_close_range,
+                3 as libc::c_uint,
+                libc::c_uint::MAX,
+                libc::CLOSE_RANGE_CLOEXEC as libc::c_uint,
+            )
+        };
+        if marked == 0 {
+            return;
+        }
+    }
+    for fd in 3..open_max {
+        // SAFETY: `fcntl(F_GETFD)` / `fcntl(F_SETFD)` on an integer descriptor are
+        // async-signal-safe; a closed descriptor returns `-1` (`EBADF`) and is skipped.
+        unsafe {
+            let flags = libc::fcntl(fd, libc::F_GETFD);
+            if flags >= 0 && (flags & libc::FD_CLOEXEC) == 0 {
+                libc::fcntl(fd, libc::F_SETFD, flags | libc::FD_CLOEXEC);
+            }
+        }
+    }
+}
+
+/// Configure `cmd` so the child marks every inherited file descriptor `>= 3` close-on-exec before
+/// `execve`.
+///
+/// Detached daemons (`codescout mux`, `codescout peer-serve`, background sync workers) and their
+/// LSP server children must not keep caller-held descriptors — such as `with-slot.sh`'s
+/// `GATE_TURN_FD` and `SLOT_FD` locks — open after the caller exits.
+pub fn close_inherited_fds_on_exec(cmd: &mut std::process::Command) {
+    use std::os::unix::process::CommandExt;
+    let open_max = fallback_open_max();
+    // SAFETY: `pre_exec` runs post-fork, pre-exec in the child; `open_max` was computed before
+    // fork, so `mark_inherited_fds_cloexec` executes only async-signal-safe syscalls and never
+    // closes Rust's internal exec-error pipe.
+    unsafe {
+        cmd.pre_exec(move || {
+            mark_inherited_fds_cloexec(open_max);
+            Ok(())
+        });
+    }
+}
+
+/// Immediately close every open file descriptor `>= 3` in the current process.
+///
+/// Intended as defense-in-depth at process entry for detached daemons (such as `codescout mux`)
+/// that only expect stdin/stdout/stderr (0/1/2), so even a direct spawn without a `pre_exec`
+/// hook drops inherited locks before starting its runtime.
+///
+/// # Safety
+///
+/// Must be called at process startup BEFORE any thread, async runtime, logger, or Rust object
+/// holding an `OwnedFd` opens a descriptor `>= 3`. Closing a descriptor owned by live Rust code
+/// violates I/O safety.
+pub unsafe fn close_inherited_fds_now() {
+    #[cfg(target_os = "linux")]
+    {
+        // SAFETY: plain syscall with integer arguments; `flags = 0` closes every open descriptor
+        // in `[3, u32::MAX]`. The caller's `# Safety` contract guarantees no live Rust object owns
+        // any descriptor `>= 3`.
+        let closed = unsafe {
+            libc::syscall(
+                libc::SYS_close_range,
+                3 as libc::c_uint,
+                libc::c_uint::MAX,
+                0 as libc::c_uint,
+            )
+        };
+        if closed == 0 {
+            return;
+        }
+    }
+    let open_max = fallback_open_max();
+    for fd in 3..open_max {
+        // SAFETY: caller's `# Safety` contract guarantees no live Rust object owns fd `>= 3`;
+        // `close` on an already-closed descriptor returns `-1` (`EBADF`) and is ignored.
+        unsafe {
+            libc::close(fd);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -785,5 +897,108 @@ mod tests {
     #[test]
     fn lsp_binary_name_unchanged() {
         assert_eq!(lsp_binary_name("rust-analyzer"), "rust-analyzer");
+    }
+
+    /// A child spawned with `close_inherited_fds_on_exec` must NOT keep a caller's non-CLOEXEC
+    /// `flock` open after the parent closes its own descriptor (the exact mechanism by which a
+    /// detached daemon held `with-slot.sh`'s `turn.lock` / `slot-N.lock` after the lease ended).
+    ///
+    /// Runs inside an isolated child process (`test_child::run`) so a parallel unit test's
+    /// `Command::spawn` in the shared `cargo test --lib` process cannot inherit the test's
+    /// non-CLOEXEC fixture fd and cause a false failure.
+    // mutation: make `close_inherited_fds_on_exec` a no-op.
+    #[test]
+    fn close_inherited_fds_on_exec_drops_inherited_flock_while_child_is_alive() {
+        crate::platform::test_child::run(
+            module_path!(),
+            "close_inherited_fds_on_exec_drops_inherited_flock_while_child_is_alive",
+            &[],
+            || {
+                use std::os::fd::AsRawFd;
+
+                struct KillOnDrop(std::process::Child);
+                impl Drop for KillOnDrop {
+                    fn drop(&mut self) {
+                        let _ = self.0.kill();
+                        let _ = self.0.wait();
+                    }
+                }
+
+                let dir = tempfile::tempdir().unwrap();
+                let lock_path = dir.path().join("turn.lock");
+                let lock_file = std::fs::OpenOptions::new()
+                    .create(true)
+                    .truncate(false)
+                    .write(true)
+                    .open(&lock_path)
+                    .unwrap();
+
+                // Duplicate to an fd >= 3 with FD_CLOEXEC explicitly cleared, mirroring bash's
+                // `exec {GATE_TURN_FD}>>turn.lock`.
+                // SAFETY: `lock_file` owns a live descriptor; `F_DUPFD` returns a new owned
+                // fd >= 3 with FD_CLOEXEC clear, which we close below.
+                let inherited_fd = unsafe { libc::fcntl(lock_file.as_raw_fd(), libc::F_DUPFD, 3) };
+                assert!(inherited_fd >= 3, "F_DUPFD failed");
+                // SAFETY: `inherited_fd` is a valid open descriptor owned by this test.
+                let flags = unsafe { libc::fcntl(inherited_fd, libc::F_GETFD) };
+                assert_eq!(flags & libc::FD_CLOEXEC, 0, "fixture fd must lack CLOEXEC");
+
+                // Hold an exclusive flock on the open file description, then close the original
+                // `File` so `inherited_fd` is the sole holder in the parent.
+                // SAFETY: `inherited_fd` is a valid open descriptor.
+                assert_eq!(
+                    unsafe { libc::flock(inherited_fd, libc::LOCK_EX | libc::LOCK_NB) },
+                    0,
+                    "parent must acquire flock"
+                );
+                drop(lock_file);
+
+                let mut cmd = std::process::Command::new("sleep");
+                cmd.arg("30")
+                    .stdin(std::process::Stdio::null())
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null());
+                close_inherited_fds_on_exec(&mut cmd);
+                let mut child = KillOnDrop(cmd.spawn().expect("spawn sleep"));
+
+                // Release the parent's fd; if the child inherited it, the flock remains held.
+                // SAFETY: `inherited_fd` was obtained from `F_DUPFD` above and is closed once here.
+                unsafe { libc::close(inherited_fd) };
+
+                assert!(
+                    child.0.try_wait().unwrap().is_none(),
+                    "child must still be alive when probing the flock"
+                );
+
+                let probe = std::fs::OpenOptions::new()
+                    .write(true)
+                    .open(&lock_path)
+                    .unwrap();
+                // SAFETY: `probe` is a live open descriptor owned by this test.
+                let rc = unsafe { libc::flock(probe.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
+                assert_eq!(
+                    rc, 0,
+                    "flock must be immediately acquirable while child is still alive (child inherited the fd!)"
+                );
+            },
+        );
+    }
+
+    /// `close_inherited_fds_on_exec` must mark fds `FD_CLOEXEC` rather than calling `close(2)`,
+    /// preserving Rust's internal `O_CLOEXEC` exec-error pipe so failed `execve` calls still
+    /// report their exact OS error (`NotFound`) to the parent.
+    // mutation: replace `CLOSE_RANGE_CLOEXEC` / `F_SETFD` with raw `close(fd)` in `pre_exec`.
+    #[test]
+    fn close_inherited_fds_on_exec_preserves_exec_error_reporting() {
+        let mut cmd = std::process::Command::new("/nonexistent/codescout-cloexec-test-binary");
+        close_inherited_fds_on_exec(&mut cmd);
+        let err = cmd
+            .spawn()
+            .expect_err("spawning a nonexistent binary must fail");
+        assert_eq!(
+            err.kind(),
+            std::io::ErrorKind::NotFound,
+            "execve ENOENT must propagate through Rust's internal error pipe, got: {err:?}"
+        );
     }
 }

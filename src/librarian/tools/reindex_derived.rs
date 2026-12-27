@@ -916,50 +916,11 @@ fn worker_command(exe: &Path, git_root: &Path) -> std::process::Command {
 fn detach(cmd: &mut std::process::Command) {
     use std::os::unix::process::CommandExt;
     cmd.process_group(0);
-    // SAFETY: `close_inherited_on_exec` makes system calls only, which is all that the child of a
-    // fork in a threaded process may do before `exec`.
-    unsafe {
-        cmd.pre_exec(|| {
-            close_inherited_on_exec();
-            Ok(())
-        });
-    }
+    crate::platform::close_inherited_fds_on_exec(cmd);
 }
 
 #[cfg(not(unix))]
 fn detach(_cmd: &mut std::process::Command) {}
-
-/// Mark every file descriptor from 3 up close-on-exec. Marked and not closed: `Command::spawn`
-/// reports a failed `exec` through one of them.
-#[cfg(unix)]
-fn close_inherited_on_exec() {
-    #[cfg(target_os = "linux")]
-    {
-        // SAFETY: plain system call with integer arguments. The number is used because the libc
-        // wrapper needs glibc 2.34; the flag needs Linux 5.11, else the loop below does it.
-        let marked = unsafe {
-            libc::syscall(
-                libc::SYS_close_range,
-                3 as libc::c_uint,
-                libc::c_uint::MAX,
-                libc::CLOSE_RANGE_CLOEXEC as libc::c_uint,
-            )
-        };
-        if marked == 0 {
-            return;
-        }
-    }
-    // SAFETY: `sysconf` and `fcntl` on an integer; a closed descriptor answers an error, ignored.
-    unsafe {
-        let open_max = libc::sysconf(libc::_SC_OPEN_MAX).clamp(256, 65_536) as libc::c_int;
-        for fd in 3..open_max {
-            let flags = libc::fcntl(fd, libc::F_GETFD);
-            if flags >= 0 {
-                libc::fcntl(fd, libc::F_SETFD, flags | libc::FD_CLOEXEC);
-            }
-        }
-    }
-}
 
 /// The derived phase of one umbrella member: the member's name and what [`run`] did there.
 /// Serialised flat, so an entry reads as `{"checkout": <name>, "chunks": …, "errors": …}`.

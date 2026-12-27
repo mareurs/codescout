@@ -344,6 +344,27 @@ pub fn windows_dir_eq(a: &std::path::Path, b: &std::path::Path) -> bool {
     key(a) == key(b)
 }
 
+/// Unix only: configure `cmd` so the child marks every inherited file descriptor `>= 3`
+/// close-on-exec before `execve`, preventing detached daemons from holding caller flocks open.
+#[cfg(unix)]
+pub fn close_inherited_fds_on_exec(cmd: &mut std::process::Command) {
+    imp::close_inherited_fds_on_exec(cmd);
+}
+
+/// Unix only: immediately close every open file descriptor `>= 3` in the current process.
+///
+/// # Safety
+///
+/// Must be called at process startup before any thread, async runtime, logger, or Rust object
+/// holding an `OwnedFd` opens a descriptor `>= 3`.
+#[cfg(unix)]
+pub unsafe fn close_inherited_fds_now() {
+    // SAFETY: precondition is forwarded verbatim to the caller of this wrapper.
+    unsafe {
+        imp::close_inherited_fds_now();
+    }
+}
+
 /// Windows only: assign `child` to a kill-on-close Job Object so dropping the
 /// returned guard reaps the entire process tree, not just the direct child.
 ///

@@ -139,15 +139,19 @@ pub async fn run(
     // forks) — kill_on_drop only kills the direct child and only on graceful Drop.
     // tokio's Command exposes process_group() inherently (no CommandExt import needed;
     // see the matching idiom in src/tools/run_command/inner.rs).
-    let mut child = Command::new(server_command)
-        .args(server_args)
+    let mut cmd = Command::new(server_command);
+    cmd.args(server_args)
         .envs(server_env.iter().map(|(k, v)| (k, v)))
         .current_dir(workspace_root)
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .process_group(0) // own group so killpg reaps grandchildren (JVM forks)
-        .kill_on_drop(true)
+        .kill_on_drop(true);
+    // Defense-in-depth for callers invoking `mux::process::run` in-process (outside `main()`):
+    // ensure the LSP server child never inherits caller descriptors >= 3.
+    crate::platform::close_inherited_fds_on_exec(cmd.as_std_mut());
+    let mut child = cmd
         .spawn()
         .with_context(|| format!("failed to spawn LSP server: {server_command}"))?;
     // Capture the PGID (== child PID) so the shutdown path can killpg the whole group.
