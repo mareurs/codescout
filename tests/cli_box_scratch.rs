@@ -1039,6 +1039,197 @@ fn a_refusing_pre_commit_hook_leaves_the_scratch_entry_open_until_committed() {
     );
 }
 
+// mutation: leave `**Promoted from:**` in the last split child or check only the index path in
+// `entry_unsettled` when an automatic scratch promotion splits under `entry_cap`.
+#[test]
+fn a_refused_split_promotion_into_a_capped_target_settles_only_after_all_split_files_commit() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let fx = fx();
+    let residuals = fx.root.join("docs/boxes/runtime/residuals");
+    std::fs::create_dir_all(&residuals).unwrap();
+    std::fs::write(
+        fx.root.join("docs/boxes/runtime/readme.md"),
+        "---\nkind: box\ntitle: runtime\n---\n",
+    )
+    .unwrap();
+    std::fs::write(
+        residuals.join("readme.md"),
+        "---\ntitle: residuals\nlifetime: ledger\nentry_kinds: [residual]\nstatuses: {open: open, done: terminal}\ninitial_status: open\ncommit: new-entries\nentry_cap: 350\n---\nBody.\n",
+    )
+    .unwrap();
+    commit_all(&fx);
+    // Warm up the derived index via a bare root view before installing the refusing hook.
+    ok(&boxed(&fx, claude("s-warm"), &[]));
+    commit_all(&fx);
+
+    let body_file = fx._tmp.path().join("split-body.md");
+    std::fs::write(
+        &body_file,
+        format!(
+            "Intro.\n\n## Alpha section\n\n{}\n\n## Beta section\n\n{}\n",
+            "alpha ".repeat(35),
+            "beta ".repeat(35)
+        ),
+    )
+    .unwrap();
+    let key = key_of(ok(&run_with(
+        &fx,
+        &fx.root,
+        claude("s-0"),
+        &[
+            "scratch",
+            "add",
+            "--json",
+            "--kind",
+            "residual",
+            "--title",
+            "Capped split residual",
+            "--text",
+            "body",
+            "-",
+        ],
+        Some(&body_file),
+    )));
+    age_files(&fx.boxes().join("s-0"), DAY * 2);
+
+    let hook = fx.root.join(".git/no-hooks/pre-commit");
+    std::fs::write(&hook, "#!/bin/sh\necho 'blocked by hook' >&2\nexit 1\n").unwrap();
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    // First root view: splits into index + 2 children, pre-commit hook refuses, source stays open.
+    let o1 = boxed(&fx, claude("s-1"), &[]);
+    ok(&o1);
+    assert!(
+        out(&o1).lines().any(|l| {
+            l == "scratch: s-0: promoted 0, left open 1 (not committed: git commit refused: pre-commit hook)"
+        }),
+        "{}",
+        all(&o1)
+    );
+    let filed_files = entries_in(&residuals);
+    assert_eq!(filed_files.len(), 3, "index + 2 children: {filed_files:?}");
+    let index_path = filed_files
+        .iter()
+        .find(|p| {
+            p.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .contains("capped-split-residual")
+        })
+        .unwrap()
+        .clone();
+    let index_text = std::fs::read_to_string(&index_path).unwrap();
+    assert!(
+        index_text.contains(&format!(
+            "**Promoted from:** scratch box of session s-0, entry {key}"
+        )),
+        "index entry must carry Promoted from: {index_text}"
+    );
+    for child_path in filed_files.iter().filter(|p| *p != &index_path) {
+        let child_text = std::fs::read_to_string(child_path).unwrap();
+        assert!(
+            !child_text.contains("**Promoted from:**"),
+            "child entry must not carry Promoted from: {child_text}"
+        );
+        assert!(child_text.contains("**Part of:**"), "{child_text}");
+    }
+
+    // Second root view while hook still refuses: `filed_before` finds index, files no duplicates,
+    // and reports all 3 files as needing commit.
+    let o2 = boxed(&fx, claude("s-1"), &[]);
+    ok(&o2);
+    assert_eq!(entries_in(&residuals), filed_files, "no duplicates filed");
+    let cmd2 = out(&o2)
+        .lines()
+        .find(|l| l.starts_with("scratch: target not in git; run: "))
+        .unwrap_or_else(|| panic!("no commit command: {}", all(&o2)))
+        .to_string();
+    for path in &filed_files {
+        let name = path.file_name().unwrap().to_str().unwrap();
+        assert!(cmd2.contains(name), "{name} missing from {cmd2}");
+    }
+
+    // Remove hook and commit ONLY the index entry: children remain untracked, so root view MUST
+    // keep the scratch source open and print a commit command for the 2 children.
+    std::fs::remove_file(&hook).unwrap();
+    let index_rel = format!(
+        "docs/boxes/runtime/residuals/{}",
+        index_path.file_name().unwrap().to_str().unwrap()
+    );
+    git(&fx.root, &["add", "--", &index_rel]);
+    git(
+        &fx.root,
+        &["commit", "-q", "-m", "index only", "--", &index_rel],
+    );
+    let o3 = boxed(&fx, claude("s-1"), &[]);
+    ok(&o3);
+    assert!(
+        out(&o3)
+            .lines()
+            .any(|l| l == "scratch: s-0: promoted 0, left open 1 (target not in git)"),
+        "{}",
+        all(&o3)
+    );
+    let cmd3 = out(&o3)
+        .lines()
+        .find_map(|l| l.split_once("; run: "))
+        .unwrap_or_else(|| panic!("no commit command for children: {}", all(&o3)))
+        .1
+        .to_string();
+    assert!(
+        !cmd3.contains(&index_rel),
+        "index already committed: {cmd3}"
+    );
+
+    // Run the printed commit command (commits the 2 children), then fourth root view settles!
+    let mut sh = Command::new("sh");
+    sh.arg("-c").arg(&cmd3).current_dir(&fx.root);
+    for (var, _) in std::env::vars_os() {
+        if var.to_string_lossy().starts_with("GIT_") {
+            sh.env_remove(var);
+        }
+    }
+    let ran = sh.output().unwrap();
+    assert!(ran.status.success(), "{}", all(&ran));
+
+    let o4 = boxed(&fx, claude("s-1"), &[]);
+    ok(&o4);
+    assert!(
+        out(&o4)
+            .lines()
+            .any(|l| l == "scratch: s-0: promoted 1, left open 0"),
+        "{}",
+        all(&o4)
+    );
+    assert_eq!(entries_in(&residuals), filed_files, "no duplicates filed");
+    let list_after = out(ok(&boxed(
+        &fx,
+        claude("s-1"),
+        &["scratch", "--session", "s-0", "list"],
+    )));
+    assert!(
+        !list_after.contains(&key),
+        "source must now be promoted: {list_after}"
+    );
+    let held_after = git(
+        &fx.root,
+        &[
+            "ls-tree",
+            "-r",
+            "--name-only",
+            "HEAD",
+            "--",
+            "docs/boxes/runtime/residuals",
+        ],
+    );
+    assert_eq!(
+        held_after.lines().count(),
+        4,
+        "readme + index + 2 children in HEAD: {held_after}"
+    );
+}
+
 /// Every file below `dir` with its bytes, sorted.
 fn snapshot(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
     files_under(dir)

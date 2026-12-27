@@ -2566,41 +2566,136 @@ fn not_in_git(
         let dir = &target.node().dir;
         let takes = target.schema().entry_kinds.iter().any(|k| k == kind);
         if takes && place.rec.commits_at_once(target.schema().commit) {
-            let missing = commit::missing_from_head(place.root, dir, None);
+            let missing = commit::missing_from_head(place.root, dir, &[]);
             files.extend(missing.map_err(|_| NO_GIT_ANSWER)?);
         }
     }
     Ok(files)
 }
 
-/// Whether a pending batch record in `.codescout/box/state/batched/*.jsonl` covers the current
-/// bytes of `rel` on disk (so a later `codescout box flush` or sweep can commit it).
-fn covered_by_batch_record(root: &Path, rel: &str) -> bool {
-    let Ok(set) = super::batch::read_records(root) else {
-        return false;
-    };
-    let Some(chain) = super::batch::chains(&set)
-        .into_iter()
-        .find(|c| c.path == rel)
-    else {
-        return false;
-    };
-    let Some(last) = chain.records.last() else {
-        return false;
-    };
-    if last.post == super::batch::Blob::Absent {
-        return false;
+/// Child entry keys listed under a `## Parts` heading (`- [[<key>]] ...`, as `file_split` writes
+/// them). Preserves order and deduplicates.
+fn parts_child_keys(body: &str) -> Vec<String> {
+    let lines: Vec<&str> = body.lines().collect();
+    let headings = crate::markdown::headings::parse_all_headings(body);
+    let mut keys = Vec::new();
+    for (idx, h) in headings.iter().enumerate() {
+        if h.level != 2 {
+            continue;
+        }
+        let title =
+            crate::markdown::headings::strip_inline_formatting(h.text.trim_start_matches('#'));
+        if !title.trim().eq_ignore_ascii_case("parts") {
+            continue;
+        }
+        let end = headings
+            .iter()
+            .skip(idx + 1)
+            .find(|next| next.level <= 2)
+            .map_or(lines.len(), |next| next.line - 1);
+        for line in &lines[h.line..end] {
+            let trimmed = line.trim();
+            let Some(rest) = trimmed.strip_prefix("- [[") else {
+                continue;
+            };
+            let Some((inside, _)) = rest.split_once("]]") else {
+                continue;
+            };
+            let raw_key = inside.split('|').next().unwrap_or(inside).trim();
+            if Key::parse(raw_key).is_ok() && !keys.iter().any(|k| k == raw_key) {
+                keys.push(raw_key.to_string());
+            }
+        }
     }
-    super::batch::blob_read(root, rel).is_ok_and(|work| work == last.post)
+    keys
 }
 
-/// The files that a filed entry `rel` in `target` still waits for before its scratch source may be
-/// marked `promoted`. Empty means the entry is safely landed:
+/// Whether `text` carries the `**Part of:** [[<index_key>]]` back-link written by `file_split`.
+fn carries_part_of(text: &str, index_key: &str) -> bool {
+    let needle = format!("**Part of:** [[{index_key}]]");
+    text.lines().map(str::trim).any(|l| l == needle)
+}
+
+/// `rel` plus any split child entry paths belonging to it (listed in `## Parts` on `rel` and
+/// carrying `**Part of:** [[<index_key>]]` on disk).
+fn entry_and_split_children(root: &Path, target: &LoadedCollection, rel: &str) -> Vec<String> {
+    let mut out = vec![rel.to_string()];
+    let Some(index_key) = Path::new(rel).file_stem().and_then(|s| s.to_str()) else {
+        return out;
+    };
+    let Ok(text) = std::fs::read_to_string(root.join(rel)) else {
+        return out;
+    };
+    let body = body_of(&text);
+    for child_key in parts_child_keys(body) {
+        let child_rel = target
+            .node()
+            .entries
+            .iter()
+            .find(|e| e.key.as_str() == child_key)
+            .map(|e| e.rel_path.clone())
+            .unwrap_or_else(|| format!("{}/{child_key}.md", target.node().dir));
+        if out.contains(&child_rel) {
+            continue;
+        }
+        if std::fs::read_to_string(root.join(&child_rel))
+            .is_ok_and(|child_text| carries_part_of(&child_text, index_key))
+        {
+            out.push(child_rel);
+        }
+    }
+    out
+}
+
+/// Whether a pending batch record in `.codescout/box/state/batched/*.jsonl` covers `rel` and is
+/// eligible for flush (`batch::judge(...) == Verdict::Eligible`: valid chain from HEAD, working
+/// tree matches the last recorded `post`, and no publish hold).
+#[cfg_attr(not(test), allow(dead_code))]
+fn covered_by_batch_record(root: &Path, rel: &str) -> bool {
+    batch_uncovered(root, &[rel.to_string()]).is_empty()
+}
+
+/// The subset of `paths` that are NOT covered by an eligible pending batch record in
+/// `.codescout/box/state/batched/*.jsonl` (`batch::judge(...) == Verdict::Eligible`).
+fn batch_uncovered(root: &Path, paths: &[String]) -> Vec<String> {
+    if paths.is_empty() {
+        return Vec::new();
+    }
+    let Ok(base) = super::flush::head_commit(root) else {
+        return paths.to_vec();
+    };
+    let Ok(set) = super::batch::read_records(root) else {
+        return paths.to_vec();
+    };
+    let chains = super::batch::chains(&set);
+    let held = super::flush::held_once(|sid: &str| super::flush::hold_exists(root, sid));
+    paths
+        .iter()
+        .filter(|rel| {
+            let Some(chain) = chains.iter().find(|c| c.path == **rel) else {
+                return true;
+            };
+            let (Ok(head), Ok(work)) = (
+                super::batch::head_blob(root, &base, rel),
+                super::batch::blob_read(root, rel),
+            ) else {
+                return true;
+            };
+            super::batch::judge(chain, &head, &work, &held) != super::batch::Verdict::Eligible
+        })
+        .cloned()
+        .collect()
+}
+
+/// The files that a filed entry `rel` (and any split child entries under it) in `target` still
+/// waits for before its scratch source may be marked `promoted`. Empty means the entry is safely
+/// landed:
 /// - `CommitMode::Never`: the collection does not commit entries automatically;
-/// - `CommitMode::NewEntries`: `HEAD` holds the readmes and `rel` (or `codescout.boxCommit` is
-///   false);
-/// - `CommitMode::Batched`: `HEAD` holds the readmes and `rel` (or `codescout.boxCommit` is
-///   false), or a pending batch record covers the current bytes of `rel` on disk.
+/// - `CommitMode::NewEntries`: `HEAD` holds the readmes, `rel`, and every split child (or
+///   `codescout.boxCommit` is false);
+/// - `CommitMode::Batched`: every entry file (`rel` and its split children) is either held by
+///   `HEAD` (or `codescout.boxCommit` is false) or covered by an eligible pending batch record
+///   (`batch::judge(...) == Verdict::Eligible`).
 ///
 /// `Err(NO_GIT_ANSWER)` when git cannot be asked.
 fn entry_unsettled(
@@ -2609,17 +2704,27 @@ fn entry_unsettled(
     rel: &str,
 ) -> Result<Vec<String>, &'static str> {
     use crate::librarian::lifecycle::schema::CommitMode;
+    if target.schema().commit == CommitMode::Never {
+        return Ok(Vec::new());
+    }
+    let files = entry_and_split_children(root, target, rel);
+    let file_refs: Vec<&str> = files.iter().map(String::as_str).collect();
+    let missing = commit::missing_from_head(root, &target.node().dir, &file_refs)
+        .map_err(|_| NO_GIT_ANSWER)?;
     match target.schema().commit {
         CommitMode::Never => Ok(Vec::new()),
-        CommitMode::NewEntries => commit::missing_from_head(root, &target.node().dir, Some(rel))
-            .map_err(|_| NO_GIT_ANSWER),
+        CommitMode::NewEntries => Ok(missing),
         CommitMode::Batched => {
-            let missing = commit::missing_from_head(root, &target.node().dir, Some(rel))
-                .map_err(|_| NO_GIT_ANSWER)?;
-            if missing.is_empty() || covered_by_batch_record(root, rel) {
+            let (missing_entries, missing_readmes): (Vec<String>, Vec<String>) = missing
+                .into_iter()
+                .partition(|p| files.iter().any(|f| f == p));
+            let uncovered = batch_uncovered(root, &missing_entries);
+            if uncovered.is_empty() {
                 Ok(Vec::new())
             } else {
-                Ok(missing)
+                let mut out = missing_readmes;
+                out.extend(uncovered);
+                Ok(out)
             }
         }
     }
@@ -9958,5 +10063,425 @@ mod promote_dead_tests {
         assert!(lines.is_empty(), "{lines:?}");
         assert_eq!(p.status("gone-1", &note), "open");
         assert_eq!(p.status("gone-1", &todo), "open");
+    }
+
+    // mutation: leave `**Promoted from:**` in the last child during `file_split`, or fail to
+    // commit/record the index and all split children when promoting into an `entry_cap` target.
+    #[tokio::test]
+    async fn a_split_promotion_into_a_capped_target_puts_provenance_on_the_index_and_settles() {
+        let split_body = format!(
+            "Intro.\n\n## Alpha part\n\n{}\n\n## Beta part\n\n{}\n",
+            "alpha ".repeat(35),
+            "beta ".repeat(35)
+        );
+
+        // Part A: `commit: new-entries` with `entry_cap: 350`.
+        let p = P::new();
+        p.collection(
+            "runtime/residuals",
+            "residual",
+            "commit: new-entries\nentry_cap: 350\n",
+        );
+        p.commit_all();
+        let out = p
+            .call(
+                "gone-1",
+                &[
+                    "add",
+                    "--kind",
+                    "residual",
+                    "--title",
+                    "Big residual",
+                    "--text",
+                    "body",
+                    "-",
+                ],
+                &split_body,
+            )
+            .await;
+        let key = out.stdout.lines().next().unwrap().to_string();
+
+        let lines = p.promote(None, &dead, &Recorder::none()).await;
+        assert_eq!(lines, ["scratch: gone-1: promoted 1, left open 0"]);
+        assert_eq!(p.status("gone-1", &key), "promoted");
+        let names = p.filed_names("runtime/residuals");
+        assert_eq!(names.len(), 3, "index + 2 children: {names:?}");
+        assert_eq!(
+            in_head(&p, "runtime/residuals").len(),
+            4,
+            "readme + index + 2 children must all be in HEAD"
+        );
+        let dir = p.checkout.path().join("docs/boxes/runtime/residuals");
+        let index_name = names.iter().find(|n| n.contains("big-residual")).unwrap();
+        let index_text = std::fs::read_to_string(dir.join(index_name)).unwrap();
+        assert!(
+            carries_promoted_from(&index_text, "gone-1", &key),
+            "parent index entry must carry Promoted from: {index_text}"
+        );
+        for child_name in names.iter().filter(|n| *n != index_name) {
+            let child_text = std::fs::read_to_string(dir.join(child_name)).unwrap();
+            assert!(
+                !child_text.contains("**Promoted from:**"),
+                "child entry must not carry Promoted from: {child_text}"
+            );
+            assert!(child_text.contains("**Part of:**"), "{child_text}");
+        }
+
+        // Part B: `commit: batched` with `entry_cap: 350` and a caller session (batch records).
+        let p2 = P::new();
+        p2.collection(
+            "quality/frictions",
+            "friction",
+            &format!("commit: batched\nentry_cap: 350\n{SEVERITY}"),
+        );
+        p2.commit_all();
+        let out2 = p2
+            .call(
+                "gone-1",
+                &[
+                    "add",
+                    "--kind",
+                    "friction",
+                    "--title",
+                    "Big friction",
+                    "--text",
+                    "body",
+                    "-",
+                ],
+                &split_body,
+            )
+            .await;
+        let key2 = out2.stdout.lines().next().unwrap().to_string();
+        let caller = Recorder::new(Some("caller-1".to_string()), None);
+        let lines2 = p2.promote(Some("caller-1"), &dead, &caller).await;
+        assert_eq!(lines2, ["scratch: gone-1: promoted 1, left open 0"]);
+        assert_eq!(p2.status("gone-1", &key2), "promoted");
+        let names2 = p2.filed_names("quality/frictions");
+        assert_eq!(names2.len(), 3, "index + 2 children: {names2:?}");
+        for name in &names2 {
+            let rel = format!("docs/boxes/quality/frictions/{name}");
+            assert!(
+                covered_by_batch_record(p2.checkout.path(), &rel),
+                "every split file must have an eligible batch record: {rel}"
+            );
+        }
+    }
+
+    // mutation: check only the index entry in `entry_unsettled` (leaving split children unchecked),
+    // or bury `**Promoted from:**` in the last child so `filed_before` misses the index entry.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_refused_split_promotion_stays_open_until_index_and_all_children_are_committed() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let split_body = format!(
+            "Intro.\n\n## First part\n\n{}\n\n## Second part\n\n{}\n",
+            "first ".repeat(35),
+            "second ".repeat(35)
+        );
+        let p = P::new();
+        p.collection(
+            "runtime/residuals",
+            "residual",
+            "commit: new-entries\nentry_cap: 350\n",
+        );
+        p.commit_all();
+        let hooks = tempfile::tempdir().unwrap();
+        let pre_commit = hooks.path().join("pre-commit");
+        std::fs::write(&pre_commit, "#!/bin/sh\necho 'blocked' >&2\nexit 1\n").unwrap();
+        std::fs::set_permissions(&pre_commit, std::fs::Permissions::from_mode(0o755)).unwrap();
+        p.git(&["config", "core.hooksPath", hooks.path().to_str().unwrap()]);
+        p.git(&["config", "commit.gpgsign", "false"]);
+
+        let out = p
+            .call(
+                "gone-1",
+                &[
+                    "add",
+                    "--kind",
+                    "residual",
+                    "--title",
+                    "Split residual",
+                    "--text",
+                    "body",
+                    "-",
+                ],
+                &split_body,
+            )
+            .await;
+        let key = out.stdout.lines().next().unwrap().to_string();
+
+        // Attempt 1: files index + 2 children; pre-commit hook refuses; source stays open.
+        let lines = p.promote(None, &dead, &Recorder::none()).await;
+        assert_eq!(
+            lines,
+            ["scratch: gone-1: promoted 0, left open 1 (not committed: git commit refused: pre-commit hook)"]
+        );
+        assert_eq!(p.status("gone-1", &key), "open");
+        let names = p.filed_names("runtime/residuals");
+        assert_eq!(names.len(), 3, "{names:?}");
+        let all_rels: Vec<String> = names
+            .iter()
+            .map(|n| format!("docs/boxes/runtime/residuals/{n}"))
+            .collect();
+
+        // Attempt 2: `filed_before` recognizes the split index entry, files no duplicate, and
+        // lists ALL 3 split files in the commit command.
+        let lines2 = p.promote(None, &dead, &Recorder::none()).await;
+        assert_eq!(lines2, not_in_git_lines(1, &all_rels.join(" ")));
+        assert_eq!(p.status("gone-1", &key), "open");
+        assert_eq!(p.filed_names("runtime/residuals"), names);
+
+        // Remove the hook and commit ONLY the parent index entry (leaving both children untracked).
+        std::fs::remove_file(&pre_commit).unwrap();
+        let index_rel = all_rels
+            .iter()
+            .find(|r| r.contains("split-residual"))
+            .unwrap()
+            .clone();
+        let child_rels: Vec<String> = all_rels
+            .iter()
+            .filter(|r| **r != index_rel)
+            .cloned()
+            .collect();
+        assert_eq!(child_rels.len(), 2);
+        p.git(&["add", "--", &index_rel]);
+        p.git(&["commit", "-q", "-m", "commit index only", "--", &index_rel]);
+
+        // Attempt 3: index is in HEAD, but children are still untracked -> MUST stay unsettled!
+        let lines3 = p.promote(None, &dead, &Recorder::none()).await;
+        assert_eq!(lines3, not_in_git_lines(1, &child_rels.join(" ")));
+        assert_eq!(p.status("gone-1", &key), "open");
+        assert_eq!(p.filed_names("runtime/residuals"), names);
+
+        // Commit only the first child -> second child is still untracked -> MUST stay unsettled!
+        p.git(&["add", "--", &child_rels[0]]);
+        p.git(&[
+            "commit",
+            "-q",
+            "-m",
+            "commit first child only",
+            "--",
+            &child_rels[0],
+        ]);
+        let lines4 = p.promote(None, &dead, &Recorder::none()).await;
+        assert_eq!(lines4, not_in_git_lines(1, &child_rels[1]));
+        assert_eq!(p.status("gone-1", &key), "open");
+
+        // Commit the remaining child via the printed command -> next view settles and closes source.
+        run_printed(&p, &lines4);
+        let lines5 = p.promote(None, &dead, &Recorder::none()).await;
+        assert_eq!(lines5, ["scratch: gone-1: promoted 1, left open 0"]);
+        assert_eq!(p.status("gone-1", &key), "promoted");
+        assert_eq!(p.filed_names("runtime/residuals"), names);
+        assert_eq!(in_head(&p, "runtime/residuals").len(), 4);
+    }
+
+    // mutation: check only `last.post == work` in `covered_by_batch_record` instead of
+    // `batch::judge` / `flush::verdict_of == Verdict::Eligible`, or ignore an unrecorded edit on a
+    // target entry (or split child) after a recorded batched write.
+    #[tokio::test]
+    async fn covered_by_batch_record_rejects_unrecorded_edits_broken_chains_and_holds() {
+        let p = P::new();
+        p.collection(
+            "quality/frictions",
+            "friction",
+            &format!("commit: batched\n{SEVERITY}"),
+        );
+        p.commit_all();
+        let key = p.add("gone-1", "friction", "Recorded retry").await;
+
+        // File into the batched target with a caller session (writes `.jsonl` record), leaving the
+        // scratch source open to test subsequent `filed_before` + `entry_unsettled` behavior.
+        let caller = Recorder::new(Some("caller-1".to_string()), None);
+        let dir_in = |_: &Path, id: &str| Ok(p.boxes().join(id));
+        let place = Place {
+            root: p.checkout.path(),
+            cwd: p.checkout.path(),
+            dir_in: &dir_in,
+            rec: &caller,
+            today: DateTime::<Utc>::from(p.now).date_naive(),
+        };
+        let scratch = Scratch {
+            dir: &p.boxes().join("gone-1"),
+            id: "gone-1",
+            own: false,
+            json: false,
+            today: place.today,
+        };
+        let loaded = scratch.load().unwrap();
+        let found = scratch.entry(&loaded, &key).unwrap();
+        let (filed, _) = scratch
+            .file_in_target(
+                &found,
+                "quality/frictions",
+                "friction",
+                &[],
+                &place,
+                Mover::RootView {
+                    caller: Some("caller-1"),
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(filed.code, 0, "{filed:?}");
+        let names = p.filed_names("quality/frictions");
+        assert_eq!(names.len(), 1, "{names:?}");
+        let rel = format!("docs/boxes/quality/frictions/{}", names[0]);
+        assert!(
+            covered_by_batch_record(p.checkout.path(), &rel),
+            "freshly recorded batched entry must be covered"
+        );
+
+        // 1. Unrecorded edit after the recorded batched entry -> `covered_by_batch_record` is
+        //    false, and the root view treats the entry as unsettled (does NOT close scratch).
+        let target_path = p.checkout.path().join(&rel);
+        let original = std::fs::read_to_string(&target_path).unwrap();
+        std::fs::write(&target_path, format!("{original}\nUnrecorded edit.\n")).unwrap();
+        assert!(
+            !covered_by_batch_record(p.checkout.path(), &rel),
+            "unrecorded edit must make covered_by_batch_record return false"
+        );
+        let lines = p.promote(Some("caller-1"), &dead, &caller).await;
+        assert_eq!(lines, not_in_git_lines(1, &rel));
+        assert_eq!(p.status("gone-1", &key), "open");
+
+        // Restore original bytes -> eligible again.
+        std::fs::write(&target_path, &original).unwrap();
+        assert!(covered_by_batch_record(p.checkout.path(), &rel));
+
+        // 2. Publish hold on the recording session -> `batch::judge` returns Stuck -> NOT covered.
+        let head = p.git(&["rev-parse", "HEAD"]).trim().to_string();
+        p.git(&["update-ref", "refs/holds/caller-1", &head]);
+        assert!(
+            !covered_by_batch_record(p.checkout.path(), &rel),
+            "held session must make covered_by_batch_record return false"
+        );
+        p.git(&["update-ref", "-d", "refs/holds/caller-1"]);
+        assert!(covered_by_batch_record(p.checkout.path(), &rel));
+
+        // 3. Broken chain (`rec2.pre != rec1.post`, even though `work == rec2.post`) -> NOT covered.
+        let edited_blob = {
+            std::fs::write(&target_path, format!("{original}\nSecond edit.\n")).unwrap();
+            batch::blob_read(p.checkout.path(), &rel).unwrap()
+        };
+        let gap_rec = batch::BatchRecord {
+            box_key: "quality/frictions".into(),
+            path: rel.clone(),
+            verb: "edit".into(),
+            pre: batch::Blob::Id("0000000000000000000000000000000000000001".into()),
+            post: edited_blob,
+            session: "caller-1".into(),
+            pid: None,
+            at: batch::record_time(SystemTime::now() + Duration::from_secs(60)),
+        };
+        batch::record_write(p.checkout.path(), &gap_rec).unwrap();
+        assert!(
+            !covered_by_batch_record(p.checkout.path(), &rel),
+            "broken chain must make covered_by_batch_record return false even when work == last.post"
+        );
+        let lines_gap = p.promote(Some("caller-1"), &dead, &caller).await;
+        assert_eq!(lines_gap, not_in_git_lines(1, &rel));
+        assert_eq!(p.status("gone-1", &key), "open");
+
+        // Once committed by hand, the root view settles and closes the scratch entry.
+        run_printed(&p, &lines_gap);
+        let lines_done = p.promote(Some("caller-1"), &dead, &caller).await;
+        assert_eq!(lines_done, ["scratch: gone-1: promoted 1, left open 0"]);
+        assert_eq!(p.status("gone-1", &key), "promoted");
+    }
+
+    // mutation: check only the index entry's batch record and ignore an unrecorded edit on a split
+    // child entry in a batched target.
+    #[tokio::test]
+    async fn an_unrecorded_edit_on_a_batched_split_child_keeps_the_source_unsettled() {
+        let split_body = format!(
+            "Intro.\n\n## Alpha child\n\n{}\n\n## Beta child\n\n{}\n",
+            "alpha ".repeat(35),
+            "beta ".repeat(35)
+        );
+        let p = P::new();
+        p.collection(
+            "quality/frictions",
+            "friction",
+            &format!("commit: batched\nentry_cap: 350\n{SEVERITY}"),
+        );
+        p.commit_all();
+        let out = p
+            .call(
+                "gone-1",
+                &[
+                    "add",
+                    "--kind",
+                    "friction",
+                    "--title",
+                    "Split batched",
+                    "--text",
+                    "body",
+                    "-",
+                ],
+                &split_body,
+            )
+            .await;
+        let key = out.stdout.lines().next().unwrap().to_string();
+
+        // File into the batched target without closing scratch, then tamper with one split child.
+        let caller = Recorder::new(Some("caller-1".to_string()), None);
+        let dir_in = |_: &Path, id: &str| Ok(p.boxes().join(id));
+        let place = Place {
+            root: p.checkout.path(),
+            cwd: p.checkout.path(),
+            dir_in: &dir_in,
+            rec: &caller,
+            today: DateTime::<Utc>::from(p.now).date_naive(),
+        };
+        let scratch = Scratch {
+            dir: &p.boxes().join("gone-1"),
+            id: "gone-1",
+            own: false,
+            json: false,
+            today: place.today,
+        };
+        let loaded = scratch.load().unwrap();
+        let found = scratch.entry(&loaded, &key).unwrap();
+        let (filed, _) = scratch
+            .file_in_target(
+                &found,
+                "quality/frictions",
+                "friction",
+                &[],
+                &place,
+                Mover::RootView {
+                    caller: Some("caller-1"),
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(filed.code, 0, "{filed:?}");
+
+        let names = p.filed_names("quality/frictions");
+        assert_eq!(names.len(), 3, "{names:?}");
+        let child_name = names
+            .iter()
+            .find(|n| n.contains("beta-child"))
+            .unwrap()
+            .clone();
+        let child_rel = format!("docs/boxes/quality/frictions/{child_name}");
+        let child_path = p.checkout.path().join(&child_rel);
+        let child_orig = std::fs::read_to_string(&child_path).unwrap();
+        std::fs::write(&child_path, format!("{child_orig}\nUnrecorded edit.\n")).unwrap();
+
+        // Root view must leave the scratch entry open and name ONLY the edited child as unsettled
+        // (index and the other child are still covered by eligible batch records).
+        let lines = p.promote(Some("caller-1"), &dead, &caller).await;
+        assert_eq!(lines, not_in_git_lines(1, &child_rel));
+        assert_eq!(p.status("gone-1", &key), "open");
+
+        // Committing the edited child settles the whole split entry (index + other child are
+        // eligible in the batch records, and the edited child is now in HEAD).
+        run_printed(&p, &lines);
+        let lines2 = p.promote(Some("caller-1"), &dead, &caller).await;
+        assert_eq!(lines2, ["scratch: gone-1: promoted 1, left open 0"]);
+        assert_eq!(p.status("gone-1", &key), "promoted");
     }
 }

@@ -673,18 +673,18 @@ fn commit_with(
 }
 
 /// What git must hold and does not before an entry of the collection folder `dir` is safe in it: the
-/// readmes ([`uncommitted_readmes`]), then `file`, an entry already filed there. Empty where
-/// [`box_commit_vetoed`] forbids every box commit.
-pub(super) fn missing_from_head(root: &Path, dir: &str, file: Option<&str>) -> Result<Vec<String>> {
+/// readmes ([`uncommitted_readmes`]), then each path in `files` (an entry and any split children
+/// already filed there). Empty where [`box_commit_vetoed`] forbids every box commit.
+pub(super) fn missing_from_head(root: &Path, dir: &str, files: &[&str]) -> Result<Vec<String>> {
     let git = Git::new(root);
     if box_commit_vetoed(&git)? {
         return Ok(Vec::new());
     }
     let base = resolve_head(&git)?;
     let mut missing = uncommitted_readmes(&git, dir, base.as_deref())?;
-    if let Some(file) = file {
+    for file in files {
         if !holds(&git, base.as_deref(), file)? {
-            missing.push(file.to_string());
+            missing.push((*file).to_string());
         }
     }
     Ok(missing)
