@@ -771,8 +771,9 @@ struct CollectionLine {
     ended: Option<NaiveDate>,
     /// The title of its readme; empty when it could not be loaded.
     title: String,
-    /// What the root view says of the root ledger, from this one load; `None` for every other
-    /// collection, and when the ledger's flags could not be judged with the other boxes.
+    /// What the root view says of the root ledger, from this one load, so its hot count is the
+    /// [`Self::hot`] of the listing; `None` for every other collection, and when the ledger's flags
+    /// could not be judged with the other boxes.
     root_ledger: Option<Runtime>,
 }
 
@@ -3753,7 +3754,10 @@ mod tests {
                 law.as_bytes(),
             ),
             ("docs/boxes/o/o/readme.md", laws.as_bytes()),
-            ("docs/boxes/o/o/2026-11-01-other.md", law.as_bytes()),
+            (
+                "docs/boxes/o/o/2026-11-01-other.md",
+                law.replace("Keep it", "Another box").as_bytes(),
+            ),
         ]);
         std::fs::remove_dir(d.path().join(".git")).unwrap();
         assert!(git(d.path(), &["init", "-q"]).is_some());

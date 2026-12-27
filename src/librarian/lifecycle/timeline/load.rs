@@ -1111,7 +1111,12 @@ mod tests {
         );
         assert_eq!(read.docs["docs/boxes/l/l/a.md"].relations.len(), 2);
 
-        // The entry is the one the caller loaded: its file is not read a second time.
+        // The entry is the one the caller loaded, of the judged box and of a cited one: its file is
+        // not read a second time. mutation: set `known` after the box itself is loaded.
+        r.write(
+            "docs/boxes/l/l/old.md",
+            &decision("closed: 2026-11-11\n", "x\n"),
+        );
         r.write(
             "docs/boxes/s/s/b.md",
             &decision("closed: 2026-11-11\n", "x\n"),
