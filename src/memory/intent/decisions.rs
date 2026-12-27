@@ -34,7 +34,8 @@ use crate::librarian::lifecycle::entry::parse_entry;
 use crate::librarian::lifecycle::file_contract::PlannedFile;
 use crate::librarian::lifecycle::layout::{place, Role};
 use crate::librarian::lifecycle::timeline::load::{
-    load_for_box_in, repo_markdown, superseded_by_line, DocSet, KeyIndex, Resolution,
+    is_missing_on_disk, load_for_box_in, repo_markdown, superseded_by_line, DocSet, KeyIndex,
+    Resolution,
 };
 use crate::librarian::lifecycle::timeline::{has_left_force, in_force, is_proposed};
 use crate::librarian::lifecycle::write::read_entry_ignoring_anchors;
@@ -118,7 +119,8 @@ struct Old {
 async fn resolve_olds(door: &dyn DocDoor, olds: &[&str], new_dir: &str) -> Result<Vec<Old>> {
     let root = door.root();
     let listed = repo_markdown(root)?;
-    let index = KeyIndex::from_paths(listed.clone());
+    let mut index = KeyIndex::from_paths(listed.clone());
+    index.prune_missing_many(|rel_path| is_missing_on_disk(&root.join(rel_path)));
     // The folder of each old, so that one load reads each box once.
     let mut placed = Vec::new();
     for old in olds {

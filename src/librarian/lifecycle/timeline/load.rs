@@ -70,6 +70,15 @@ pub enum Resolution<'a> {
     None,
 }
 
+/// Whether `path` is absent from disk (`NotFound`, including a dangling symlink). Any other error
+/// (such as permission denied) is not treated as missing so an unreadable file stays in the index.
+pub(crate) fn is_missing_on_disk(path: &Path) -> bool {
+    matches!(
+        std::fs::metadata(path),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound
+    )
+}
+
 /// Key to repository paths, built from file names alone: no file is read.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct KeyIndex {
@@ -89,10 +98,26 @@ impl KeyIndex {
         KeyIndex { by_key }
     }
 
+    /// Drop paths that `is_missing` reports gone from every key that currently names two or more
+    /// paths. A key whose paths are all gone is removed so it resolves to [`Resolution::None`];
+    /// one with a single survivor resolves to [`Resolution::One`].
+    ///
+    /// Single-path keys are left untouched: the loader discovers a missing unique file if and when
+    /// it tries to read it, avoiding a `stat` per file across the whole repository.
+    pub fn prune_missing_many(&mut self, mut is_missing: impl FnMut(&str) -> bool) {
+        self.by_key.retain(|_, paths| {
+            if paths.len() > 1 {
+                paths.retain(|p| !is_missing(p));
+            }
+            !paths.is_empty()
+        });
+    }
+
     /// The paths `key` names.
     pub fn resolve(&self, key: &Key) -> Resolution<'_> {
         match self.by_key.get(key) {
             None => Resolution::None,
+            Some(paths) if paths.is_empty() => Resolution::None,
             Some(paths) if paths.len() == 1 => {
                 Resolution::One(paths.iter().next().expect("one path").as_str())
             }
@@ -187,7 +212,7 @@ pub struct DocSet {
     /// Keyed by `rel_path`.
     pub docs: BTreeMap<String, Doc>,
     /// Every path of the listing except the files that were gone from the disk when the loader
-    /// went to read them.
+    /// went to read them or checked a shared key.
     pub index: KeyIndex,
     /// Files outside `docs/boxes` that were cited but could not be read (not UTF-8, a symlink
     /// out of the repository, deny-listed): repo-relative path to the reason, which names no
@@ -449,6 +474,25 @@ impl<'r> Loader<'r> {
             .collect();
         portable_reason(e, &roots, rel_path)
     }
+
+    /// Record any path of a multi-path key in `index` that is gone from disk in `self.missing`,
+    /// and drop it from `index`. A path already visited by [`Self::load`] or supplied via
+    /// `self.known` is not re-statted.
+    fn prune_missing_many(&mut self, index: &mut KeyIndex) {
+        index.prune_missing_many(|rel_path| {
+            if self.missing.contains(rel_path) {
+                return true;
+            }
+            if self.seen.contains(rel_path) || self.known.contains_key(rel_path) {
+                return false;
+            }
+            let gone = is_missing_on_disk(&self.root.join(rel_path));
+            if gone {
+                self.missing.insert(rel_path.to_string());
+            }
+            gone
+        });
+    }
 }
 
 /// Whether `path` lies below the folder `dir` (repo-relative; a trailing `/` is ignored).
@@ -517,9 +561,11 @@ fn load_with(
 
     // The box itself.
     loader.load(box_paths.iter().copied())?;
-    // A file of the box gone from the disk names nothing, so a key it shared with one file
-    // elsewhere names that file alone.
-    let index = index_of(&loader.missing);
+    // A file gone from the disk names nothing: box files were tried above, and any multi-path key
+    // is checked before following citations so a tracked-but-deleted twin does not mask a
+    // surviving file or inflate the document count.
+    let mut index = index_of(&loader.missing);
+    loader.prune_missing_many(&mut index);
 
     // Transitive closure over cited documents, incoming inverse/symmetric KG edges, and
     // `**Superseded by:**` chains across any number of hops.
@@ -545,7 +591,7 @@ fn load_with(
                     .into_iter()
                     .filter(|p| listed_set.contains(p.as_str())),
             )
-            .filter(|p| !loader.seen.contains(p.as_str()))
+            .filter(|p| !loader.seen.contains(p.as_str()) && !loader.missing.contains(p.as_str()))
             .collect();
         if next.is_empty() {
             break;
@@ -682,12 +728,13 @@ pub fn load_for_entry_from_conn(
             }
         }
 
-        let index = KeyIndex::from_paths(
+        let mut index = KeyIndex::from_paths(
             index_paths
                 .iter()
                 .filter(|p| !loader.missing.contains(*p))
                 .cloned(),
         );
+        loader.prune_missing_many(&mut index);
         let loaded_keys: BTreeSet<&str> = loader.docs.values().map(|d| d.key.as_str()).collect();
 
         let mut next: BTreeSet<String> = BTreeSet::new();
@@ -701,7 +748,10 @@ pub fn load_for_entry_from_conn(
             }
         }
         for (src, target) in &inverse_foundation {
-            if loaded_keys.contains(target.as_str()) && !loader.seen.contains(src.as_str()) {
+            if loaded_keys.contains(target.as_str())
+                && !loader.seen.contains(src.as_str())
+                && !loader.missing.contains(src.as_str())
+            {
                 next.insert(src.clone());
                 index_paths.insert(src.clone());
             }
@@ -715,12 +765,13 @@ pub fn load_for_entry_from_conn(
             .map_err(EntryLoadError::Io)?;
     }
 
-    let index = KeyIndex::from_paths(
+    let mut index = KeyIndex::from_paths(
         index_paths
             .iter()
             .filter(|p| !loader.missing.contains(*p))
             .cloned(),
     );
+    loader.prune_missing_many(&mut index);
     Ok(DocSet {
         docs: loader.docs,
         index,
@@ -1373,6 +1424,184 @@ mod tests {
         let set = load_for_box(&RepoGraph::new(r.root()), &["docs/boxes/l/l".to_string()]).unwrap();
         let survivor = set.doc_of(&k("twin")).map(|d| d.rel_path.as_str());
         assert_eq!(survivor, Ok("docs/research/twin.md"), "{:?}", paths(&set));
+    }
+
+    #[test]
+    fn prune_missing_many_resolves_survivor_drops_empty_and_skips_single_path_keys() {
+        let mut ix = KeyIndex::from_paths([
+            "docs/a/one-gone.md".to_string(),
+            "docs/b/one-gone.md".to_string(),
+            "docs/a/both-gone.md".to_string(),
+            "docs/b/both-gone.md".to_string(),
+            "docs/a/three.md".to_string(),
+            "docs/b/three.md".to_string(),
+            "docs/c/three.md".to_string(),
+            "docs/only/unique.md".to_string(),
+        ]);
+        let mut checked = BTreeSet::new();
+        ix.prune_missing_many(|p| {
+            checked.insert(p.to_string());
+            matches!(
+                p,
+                "docs/a/one-gone.md"
+                    | "docs/a/both-gone.md"
+                    | "docs/b/both-gone.md"
+                    | "docs/b/three.md"
+                    | "docs/only/unique.md"
+            )
+        });
+        assert!(
+            !checked.contains("docs/only/unique.md"),
+            "single-path keys must not be statted: {checked:?}"
+        );
+        assert_eq!(
+            ix.resolve(&k("one-gone")),
+            Resolution::One("docs/b/one-gone.md")
+        );
+        assert_eq!(ix.resolve(&k("both-gone")), Resolution::None);
+        assert_eq!(
+            ix.resolve(&k("three")),
+            Resolution::Many(vec!["docs/a/three.md", "docs/c/three.md"])
+        );
+        assert_eq!(
+            ix.resolve(&k("unique")),
+            Resolution::One("docs/only/unique.md")
+        );
+    }
+
+    #[test]
+    fn a_cited_key_with_two_tracked_files_outside_the_box_follows_the_survivor_when_one_is_deleted()
+    {
+        let r = Repo::new();
+        r.track("docs/boxes/l/l/readme.md", README);
+        r.track(
+            "docs/boxes/l/l/a.md",
+            &decision("", "**Rests on:** [[twin]]\n"),
+        );
+        r.track("docs/boxes/m/m/readme.md", README);
+        r.track("docs/boxes/m/m/twin.md", &decision("", "deleted\n"));
+        r.track("docs/boxes/n/n/readme.md", README);
+        r.track(
+            "docs/boxes/n/n/twin.md",
+            &decision("", "**Rests on:** [[leaf]]\n"),
+        );
+        r.track("docs/boxes/n/n/leaf.md", &decision("", "transitive\n"));
+        r.git(&["commit", "-q", "-m", "c"]);
+
+        // Tracked in box m, removed from disk without staging.
+        std::fs::remove_file(r.root().join("docs/boxes/m/m/twin.md")).unwrap();
+        let graph = RepoGraph::new(r.root());
+        let narrow = load_for_box(&graph, &["docs/boxes/l/l".to_string()]).unwrap();
+        let full = load_all_decision_boxes(&graph).unwrap();
+
+        assert_eq!(
+            narrow.doc_of(&k("twin")).map(|d| d.rel_path.as_str()),
+            Ok("docs/boxes/n/n/twin.md"),
+            "{:?}",
+            paths(&narrow)
+        );
+        assert_eq!(
+            narrow.index.resolve(&k("twin")),
+            full.index.resolve(&k("twin"))
+        );
+        assert!(
+            narrow.doc_of(&k("leaf")).is_ok(),
+            "transitive citations of the surviving twin must be loaded: {:?}",
+            paths(&narrow)
+        );
+    }
+
+    #[test]
+    fn a_cited_key_with_both_tracked_files_deleted_resolves_to_none_like_full_load() {
+        let r = Repo::new();
+        r.track("docs/boxes/l/l/readme.md", README);
+        r.track(
+            "docs/boxes/l/l/a.md",
+            &decision("", "**Rests on:** [[twin]]\n"),
+        );
+        r.track("docs/boxes/m/m/readme.md", README);
+        r.track("docs/boxes/m/m/twin.md", &decision("", "gone 1\n"));
+        r.track("docs/boxes/n/n/readme.md", README);
+        r.track("docs/boxes/n/n/twin.md", &decision("", "gone 2\n"));
+        r.git(&["commit", "-q", "-m", "c"]);
+
+        std::fs::remove_file(r.root().join("docs/boxes/m/m/twin.md")).unwrap();
+        std::fs::remove_file(r.root().join("docs/boxes/n/n/twin.md")).unwrap();
+
+        let graph = RepoGraph::new(r.root());
+        let narrow = load_for_box(&graph, &["docs/boxes/l/l".to_string()]).unwrap();
+        let full = load_all_decision_boxes(&graph).unwrap();
+
+        assert_eq!(narrow.index.resolve(&k("twin")), Resolution::None);
+        assert_eq!(
+            narrow.index.resolve(&k("twin")),
+            full.index.resolve(&k("twin"))
+        );
+        assert!(matches!(narrow.doc_of(&k("twin")), Err(Resolution::None)));
+    }
+
+    #[test]
+    fn a_cited_key_with_three_tracked_files_and_one_deleted_reports_two_documents() {
+        let r = Repo::new();
+        r.track("docs/boxes/l/l/readme.md", README);
+        r.track(
+            "docs/boxes/l/l/a.md",
+            &decision("", "**Rests on:** [[trio]]\n"),
+        );
+        r.track("docs/boxes/m/m/readme.md", README);
+        r.track("docs/boxes/m/m/trio.md", &decision("", "gone\n"));
+        r.track("docs/boxes/n/n/readme.md", README);
+        r.track("docs/boxes/n/n/trio.md", &decision("", "kept 1\n"));
+        r.track("docs/boxes/p/p/readme.md", README);
+        r.track("docs/boxes/p/p/trio.md", &decision("", "kept 2\n"));
+        r.git(&["commit", "-q", "-m", "c"]);
+
+        std::fs::remove_file(r.root().join("docs/boxes/m/m/trio.md")).unwrap();
+
+        let graph = RepoGraph::new(r.root());
+        let narrow = load_for_box(&graph, &["docs/boxes/l/l".to_string()]).unwrap();
+        let full = load_all_decision_boxes(&graph).unwrap();
+
+        assert_eq!(
+            narrow.index.resolve(&k("trio")),
+            Resolution::Many(vec!["docs/boxes/n/n/trio.md", "docs/boxes/p/p/trio.md"])
+        );
+        assert_eq!(
+            narrow.index.resolve(&k("trio")),
+            full.index.resolve(&k("trio"))
+        );
+    }
+
+    #[test]
+    fn an_unstaged_move_of_a_cited_entry_between_boxes_resolves_to_the_new_path() {
+        let r = Repo::new();
+        r.track("docs/boxes/l/l/readme.md", README);
+        r.track(
+            "docs/boxes/l/l/a.md",
+            &decision("", "**Rests on:** [[moved]]\n"),
+        );
+        r.track("docs/boxes/m/m/readme.md", README);
+        let moved_text = decision("", "moved body\n");
+        r.track("docs/boxes/m/m/moved.md", &moved_text);
+        r.track("docs/boxes/n/n/readme.md", README);
+        r.git(&["commit", "-q", "-m", "c"]);
+
+        // Unstaged move from box m to box n: old tracked path is gone, new path is untracked.
+        std::fs::remove_file(r.root().join("docs/boxes/m/m/moved.md")).unwrap();
+        r.write("docs/boxes/n/n/moved.md", &moved_text);
+
+        let graph = RepoGraph::new(r.root());
+        let narrow = load_for_box(&graph, &["docs/boxes/l/l".to_string()]).unwrap();
+        let full = load_all_decision_boxes(&graph).unwrap();
+
+        assert_eq!(
+            narrow.doc_of(&k("moved")).map(|d| d.rel_path.as_str()),
+            Ok("docs/boxes/n/n/moved.md")
+        );
+        assert_eq!(
+            narrow.index.resolve(&k("moved")),
+            full.index.resolve(&k("moved"))
+        );
     }
 
     #[test]
