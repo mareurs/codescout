@@ -995,14 +995,51 @@ pub(crate) struct SplitSections {
     pub(crate) intro: String,
     pub(crate) sections: Vec<(String, String)>,
     pub(crate) relations_tail: Option<String>,
+    pub(crate) provenance_tail: Option<String>,
+}
+
+/// Strip trailing `**Promoted from:** ...` line(s) from the end of a section (outside fenced code
+/// blocks, as judged by [`crate::util::markdown_fence::code_lines`] over the whole body, and
+/// excluding indented code lines) so a split keeps provenance on the parent index entry instead of
+/// burying it inside the last child section.
+fn strip_trailing_promoted_from(lines: &[&str], is_code: &[bool]) -> (String, Option<String>) {
+    let mut cut = lines.len();
+    let mut collected: Vec<&str> = Vec::new();
+    let mut i = lines.len();
+    while i > 0 {
+        i -= 1;
+        let line = lines[i];
+        if line.trim().is_empty() {
+            continue;
+        }
+        let indented_code = line.starts_with("    ") || line.starts_with('\t');
+        if !is_code[i] && !indented_code && line.trim_start().starts_with("**Promoted from:**") {
+            collected.push(line.trim_end());
+            cut = i;
+            continue;
+        }
+        break;
+    }
+    if collected.is_empty() {
+        let text = lines.join("\n");
+        return (format!("{}\n", text.trim()), None);
+    }
+    collected.reverse();
+    let kept = lines[..cut].join("\n");
+    let kept = format!("{}\n", kept.trim());
+    let provenance = format!("{}\n", collected.join("\n\n"));
+    (kept, Some(provenance))
 }
 
 /// The parts of `body` that a split cuts: the text before its first `## ` heading, one
-/// `(heading text, section text)` per non-`Relations` `## ` section, and any `## Relations`
-/// section(s) preserved whole for the parent/index entry (never split into a `"Relations"` child).
+/// `(heading text, section text)` per non-`Relations` `## ` section, any `## Relations`
+/// section(s) preserved whole for the parent/index entry (never split into a `"Relations"` child),
+/// and any trailing `**Promoted from:**` provenance line(s) extracted from the last non-`Relations`
+/// section so provenance stays on the parent/index entry rather than landing inside the last child.
 /// `None` when the body has fewer than two non-`Relations` `## ` headings.
 pub(crate) fn split_by_sections(body: &str) -> Option<SplitSections> {
     let lines: Vec<&str> = body.lines().collect();
+    let code = crate::util::markdown_fence::code_lines(lines.iter().copied());
     let cuts: Vec<HeadingInfo> = parse_all_headings(body)
         .into_iter()
         .filter(|h| h.level == 2)
@@ -1015,7 +1052,7 @@ pub(crate) fn split_by_sections(body: &str) -> Option<SplitSections> {
         format!("{}\n", text.trim())
     };
     let intro = text_of(0, cuts[0].line - 1);
-    let mut sections = Vec::new();
+    let mut section_ranges = Vec::new();
     let mut relations_blocks = Vec::new();
     for (i, cut) in cuts.iter().enumerate() {
         let end = cuts.get(i + 1).map_or(lines.len(), |next| next.line - 1);
@@ -1027,17 +1064,30 @@ pub(crate) fn split_by_sections(body: &str) -> Option<SplitSections> {
         {
             relations_blocks.push(text_of(cut.line - 1, end));
         } else {
-            sections.push((title, text_of(cut.line, end)));
+            section_ranges.push((title, cut.line, end));
         }
     }
-    if sections.len() < 2 {
+    if section_ranges.len() < 2 {
         return None;
+    }
+    let last_idx = section_ranges.len() - 1;
+    let mut sections = Vec::with_capacity(section_ranges.len());
+    let mut provenance_tail = None;
+    for (idx, (title, start, end)) in section_ranges.into_iter().enumerate() {
+        if idx == last_idx {
+            let (kept, prov) = strip_trailing_promoted_from(&lines[start..end], &code[start..end]);
+            provenance_tail = prov;
+            sections.push((title, kept));
+        } else {
+            sections.push((title, text_of(start, end)));
+        }
     }
     let relations_tail = (!relations_blocks.is_empty()).then(|| relations_blocks.join("\n"));
     Some(SplitSections {
         intro,
         sections,
         relations_tail,
+        provenance_tail,
     })
 }
 
@@ -1083,6 +1133,7 @@ async fn file_split(
         intro,
         sections,
         relations_tail,
+        provenance_tail,
     }) = split_by_sections(entry.body)
     else {
         return Err(refuse(
@@ -1200,13 +1251,17 @@ async fn file_split(
     let relations_extra = relations_tail
         .as_ref()
         .map_or(0, |s| "\n\n".len() + s.trim().len());
+    let provenance_extra = provenance_tail
+        .as_ref()
+        .map_or(0, |s| "\n\n".len() + s.trim().len());
     let estimate = intro.len()
         + "\n\n## Parts\n\n".len()
         + sections
             .iter()
             .map(|(t, _)| 2 * t.len() + 24)
             .sum::<usize>()
-        + relations_extra;
+        + relations_extra
+        + provenance_extra;
     if estimate > cap as usize {
         return Err(refuse(
             format!(
@@ -1243,6 +1298,11 @@ async fn file_split(
         index_body.push_str(rel_sec.trim());
         index_body.push('\n');
     }
+    if let Some(prov) = provenance_tail {
+        index_body.push('\n');
+        index_body.push_str(prov.trim());
+        index_body.push('\n');
+    }
     let mut index = create_entry(door, bx, kind, entry.title, &index_body, entry, fixed_stem)
         .await
         .map_err(|e| after_writes(&keys, e))?;
@@ -1257,10 +1317,12 @@ async fn file_split(
             .to_string();
         let id = reference_of(child).unwrap_or_default();
         rewrite_entry(door, key, &id, &path, None, None, |body| {
-            Ok(format!(
-                "{}\n\n**Part of:** [[{index_key}]]\n",
-                body.trim_end()
-            ))
+            let trimmed = body.trim_end();
+            Ok(if trimmed.is_empty() {
+                format!("**Part of:** [[{index_key}]]\n")
+            } else {
+                format!("{trimmed}\n\n**Part of:** [[{index_key}]]\n")
+            })
         })
         .await
         .map_err(|e| after_writes(&keys, e))?;
@@ -4078,6 +4140,45 @@ mod tests {
             answer["split"].as_str().unwrap().contains("3 sections"),
             "{answer}"
         );
+    }
+
+    // mutation: leave trailing `**Promoted from:**` inside the last child section during
+    // `file_split` instead of keeping it on the parent index entry.
+    #[tokio::test]
+    async fn file_split_keeps_promoted_from_on_the_parent_index_entry_and_not_in_children() {
+        let fx = derived_fixture().await;
+        make_box(&fx, "notes").await;
+        set_cap(&fx, "notes", 350);
+
+        let prov = "**Promoted from:** scratch box of session gone-1, entry 2026-12-27-big-note (moved by the root view of session caller-1)";
+        let body = format!(
+            "Intro.\n\n## Alpha\n\n{}\n\n## Beta\n\n{}\n\n{prov}\n",
+            "a".repeat(200),
+            "b".repeat(200)
+        );
+        let answer = add(&fx, "notes", "Big note", &body).await;
+        let index_key = answer["entry"]["key"].as_str().unwrap();
+        let index = read(&path_of(&answer));
+        assert!(index.contains("## Parts"), "{index}");
+        assert_eq!(
+            index.matches("**Promoted from:**").count(),
+            1,
+            "parent index entry must carry exactly one Promoted from line: {index}"
+        );
+        assert!(index.contains(prov), "{index}");
+        let children = answer["children"].as_array().unwrap();
+        assert_eq!(children.len(), 2, "{answer}");
+        for child in children {
+            let file = read(child["path"].as_str().unwrap());
+            assert!(
+                !file.contains("**Promoted from:**"),
+                "child entry must not carry Promoted from: {file}"
+            );
+            assert!(
+                file.contains(&format!("**Part of:** [[{index_key}]]")),
+                "{file}"
+            );
+        }
     }
 
     #[tokio::test]
@@ -7724,7 +7825,9 @@ mod tests {
             intro,
             sections,
             relations_tail: rel_tail,
+            provenance_tail: prov_tail,
         } = split_by_sections(body).expect("2 real sections");
+        assert!(prov_tail.is_none(), "{prov_tail:?}");
         assert_eq!(intro, "Intro.\n");
         let titles: Vec<&str> = sections.iter().map(|(t, _)| t.as_str()).collect();
         assert_eq!(
@@ -7740,5 +7843,78 @@ mod tests {
         // Only 1 real section + `## Relations` cannot split into `< 2` child entries.
         let one_sec = "Intro.\n\n## Only\n\npart\n\n## Relations\n\n**Depends on:** [[dep-1]]\n";
         assert!(split_by_sections(one_sec).is_none());
+    }
+
+    #[test]
+    fn split_by_sections_extracts_trailing_promoted_from_for_parent_index_entry() {
+        // Plain 2-section body with trailing `**Promoted from:**`.
+        let prov = "**Promoted from:** scratch box of session s-1, entry 2026-12-27-k";
+        let body = format!("Intro.\n\n## Alpha\n\npart a\n\n## Beta\n\npart b\n\n{prov}\n");
+        let split = split_by_sections(&body).expect("2 sections");
+        assert_eq!(split.sections[0], ("Alpha".into(), "part a\n".into()));
+        assert_eq!(split.sections[1], ("Beta".into(), "part b\n".into()));
+        assert!(split.relations_tail.is_none());
+        assert_eq!(
+            split.provenance_tail.as_deref(),
+            Some(&*format!("{prov}\n"))
+        );
+
+        // `## Relations` spliced after `**Promoted from:**` (as with `--distinct-from`).
+        let with_rel_after = format!(
+            "Intro.\n\n## Alpha\n\npart a\n\n## Beta\n\npart b\n\n{prov}\n\n## Relations\n\n**Distinct from:** [[other]]\n"
+        );
+        let split = split_by_sections(&with_rel_after).expect("2 sections");
+        assert_eq!(split.sections[1], ("Beta".into(), "part b\n".into()));
+        assert_eq!(
+            split.relations_tail.as_deref(),
+            Some("## Relations\n\n**Distinct from:** [[other]]\n")
+        );
+        assert_eq!(
+            split.provenance_tail.as_deref(),
+            Some(&*format!("{prov}\n"))
+        );
+
+        // `## Relations` already at the end with `**Promoted from:**` appended after it: stays in
+        // `relations_tail` (which also lands on the parent index entry) and leaves children clean.
+        let with_rel_before = format!(
+            "Intro.\n\n## Alpha\n\npart a\n\n## Beta\n\npart b\n\n## Relations\n\n**Depends on:** [[dep-1]]\n\n{prov}\n"
+        );
+        let split = split_by_sections(&with_rel_before).expect("2 sections");
+        assert_eq!(split.sections[1], ("Beta".into(), "part b\n".into()));
+        assert!(split.relations_tail.as_deref().unwrap().contains(prov));
+        assert!(split.provenance_tail.is_none());
+
+        // `**Promoted from:**` inside a balanced fenced code block at the end of a section is NOT
+        // stripped.
+        let fenced =
+            "Intro.\n\n## Alpha\n\npart a\n\n## Beta\n\n```md\n**Promoted from:** example\n```\n";
+        let split = split_by_sections(fenced).expect("2 sections");
+        assert!(split.provenance_tail.is_none());
+        assert!(split.sections[1].1.contains("**Promoted from:** example"));
+
+        // An unclosed fence in the last section matches `parse_all_headings` (`code_lines` treats
+        // unbalanced fences as plain text), so trailing `**Promoted from:**` still lands on the
+        // parent index entry instead of being trapped inside the last child.
+        let unclosed =
+            format!("Intro.\n\n## Alpha\n\npart a\n\n## Beta\n\n```md\nsnippet\n\n{prov}\n");
+        let split = split_by_sections(&unclosed).expect("2 sections");
+        assert_eq!(
+            split.provenance_tail.as_deref(),
+            Some(&*format!("{prov}\n"))
+        );
+        assert!(!split.sections[1].1.contains("**Promoted from:**"));
+
+        // Indented code lines (4 spaces or tab) are NOT stripped as provenance.
+        for indented in [
+            "Intro.\n\n## Alpha\n\npart a\n\n## Beta\n\n    **Promoted from:** example\n",
+            "Intro.\n\n## Alpha\n\npart a\n\n## Beta\n\n\t**Promoted from:** example\n",
+        ] {
+            let split = split_by_sections(indented).expect("2 sections");
+            assert!(split.provenance_tail.is_none(), "{indented:?}");
+            assert!(
+                split.sections[1].1.contains("**Promoted from:** example"),
+                "{indented:?}"
+            );
+        }
     }
 }
