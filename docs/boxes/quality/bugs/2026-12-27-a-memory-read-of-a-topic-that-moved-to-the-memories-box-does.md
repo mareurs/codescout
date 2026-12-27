@@ -1,15 +1,16 @@
 ---
 kind: entry
-status: open
+status: taken
 title: A memory read of a topic that moved to the memories box does not name the box
+anchors:
+- src/tools/memory/mod.rs#topic_not_found_error sha256:226467ec7d0cc8924141e90a48d8703643499735c7f3fc0ef4d10a8a00a39195
 created: 2026-12-27
 entry_kind: bug
 log:
 - '2026-12-27 open created codescout:80327372-c300-4adc-aa9c-a146c530bfbf'
+- '2026-12-27 open -> taken codescout:80327372-c300-4adc-aa9c-a146c530bfbf'
 severity: med
 status_since: 2026-12-27
-anchors:
-- src/tools/memory/mod.rs#topic_not_found_error sha256:226467ec7d0cc8924141e90a48d8703643499735c7f3fc0ef4d10a8a00a39195
 ---
 
 **Summary:** In a project with a memories box, `memory(action="read")` of a topic that moved to the box answers "topic 'conventions' not found — hint: 1 topic(s) available" and names only `onboarding`. A read by `query` answers success with `onboarding` at similarity 0.19. Neither names `codescout box memories`, where `conventions` is a live entry.

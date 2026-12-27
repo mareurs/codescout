@@ -1,15 +1,16 @@
 ---
 kind: entry
-status: open
+status: taken
 title: supersede is refused in every memory collection, though the memory readme tells the agent to use it
+anchors:
+- src/memory/intent/decisions.rs#undeclared sha256:07e8e480c053e8012dd7fea55a9c8ca18eeae50591883f95b24e4147d3c49211
 created: 2026-12-27
 entry_kind: bug
 log:
 - '2026-12-27 open created codescout:80327372-c300-4adc-aa9c-a146c530bfbf'
+- '2026-12-27 open -> taken codescout:80327372-c300-4adc-aa9c-a146c530bfbf'
 severity: med
 status_since: 2026-12-27
-anchors:
-- src/memory/intent/decisions.rs#undeclared sha256:07e8e480c053e8012dd7fea55a9c8ca18eeae50591883f95b24e4147d3c49211
 ---
 
 **Summary:** `codescout box memories/<category> supersede <old> --title T --text body -` is always refused, though the readme of every `memory` collection names it as the way to replace a memory.

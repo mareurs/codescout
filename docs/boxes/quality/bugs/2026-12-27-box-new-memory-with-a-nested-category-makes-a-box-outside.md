@@ -1,15 +1,16 @@
 ---
 kind: entry
-status: open
+status: taken
 title: box new memory with a nested category makes a box outside memories
+anchors:
+- src/cli/boxes/new.rs#resolve_target sha256:386a139c73e6700690dad13ad36b8c83d54a92dad740dcb2f5d84ba61e8bab35
 created: 2026-12-27
 entry_kind: bug
 log:
 - '2026-12-27 open created codescout:80327372-c300-4adc-aa9c-a146c530bfbf'
+- '2026-12-27 open -> taken codescout:80327372-c300-4adc-aa9c-a146c530bfbf'
 severity: low
 status_since: 2026-12-27
-anchors:
-- src/cli/boxes/new.rs#resolve_target sha256:386a139c73e6700690dad13ad36b8c83d54a92dad740dcb2f5d84ba61e8bab35
 ---
 
 **Summary:** `codescout box new memory infra/ci` makes the box `infra` with the collection `ci`, not `memories/infra/ci`. The memory is then outside the memories box.
