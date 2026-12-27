@@ -23,10 +23,6 @@ fn dump_every_shipped_surface() {
 
     write("server_instructions.md", SERVER_INSTRUCTIONS);
     write("onboarding_prompt.md", &load_prompt("onboarding_prompt.md"));
-    write(
-        "workspace_onboarding_prompt.md",
-        &load_prompt("workspace_onboarding_prompt.md"),
-    );
     write("subagent_opening.md", &SUBAGENT_OPENING_BODY);
     write("reminder_opening.md", &REMINDER_OPENING_BODY);
     for topic in [

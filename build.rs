@@ -212,7 +212,6 @@ fn emit_prompt_surfaces() {
     }
 
     println!("cargo:rerun-if-changed=src/prompts/source.md");
-    println!("cargo:rerun-if-changed=src/prompts/workspace_onboarding_prompt.md");
     println!("cargo:rerun-if-changed=src/prompts/guides");
     println!("cargo:rerun-if-changed=src/markdown/prompt_markers.rs");
     println!("cargo:rerun-if-changed=src/markdown/prompt_assembly.rs");

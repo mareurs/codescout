@@ -471,93 +471,47 @@ async fn append_preferences_from_store(
     }
 }
 
-/// Build the preamble prepended to the onboarding prompt for the subagent.
-/// Instructs the subagent to activate the project before following the exploration steps.
-pub(crate) fn build_subagent_preamble() -> String {
-    let mut s = String::new();
-    s.push_str("You are an onboarding subagent for codescout. ");
-    s.push_str("Your job is to thoroughly explore this codebase and write project memories ");
-    s.push_str("that will be used by every future session.\n\n");
-    s.push_str("FIRST ACTION: Call workspace(action=\"activate\", path=\".\") to initialize the ");
-    s.push_str("project context. All subsequent tool calls depend on this.\n\n");
-    s.push_str("You cannot ask the user anything. Where the instructions below offer a choice, take the default they name, and list every such choice in your final summary.\n\n");
-    s.push_str("Then follow the exploration and memory-writing instructions below exactly.\n\n");
-    s.push_str("---\n\n");
-    s
-}
-
-/// Build the epilogue appended to the onboarding prompt for the subagent.
-/// Defines the return contract: what the subagent must include in its final response.
-pub(crate) fn build_subagent_epilogue() -> String {
-    let mut s = String::new();
-    s.push_str("\n---\n\n");
-    s.push_str("## Return Contract\n\n");
-    s.push_str(
-        "When you have completed ALL exploration steps and written ALL memories, end your \
-response with this structured summary:\n\n",
-    );
-    s.push_str("**Exploration Summary:**\n");
-    s.push_str("- What this system does (your own words, not the README's)\n");
-    s.push_str("- The 5 most important types/modules (name, file, role)\n");
-    s.push_str("- How a typical operation flows (concrete function names)\n");
-    s.push_str("- What surprised you (things docs didn't mention)\n\n");
-    s.push_str("**Memories Written:**\n");
-    s.push_str(
-        "- List each memory topic you wrote (e.g., \"architecture\", \"conventions\", etc.)\n\n",
-    );
-    s.push_str("**Warnings:**\n");
-    s.push_str(
-        "- Any issues encountered (index not built, LSP failures, files that couldn't be read)\n",
-    );
-    s.push_str("- Steps you couldn't fully complete and why\n\n");
-    s.push_str(
-        "This summary is returned to the main agent and shown to the user. Make it \
-informative but concise — aim for 300-500 tokens total.\n\n",
-    );
-    s.push_str(
-        "LAST ACTION: Unless the activate response said `moved: this subagent`, call \
-workspace(action=\"activate\", path=<the original project root>) before returning.",
-    );
-    s
-}
-
-/// Extract level-2 headings from markdown content with numbered line counts.
-pub(crate) fn build_heading_map(prompt: &str) -> Vec<String> {
-    let lines: Vec<&str> = prompt.lines().collect();
-    let mut headings: Vec<(String, usize)> = Vec::new();
-    for (i, line) in lines.iter().enumerate() {
-        if line.starts_with("## ") {
-            headings.push((line.to_string(), i));
-        }
-    }
-    headings
-        .iter()
-        .enumerate()
-        .map(|(idx, (heading, start))| {
-            let end = headings
-                .get(idx + 1)
-                .map(|(_, s)| *s)
-                .unwrap_or(lines.len());
-            format!("{}. {} ({} lines)", idx + 1, heading, end - start)
-        })
-        .collect()
-}
-
 /// Build a self-contained onboarding prompt for one project in a workspace.
 ///
 /// Each per-project subagent gets this prompt. It includes:
-/// - Iron Law, exploration steps, red flags (from the shared template)
-/// - Project-specific context (id, root, languages, siblings)
-/// - Per-project memory writing instructions (scoped with project_id= param)
+/// - Iron Law, exploration steps, and red flags
+/// - Project-specific context (id, root, languages, nested members and/or siblings)
+/// - Per-project memory writing instructions (scoped with `project_id=`)
 /// - Return contract
-#[allow(dead_code)]
 pub(crate) fn build_per_project_prompt(
     project: &crate::workspace::DiscoveredProject,
-    siblings: &[(String, Vec<String>)],
+    other_projects: &[crate::workspace::DiscoveredProject],
 ) -> String {
     let mut prompt = String::new();
 
-    // Iron Law (from shared template)
+    let project_root = crate::util::fs::to_forward_slash(&project.relative_root);
+    let is_root = project_root.is_empty() || project_root == ".";
+    let nested_prefix = if is_root {
+        String::new()
+    } else {
+        format!("{}/", project_root.trim_end_matches('/'))
+    };
+
+    let mut nested: Vec<(&crate::workspace::DiscoveredProject, String)> = Vec::new();
+    let mut siblings: Vec<(&crate::workspace::DiscoveredProject, String)> = Vec::new();
+    for other in other_projects {
+        if other.id == project.id {
+            continue;
+        }
+        let other_root = crate::util::fs::to_forward_slash(&other.relative_root);
+        let is_nested = if is_root {
+            !other_root.is_empty() && other_root != "."
+        } else {
+            other_root.starts_with(&nested_prefix)
+        };
+        if is_nested {
+            nested.push((other, other_root));
+        } else {
+            siblings.push((other, other_root));
+        }
+    }
+
+    // Iron Law
     prompt.push_str("## THE IRON LAW\n\n");
     prompt.push_str(
         "```\nNO MEMORIES WRITTEN WITHOUT COMPLETING ALL EXPLORATION STEPS FIRST\n```\n\n",
@@ -570,10 +524,7 @@ pub(crate) fn build_per_project_prompt(
     // Project context
     prompt.push_str("## Your Project\n\n");
     prompt.push_str(&format!("- **ID:** {}\n", project.id));
-    prompt.push_str(&format!(
-        "- **Root:** {}\n",
-        crate::util::fs::to_forward_slash(&project.relative_root)
-    ));
+    prompt.push_str(&format!("- **Root:** {project_root}\n"));
     prompt.push_str(&format!(
         "- **Languages:** {}\n",
         project.languages.join(", ")
@@ -582,27 +533,75 @@ pub(crate) fn build_per_project_prompt(
         prompt.push_str(&format!("- **Manifest:** {}\n", manifest));
     }
 
+    if !nested.is_empty() {
+        prompt.push_str(
+            "\n**Nested member projects** (handled separately — Do NOT deep-dive or explore these directories):\n",
+        );
+        for (other, other_root) in &nested {
+            let dir = other_root.trim_end_matches('/');
+            prompt.push_str(&format!(
+                "- `{dir}/` — {} ({})\n",
+                other.id,
+                other.languages.join(", ")
+            ));
+        }
+    }
+
     if !siblings.is_empty() {
         prompt.push_str("\n**Sibling projects** (for context — Do NOT deep-dive these):\n");
-        for (id, langs) in siblings {
-            prompt.push_str(&format!("- {} ({})\n", id, langs.join(", ")));
+        for (other, other_root) in &siblings {
+            if other_root.is_empty() || other_root == "." {
+                prompt.push_str(&format!(
+                    "- {} (workspace root `.`, {})\n",
+                    other.id,
+                    other.languages.join(", ")
+                ));
+            } else {
+                let dir = other_root.trim_end_matches('/');
+                prompt.push_str(&format!(
+                    "- {} (`{dir}/`, {})\n",
+                    other.id,
+                    other.languages.join(", ")
+                ));
+            }
         }
     }
     prompt.push_str("\n---\n\n");
 
     // Phase 2: Explore (scoped to this project)
     prompt.push_str("## Phase 2: Explore the Code\n\n");
-    prompt.push_str("Explore ONLY your project root. Do NOT explore sibling projects.\n\n");
-    prompt.push_str(&format!(
-        "### Step 1: Map the Codebase Structure\n\n\
-         - `tree({root})` — top-level structure\n\
-         - `tree` on each subdirectory\n\
-         - `read_file` on the build config\n\
-         - `read_file(\"README.md\")` if present\n\n",
-        root = crate::util::text::json_quote(&crate::util::fs::to_forward_slash(
-            &project.relative_root
-        ))
-    ));
+    let excluded_dirs: Vec<String> = nested
+        .iter()
+        .map(|(_, r)| format!("`{}/`", r.trim_end_matches('/')))
+        .collect();
+    if !excluded_dirs.is_empty() {
+        let excluded_list = excluded_dirs.join(", ");
+        prompt.push_str(&format!(
+            "This project lives at `{project_root}` and contains nested member projects. \
+             Explore ONLY root-level source files, build config, scripts, and docs belonging to \
+             this project. Explicitly skip the nested member project directories: {excluded_list}.\n\n"
+        ));
+        prompt.push_str(&format!(
+            "### Step 1: Map the Codebase Structure\n\n\
+             - `tree({root})` — top-level structure\n\
+             - `tree` on each subdirectory belonging to this project (skipping nested member directories: {excluded_list})\n\
+             - `read_file` on the build config\n\
+             - `read_file(\"README.md\")` if present\n\n",
+            root = crate::util::text::json_quote(&project_root),
+        ));
+    } else {
+        prompt.push_str(&format!(
+            "Explore ONLY your project root (`{project_root}`). Do NOT explore sibling projects.\n\n"
+        ));
+        prompt.push_str(&format!(
+            "### Step 1: Map the Codebase Structure\n\n\
+             - `tree({root})` — top-level structure\n\
+             - `tree` on each subdirectory\n\
+             - `read_file` on the build config\n\
+             - `read_file(\"README.md\")` if present\n\n",
+            root = crate::util::text::json_quote(&project_root),
+        ));
+    }
     prompt.push_str(
         "### Step 2: Full Symbol Survey\n\n\
          - Run `symbols` on the main source directory\n\
@@ -692,14 +691,13 @@ pub(crate) fn build_per_project_prompt(
     prompt
 }
 
-/// Build the workspace synthesis prompt that runs after all per-project subagents complete.
+/// Build the workspace synthesis prompt that runs after all per-project explorations complete.
 ///
-/// The main agent (or a synthesis subagent) reads this to:
-/// 1. Read back all per-project memories
+/// The main agent reads this to:
+/// 1. Read back all per-project memories (3 per project)
 /// 2. Write 5 workspace-level memories
-/// 3. Generate the system prompt
+/// 3. Generate `.codescout/system-prompt.md` from the draft appended to this file
 /// 4. Offer to refresh CLAUDE.md with memory references
-#[allow(dead_code)]
 pub(crate) fn build_synthesis_prompt(projects: &[(String, Vec<String>)]) -> String {
     let mut prompt = String::new();
 
@@ -751,9 +749,15 @@ pub(crate) fn build_synthesis_prompt(projects: &[(String, Vec<String>)]) -> Stri
     // Step 3: System prompt
     prompt.push_str("---\n\n## Generate System Prompt\n\n");
     prompt.push_str(
-        "Write the system prompt directly to `.codescout/system-prompt.md` with `create_file` (NOT `memory(action=\"write\", topic=\"system-prompt\")` — it is the always-on root file injected into every session, not a memory topic).\n\
+        "Start from the `## System Prompt Draft` section below, fill in the bracketed placeholders \
+         from the memories you just read, and write the result directly to `.codescout/system-prompt.md` \
+         with `create_file` (NOT `memory(action=\"write\", topic=\"system-prompt\")` — it is the \
+         always-on root file injected into every session, not a memory topic).\n\
          Include: entry points per project, key abstractions, search tips scoped by project,\n\
-         navigation strategy for the workspace.\n\n",
+         navigation strategy for the workspace, and project rules.\n\n\
+         Put these lines, word for word, in `## Project Rules`:\n\n\
+         Tracking work goes to a box: run `codescout box`, and get_guide(\"box\") shows the card and the citation grammar.\n\n\
+         A tracker job of about ten entries or twenty box writes, with work left for you, goes to a background fork. See get_guide(\"scribe\").\n\n",
     );
 
     // Step 4: CLAUDE.md refresh
@@ -785,6 +789,7 @@ pub(crate) fn build_synthesis_prompt(projects: &[(String, Vec<String>)]) -> Stri
     prompt.push_str(
         "Return a summary with:\n\
          - Workspace-level memories written (list topics)\n\
+         - System prompt written (`.codescout/system-prompt.md`)\n\
          - Cross-project patterns discovered\n\
          - CLAUDE.md changes proposed/applied\n\
          - Any issues or gaps\n",
@@ -794,15 +799,11 @@ pub(crate) fn build_synthesis_prompt(projects: &[(String, Vec<String>)]) -> Stri
 }
 
 /// Build dispatch instructions for workspace onboarding.
-#[allow(dead_code)]
 pub(crate) fn build_workspace_instructions(
-    main_prompt_path: &str,
     project_prompts: &[(String, String)],
     synthesis_path: &str,
     subagent_capable: bool,
 ) -> String {
-    let p = main_prompt_path;
-
     if subagent_capable {
         let mut instructions = format!(
             "\
@@ -811,8 +812,6 @@ Onboarding required — this is a workspace with {} projects.
 Step 1: Ask the user, in one message, whether you may commit what onboarding writes:
   `.gitignore` when it changed, `.codescout/`, and the memories box.
   With the yes, run the `gitignore_commit` of this response when present: the box needs it.
-  These steps are the flow. read_file(\"{p}\") is reference: a draft of the system prompt and the
-  gathered data are at its end. Where it differs from these steps, follow these steps.
 
 Step 2: Spawn {} subagents IN PARALLEL — one per project:",
             project_prompts.len(),
@@ -834,8 +833,8 @@ Step 3: Wait for ALL subagents to complete.\n\n\
 Step 4: Read the synthesis prompt and write workspace memories:\n\
   read_file(\"{synthesis_path}\")\n\n\
 Follow the synthesis instructions to read back per-project memories,\n\
-write workspace-level memories, generate the system prompt, and\n\
-offer to refresh CLAUDE.md."
+write workspace-level memories, generate `.codescout/system-prompt.md`\n\
+from the draft in that file, and offer to refresh CLAUDE.md."
         ));
 
         instructions
@@ -847,8 +846,6 @@ Onboarding required — this is a workspace with {} projects.
 Step 1: Ask the user, in one message, whether you may commit what onboarding writes:
   `.gitignore` when it changed, `.codescout/`, and the memories box.
   With the yes, run the `gitignore_commit` of this response when present: the box needs it.
-  These steps are the flow. read_file(\"{p}\") is reference: a draft of the system prompt and the
-  gathered data are at its end. Where it differs from these steps, follow these steps.
 
 Step 2: Explore each project one at a time:",
             project_prompts.len(),
@@ -909,7 +906,6 @@ mod route_path_tests {
             .collect();
         for subagent_capable in [true, false] {
             let text = build_workspace_instructions(
-                ".codescout/tmp/onboarding-prompt.md",
                 &project_prompts,
                 ".codescout/tmp/onboarding-workspace-synthesis.md",
                 subagent_capable,

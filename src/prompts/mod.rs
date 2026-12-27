@@ -1018,20 +1018,13 @@ pub struct ProjectStatus {
     pub worktree: Option<WorktreeInfo>,
 }
 
-pub const INCLUDE_MARKER: &str = "{{include: memory-templates.md}}";
-
 pub(crate) const RAW_ONBOARDING_PROMPT: &str =
     include_str!(concat!(env!("OUT_DIR"), "/onboarding_prompt.md"));
-const MEMORY_TEMPLATES: &str = include_str!("memory-templates.md");
 
-/// Load a prompt. The workspace prompt has its `{{include: memory-templates.md}}` marker
-/// substituted; the single-project prompt writes two memories and carries no templates.
+/// Load a prompt template by name.
 pub fn load_prompt(name: &str) -> String {
     match name {
-        "onboarding_prompt.md" => RAW_ONBOARDING_PROMPT.replace(INCLUDE_MARKER, ""),
-        "workspace_onboarding_prompt.md" => {
-            assembled!("workspace_onboarding_prompt.md").replace(INCLUDE_MARKER, MEMORY_TEMPLATES)
-        }
+        "onboarding_prompt.md" => RAW_ONBOARDING_PROMPT.to_string(),
         other => panic!("unknown prompt: {other}"),
     }
 }
@@ -1054,59 +1047,51 @@ pub struct OnboardingContext<'a> {
     pub is_workspace: bool,
 }
 
-/// Build the onboarding prompt, substituting detected project information.
-///
-/// In workspace mode (multiple projects discovered) the workspace prompt replaces the
-/// single-project one: its steps would make orchestrators spawn an extra "root" subagent next to
-/// the per-project ones, duplicating exploration of the dominant sub-project.
-pub fn build_onboarding_prompt(ctx: &OnboardingContext) -> String {
+/// Format the gathered project facts (languages, top-level structure, entry points,
+/// test dirs, CI files, key files, semantic index status, and — for workspaces — the
+/// discovered projects table). Shared by the single-project onboarding prompt and the
+/// workspace synthesis file.
+pub(crate) fn format_gathered_project_data(ctx: &OnboardingContext) -> String {
     let workspace_mode = ctx.is_workspace && ctx.projects.len() > 1;
-
-    let mut prompt = if workspace_mode {
-        load_prompt("workspace_onboarding_prompt.md")
-    } else {
-        load_prompt("onboarding_prompt.md")
-    };
-
-    prompt.push_str("\n\n---\n\n");
+    let mut out = String::new();
 
     if !ctx.languages.is_empty() {
-        prompt.push_str(&format!(
+        out.push_str(&format!(
             "**Detected languages:** {}\n\n",
             ctx.languages.join(", ")
         ));
     }
 
     if !ctx.top_level.is_empty() {
-        prompt.push_str(&format!(
+        out.push_str(&format!(
             "**Top-level structure:**\n```\n{}\n```\n\n",
             ctx.top_level.join("\n")
         ));
     }
 
     if !ctx.entry_points.is_empty() {
-        prompt.push_str(&format!(
+        out.push_str(&format!(
             "**Entry points found:** {}\n\n",
             ctx.entry_points.join(", ")
         ));
     }
 
     if !ctx.test_dirs.is_empty() {
-        prompt.push_str(&format!(
+        out.push_str(&format!(
             "**Test directories:** {}\n\n",
             ctx.test_dirs.join(", ")
         ));
     }
 
     if !ctx.ci_files.is_empty() {
-        prompt.push_str(&format!(
+        out.push_str(&format!(
             "**CI config files:** {}\n\n",
             ctx.ci_files.join(", ")
         ));
     }
 
     if !ctx.key_files.is_empty() {
-        prompt.push_str(&format!(
+        out.push_str(&format!(
             "**Key files to read:**\n{}\n\n",
             ctx.key_files
                 .iter()
@@ -1117,30 +1102,30 @@ pub fn build_onboarding_prompt(ctx: &OnboardingContext) -> String {
     }
 
     if ctx.index_ready {
-        prompt.push_str(&format!(
+        out.push_str(&format!(
             "**Semantic index:** built ({} files, {} chunks)\n\n",
             ctx.index_files, ctx.index_chunks
         ));
     } else if let Some(reason) = ctx.index_unchecked {
         // The probe did not look, so "not built" would be a claim about an index it never saw.
-        prompt.push_str(&format!(
+        out.push_str(&format!(
             "**Semantic index:** could not be checked ({reason}). Run `codescout index --status` \
              before offering to build one, and offer it only if that reports no index.\n\n"
         ));
     } else {
-        prompt.push_str("**Semantic index:** not built\n\n");
+        out.push_str("**Semantic index:** not built\n\n");
     }
 
     if workspace_mode {
-        prompt.push_str(&format!(
+        out.push_str(&format!(
             "**Workspace mode:** {} projects detected\n\n",
             ctx.projects.len()
         ));
-        prompt.push_str("**Discovered projects:**\n\n");
-        prompt.push_str("| Project | Root | Languages | Build |\n");
-        prompt.push_str("|---------|------|-----------|-------|\n");
+        out.push_str("**Discovered projects:**\n\n");
+        out.push_str("| Project | Root | Languages | Build |\n");
+        out.push_str("|---------|------|-----------|-------|\n");
         for p in ctx.projects {
-            prompt.push_str(&format!(
+            out.push_str(&format!(
                 "| {} | {} | {} | {} |\n",
                 p.id,
                 crate::util::fs::to_forward_slash(&p.relative_root),
@@ -1148,9 +1133,20 @@ pub fn build_onboarding_prompt(ctx: &OnboardingContext) -> String {
                 p.manifest.as_deref().unwrap_or("-"),
             ));
         }
-        prompt.push('\n');
+        out.push('\n');
     }
 
+    out
+}
+
+/// Build the single-project onboarding prompt, appending detected project information.
+///
+/// Multi-project workspaces use the printed steps, per-project prompt files, and
+/// synthesis file built by `prompts::builders` (which appends `format_gathered_project_data`).
+pub fn build_onboarding_prompt(ctx: &OnboardingContext) -> String {
+    let mut prompt = load_prompt("onboarding_prompt.md");
+    prompt.push_str("\n\n---\n\n");
+    prompt.push_str(&format_gathered_project_data(ctx));
     prompt
 }
 
@@ -1335,54 +1331,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn workspace_onboarding_prompt_contains_key_sections() {
-        let prompt = load_prompt("workspace_onboarding_prompt.md");
-        assert!(prompt.contains("# WORKSPACE MODE"));
-        assert!(prompt.contains("## Phase 1 — Workspace Survey"));
-        assert!(prompt.contains("## Phase 3 — Per-Project Deep Dives"));
-        assert!(prompt.contains("## Phase 4 — Coverage Verification"));
-        assert!(prompt.contains("## Phase 5 — Workspace Synthesis"));
-        assert!(prompt.contains("## Phase 6 — CLAUDE.md Refresh"));
-    }
-    #[test]
-    fn load_prompt_substitutes_include_marker() {
-        let single = load_prompt("onboarding_prompt.md");
-        let workspace = load_prompt("workspace_onboarding_prompt.md");
-        assert!(
-            !single.contains("{{include: memory-templates.md}}"),
-            "include marker should be substituted in single-project prompt"
-        );
-        assert!(
-            !workspace.contains("{{include: memory-templates.md}}"),
-            "include marker should be substituted in workspace prompt"
-        );
-    }
-
-    /// The single-project prompt writes two memories and carries no template text; the
-    /// workspace prompt carries every template.
-    #[test]
-    fn only_the_workspace_prompt_carries_memory_templates() {
-        let single = load_prompt("onboarding_prompt.md");
-        let workspace = load_prompt("workspace_onboarding_prompt.md");
-        for template in [
-            "### project-scope: gotchas",
-            "### workspace-scope: system-prompt",
-            "## Workspace-Scope Memories",
-            "### workspace-scope: repo-architecture",
-            "### workspace-scope: gotchas",
-        ] {
-            assert!(
-                !single.contains(template),
-                "the single-project prompt must not carry the template {template}"
-            );
-            assert!(
-                workspace.contains(template),
-                "the workspace prompt must still carry {template}"
-            );
-        }
-    }
-
     /// A model menu names fields of each model option. A field the options JSON does not
     /// have makes the agent print an empty or invented value. Applies to every prompt that
     /// prints a menu (`opt.<field>`); a prompt without one passes.
@@ -1400,8 +1348,12 @@ mod tests {
             recommended: true,
         };
         let json = serde_json::to_value(&option).unwrap();
-        for name in ["onboarding_prompt.md", "workspace_onboarding_prompt.md"] {
-            let prompt = load_prompt(name);
+        let synthesis =
+            builders::build_synthesis_prompt(&[("api".to_string(), vec!["rust".to_string()])]);
+        for (name, prompt) in [
+            ("onboarding_prompt.md", load_prompt("onboarding_prompt.md")),
+            ("workspace synthesis prompt", synthesis),
+        ] {
             for part in prompt.split("opt.").skip(1) {
                 let field: String = part
                     .chars()
@@ -1415,25 +1367,32 @@ mod tests {
         }
     }
 
-    /// A workspace subagent runs without a user to answer. Its preamble says so, so a choice the
-    /// per-project prompt offers is taken as a default and reported.
-    #[test]
-    fn the_subagent_preamble_says_it_cannot_ask_the_user() {
-        let preamble = builders::build_subagent_preamble();
-        assert!(preamble.contains("cannot ask the user"), "{preamble}");
-    }
-
     /// `workspace(action="activate")` ignores `read_only`: every activation is read-write. A prompt
     /// that orders it tells the subagent a switch exists.
     #[test]
     fn no_onboarding_prompt_orders_a_read_only_switch_on_activate() {
+        let sample_project = crate::workspace::DiscoveredProject {
+            id: "api".to_string(),
+            relative_root: std::path::PathBuf::from("api"),
+            languages: vec!["rust".to_string()],
+            manifest: Some("Cargo.toml".to_string()),
+        };
+        let synthesis =
+            builders::build_synthesis_prompt(&[("api".to_string(), vec!["rust".to_string()])]);
+        let per_project = builders::build_per_project_prompt(&sample_project, &[]);
+        let ws_instructions = builders::build_workspace_instructions(
+            &[(
+                "api".to_string(),
+                ".codescout/tmp/onboarding-project-api.md".to_string(),
+            )],
+            ".codescout/tmp/onboarding-workspace-synthesis.md",
+            true,
+        );
         for (name, text) in [
             ("single-project prompt", load_prompt("onboarding_prompt.md")),
-            (
-                "workspace prompt",
-                load_prompt("workspace_onboarding_prompt.md"),
-            ),
-            ("subagent preamble", builders::build_subagent_preamble()),
+            ("per-project prompt", per_project),
+            ("workspace synthesis prompt", synthesis),
+            ("workspace instructions", ws_instructions),
         ] {
             assert!(
                 !text.contains("read_only=false"),
@@ -2447,11 +2406,11 @@ mod tests {
             projects: &projects,
             is_workspace: true,
         };
-        let prompt = build_onboarding_prompt(&ctx);
-        assert!(prompt.contains("Workspace"));
-        assert!(prompt.contains("Workspace Survey"));
-        assert!(prompt.contains("api"));
-        assert!(prompt.contains("frontend"));
+        let gathered = format_gathered_project_data(&ctx);
+        assert!(gathered.contains("**Workspace mode:** 2 projects detected"));
+        assert!(gathered.contains("**Discovered projects:**"));
+        assert!(gathered.contains("api"));
+        assert!(gathered.contains("frontend"));
     }
 
     /// No project gets language-specific warnings pushed at it, a Kotlin project included.
@@ -2607,34 +2566,6 @@ mod tests {
     }
 
     #[test]
-    fn memory_templates_have_all_project_scope_sections() {
-        let templates = include_str!("memory-templates.md");
-        for topic in [
-            "project-overview",
-            "architecture",
-            "conventions",
-            "development-commands",
-            "domain-glossary",
-            "gotchas",
-        ] {
-            let heading = format!("### project-scope: {topic}");
-            assert!(
-                templates.contains(&heading),
-                "memory-templates.md missing heading: {heading}"
-            );
-        }
-    }
-
-    #[test]
-    fn memory_templates_define_empty_stub() {
-        let templates = include_str!("memory-templates.md");
-        assert!(
-            templates.contains("EMPTY_STUB:"),
-            "memory-templates.md must define the canonical empty stub"
-        );
-    }
-
-    #[test]
     fn guide_topics_have_bodies() {
         for &topic in crate::prompts::GUIDE_TOPICS {
             let body = crate::prompts::topic_body(topic).unwrap_or_else(|| {
@@ -2692,7 +2623,6 @@ mod tests {
             prompt_file!(include_str!("guides/progressive-disclosure.md")),
             prompt_file!(include_str!("guides/symbol-navigation.md")),
             prompt_file!(include_str!("guides/workspace-state.md")),
-            prompt_file!(include_str!("workspace_onboarding_prompt.md")),
         ]
     }
 
@@ -2842,10 +2772,9 @@ mod tests {
     /// surface, a prompt file or a guide added without segments fails here.
     #[test]
     fn segmented_covers_the_whole_scope() {
-        // Out of scope in `src/prompts/`: `source.md` (its surfaces are in scope, not the file),
-        // the authors' README and `memory-templates.md` (templates the onboarding builder fills,
-        // not a prompt surface; see the spec's non-goals).
-        const OUT_OF_SCOPE: [&str; 3] = ["source.md", "README.md", "memory-templates.md"];
+        // Out of scope in `src/prompts/`: `source.md` (its surfaces are in scope, not the file)
+        // and the authors' README.
+        const OUT_OF_SCOPE: [&str; 2] = ["source.md", "README.md"];
 
         // The check can fail: a scope that holds a guide `labels` lacks, and a label no scope
         // holds, are both reported.
@@ -2911,15 +2840,11 @@ mod tests {
                 "guide '{topic}' ships a @seg marker"
             );
         }
-        let shipped: [(&str, &str); 5] = [
+        let shipped: [(&str, &str); 4] = [
             ("SUBAGENT_OPENING_BODY", SUBAGENT_OPENING_BODY.as_str()),
             ("REMINDER_OPENING_BODY", REMINDER_OPENING_BODY.as_str()),
             ("SERVER_INSTRUCTIONS", SERVER_INSTRUCTIONS),
             ("onboarding_prompt.md", &load_prompt("onboarding_prompt.md")),
-            (
-                "workspace_onboarding_prompt.md",
-                &load_prompt("workspace_onboarding_prompt.md"),
-            ),
         ];
         for (label, text) in shipped {
             assert!(!holds_seg_marker(text), "{label} ships a @seg marker");
@@ -2960,8 +2885,6 @@ mod tests {
             "src/prompts/guides/project-activation-bootstrap-subagent.md",
             "src/prompts/guides/project-activation-bootstrap-reminder.md",
             "docs/manual/src/tools/get-guide.md",
-            "src/prompts/memory-templates.md",
-            "src/prompts/workspace_onboarding_prompt.md",
             ".codescout/system-prompt.md",
             ".codescout/harness.md",
             "CLAUDE.md",
@@ -2973,6 +2896,10 @@ mod tests {
             (rel.to_string(), text)
         })
         .collect();
+        texts.push((
+            "workspace synthesis prompt".into(),
+            builders::build_synthesis_prompt(&[("api".to_string(), vec!["rust".to_string()])]),
+        ));
         texts.extend(crate::prompts::GUIDE_TOPICS.iter().map(|&topic| {
             (
                 format!("guide body: {topic}"),
@@ -3470,104 +3397,33 @@ mod tests {
     }
 
     #[test]
-    fn memory_templates_have_all_workspace_scope_sections() {
-        let templates = include_str!("memory-templates.md");
-        for topic in [
-            "repo-architecture",
-            "repo-conventions",
-            "development-commands",
-            "domain-glossary",
-            "gotchas",
-            "system-prompt",
-        ] {
-            let heading = format!("### workspace-scope: {topic}");
-            assert!(
-                templates.contains(&heading),
-                "memory-templates.md missing heading: {heading}"
-            );
-        }
-    }
-
-    #[test]
-    fn workspace_architecture_template_has_required_subsections() {
-        let templates = include_str!("memory-templates.md");
-        for sub in [
-            "Project Map",
-            "Cross-Project Dependencies",
-            "Shared Infrastructure",
-            "Top-Level Code Map",
-            "Generic Navigation",
-        ] {
-            assert!(
-                templates.contains(&format!("- `## {sub}`")),
-                "workspace architecture template missing required subsection: {sub}"
-            );
-        }
-    }
-
-    #[test]
-    fn workspace_prompt_has_six_phases() {
-        let workspace = load_prompt("workspace_onboarding_prompt.md");
-        for phase in [
-            "## Phase 1 — Workspace Survey",
-            "## Phase 2 — Stale-Project Cleanup",
-            "## Phase 3 — Per-Project Deep Dives",
-            "## Phase 4 — Coverage Verification",
-            "## Phase 5 — Workspace Synthesis",
-            "## Phase 6 — CLAUDE.md Refresh",
-        ] {
-            assert!(
-                workspace.contains(phase),
-                "workspace prompt missing phase: {phase}"
-            );
-        }
-    }
-
-    #[test]
-    fn onboarding_prompts_write_system_prompt_to_root_not_memory() {
-        // Onboarding must write the system prompt directly
-        // to the root `.codescout/system-prompt.md` via `create_file` — that is the
-        // always-on injection's read path (`Agent::project_status`). It must NOT route
-        // through `memory(write, topic="system-prompt")`, which lands in
-        // `.codescout/memories/` and never reaches `server_instructions`.
-        // The prompts mention the prohibited call inside a "Do NOT" clause,
-        // so we assert the POSITIVE `create_file` instruction plus absence of the
-        // affirmative `topic: "system-prompt", content: ...)` form, not bare absence.
-        let name = "workspace_onboarding_prompt.md";
-        let prompt = load_prompt(name);
-        assert!(
-            prompt.contains("create_file"),
-            "{name} must instruct a direct `create_file` write of the system prompt"
-        );
-        assert!(
-            !prompt.contains("topic: \"system-prompt\", content"),
-            "{name} must NOT instruct memory(write, topic=\"system-prompt\", content=...) \
-             for the system prompt"
-        );
-    }
-
-    #[test]
     fn onboarding_prompts_have_the_system_prompt_carry_the_scribe_pointer() {
         // A pointer must sit in text the agent has before its first step: the system prompt
-        // (src/prompts/README.md rule 11). The workspace onboarding writes that file, so its
-        // prompt must tell the writer to include the line verbatim. The single-project prompt
+        // (src/prompts/README.md rule 11). The workspace synthesis prompt writes that file,
+        // so it must tell the writer to include the line verbatim. The single-project prompt
         // writes none.
-        let name = "workspace_onboarding_prompt.md";
-        let prompt = load_prompt(name);
+        let prompt =
+            builders::build_synthesis_prompt(&[("proj-a".to_string(), vec!["rust".to_string()])]);
         assert!(
             prompt.contains(
                 "A tracker job of about ten entries or twenty box writes, with work left \
                  for you, goes to a background fork. See get_guide(\"scribe\")."
             ),
-            "{name} must have the system prompt carry the scribe pointer verbatim"
+            "workspace synthesis prompt must have the system prompt carry the scribe pointer verbatim"
+        );
+        assert!(
+            prompt.contains(
+                "Tracking work goes to a box: run `codescout box`, and get_guide(\"box\") shows the card and the citation grammar."
+            ),
+            "workspace synthesis prompt must have the system prompt carry the box pointer verbatim"
         );
     }
 
     #[test]
     fn synthesis_prompt_writes_system_prompt_to_root_not_memory() {
-        // Same rule as the onboarding-prompt guard —
-        // workspace synthesis writes the system prompt to the root file directly,
-        // not via the memory store.
+        // Workspace synthesis writes the system prompt to the root `.codescout/system-prompt.md`
+        // directly via `create_file`, not via the memory store (which lands in `.codescout/memories/`
+        // and never reaches `server_instructions`).
         let prompt =
             builders::build_synthesis_prompt(&[("proj-a".to_string(), vec!["rust".to_string()])]);
         assert!(
@@ -3578,28 +3434,6 @@ mod tests {
             !prompt.contains("topic=\"system-prompt\", content"),
             "synthesis prompt must NOT instruct memory(write, topic=\"system-prompt\", content=...)"
         );
-    }
-
-    #[test]
-    fn workspace_prompt_requires_six_memories_per_project() {
-        let workspace = load_prompt("workspace_onboarding_prompt.md");
-        assert!(
-            workspace.contains("6 memories"),
-            "workspace subagent prompt must require 6 memories per project"
-        );
-        for topic in [
-            "project-overview",
-            "architecture",
-            "conventions",
-            "development-commands",
-            "domain-glossary",
-            "gotchas",
-        ] {
-            assert!(
-                workspace.contains(topic),
-                "workspace prompt missing topic name: {topic}"
-            );
-        }
     }
 
     #[test]

@@ -435,8 +435,6 @@ pub const DEFAULT_AUDIT_EXCLUDES: &[&str] = &[
     "docs/boxes/context-engineering/composition/files/**",
     "src/prompts/guides/**",
     "src/prompts/source.md",
-    "src/prompts/memory-templates.md",
-    "src/prompts/workspace_onboarding_prompt.md",
 ];
 
 // cap-class: RESULT_CAP audit_doc_refs.files — probed
@@ -2463,13 +2461,7 @@ mod tests {
         let tmp = TempDir::new().unwrap();
         let prompts = tmp.path().join("src/prompts");
         std::fs::create_dir_all(prompts.join("guides")).unwrap();
-        for payload in [
-            "source.md",
-            "memory-templates.md",
-            "workspace_onboarding_prompt.md",
-        ] {
-            std::fs::write(prompts.join(payload), "# Payload\n").unwrap();
-        }
+        std::fs::write(prompts.join("source.md"), "# Payload\n").unwrap();
         std::fs::write(prompts.join("guides/iron-laws-detail.md"), "# Guide\n").unwrap();
         std::fs::write(prompts.join("README.md"), "# Prompts\n").unwrap();
         // The box text files are prompt payloads too: a `docs/**` widening must not reach them.
@@ -2506,12 +2498,12 @@ mod tests {
              its refs are real citations"
         );
 
-        // Discriminator: the same widening without the excludes pulls in all five.
+        // Discriminator: the same widening without the excludes pulls in all four.
         let unguarded = collect_markdown_files(tmp.path(), &widened, &[]).unwrap();
         assert_eq!(
             unguarded.len(),
-            6,
-            "sanity: the widened glob really does reach all six files, so the \
+            4,
+            "sanity: the widened glob really does reach all four files, so the \
              assertion above is measuring the excludes and not the glob"
         );
     }
