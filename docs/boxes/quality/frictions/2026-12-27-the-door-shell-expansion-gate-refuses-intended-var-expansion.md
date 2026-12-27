@@ -13,10 +13,14 @@ status_since: 2026-12-27
 tool: run_command
 ---
 
-**What happens:** `run_command` refuses a command that runs `codescout box` or `codescout call` when any unquoted heredoc is in it, or a double-quoted JSON word holds `$`. `door_shell_hazard` (`src/util/path_security.rs`) strips the heredoc bodies first and never looks at them, and it does not check which command the heredoc feeds.
+**What happens:** `run_command` refuses a command that runs `codescout box` or `codescout call` when any unquoted heredoc is in it, or a double-quoted JSON word holds `$`. `door_shell_hazard` (`src/util/path_security.rs`) strips the heredoc bodies first and never looks at them.
 
-**Measured (3 repositories, 30 days to 2026-12-28, by a script over `usage.db`):** 76 heredoc refusals: 42 feed codescout and expand only variables that the same command sets (`K=…; codescout box … close $K … <<EOF`), often with the backticks already escaped; 28 feed another command (`git commit -F - <<EOF`, `cat > f <<EOF`); 4 hold `$( )`; 2 hold a variable the command does not set. 33 double-quoted JSON refusals: all only `$VAR`. Live backticks: 0 of 109. Eight samples read by hand agree.
+**Measured (3 repositories, 30 days to 2026-12-28, from `usage.db`, counted again by a second reader):** 109 refusals in about 80 sessions: 76 heredocs, 33 double-quoted JSON words. Live backticks: 0. In 95 (66 and 29) the text expands nothing, or only names that the same command sets (`K=…; codescout box … close $K … <<EOF`). The other 14 hold `$(`, a positional parameter such as `$1`, or a name that the command does not set. No refused text was found that the shell would have damaged.
 
-**Cost:** one turn each, about 80 sessions.
+**Correction (2026-12-28):** the first version said that 28 heredocs feed another command. 8 of those reach the door, through a function, a pipe or a file, so "which command does it feed" is not a safe test.
 
-**Wanted:** judge the body. Refuse a heredoc that feeds the door and holds an unescaped backtick, `$(`, or a `$NAME` the command does not set. The same rule for the double-quoted JSON word. Pass the rest.
+**Cost:** one turn each; most retries rewrote the text, and at least one dropped the computed commit hash from its note.
+
+**Decision that covers it:** `docs/superpowers/specs/2026-11-21-door-text-fields-raw-design.md` (G4, D5) and D4 of `docs/superpowers/specs/2026-11-21-door-verbs-short-form-design.md` refuse every unquoted heredoc on purpose. A fix amends them, so the operator decides first.
+
+**Proposed:** judge the text. Pass a `$NAME` that the same command sets before it; refuse a live backtick, `$(`, any other name and the special parameters.
