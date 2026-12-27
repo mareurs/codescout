@@ -3071,6 +3071,8 @@ if hold_lock ao7 "$POOL/turn.lock"; then
     run_with ao7to $ONE CODESCOUT_GATE_POOL_WAIT_S=1 CODESCOUT_GATE_POOL_POLL_S=1 bash "$WITH" true
     eq "AO7 timed-out waiter exits 2" "$?" "2"
     eq "AO7 refusal mentions nothing was run" "$(grep -c 'nothing was run.*CODESCOUT_GATE_ONE_BUILD' "$WORK/out-ao7to")" "1"
+    eq "AO7 the first in line gives up at twice the limit, and names the setting that raises it" \
+        "$(grep -c 'after 2s .*nothing was run.*raise CODESCOUT_GATE_POOL_WAIT_S (now 1)' "$WORK/out-ao7to")" "1"
     eq "AO7 timed-out waiter cleans up its ticket file" "$(ao_tickets)" "0"
 
     # 1. Caller EXIT + exiting TERM trap: prompt exit (<5s), $? preserved as 143 in EXIT trap, no orphan sleep.
@@ -3149,6 +3151,25 @@ if hold_lock ao7 "$POOL/turn.lock"; then
     eq "AO7 no tickets remain" "$(ao_tickets)" "0"
 else
     no "the AO7 holder took the turn" "it never did"; rm -f "$WORK/hold-ao7"
+fi
+
+# AO10: a run that is first in line keeps its place when the limit ends, up to twice the limit; one behind it gives up
+# at the limit. W2 starts after W1 with the same limit, so its refusal shows that W1 is past the limit too.
+POOL="$WORK/pool-ao10"; : > "$WORK/hold-ao10"
+( run_with ao10h $ONE bash "$WITH" sh -c ': > "$1"; while [ -e "$2" ]; do sleep 0.05; done' _ "$WORK/in-ao10h" "$WORK/hold-ao10" ) & PIDS+=("$!")
+if wait_for "$WORK/in-ao10h"; then
+    ( run_with ao10w1 $ONE CODESCOUT_GATE_POOL_WAIT_S=5 CODESCOUT_GATE_POOL_POLL_S=1 bash "$WITH" sh -c ': > "$1"' _ "$WORK/ran-ao10w1"; echo "$?" > "$WORK/rc-ao10w1" ) & PIDS+=("$!")
+    ao_wait_tickets 1 || no "AO10 W1 enqueued" "ticket never appeared"
+    ( run_with ao10w2 $ONE CODESCOUT_GATE_POOL_WAIT_S=5 CODESCOUT_GATE_POOL_POLL_S=1 bash "$WITH" true; echo "$?" > "$WORK/rc-ao10w2" ) & PIDS+=("$!")
+    wait_for "$WORK/rc-ao10w2"; sleep 1.5
+    eq "AO10 the run behind gives up at the limit" "$(cat "$WORK/rc-ao10w2" 2>/dev/null)" "2"
+    eq "AO10 and its refusal names the setting" "$(grep -c '1 older run(s) still ahead in queue after 5s.*nothing was run.*raise CODESCOUT_GATE_POOL_WAIT_S (now 5)' "$WORK/out-ao10w2")" "1"
+    eq "AO10 the first in line still waits past the limit" "$([ -e "$WORK/rc-ao10w1" ] && echo gone || echo waiting)/$(ao_tickets)" "waiting/1"
+    rm -f "$WORK/hold-ao10"; wait_for "$WORK/rc-ao10w1"
+    eq "AO10 and runs when the holder ends" "$(cat "$WORK/rc-ao10w1" 2>/dev/null)/$([ -e "$WORK/ran-ao10w1" ] && echo ran || echo none)" "0/ran"
+    eq "AO10 the waiting lines name both limits" "$(grep -c 'waiting up to 10s for' "$WORK/out-ao10w1")/$(grep -c 'waiting up to 5s, or 10s once first in line' "$WORK/out-ao10w2")" "1/1"
+else
+    no "the AO10 holder started" "it never did"; rm -f "$WORK/hold-ao10"
 fi
 
 # AO8: sccache_server_start closes SLOT_FD and GATE_TURN_FD so a spawned sccache daemon cannot inherit or hold them,

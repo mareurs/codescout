@@ -1091,14 +1091,17 @@ _gate_turn_ticket_make() {
 # CODESCOUT_GATE_TURN_STALE_S (default 35s) is skipped without unlinking so it does not stall the machine and regains
 # its FIFO position upon SIGCONT. Only the oldest live, non-stale ticket may acquire `turn.lock`, and waiting runs
 # report holder changes and queue position.
-# The wait is that of a full pool (CODESCOUT_GATE_POOL_WAIT_S, CODESCOUT_GATE_POOL_POLL_S). The holder writes a line
+# The wait is that of a full pool (CODESCOUT_GATE_POOL_WAIT_S, CODESCOUT_GATE_POOL_POLL_S), and twice as long for the
+# first in line: a run reaches the front within one limit, so it always has at least one whole limit there before it
+# gives up its place (2026-12-27: a gate at position 1 was refused at 1800s and started again at position 4). It is
+# still bounded, because a holder can hang. The holder writes a line
 # into the lock file, and a waiting run prints it. CODESCOUT_GATE_TURN, exported by the holder, lets a script that runs
 # inside the turn pass (a gate.sh under mutation-probe.sh) instead of waiting for its own parent. A NAMED slot is the
 # operator's and takes no turn. Returns 0 to go on, 2 with "nothing was run".
 gate_turn_take() {
     local who="$1" on="${CODESCOUT_GATE_ONE_BUILD:-}" cfgdir="${XDG_CONFIG_HOME:-${HOME:+$HOME/.config}}"
     local pool="${CODESCOUT_GATE_POOL:-$HOME/.cache/codescout-gate}" lock qdir
-    local holder="" last_holder="" waited=0 rc mypid="${BASHPID:-$$}" step sleep_start wait_rc
+    local holder="" last_holder="" waited=0 rc mypid="${BASHPID:-$$}" step sleep_start wait_rc limit head_limit
     local _gt_old_exit _gt_old_int _gt_old_term _gt_old_hup
     if [ -z "$on" ] && [ -n "$cfgdir" ] && [ -r "$cfgdir/codescout/gate-pool.env" ]; then
         on=$(sed -n 's/^CODESCOUT_GATE_ONE_BUILD=//p' "$cfgdir/codescout/gate-pool.env" | tail -n 1)
@@ -1172,6 +1175,7 @@ gate_turn_take() {
     # and a head waiter with a large CODESCOUT_GATE_POOL_POLL_S never leaves the machine idle for minutes.
     step="$POOL_POLL_S"
     [ "$step" -le 10 ] || step=10
+    head_limit=$((POOL_WAIT_S * 2))
 
     while :; do
         # Refresh ticket mtime on every poll so peers can tell a live waiter from a SIGSTOPped one.
@@ -1207,11 +1211,13 @@ gate_turn_take() {
             holder=$(head -n 1 "$lock" 2>/dev/null || true)
         fi
 
-        if [ "$waited" -ge "$POOL_WAIT_S" ]; then
+        limit="$POOL_WAIT_S"
+        [ "$GATE_TURN_AHEAD" -gt 0 ] || limit="$head_limit"
+        if [ "$waited" -ge "$limit" ]; then
             if [ "$GATE_TURN_AHEAD" -gt 0 ]; then
-                echo "$who: $GATE_TURN_AHEAD older run(s) still ahead in queue after ${waited}s (last holder: ${holder:-unknown}); nothing was run. Run again when they end (CODESCOUT_GATE_ONE_BUILD)" >&2
+                echo "$who: $GATE_TURN_AHEAD older run(s) still ahead in queue after ${waited}s (last holder: ${holder:-unknown}); nothing was run, and this run lost its place. Run again when they end, or raise CODESCOUT_GATE_POOL_WAIT_S (now $POOL_WAIT_S) to wait longer (CODESCOUT_GATE_ONE_BUILD)" >&2
             else
-                echo "$who: another build still has this machine's turn after ${waited}s (${holder:-unknown holder}); nothing was run. Run again when it ends (CODESCOUT_GATE_ONE_BUILD)" >&2
+                echo "$who: another build still has this machine's turn after ${waited}s (${holder:-unknown holder}); nothing was run, and this run lost its place. Run again when it ends, or raise CODESCOUT_GATE_POOL_WAIT_S (now $POOL_WAIT_S) to wait longer (CODESCOUT_GATE_ONE_BUILD)" >&2
             fi
             gate_pool_event turn_refused who="$who" waited_s="$waited" holder="$holder"
             _gate_turn_cleanup_ticket
@@ -1221,16 +1227,16 @@ gate_turn_take() {
         fi
         if [ "$waited" -eq 0 ]; then
             if [ "$GATE_TURN_AHEAD" -gt 0 ]; then
-                echo "$who: one build at a time on this machine (CODESCOUT_GATE_ONE_BUILD): waiting up to ${POOL_WAIT_S}s (queue position $((GATE_TURN_AHEAD + 1)), $GATE_TURN_AHEAD older run(s) queued; last holder: ${holder:-unknown}), no slot held" >&2
+                echo "$who: one build at a time on this machine (CODESCOUT_GATE_ONE_BUILD): waiting up to ${POOL_WAIT_S}s, or ${head_limit}s once first in line (queue position $((GATE_TURN_AHEAD + 1)), $GATE_TURN_AHEAD older run(s) queued; last holder: ${holder:-unknown}), no slot held" >&2
             else
-                echo "$who: one build at a time on this machine (CODESCOUT_GATE_ONE_BUILD): waiting up to ${POOL_WAIT_S}s for ${holder:-another build}, no slot held" >&2
+                echo "$who: one build at a time on this machine (CODESCOUT_GATE_ONE_BUILD): waiting up to ${head_limit}s for ${holder:-another build}, no slot held" >&2
             fi
             last_holder="$holder"
         elif [ -n "$holder" ] && [ "$holder" != "$last_holder" ]; then
             if [ "$GATE_TURN_AHEAD" -gt 0 ]; then
-                echo "$who: still waiting (${waited}s/${POOL_WAIT_S}s, queue position $((GATE_TURN_AHEAD + 1)), $GATE_TURN_AHEAD older run(s) queued): last holder is now $holder" >&2
+                echo "$who: still waiting (${waited}s/${limit}s, queue position $((GATE_TURN_AHEAD + 1)), $GATE_TURN_AHEAD older run(s) queued): last holder is now $holder" >&2
             else
-                echo "$who: still waiting (${waited}s/${POOL_WAIT_S}s, queue position 1): turn is now held by $holder" >&2
+                echo "$who: still waiting (${waited}s/${limit}s, queue position 1): turn is now held by $holder" >&2
             fi
             last_holder="$holder"
         fi
