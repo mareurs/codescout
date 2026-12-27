@@ -1,0 +1,23 @@
+---
+kind: entry
+status: open
+title: door_shell_hazard misses a live heredoc after a quoted <<X, after an apostrophe in a comment, and with a digit-led delimiter
+created: 2026-12-27
+entry_kind: bug
+log:
+- '2026-12-27 open created codescout:24a8005d-a346-457a-8ebf-225b8e3f05c0'
+severity: low
+status_since: 2026-12-27
+---
+
+**Symptom:** the gate of `run_command` that refuses a `codescout call|box|doc create|doc update` command whose text the shell would expand passes three shapes in which bash does run a live backtick or `$(`:
+
+1. `echo 'use <<X'` on a line before the real heredoc: the line scan takes the quoted `<<X` as an opener and drops the lines after it, the door call included.
+2. an apostrophe in an earlier comment (`true # the box's entries`): the quote toggle stays open, so the later `<<EOF` is not seen.
+3. a delimiter that starts with a digit (`<<1`): the opener pattern wants a letter or `_`.
+
+**Seen:** 2026-12-28, probed in bash 5.3 with `codescout` replaced by a printing function, on the JavaScript twin of the gate (the companion plugin's pre-tool guard). The Rust scan (`strip_heredoc_bodies`, `heredoc_opener`, `door_shell_hazard` in `src/util/path_security.rs`) has the same pattern and toggle by reading; it was not run.
+
+**Field:** no case known. Each needs a rare shape together with a forgotten quote.
+
+**Wanted:** the scan skips quoted text and comments when it looks for an opener, and takes any delimiter word. Fix both guards together.
