@@ -1,11 +1,12 @@
 ---
 kind: entry
-status: open
+status: taken
 title: Supersede of a memory does not check the anchors that another live memory holds
 created: 2026-12-27
 entry_kind: bug
 log:
 - '2026-12-27 open created codescout:80327372-c300-4adc-aa9c-a146c530bfbf'
+- '2026-12-27 open -> taken codescout:80327372-c300-4adc-aa9c-a146c530bfbf'
 severity: low
 status_since: 2026-12-27
 ---
