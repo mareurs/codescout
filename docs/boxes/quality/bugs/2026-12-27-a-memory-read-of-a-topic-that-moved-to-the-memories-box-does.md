@@ -1,14 +1,17 @@
 ---
 kind: entry
-status: taken
+status: fixed
 title: A memory read of a topic that moved to the memories box does not name the box
 anchors:
 - src/tools/memory/mod.rs#topic_not_found_error sha256:226467ec7d0cc8924141e90a48d8703643499735c7f3fc0ef4d10a8a00a39195
+closed: 2026-12-27
 created: 2026-12-27
 entry_kind: bug
 log:
 - '2026-12-27 open created codescout:80327372-c300-4adc-aa9c-a146c530bfbf'
 - '2026-12-27 open -> taken codescout:80327372-c300-4adc-aa9c-a146c530bfbf'
+- '2026-12-27 taken -> landed codescout:80327372-c300-4adc-aa9c-a146c530bfbf'
+- '2026-12-27 landed -> fixed codescout:80327372-c300-4adc-aa9c-a146c530bfbf'
 severity: med
 status_since: 2026-12-27
 ---
@@ -24,3 +27,12 @@ status_since: 2026-12-27
 **Fix direction:** when the project has a memories box (`MapSources::has_memories_box`, which onboarding already uses), the hint of a miss names `codescout box memories list`, and a read by `query` adds the same line. ADR [[2026-12-21-repo-memories-live-in-the-memories-box-with-agent-chosen]] keeps the topic store as a fallback, so this adds no second store.
 
 **Same drift in text:** `docs/TEAM-ONBOARDING.md` tells a reader to read the topics `architecture`, `conventions`, `gotchas`, which do not exist here.
+
+## Fix provenance
+
+- **SHA:** `aeb339132cf9e928d33897cde6444a4839975ed3` (`experiments`)
+- **patch-id:** `f39d49589cfc28e8a99225ffd325aec5d04bd667`
+
+## Closed
+
+A miss by topic and a read by query both name `codescout box memories` in a project that has the box. Regression tests in `src/tools/memory/tests/read_miss.rs`, red on the old code and green on the new.

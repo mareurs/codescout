@@ -4,7 +4,7 @@ status: accepted
 title: Repo memories live in the memories box with agent-chosen categories on one core memory type
 anchors:
 - src/librarian/lifecycle/types/memory.md sha256:17f3e710cb15b3cd5c41eaf918f9eb23e6477a4301810317f69033587348c29d
-- src/cli/boxes/templates/memory/readme.md sha256:df593898737460cbb0641a88025a23b2cac16309d689947cf05624bcf304297a
+- src/cli/boxes/templates/memory/readme.md sha256:64a53add6b274ad62983efbea6029c0f091c5dc548c09a44f55f007815b584fb
 - src/map/mod.rs#render_rows sha256:e79f316e2c5cf8a8dc2c5733937f5a9d962cfb7a7910a080981814439ba85b88
 confidence: med
 created: 2026-12-21
@@ -13,8 +13,9 @@ log:
 - '2026-12-21 accepted created codescout:agy:e5956d9d-04cb-4468-ab12-6c7c5ea3b5a2'
 - '2026-12-21 accepted confirmed codescout:986e20a8-71f3-4d22-b814-26b1e187157d'
 - '2026-12-26 accepted confirmed codescout:59df1e7e-f75a-4a41-b086-16e868a5d3b5'
+- '2026-12-27 accepted confirmed codescout:80327372-c300-4adc-aa9c-a146c530bfbf'
 source: operator decision 2026-12-21 (Variant A), after usage.db and anchor audit
-status_since: 2026-12-26
+status_since: 2026-12-27
 ---
 
 **Supersedes:** [[2026-11-23-repo-memories-live-in-boxes-only-with-an-entry-cap-a]] (storage and organization only; the decoupled S2 delivery-at-edit experiment continues in [[2026-12-21-s2-experiment-anchored-box-entries-arrive-at-the-edit]]).
@@ -59,3 +60,5 @@ The earlier proposed ADR [[2026-11-23-repo-memories-live-in-boxes-only-with-an-e
 2026-12-21: 2026-12-21: fixed supersede verb syntax in src/cli/boxes/templates/memory/readme.md (supersede <old> --title ... --text body -).
 
 2026-12-26: render_rows calls MapSources::has_memories_box, the same condition by name; codescout onboard uses it too.
+
+2026-12-27: The memory readme changed in 9235609a9: it now gives the command of a nested category as `codescout box new memory memories/<group>/<category>`. `codescout box new memory infra/ci` makes a box `infra` outside `memories/`, so the scenario above needs the full address. The decision holds.

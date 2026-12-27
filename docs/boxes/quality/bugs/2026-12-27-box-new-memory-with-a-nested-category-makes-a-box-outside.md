@@ -1,14 +1,17 @@
 ---
 kind: entry
-status: taken
+status: fixed
 title: box new memory with a nested category makes a box outside memories
 anchors:
 - src/cli/boxes/new.rs#resolve_target sha256:386a139c73e6700690dad13ad36b8c83d54a92dad740dcb2f5d84ba61e8bab35
+closed: 2026-12-27
 created: 2026-12-27
 entry_kind: bug
 log:
 - '2026-12-27 open created codescout:80327372-c300-4adc-aa9c-a146c530bfbf'
 - '2026-12-27 open -> taken codescout:80327372-c300-4adc-aa9c-a146c530bfbf'
+- '2026-12-27 taken -> landed codescout:80327372-c300-4adc-aa9c-a146c530bfbf'
+- '2026-12-27 landed -> fixed codescout:80327372-c300-4adc-aa9c-a146c530bfbf'
 severity: low
 status_since: 2026-12-27
 ---
@@ -34,3 +37,12 @@ NOT SHOWN — no collection "memories" has a readme under docs/boxes/<box>/
 **Cause:** `resolve_target` (`src/cli/boxes/new.rs`) reads any key with a `/` as a full address ("An address always wins").
 
 **Fix direction:** the smallest is the readme text: name the full address `memories/<group>/<category>` for a nested category. The other is to put a template's default box before an address whose first part is no existing box; that changes the rule for every template with a default box.
+
+## Fix provenance
+
+- **SHA:** `9235609a918d8898a12314790a1ea7cc8417920d` (`experiments`)
+- **patch-id:** `804b9fe89168816c3e1d13f59bc001daef0427f3`
+
+## Closed
+
+The memory readme gives the full address `memories/<group>/<category>`. The resolver is unchanged: its rule holds for every template with a default box. Regression test: `the_memory_readme_names_an_address_that_keeps_a_nested_category_in_memories` (`tests/cli_box.rs`).
