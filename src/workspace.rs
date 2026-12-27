@@ -25,7 +25,33 @@ fn read_file_capped(path: &Path, max_bytes: u64) -> std::io::Result<String> {
     Ok(buf)
 }
 
+/// The first id for a member that is not `taken`: its directory's name, its path with `-` for
+/// `/`, that path after the name of the workspace, then the same with a number.
+///
+/// The path alone is not enough: for a member directly below the root it is the name again.
+fn unused_member_id(
+    name: String,
+    relative_root: &Path,
+    workspace_name: &str,
+    taken: impl Fn(&str) -> bool,
+) -> String {
+    let path_id = crate::util::fs::to_forward_slash(relative_root).replace('/', "-");
+    let full_id = format!("{workspace_name}-{path_id}");
+    let mut id = name;
+    let mut fallbacks = [path_id, full_id.clone()]
+        .into_iter()
+        .chain((2..).map(|n| format!("{full_id}-{n}")));
+    while taken(&id) {
+        id = fallbacks.next().expect("the numbers do not end");
+    }
+    id
+}
+
 /// Walk the workspace root for build manifests and return discovered sub-projects.
+///
+/// Every id is unique. The names of the root are never the id of a member, whether or not the
+/// root has a manifest: `ROOT_PROJECT_ID`, and the directory's name, under which the root is
+/// listed and its index is stored.
 pub fn discover_projects(
     workspace_root: &Path,
     max_depth: usize,
@@ -144,6 +170,11 @@ pub fn discover_projects(
         .and_then(|n| n.to_str())
         .unwrap_or("unnamed")
         .to_string();
+    // A linked worktree has a directory name of its own; its members keep the ids they have in
+    // the main checkout, because their memories lie under those ids.
+    let checkout_name = crate::util::path_security::worktree_main_root(workspace_root)
+        .and_then(|main| Some(main.file_name()?.to_str()?.to_string()))
+        .unwrap_or_else(|| workspace_name.clone());
 
     // Sort by depth so shallower (parent) projects come first
     let mut dirs: Vec<_> = manifest_dirs.into_iter().collect();
@@ -185,11 +216,14 @@ pub fn discover_projects(
                 .to_string()
         };
 
-        // Deduplicate: if id already taken, use path-based name
-        let final_id = if found.iter().any(|p| p.id == id) {
-            rel_path.to_string_lossy().replace('/', "-")
-        } else {
+        let final_id = if rel_path == std::path::Path::new(".") {
             id
+        } else {
+            unused_member_id(id, &rel_path, &checkout_name, |candidate| {
+                candidate == ROOT_PROJECT_ID
+                    || candidate == checkout_name
+                    || found.iter().any(|p| p.id == candidate)
+            })
         };
 
         found_roots.push(rel_path.clone());
@@ -1211,6 +1245,91 @@ mod tests {
         assert_eq!(ids.len(), 2);
         assert_ne!(ids[0], ids[1], "IDs must be unique: got {:?}", ids);
     }
+
+    /// The id of each project in a workspace directory `name` that holds a manifest in each of
+    /// `dirs` (`.` is the root), as `(relative root, id)` pairs.
+    fn ids_in(parent: &Path, name: &str, dirs: &[&str]) -> Vec<(String, String)> {
+        let root = parent.join(name);
+        fs::create_dir_all(&root).unwrap();
+        for dir in dirs {
+            fs::create_dir_all(root.join(dir)).unwrap();
+            fs::write(root.join(dir).join("go.mod"), "module m\n").unwrap();
+        }
+        discover_projects(&root, 3, &[])
+            .into_iter()
+            .map(|p| (crate::util::fs::to_forward_slash(&p.relative_root), p.id))
+            .collect()
+    }
+
+    fn pairs(expected: &[(&str, &str)]) -> Vec<(String, String)> {
+        expected
+            .iter()
+            .map(|(root, id)| (root.to_string(), id.to_string()))
+            .collect()
+    }
+
+    /// The path of a member directly below the root is its name again, so the path alone does
+    /// not tell it from a root of that name.
+    #[test]
+    fn a_member_named_like_the_root_directory_gets_an_id_of_its_own() {
+        let dir = tempdir().unwrap();
+        assert_eq!(
+            ids_in(dir.path(), "shop", &[".", "api", "shop"]),
+            pairs(&[(".", "shop"), ("api", "api"), ("shop", "shop-shop")])
+        );
+    }
+
+    /// The root's index is stored under the directory's name even when the root has no manifest,
+    /// and the id must not change on the day the root gets one.
+    #[test]
+    fn a_member_named_like_a_root_without_a_manifest_gets_the_same_id() {
+        let dir = tempdir().unwrap();
+        assert_eq!(
+            ids_in(dir.path(), "shop", &["shop"]),
+            pairs(&[("shop", "shop-shop")])
+        );
+    }
+
+    /// The loaders give a root without a manifest the id `ROOT_PROJECT_ID`.
+    #[test]
+    fn a_member_directory_named_root_does_not_get_the_id_of_the_synthesized_root() {
+        let dir = tempdir().unwrap();
+        assert_eq!(
+            ids_in(dir.path(), "shop", &["root"]),
+            pairs(&[("root", "shop-root")])
+        );
+    }
+
+    /// `a/b-c` and `a-b/c` have the same path once `/` is written as `-`.
+    #[test]
+    fn members_whose_dashed_paths_are_equal_get_different_ids() {
+        let dir = tempdir().unwrap();
+        let ids = ids_in(
+            dir.path(),
+            "shop",
+            &["c", "b-c", "a/b-c", "a-b/c", "shop-a-b-c"],
+        );
+        let unique: std::collections::BTreeSet<_> = ids.iter().map(|(_, id)| id).collect();
+        assert_eq!((ids.len(), unique.len()), (5, 5), "{ids:?}");
+    }
+
+    /// The memory of a member lies under its id in a tracked folder, so a linked worktree must
+    /// give the member the id the main checkout gives it.
+    #[test]
+    fn a_linked_worktree_gives_a_member_the_id_of_the_main_checkout() {
+        let dir = tempdir().unwrap();
+        let main = dir.path().join("shop");
+        let tree = dir.path().join("feature");
+        let admin = main.join(".git/worktrees/feature");
+        fs::create_dir_all(&admin).unwrap();
+        fs::create_dir_all(&tree).unwrap();
+        fs::write(tree.join(".git"), format!("gitdir: {}\n", admin.display())).unwrap();
+        assert_eq!(
+            ids_in(dir.path(), "feature", &[".", "shop"]),
+            pairs(&[(".", "feature"), ("shop", "shop-shop")])
+        );
+    }
+
     fn declared(
         id: &str,
         root: &str,

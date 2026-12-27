@@ -602,21 +602,39 @@ async fn the_listed_id_of_the_root_project_searches_the_index_of_the_root() {
     assert_eq!(sorted_files(&out), all, "{out}");
 }
 
-/// The key of such a member is the root's own, so the chunks under it are the root's.
+/// Such a member has an id of its own; the shared name is the root's.
 #[tokio::test]
-async fn a_member_named_like_the_root_is_searched_under_its_directory() {
+async fn a_member_named_like_the_root_is_searched_by_its_own_id() {
     let ws = members(true).await;
-    let out = ws
-        .search_at_the_root(json!({ "project_id": PROJECT }))
-        .await;
-    assert_eq!(files(&out), vec!["proj/same.py"], "{out}");
+    let mut all = MEMBER_FILES.to_vec();
+    all.sort();
+    for root_has_a_manifest in [false, true] {
+        if root_has_a_manifest {
+            std::fs::write(
+                ws.root.join("pyproject.toml"),
+                "[project]\nname = \"top\"\n",
+            )
+            .unwrap();
+        }
+        let out = ws
+            .search_at_the_root(json!({ "project_id": "proj-proj" }))
+            .await;
+        assert_eq!(files(&out), vec!["proj/same.py"], "{out}");
+        let out = ws
+            .search_at_the_root(json!({ "project_id": PROJECT }))
+            .await;
+        assert_eq!(sorted_files(&out), all, "{out}");
+    }
+}
 
-    // A root with a manifest is listed by its directory's name, the same id as the member's.
-    std::fs::write(
-        ws.root.join("pyproject.toml"),
-        "[project]\nname = \"top\"\n",
-    )
-    .unwrap();
+/// `project.toml` can give the root the name of a member. The key of that member is the root's
+/// own then, so the chunks under it are the root's.
+#[tokio::test]
+async fn a_member_with_the_configured_name_of_the_root_is_searched_under_its_directory() {
+    let mut ws = members(true).await;
+    let renamed = ws.dir.path().join("checkout");
+    std::fs::rename(&ws.root, &renamed).unwrap();
+    ws.root = std::fs::canonicalize(renamed).unwrap();
     let out = ws
         .search_at_the_root(json!({ "project_id": PROJECT }))
         .await;

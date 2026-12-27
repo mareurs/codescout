@@ -36,6 +36,10 @@ member to that list. This is how a directory with no build manifest, or one that
 cannot see (for example a repository hidden with `.git/info/exclude`), becomes a project.
 If a declared entry has no `languages`, codescout takes them from the files in the directory.
 
+- The `id` of a project that the walk finds is the name of its directory. If another project
+  or the workspace root has that name, the `id` is the path with `-` for `/`
+  (`tools/api` becomes `tools-api`), or that path after the workspace's name (a member
+  `shop` in the workspace `shop` becomes `shop-shop`).
 - A project that the walk finds keeps its discovered `id`. A declared entry for the same
   root changes nothing. This is the normal case: onboarding writes every discovered project
   into `workspace.toml`.
