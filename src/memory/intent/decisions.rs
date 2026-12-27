@@ -73,19 +73,38 @@ fn prepared(
 const COMMIT_THE_TARGET: &str =
     "an anchor names a file that is committed as it is: commit the file first, then repeat the call";
 
-/// Why the box `key`, which declares `declared`, cannot hold a superseded decision, or `None`.
-/// A box holds decisions when it declares the kind `decision` and `superseded: terminal`; the box of
-/// the new decision and the box of each old one are asked the same. The text names the line of the
-/// readme to add.
-fn undeclared(key: &str, declared: &Declared) -> Option<String> {
-    let readme = format!("{}/readme.md", declared.dir);
-    if !declared.entry_kinds.iter().any(|k| k == DECISION) {
-        return Some(format!(
-            "box `{key}` does not declare the entry kind `{DECISION}` (it declares: {}); add \
-             `{DECISION}` to `entry_kinds:` in {readme}",
+/// That the box `key`, which declares `declared`, does not take entries of `kind`, or `None`.
+fn undeclared_kind(key: &str, declared: &Declared, kind: &str) -> Option<String> {
+    (!declared.entry_kinds.iter().any(|k| k == kind)).then(|| {
+        format!(
+            "box `{key}` does not declare the entry kind `{kind}` (it declares: {})",
             declared.entry_kinds.join(", ")
-        ));
+        )
+    })
+}
+
+/// The refusal of `--anchor` for an entry of `kind` in a box that anchors other kinds, or `None`.
+fn unanchored(declared: &Declared, kind: &str) -> Option<anyhow::Error> {
+    if declared.anchored_kinds.iter().any(|k| k == kind) {
+        return None;
     }
+    let anchored = declared
+        .anchored_kinds
+        .iter()
+        .map(|k| format!("`{k}`"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    Some(refuse(
+        format!("`--anchor` is only for a kind this box anchors ({anchored}), and this entry is of kind `{kind}`"),
+        format!("leave --anchor out, or file an entry of kind {anchored}"),
+    ))
+}
+
+/// Why no entry of the box `key`, which declares `declared`, can end as superseded, or `None`. The
+/// box of the new entry and the box of each old one are asked the same. The text names the line of
+/// the readme to add.
+fn undeclared_status(key: &str, declared: &Declared) -> Option<String> {
+    let readme = format!("{}/readme.md", declared.dir);
     match declared.statuses.get(SUPERSEDED).map(String::as_str) {
         Some("terminal") => None,
         Some(class) => Some(format!(
@@ -99,9 +118,13 @@ fn undeclared(key: &str, declared: &Declared) -> Option<String> {
     }
 }
 
-/// A decision that a supersession replaces: where its file is and which box holds it.
+/// An entry that a supersession replaces: where its file is and which box holds it.
 struct Old {
     key: String,
+    /// The kind of the entry, which the entry that replaces it takes.
+    kind: String,
+    /// The names of the declared fields it has a value for.
+    fields: Vec<String>,
     rel_path: String,
     /// The key of the collection that holds the file (an archived stream folder included).
     box_key: String,
@@ -109,10 +132,11 @@ struct Old {
     id: String,
 }
 
-/// Each of `olds` (an entry key) as the one decision it names, in any box of the repository,
+/// Each of `olds` (an entry key) as the one entry it names, in any box of the repository,
 /// archived stream folders included. Refused, naming the key: a key that names no file or more
 /// than one (an ambiguous key names every file it fits), a file that is not an entry of a box, an
-/// entry that is not a decision, a decision that has left force, a box that does not declare
+/// entry of a kind its box does not supersede (`CollectionSchema::superseded_kinds`), an entry that
+/// has left force, a box that does not declare
 /// `superseded: terminal`, and a file the catalog has no row for (`doc` could not close it).
 /// Reads only: nothing is written.
 async fn resolve_olds(door: &dyn DocDoor, olds: &[&str], new_dir: &str) -> Result<Vec<Old>> {
@@ -154,7 +178,7 @@ async fn resolve_olds(door: &dyn DocDoor, olds: &[&str], new_dir: &str) -> Resul
             _ => {
                 return Err(refuse(
                     format!("`{old}` ({path}) is not an entry of a box"),
-                    "a supersession replaces a decision, an entry of kind `decision` in a box",
+                    "a supersession replaces an entry of a box",
                 ))
             }
         }
@@ -183,13 +207,30 @@ async fn resolve_olds(door: &dyn DocDoor, olds: &[&str], new_dir: &str) -> Resul
                 ),
             )
         })?;
-        if meta.entry_kind != DECISION {
+        let collection = load_collection_dir(root, &placement.collection_dir).map_err(|e| {
+            refuse(
+                format!("the box of `{key}` cannot be loaded: {e}"),
+                "fix the box",
+            )
+        })?;
+        let schema = collection.schema();
+        let kinds = schema.superseded_kinds();
+        let kind = meta.entry_kind.as_str();
+        if schema.entry_kinds.iter().any(|k| k == kind) && !kinds.contains(&kind) {
+            let kinds = kinds
+                .iter()
+                .map(|k| format!("`{k}`"))
+                .collect::<Vec<_>>()
+                .join(", ");
             return Err(refuse(
                 format!(
-                    "`{key}` is an entry of kind `{}`, and only a decision can be superseded",
-                    meta.entry_kind
+                    "`{key}` is an entry of kind `{kind}`, and its box supersedes only entries of \
+                     kind {kinds}"
                 ),
-                "name a decision, an entry of kind `decision`",
+                format!(
+                    "file the new entry with `add`, then `codescout box {} close {key} {SUPERSEDED}`",
+                    placement.address.hint_target()
+                ),
             ));
         }
         if is_proposed(meta) {
@@ -201,22 +242,27 @@ async fn resolve_olds(door: &dyn DocDoor, olds: &[&str], new_dir: &str) -> Resul
                 "a proposed decision has not entered force; `accept` or `drop` it instead of superseding it",
             ));
         }
-        if !in_force(meta) {
+        // `done` and `adopted` close a decision that still holds. Any other kind that is closed is
+        // over, and its outcome (`fixed`, `retracted`) stays.
+        let over = kind != DECISION
+            && schema.statuses.get(&meta.status).map(|class| class.word()) == Some("terminal");
+        if over || !in_force(meta) {
+            let list = if kind == DECISION {
+                "decisions"
+            } else {
+                "list"
+            };
             return Err(refuse(
                 format!(
                     "`{key}` has left force already: its status is `{}`",
                     meta.status
                 ),
-                "name a decision in force; `codescout box <key> decisions` lists them",
+                format!(
+                    "name an entry in force; `codescout box {} {list}` lists them",
+                    placement.address.hint_target()
+                ),
             ));
         }
-        let collection = load_collection_dir(root, &placement.collection_dir).map_err(|e| {
-            refuse(
-                format!("the box of `{key}` cannot be loaded: {e}"),
-                "fix the box",
-            )
-        })?;
-        let schema = collection.schema();
         let declared = Declared {
             dir: placement.collection_dir.clone(),
             entry_kinds: schema.entry_kinds.clone(),
@@ -228,10 +274,19 @@ async fn resolve_olds(door: &dyn DocDoor, olds: &[&str], new_dir: &str) -> Resul
                 .map(|(word, class)| (word.clone(), class.word().to_string()))
                 .collect(),
         };
-        if let Some(why) = undeclared(&placement.address.hint_target(), &declared) {
+        let box_name = placement.address.hint_target();
+        let why = undeclared_kind(&box_name, &declared, kind)
+            .map(|why| {
+                format!(
+                    "{why}; add `{kind}` to `entry_kinds:` in {}/readme.md",
+                    declared.dir
+                )
+            })
+            .or_else(|| undeclared_status(&box_name, &declared));
+        if let Some(why) = why {
             return Err(refuse(
                 format!("`{key}` cannot be superseded: {why}"),
-                "a box that holds decisions declares `superseded: terminal`",
+                "a box whose entries can be superseded declares `superseded: terminal`",
             ));
         }
         // `doc` reads the entry by its key before anything is written: a file it cannot address
@@ -240,6 +295,13 @@ async fn resolve_olds(door: &dyn DocDoor, olds: &[&str], new_dir: &str) -> Resul
         door.call(json!({ "action": "get", "id": id })).await?;
         resolved.push(Old {
             key: key.to_string(),
+            kind: kind.to_string(),
+            fields: meta
+                .fields
+                .keys()
+                .filter(|name| schema.fields.contains_key(*name))
+                .cloned()
+                .collect(),
             rel_path: path,
             box_key: lookup_key_of(root, &placement.address),
             id,
@@ -278,6 +340,42 @@ fn key_of_created(created: &Value, rel: &str) -> String {
     )
 }
 
+/// What the caller may not expect of the new entry: the kind it took when `olds` have several, and
+/// the declared fields of an old that it does not have (a `paths` that is lost makes a rule global).
+fn notes_of(
+    box_key: &str,
+    new_key: &str,
+    kind: &str,
+    given: Option<&Value>,
+    olds: &[Old],
+) -> Vec<String> {
+    let mut notes = Vec::new();
+    if olds.iter().any(|o| o.kind != kind) {
+        notes.push(format!(
+            "filed as `{kind}`, the kind of `{}`, the first entry named",
+            olds[0].key
+        ));
+    }
+    for old in olds {
+        let lost: Vec<&str> = old
+            .fields
+            .iter()
+            .map(String::as_str)
+            .filter(|name| given.and_then(|g| g.get(*name)).is_none())
+            .collect();
+        if !lost.is_empty() {
+            notes.push(format!(
+                "`{}` had {}, and the new entry does not; to set it: codescout box {box_key} edit \
+                 {new_key} '{{\"fields\":{{\"{}\":…}}}}'",
+                old.key,
+                lost.join(", "),
+                lost[0]
+            ));
+        }
+    }
+    notes
+}
+
 /// The commands that close each of `olds` by hand, one per line.
 fn close_commands(olds: &[&Old]) -> String {
     olds.iter()
@@ -312,16 +410,18 @@ pub(crate) async fn supersede_reach(
 pub(crate) struct Written {
     /// The decision the verb filed: a file that did not exist before.
     pub(crate) new: Option<(String, String)>,
+    /// The child entries of a new entry that was split at the cap of its box.
+    pub(crate) children: Vec<(String, String)>,
     /// The files that existed, in the order the verb wrote them.
     pub(crate) changed: Vec<(String, String)>,
 }
 
-/// Files a decision in the box `box_key` that replaces each of `olds` (an entry key, in any box),
-/// and closes each as `superseded`.
+/// Files an entry in the box `box_key` that replaces each of `olds` (an entry key, in any box),
+/// and closes each as `superseded`. The new entry has the kind of the first of `olds`: a decision
+/// replaces a decision, a memory a memory.
 ///
 /// Before any write: every old is resolved through the key index of the repository and checked
-/// ([`resolve_olds`]), the box `box_key` must declare the kind `decision` and `superseded:
-/// terminal`, and `anchors` (targets, as `--anchor` gives them) are hashed at `HEAD`
+/// ([`resolve_olds`]), the box `box_key` must declare that kind and `superseded: terminal`, and `anchors` (targets, as `--anchor` gives them) are hashed at `HEAD`
 /// ([`prepare`]). Then the entry is filed with one `**Supersedes:** [[<old>]]` line per old above
 /// its body, its anchors are written, and each old gets the status `superseded` and the line
 /// `**Superseded by:** [[<new>]]` at the end of its section `## Closed` (created when missing; a
@@ -350,24 +450,39 @@ pub(crate) async fn box_supersede_tracked(
     }
     if distinct.is_empty() {
         return Err(refuse(
-            "`supersede` needs the key of the decision it replaces",
+            "`supersede` needs the key of the entry it replaces",
             "codescout box <key> supersede <old>... --title T --text body -",
         ));
     }
-    if let Some(kind) = entry.kind.filter(|k| *k != DECISION) {
+    let declared = box_declarations(door, box_key).await?;
+    let resolved = resolve_olds(door, &distinct, &declared.dir).await?;
+    // `distinct` is not empty, so there is a first old.
+    let kind = resolved[0].kind.as_str();
+    if let Some(given) = entry.kind.filter(|k| *k != kind) {
         return Err(refuse(
-            format!("a supersession files a decision, and the kind `{kind}` is not one"),
+            format!("the new entry has the kind of the one it replaces, `{kind}`, not `{given}`"),
             "leave the kind out",
         ));
     }
-    let declared = box_declarations(door, box_key).await?;
-    if let Some(why) = undeclared(box_key, &declared) {
+    if let Some(why) = undeclared_kind(box_key, &declared, kind) {
         return Err(refuse(
-            format!("`supersede` cannot file a decision in box `{box_key}`: {why}"),
-            "a box that holds decisions declares the kind `decision` and `superseded: terminal`",
+            format!("`supersede` cannot file a {kind} in box `{box_key}`: {why}"),
+            format!(
+                "the new entry has the kind of the one it replaces: run it on a box that takes \
+                 that kind, such as `codescout box {} supersede`",
+                resolved[0].box_key
+            ),
         ));
     }
-    let resolved = resolve_olds(door, &distinct, &declared.dir).await?;
+    if let Some(why) = undeclared_status(box_key, &declared) {
+        return Err(refuse(
+            format!("`supersede` cannot file a {kind} in box `{box_key}`: {why}"),
+            "a box whose entries can be superseded declares `superseded: terminal`",
+        ));
+    }
+    if let Some(refusal) = unanchored(&declared, kind).filter(|_| !anchors.is_empty()) {
+        return Err(refusal);
+    }
     let hashed = prepared(root, anchors, COMMIT_THE_TARGET)?;
 
     let mut body = String::new();
@@ -388,15 +503,17 @@ pub(crate) async fn box_supersede_tracked(
         );
     }
     let mut eff_status_for_overlay = entry.status.unwrap_or("accepted").to_owned();
+    let mut judged = false;
     let mut custom_rels_for_overlay = std::collections::BTreeSet::new();
     if let Ok(coll) = load_collection_dir(root, &declared.dir) {
         let box_addr = declared.dir.strip_prefix("docs/boxes/").unwrap_or(box_key);
         let schema = coll.schema();
+        judged = schema.judged().contains(&kind);
         custom_rels_for_overlay = schema.relations.keys().cloned().collect();
         let eff_status = entry
             .status
             .map(|raw| schema.status_named(raw).map_or(raw, |(target, _)| target))
-            .unwrap_or_else(|| schema.initial_for(DECISION));
+            .unwrap_or_else(|| schema.initial_for(kind));
         eff_status_for_overlay = eff_status.to_owned();
         if !anchors.is_empty() {
             let clashes = crate::librarian::kg::hydrate::check_judged_anchor_clashes_with_overlay(
@@ -404,7 +521,7 @@ pub(crate) async fn box_supersede_tracked(
                 box_addr,
                 schema,
                 None,
-                DECISION,
+                kind,
                 eff_status,
                 anchors,
                 &body,
@@ -437,7 +554,7 @@ pub(crate) async fn box_supersede_tracked(
         }
     }
     let new = NewBoxEntry {
-        kind: Some(DECISION),
+        kind: Some(kind),
         title: entry.title,
         body: &body,
         status: entry.status,
@@ -457,7 +574,7 @@ pub(crate) async fn box_supersede_tracked(
                     dup.title,
                     rel_of(root, &dup.path)
                 ),
-                "a superseding decision needs a title of its own: give one with --title",
+                "the new entry needs a title of its own: give one with --title",
             ),
             Err(e) => e,
         })?;
@@ -468,6 +585,13 @@ pub(crate) async fn box_supersede_tracked(
     let abs = super::boxes::created_path(root, &created);
     let new_rel = rel_of(root, &abs);
     written.new = Some((box_key.to_string(), new_rel.clone()));
+    written.children = created["children"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|child| child["path"].as_str())
+        .map(|path| (box_key.to_string(), rel_of(root, path)))
+        .collect();
     let new_key = key_of_created(&created, &new_rel);
     let id = super::boxes::created_anchor_handle(&created);
     let id = id.as_str();
@@ -476,13 +600,13 @@ pub(crate) async fn box_supersede_tracked(
         door.set_anchors(id, &hashed).await.map_err(|e| {
             refuse(
                 format!(
-                    "the new decision `{new_key}` ({new_rel}) is written, but its anchors are \
-                     not: {}; no decision it replaces is closed yet",
+                    "the new entry `{new_key}` ({new_rel}) is written, but its anchors are \
+                     not: {}; no entry it replaces is closed yet",
                     reason_of(&e)
                 ),
                 format!(
                     "write its anchors with `codescout box {box_key} reaffirm {new_key} --anchor \
-                     <target>`, then close each decision it replaces: {}",
+                     <target>`, then close each entry it replaces: {}",
                     close_commands(&all)
                 ),
             )
@@ -516,13 +640,13 @@ pub(crate) async fn box_supersede_tracked(
             };
             return Err(refuse(
                 format!(
-                    "the new decision `{new_key}` ({new_rel}) is written, but `{}` could not be \
+                    "the new entry `{new_key}` ({new_rel}) is written, but `{}` could not be \
                      closed: {}; closed so far: {closed_so_far}",
                     old.key,
                     reason_of(&e)
                 ),
                 format!(
-                    "the new decision and the old one are both in force until each decision it \
+                    "the new entry and the old one are both in force until each entry it \
                      replaces is closed: {}",
                     close_commands(&rest)
                 ),
@@ -539,10 +663,12 @@ pub(crate) async fn box_supersede_tracked(
         let _ = crate::librarian::kg::overlay::remove_decision(root, &old.key, &overlay_ctx);
     }
     let box_addr_overlay = declared.dir.strip_prefix("docs/boxes/").unwrap_or(box_key);
-    if !matches!(
-        eff_status_for_overlay.as_str(),
-        "dropped" | "superseded" | "promoted"
-    ) {
+    if judged
+        && !matches!(
+            eff_status_for_overlay.as_str(),
+            "dropped" | "superseded" | "promoted"
+        )
+    {
         let conflicts = super::boxes::extract_conflicts_with_keys(&body, &custom_rels_for_overlay);
         let merged_distinct =
             super::boxes::merge_distinct_keys(&body, &custom_rels_for_overlay, distinct_from);
@@ -551,7 +677,7 @@ pub(crate) async fn box_supersede_tracked(
             &crate::librarian::kg::overlay::UpsertDecision {
                 entry_key: &new_key,
                 box_key: box_addr_overlay,
-                entry_kind: DECISION,
+                entry_kind: kind,
                 status: &eff_status_for_overlay,
                 title: entry.title,
                 anchors,
@@ -566,6 +692,7 @@ pub(crate) async fn box_supersede_tracked(
         "rel_path": new_rel,
         "anchors": hashed.len(),
         "closed": closed,
+        "notes": notes_of(box_key, &new_key, kind, entry.fields, &resolved),
     }))
 }
 
@@ -957,17 +1084,8 @@ pub(crate) async fn file_decision(
             ))
         }
     };
-    if !declared.anchored_kinds.iter().any(|k| k == kind) {
-        let anchored = declared
-            .anchored_kinds
-            .iter()
-            .map(|k| format!("`{k}`"))
-            .collect::<Vec<_>>()
-            .join(", ");
-        return Err(refuse(
-            format!("`--anchor` is only for a kind this box anchors ({anchored}), and this entry is of kind `{kind}`"),
-            format!("leave --anchor out, or file an entry of kind {anchored}"),
-        ));
+    if let Some(refusal) = unanchored(&declared, kind) {
+        return Err(refusal);
     }
     let hashed = prepared(door.root(), anchors, COMMIT_THE_TARGET)?;
     let ctx = super::boxes::AddContext {
@@ -1556,13 +1674,7 @@ mod tests {
                 vec![ALPHA_TARGET.to_string()],
                 "differs from HEAD",
             ),
-            (
-                "no old",
-                "b",
-                vec![],
-                vec![],
-                "needs the key of the decision",
-            ),
+            ("no old", "b", vec![], vec![], "needs the key of the entry"),
             (
                 "a second old that is refused",
                 "b",
@@ -1612,6 +1724,108 @@ mod tests {
         assert!(
             refusal_text(&err).contains("`superseded: terminal` under `statuses:`"),
             "{err:#}"
+        );
+    }
+
+    /// The new entry has the kind of the first one it replaces, so a box that does not take that kind
+    /// is refused, and so is an anchor on a kind the box does not anchor: both before any write.
+    // mutation: check the kind of the new box against `decision` alone, or drop the anchor check.
+    #[tokio::test]
+    async fn supersede_refuses_a_kind_or_an_anchor_the_new_box_does_not_take() {
+        let c = checkout();
+        let rule_box =
+            "---\nkind: collection\ntitle: Rules\nlifetime: ledger\nentry_kinds: [rule]\n\
+             statuses: {active: open, superseded: terminal}\ninitial_status: active\n---\nA box.\n";
+        put(&c.root, "docs/boxes/r/r/readme.md", rule_box);
+        let door = LibrarianDoor::new(&c.ctx).unwrap();
+        let (decision, _) = add_decision(&door, "a", "A decision").await;
+        let rule = box_add(&door, "r", "rule", "A rule", "Do it.\n", None)
+            .await
+            .unwrap();
+        let rule = rule["entry"]["key"].as_str().unwrap().to_string();
+        let anchor = [ALPHA_TARGET.to_string()];
+        let cases: [(&str, &str, &[String], &str); 3] = [
+            (
+                "a",
+                rule.as_str(),
+                &[],
+                "does not declare the entry kind `rule`",
+            ),
+            (
+                "r",
+                decision.as_str(),
+                &[],
+                "does not declare the entry kind `decision`",
+            ),
+            (
+                "r",
+                rule.as_str(),
+                &anchor,
+                "`--anchor` is only for a kind this box anchors",
+            ),
+        ];
+        for (box_key, old, anchors, says) in cases {
+            let before = snapshot(&c.root);
+            let err = box_supersede(&door, box_key, &[old], &new_entry("New", "x\n"), anchors)
+                .await
+                .expect_err(says);
+            let text = refusal_text(&err);
+            assert!(text.contains(says), "{box_key} {old}: {text}");
+            assert_eq!(snapshot(&c.root), before, "{says}: nothing was written");
+        }
+        let done = box_supersede(&door, "r", &[rule.as_str()], &new_entry("New", "x\n"), &[])
+            .await
+            .unwrap_or_else(|e| panic!("supersede a rule: {e:#}"));
+        assert!(read(&c.root, done["rel_path"].as_str().unwrap()).contains("entry_kind: rule\n"));
+    }
+
+    /// A closed entry of a kind other than `decision` keeps its outcome, and olds of two kinds are
+    /// taken with a note of the kind the new entry got.
+    // mutation: take a terminal finding as in force, or take the kind of the last old.
+    #[tokio::test]
+    async fn supersede_keeps_the_outcome_of_a_closed_entry_and_says_which_of_two_kinds_it_took() {
+        let c = checkout();
+        let laws =
+            "---\nkind: collection\ntitle: Laws\nlifetime: ledger\nentry_kinds: [law, gotcha]\n\
+             judged_kinds: [law, gotcha]\nanchored_kinds: [law, gotcha]\n\
+             statuses: {open: open, retracted: terminal, superseded: terminal}\n\
+             initial_status: open\n---\nA box.\n";
+        put(&c.root, "docs/boxes/w/w/readme.md", laws);
+        let door = LibrarianDoor::new(&c.ctx).unwrap();
+        let mut keys = Vec::new();
+        for (kind, title) in [("law", "Was wrong"), ("gotcha", "A trap"), ("law", "A law")] {
+            let added = box_add(&door, "w", kind, title, "Text.\n", None)
+                .await
+                .unwrap_or_else(|e| panic!("add {title}: {e:#}"));
+            keys.push(added["entry"]["key"].as_str().unwrap().to_string());
+        }
+        let wrong = format!("docs/boxes/w/w/{}.md", keys[0]);
+        let closed = read(&c.root, &wrong).replace("status: open\n", "status: retracted\n");
+        assert!(closed.contains("status: retracted\n"), "{closed}");
+        put(&c.root, &wrong, &closed);
+
+        let before = snapshot(&c.root);
+        let err = box_supersede(&door, "w", &[&keys[0]], &new_entry("New", "x\n"), &[])
+            .await
+            .unwrap_err();
+        let text = refusal_text(&err);
+        assert!(text.contains("has left force already"), "{text}");
+        assert!(text.contains("codescout box w list"), "{text}");
+        assert_eq!(snapshot(&c.root), before, "nothing was written");
+
+        let olds = [keys[1].as_str(), keys[2].as_str()];
+        let done = box_supersede(&door, "w", &olds, &new_entry("New", "x\n"), &[])
+            .await
+            .unwrap_or_else(|e| panic!("supersede a gotcha and a law: {e:#}"));
+        let text = read(&c.root, done["rel_path"].as_str().unwrap());
+        assert!(text.contains("entry_kind: gotcha\n"), "{text}");
+        assert_eq!(done["notes"].as_array().unwrap().len(), 1, "{done}");
+        assert!(
+            done["notes"][0]
+                .as_str()
+                .unwrap()
+                .contains("filed as `gotcha`"),
+            "{done}"
         );
     }
 

@@ -17,7 +17,7 @@ Repository memories for this category. Each entry holds one durable subject the 
 ## What goes in
 
 - One subject per entry. Use `--tag <topic>` for small or cross-cutting themes instead of creating a tiny category.
-- Make a new category (including nested paths) with `codescout box new memory <category> --title "<title>"`.
+- Make a new category with `codescout box new memory <category> --title "<title>"`, a nested one with `codescout box new memory memories/<group>/<category> --title "<title>"`.
 - Rules and traps belong in `knowledge/laws`, and decisions in `knowledge/adr`.
 
 ## How an entry lives

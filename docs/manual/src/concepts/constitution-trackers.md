@@ -76,7 +76,8 @@ needs no catalog.
 - Add rules with `codescout box constitution add`.
 - **Never delete a rule.** Supersede it:
   `codescout box constitution supersede <old> --title T --text body -` files the
-  new rule and closes the old one. A denied tool call cites the key of a rule, and
+  new rule and closes the old one. The new rule does not take over `paths`: give
+  them again with `'{"fields":{"paths":[…]}}'`. A denied tool call cites the key of a rule, and
   that citation has to keep resolving to something after the rule changes.
 - When a call is denied citing a rule, read that rule's entry before retrying
   (`codescout box constitution show <key> --full`).

@@ -8909,6 +8909,273 @@ fn core_supersede_across_two_boxes_writes_both_files_and_prints_one_commit_line(
     );
 }
 
+/// The readmes of the templates `memory` and `constitution` name `supersede`, and neither box
+/// declares the kind `decision`: the new entry has the kind of the one it replaces.
+// mutation: file the new entry as a `decision` again.
+#[test]
+fn supersede_runs_in_every_box_whose_template_readme_names_it() {
+    for (template, address, kind, first) in [
+        ("memory", Some("core"), "memory", "new"),
+        ("constitution", None, "rule", "active"),
+    ] {
+        let fx = repo_fixture();
+        identity_repo(&fx);
+        opt_in(&fx);
+        let mut new = vec!["new", template];
+        new.extend(address);
+        new.extend(["--title", "T"]);
+        let made = boxed(&fx, &new);
+        assert_eq!(made.status.code(), Some(0), "{}", text(&made.stdout));
+        let key = address.unwrap_or(template);
+        let body = text(&boxed(&fx, &[key, "--full"]).stdout);
+        assert!(body.contains("supersede <old>"), "{template}: {body}");
+        commit_all(&fx);
+        let added = boxed_stdin(
+            &fx,
+            &[key, "add", "--title", "Old one", "--text", "body", "-"],
+            "Before.\n",
+        );
+        assert_eq!(added.status.code(), Some(0), "{}", text(&added.stdout));
+        let listed = text(&boxed(&fx, &[key, "list"]).stdout);
+        let old = listed.split_whitespace().next().unwrap().to_string();
+
+        let out = boxed_stdin(
+            &fx,
+            &[
+                key,
+                "supersede",
+                &old,
+                "--title",
+                "New one",
+                "--text",
+                "body",
+                "-",
+            ],
+            "After.\n",
+        );
+
+        let shown = text(&out.stdout);
+        assert_eq!(out.status.code(), Some(0), "{template}: {shown}");
+        let files = files_of_box(&fx, key);
+        let of = |title: &str| {
+            files
+                .iter()
+                .find(|(_, t)| t.contains(&format!("title: {title}\n")))
+                .unwrap_or_else(|| panic!("{template}: no entry {title}: {files:?}"))
+        };
+        let (new_key, new_text) = of("New one");
+        let (_, old_text) = of("Old one");
+        assert!(
+            new_text.contains(&format!("entry_kind: {kind}\n")),
+            "{new_text}"
+        );
+        assert!(
+            new_text.contains(&format!("\nstatus: {first}\n")),
+            "{new_text}"
+        );
+        assert!(
+            new_text.contains(&format!("**Supersedes:** [[{old}]]")),
+            "{new_text}"
+        );
+        assert!(old_text.contains("\nstatus: superseded\n"), "{old_text}");
+        assert!(
+            old_text.contains(&format!("**Superseded by:** [[{new_key}]]")),
+            "{old_text}"
+        );
+        let check = boxed(&fx, &[key, "check"]);
+        assert_eq!(check.status.code(), Some(0), "{}", text(&check.stdout));
+    }
+}
+
+/// A memory over the cap of its box is split: the commit line names the index entry, each child and
+/// the old entry, so what it commits is whole.
+// mutation: leave `written.children` empty.
+#[test]
+fn a_supersede_that_is_split_names_every_file_it_wrote_on_the_commit_line() {
+    let fx = repo_fixture();
+    identity_repo(&fx);
+    opt_in(&fx);
+    let made = boxed(&fx, &["new", "memory", "core", "--title", "T"]);
+    assert_eq!(made.status.code(), Some(0), "{}", text(&made.stdout));
+    let add = ["core", "add", "--title", "Old one", "--text", "body", "-"];
+    let added = boxed_stdin(&fx, &add, "Before.\n");
+    assert_eq!(added.status.code(), Some(0), "{}", text(&added.stdout));
+    commit_all(&fx);
+    let old = files_of_box(&fx, "core")
+        .into_iter()
+        .find(|(_, t)| t.contains("title: Old one\n"))
+        .unwrap()
+        .0;
+    let part = "word ".repeat(1000);
+    let body = format!("Intro.\n\n## Part one\n\n{part}\n\n## Part two\n\n{part}\n");
+
+    let supersede = [
+        "core",
+        "supersede",
+        &old,
+        "--title",
+        "New one",
+        "--text",
+        "body",
+        "-",
+    ];
+    let out = boxed_stdin(&fx, &supersede, &body);
+
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{shown}");
+    let line = shown.lines().find(|l| l.contains("git add")).unwrap();
+    let status = std::process::Command::new("git")
+        .args(["status", "--porcelain", "-uall", "--", "docs/boxes"])
+        .current_dir(&fx.root)
+        .output()
+        .unwrap();
+    let wrote = text(&status.stdout);
+    assert_eq!(
+        wrote.lines().count(),
+        4,
+        "index, two children, old: {wrote}"
+    );
+    for changed in wrote.lines() {
+        assert!(line.contains(&changed[3..]), "{changed} is not on: {line}");
+    }
+}
+
+/// The new rule does not take over the `paths` of the old one, which turns a deny into advice: the
+/// answer says so, and says nothing when the call gives them.
+// mutation: return no notes from `notes_of`.
+#[test]
+fn a_supersede_says_which_declared_field_of_the_old_entry_the_new_one_lacks() {
+    let fx = repo_fixture();
+    identity_repo(&fx);
+    opt_in(&fx);
+    let made = boxed(&fx, &["new", "constitution", "--title", "T"]);
+    assert_eq!(made.status.code(), Some(0), "{}", text(&made.stdout));
+    let fields = r#""fields":{"paths":["**/solver/**"]}"#;
+    let with = |title: &str| format!(r#"{{"title":"{title}","body":"Do it.",{fields}}}"#);
+    let key_of = |title: &str| {
+        files_of_box(&fx, "constitution")
+            .into_iter()
+            .find(|(_, t)| t.contains(&format!("title: {title}\n")))
+            .unwrap_or_else(|| panic!("no entry {title}"))
+            .0
+    };
+    let added = boxed(&fx, &["constitution", "add", &with("First rule")]);
+    assert_eq!(added.status.code(), Some(0), "{}", text(&added.stdout));
+
+    let first = key_of("First rule");
+    let kept = boxed(
+        &fx,
+        &["constitution", "supersede", &first, &with("Second rule")],
+    );
+    let shown = text(&kept.stdout);
+    assert_eq!(kept.status.code(), Some(0), "{shown}");
+    assert!(!shown.contains("note:"), "{shown}");
+
+    let second = key_of("Second rule");
+    let bare = r#"{"title":"Third rule","body":"Do it."}"#;
+    let lost = boxed(&fx, &["constitution", "supersede", &second, bare]);
+    let shown = text(&lost.stdout);
+    assert_eq!(lost.status.code(), Some(0), "{shown}");
+    assert!(
+        shown.contains(&format!("note: `{second}` had paths")),
+        "{shown}"
+    );
+}
+
+/// A memory or a law that holds the anchor of a new one can be superseded, so the refusal of `add`
+/// offers it, and `supersede` refuses an anchor that another law holds.
+// mutation: offer `supersede` for a decision only, or check the anchors of a `decision`.
+#[test]
+fn a_held_anchor_of_a_memory_or_a_law_offers_supersede_and_binds_it() {
+    for (template, key) in [("memory", "core"), ("laws", "laws")] {
+        let fx = repo_fixture();
+        identity_repo(&fx);
+        opt_in(&fx);
+        for name in ["one.rs", "two.rs"] {
+            std::fs::write(fx.root.join(name), format!("// {name}\n")).unwrap();
+        }
+        let address = if template == "memory" {
+            "core"
+        } else {
+            "work/laws"
+        };
+        let made = boxed(&fx, &["new", template, address, "--title", "T"]);
+        assert_eq!(made.status.code(), Some(0), "{}", text(&made.stdout));
+        commit_all(&fx);
+        let add = |title: &str, anchor: &str| {
+            let args = [
+                key, "add", "--title", title, "--anchor", anchor, "--text", "body", "-",
+            ];
+            let out = boxed_stdin(&fx, &args, "Text.\n");
+            let shown = format!("{}{}", text(&out.stdout), text(&out.stderr));
+            (out.status.code(), shown)
+        };
+        let (code, shown) = add("Parser keeps commas", "one.rs");
+        assert_eq!(code, Some(0), "{template}: {shown}");
+        let (code, shown) = add("Window repaints", "two.rs");
+        assert_eq!(code, Some(0), "{template}: {shown}");
+        let old = files_of_box(&fx, key)
+            .into_iter()
+            .find(|(_, t)| t.contains("title: Parser keeps commas\n"))
+            .unwrap()
+            .0;
+
+        let (code, shown) = add("Another text", "one.rs");
+        assert_eq!(code, Some(2), "{template}: {shown}");
+        let offer = format!("codescout box {key} supersede {old} ");
+        assert!(shown.contains(&offer), "{template}: {shown}");
+
+        if template == "laws" {
+            let args = [key, "supersede", &old, "--title", "N", "--anchor", "two.rs"];
+            let out = boxed(&fx, &args);
+            let shown = format!("{}{}", text(&out.stdout), text(&out.stderr));
+            assert_eq!(out.status.code(), Some(2), "{shown}");
+        }
+    }
+}
+
+/// The entry files of the one collection called `name`, as `(key, text)`.
+fn files_of_box(fx: &Fixture, name: &str) -> Vec<(String, String)> {
+    let boxes = fx.root.join("docs/boxes");
+    let dir = std::fs::read_dir(&boxes)
+        .unwrap()
+        .flatten()
+        .map(|b| b.path().join(name))
+        .find(|d| d.join("readme.md").is_file())
+        .unwrap_or_else(|| panic!("no collection {name} under {}", boxes.display()));
+    std::fs::read_dir(dir)
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.is_file() && p.file_name().unwrap() != "readme.md")
+        .map(|p| {
+            let key = p.file_stem().unwrap().to_str().unwrap().to_string();
+            (key, std::fs::read_to_string(p).unwrap())
+        })
+        .collect()
+}
+
+/// The address of a nested category that the memory readme gives stays in the box `memories`.
+#[test]
+fn the_memory_readme_names_an_address_that_keeps_a_nested_category_in_memories() {
+    let fx = repo_fixture();
+    opt_in(&fx);
+    let made = boxed(&fx, &["new", "memory", "core", "--title", "Core"]);
+    assert_eq!(made.status.code(), Some(0), "{}", text(&made.stdout));
+    let body = text(&boxed(&fx, &["core", "--full"]).stdout);
+    assert!(
+        body.contains("`codescout box new memory memories/<group>/<category> --title"),
+        "{body}"
+    );
+    let nested = boxed(
+        &fx,
+        &["new", "memory", "memories/infra/ci", "--title", "CI"],
+    );
+    assert_eq!(nested.status.code(), Some(0), "{}", text(&nested.stdout));
+    let readme = fx.root.join("docs/boxes/memories/infra/ci/readme.md");
+    assert!(readme.is_file(), "{}", text(&nested.stdout));
+}
+
 #[test]
 fn core_supersede_refuses_with_nothing_written_and_exits_2() {
     let fx = decision_repo();

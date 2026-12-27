@@ -371,6 +371,20 @@ impl CollectionSchema {
             .collect()
     }
 
+    /// The kinds whose entries `supersede` replaces: those the box judges and `decision`, else every
+    /// kind it declares when it declares none of them (the `rule` of a constitution).
+    pub fn superseded_kinds(&self) -> Vec<&str> {
+        let mut kinds = self.judged();
+        if !kinds.contains(&"decision") {
+            kinds.push("decision");
+        }
+        kinds.retain(|k| self.entry_kinds.iter().any(|e| e == k));
+        if kinds.is_empty() {
+            kinds = self.entry_kinds.iter().map(String::as_str).collect();
+        }
+        kinds
+    }
+
     /// The kinds of `judged_kinds` that `anchored_kinds` does not list: the box cannot judge them.
     pub fn unjudgeable(&self) -> Vec<&str> {
         let anchored = self.anchored();

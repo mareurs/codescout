@@ -101,7 +101,7 @@ pub const CORE: &[CoreVerb] = &[
     CoreVerb {
         name: "supersede",
         usage: "codescout box <key> supersede <old>... [--title T] [--text body -] [--anchor TARGET]... [--distinct-from K]... [JSON]",
-        summary: "file a decision that replaces each <old> (a decision key in any box, an archived stream included) and close each as superseded, citing the new one (--distinct-from K declares an overlapping cross-box anchor orthogonal); every check runs before the first write; the new decision meets the files: contract of its kind, but the close of each <old> does not (it moves no files, and `check` reports an <old> that breaks its contract); commits nothing and prints one git commit line that names every file written",
+        summary: "file an entry of the same kind that replaces each <old> (an entry key in any box, an archived stream included) and close each as superseded, citing the new one (--distinct-from K declares an overlapping cross-box anchor orthogonal); every check runs before the first write; the new entry meets the files: contract of its kind, but the close of each <old> does not (it moves no files, and `check` reports an <old> that breaks its contract); commits nothing and prints one git commit line that names every file written",
     },
     CoreVerb {
         name: "timeline",

@@ -518,8 +518,12 @@ pub(crate) async fn file_entry_in(
         }
     }
     if !clashes.is_empty() {
-        let can_supersede_in_box = bx.entry_kinds.iter().any(|k| k == "decision")
-            && bx.statuses.get("superseded").map(String::as_str) == Some("terminal");
+        // `supersede` files the kind of the old entry, so it stands in for this add only when that is
+        // the kind of the new one, or a decision.
+        let can_supersede_in_box = clashes[0].kind.as_deref().is_some_and(|held| {
+            (held == kind || held == "decision") && bx.schema.superseded_kinds().contains(&held)
+        }) && bx.statuses.get("superseded").map(String::as_str)
+            == Some("terminal");
         let has_proposed = bx.statuses.contains_key("proposed");
         return Err(NearDuplicate {
             box_key: box_key.to_owned(),

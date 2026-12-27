@@ -2224,12 +2224,12 @@ pub(super) fn refusal_of(e: anyhow::Error) -> Refusal {
         let hint = match near.verb {
             NearVerb::Add => {
                 let mut options: Vec<String> = Vec::new();
-                if first_is_decision {
-                    if near.can_supersede_in_box {
-                        options.push(format!(
-                            "supersede it with `codescout box {bk} supersede {first} --title <title> --text body -`"
-                        ));
-                    } else if let Some(coll) = first_match.and_then(|m| m.collection.as_deref()) {
+                if near.can_supersede_in_box {
+                    options.push(format!(
+                        "supersede it with `codescout box {bk} supersede {first} --title <title> --text body -`"
+                    ));
+                } else if first_is_decision {
+                    if let Some(coll) = first_match.and_then(|m| m.collection.as_deref()) {
                         options.push(format!(
                             "supersede it in `{coll}` with `codescout box {coll} supersede {first} --title <title> --text body -`"
                         ));
@@ -2434,7 +2434,7 @@ fn decision_args(
     }
     if a.names.is_empty() {
         return Err(if supersede {
-            "`supersede` needs the key of the decision it replaces: codescout box <key> supersede \
+            "`supersede` needs the key of the entry it replaces: codescout box <key> supersede \
              <old>... --title T --text body -"
                 .to_string()
         } else {
@@ -2490,14 +2490,14 @@ fn successor_of(obj: &Map<String, Value>) -> Result<Successor, Refusal> {
     {
         return Err(Refusal::new(format!(
             "`{other}` is not a key of a supersession; the keys are: title, body, fields, distinct_from \
-             (the kind is `decision`, and `--anchor` gives the anchors)"
+             (the kind is that of the entry it replaces, and `--anchor` gives the anchors)"
         )));
     }
     let title = match obj.get("title") {
         Some(Value::String(s)) if !s.trim().is_empty() => s.trim().to_string(),
         _ => {
             return Err(Refusal::new(
-                "`title` is missing or empty; give the new decision a title: --title T",
+                "`title` is missing or empty; give the new entry a title: --title T",
             ))
         }
     };
@@ -2687,7 +2687,7 @@ fn land_decision(
     rec: &Recorder,
     notes: &mut dyn Write,
     reach: &Reach,
-    new: Option<(&str, &str)>,
+    new: &[(&str, &str)],
     touched: &Touched,
 ) -> Vec<String> {
     let mut left: Vec<String> = Vec::new();
@@ -2701,13 +2701,13 @@ fn land_decision(
         Some(g) => g.1.push((rel.to_string(), pre)),
         None => groups.push((b.to_string(), vec![(rel.to_string(), pre)])),
     };
-    if let Some((_, rel)) = new {
+    for (_, rel) in new {
         rec.note_written(rel);
     }
     for (_, rel) in &touched.changed {
         rec.note_written(rel);
     }
-    if let Some((b, rel)) = new {
+    for &(b, rel) in new {
         match reach.plans.get(b) {
             Some((dir, _)) => match new_file_refusal(root, dir, rel, &BTreeSet::new()) {
                 None => take(b, rel, Blob::Absent),
@@ -2929,10 +2929,13 @@ async fn supersede_through(
     .await;
     // What the call wrote lands whether it went through or failed: a failure after the first write
     // leaves files that the refusal alone does not cover.
-    let new = written
+    // The new entry first, then the children it was split into.
+    let new: Vec<(&str, &str)> = written
         .new
-        .as_ref()
-        .map(|(b, rel)| (b.as_str(), rel.as_str()));
+        .iter()
+        .chain(&written.children)
+        .map(|(b, rel)| (b.as_str(), rel.as_str()))
+        .collect();
     let touched = match &result {
         Ok(_) => Touched {
             changed: written.changed.clone(),
@@ -2945,7 +2948,7 @@ async fn supersede_through(
         .iter()
         .map(|(b, rel)| (b.as_str(), rel.as_str()))
         .collect();
-    let new_stem = new.map(|(_, rel)| stem_of(rel)).unwrap_or_default();
+    let new_stem = new.first().map(|(_, rel)| stem_of(rel)).unwrap_or_default();
     // The new decision goes to the target as it is, so each old one is closed there by hand:
     // `supersede` again would file a second one.
     for (b, rel) in &closed_files {
@@ -2954,14 +2957,24 @@ async fn supersede_through(
             close_as(b, &stem_of(rel), SUPERSEDED, &superseded_by_line(&new_stem)),
         );
     }
-    let left = land_decision(&guard, root, "supersede", rec, notes, &reach, new, &touched);
-    let wrote = new.is_some() || !touched.changed.is_empty();
+    let left = land_decision(
+        &guard,
+        root,
+        "supersede",
+        rec,
+        notes,
+        &reach,
+        &new,
+        &touched,
+    );
+    let wrote = !new.is_empty() || !touched.changed.is_empty();
     let done = match result {
         Ok(done) => done,
         Err(e) => {
             let entry_key = new_stem;
             let all: Vec<&str> = new
-                .into_iter()
+                .iter()
+                .copied()
                 .chain(closed_files.iter().copied())
                 .map(|(_, rel)| rel)
                 .collect();
@@ -2985,11 +2998,21 @@ async fn supersede_through(
     let new_rel = done["rel_path"].as_str().unwrap_or_default();
     let closed = done["closed"].as_array().cloned().unwrap_or_default();
     let mut extra = json!({"closed": closed, "anchors": done["anchors"]});
-    let out = if left.is_empty() {
+    let said: Vec<&str> = done["notes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    if !said.is_empty() {
+        extra["notes"] = json!(said);
+    }
+    let mut out = if left.is_empty() {
         pending_answer_with(json, key, new_key, new_rel, &extra)
     } else {
         let all: Vec<&str> = new
-            .into_iter()
+            .iter()
+            .copied()
             .chain(closed_files.iter().copied())
             .map(|(_, rel)| rel)
             .collect();
@@ -3010,6 +3033,11 @@ async fn supersede_through(
         }
         out
     };
+    if !json {
+        for note in said {
+            out.stdout.push_str(&format!("note: {note}\n"));
+        }
+    }
     if wrote {
         guard.say(notes);
     }
@@ -3228,7 +3256,7 @@ async fn reaffirm_through_with_distinct(
         .iter()
         .map(|(b, rel)| (b.as_str(), rel.as_str()))
         .collect();
-    let left = land_decision(&guard, root, "reaffirm", rec, notes, &reach, None, &touched);
+    let left = land_decision(&guard, root, "reaffirm", rec, notes, &reach, &[], &touched);
     let wrote = !touched.changed.is_empty();
     let done = match result {
         Ok(done) => done,
@@ -7316,7 +7344,7 @@ mod tests {
                 &dec_rec,
                 &mut notes,
                 &reach,
-                None,
+                &[],
                 &touched,
             );
             assert_eq!(dec_rec.written_paths(), vec![CACHE.to_string()]);
@@ -7341,7 +7369,7 @@ mod tests {
             &rec("s1"),
             &mut notes,
             &reach,
-            None,
+            &[],
             &Touched {
                 changed: vec![("k".to_string(), CACHE.to_string())],
                 unreadable: Vec::new(),
@@ -8243,7 +8271,7 @@ mod tests {
         assert_eq!(a.names, ["the-entry"]);
 
         for (supersede, args, says) in [
-            (true, &[][..], "needs the key of the decision it replaces"),
+            (true, &[][..], "needs the key of the entry it replaces"),
             (false, &[][..], "needs an entry"),
             (
                 false,
@@ -9220,7 +9248,7 @@ mod tests {
 
         assert_eq!(out.code, 1, "{out:?} {notes}");
         assert!(
-            out.stdout.starts_with("NOT DONE — the new decision "),
+            out.stdout.starts_with("NOT DONE — the new entry "),
             "{out:?}"
         );
         assert!(
@@ -9276,7 +9304,7 @@ mod tests {
 
         assert_eq!(out.code, 1, "{out:?}");
         assert!(
-            out.stdout.starts_with("NOT DONE — the new decision "),
+            out.stdout.starts_with("NOT DONE — the new entry "),
             "{out:?}"
         );
         let new_file = new_choice_file(&r);
@@ -9332,7 +9360,7 @@ mod tests {
 
         assert_eq!(out.code, 1, "{out:?} {notes}");
         assert!(
-            out.stdout.starts_with("NOT DONE — the new decision "),
+            out.stdout.starts_with("NOT DONE — the new entry "),
             "{out:?}"
         );
         assert!(
