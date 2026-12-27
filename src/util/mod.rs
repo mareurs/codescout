@@ -14,4 +14,5 @@ pub mod private_dir;
 pub mod redact;
 pub mod self_exe;
 pub mod shrink_guard;
+pub(crate) mod signals;
 pub mod text;

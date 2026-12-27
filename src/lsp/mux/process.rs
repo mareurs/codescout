@@ -133,6 +133,14 @@ pub async fn run(
     use std::io::Write;
     writeln!(&lock_file, "{}", std::process::id())?;
 
+    // Install SIGTERM/SIGINT handlers via the POSIX self-pipe BEFORE spawning the LSP child,
+    // so any SIGTERM/SIGINT arriving during handshake, socket bind, or the event loop is caught
+    // and routed through graceful `killpg` + cleanup rather than leaving the LSP process group
+    // orphaned. `SIGHUP`'s existing disposition is preserved (matching the prior
+    // `tokio::signal::unix` setup, which registered only `SIGTERM` and `SIGINT`).
+    let mut signals = crate::util::signals::ShutdownSignals::install_term_and_int()
+        .context("install SIGTERM/SIGINT handlers")?;
+
     // 2. Spawn LSP server
     // process_group(0) puts the LSP server in its OWN process group (PGID = child
     // PID), so a killpg() on shutdown reaps the JVM AND its grandchildren (kotlin-lsp
@@ -157,187 +165,210 @@ pub async fn run(
     // Capture the PGID (== child PID) so the shutdown path can killpg the whole group.
     let child_pgid: Option<libc::pid_t> = child.id().map(|id| id as libc::pid_t);
 
-    let server_stdin = child.stdin.take().context("no stdin on child")?;
-    let server_stdout = child.stdout.take().context("no stdout on child")?;
+    // Every post-spawn path (early SIGTERM/SIGINT during initialize handshake, handshake/bind/
+    // stdout error, or normal event_loop exit) runs inside this block so teardown below always
+    // kills the LSP process group, removes any bound socket, and reclaims kotlin-lsp HOME.
+    let mut socket_bound = false;
+    let result: Result<()> = async {
+        let server_stdin = child.stdin.take().context("no stdin on child")?;
+        let server_stdout = child.stdout.take().context("no stdout on child")?;
 
-    let server_writer: SharedWriter = Arc::new(Mutex::new(
-        Box::new(server_stdin) as Box<dyn AsyncWrite + Unpin + Send>
-    ));
-    let mut server_reader = BufReader::new(server_stdout);
+        let server_writer: SharedWriter = Arc::new(Mutex::new(
+            Box::new(server_stdin) as Box<dyn AsyncWrite + Unpin + Send>
+        ));
+        let mut server_reader = BufReader::new(server_stdout);
 
-    // Spawn stderr logger — info level so JVM GC/OOM warnings reach the diagnostic log
-    if let Some(stderr) = child.stderr.take() {
-        tokio::spawn(async move {
-            let mut reader = BufReader::new(stderr);
-            let mut line = String::new();
-            loop {
-                line.clear();
-                match reader.read_line(&mut line).await {
-                    Ok(0) | Err(_) => break,
-                    Ok(_) => info!(target: "mux::server_stderr", "{}", line.trim_end()),
+        // Spawn stderr logger — info level so JVM GC/OOM warnings reach the diagnostic log
+        if let Some(stderr) = child.stderr.take() {
+            tokio::spawn(async move {
+                let mut reader = BufReader::new(stderr);
+                let mut line = String::new();
+                loop {
+                    line.clear();
+                    match reader.read_line(&mut line).await {
+                        Ok(0) | Err(_) => break,
+                        Ok(_) => info!(target: "mux::server_stderr", "{}", line.trim_end()),
+                    }
                 }
+            });
+        }
+
+        // Spawn memory watcher — warns when RSS+swap exceeds expected bounds, and kills
+        // past the ceiling. The marker path lets that kill outlive this process so the
+        // manager can throttle a respawn loop; see `memkill_path_for_lock`.
+        if let Some(pid) = child.id() {
+            tokio::spawn(watch_memory(pid, super::memkill_path_for_lock(lock_path)));
+        }
+
+        // 3. LSP initialize handshake
+        let mut init_request = json!({
+            "jsonrpc": "2.0",
+            "id": 0,
+            "method": "initialize",
+            "params": {
+                "processId": null,
+                "capabilities": {
+                    "textDocument": {
+                        "synchronization": {
+                            "dynamicRegistration": true,
+                            "didSave": true
+                        },
+                        "definition": { "dynamicRegistration": true },
+                        "references": { "dynamicRegistration": true },
+                        "hover": { "dynamicRegistration": true },
+                        "rename": { "dynamicRegistration": true },
+                        "documentSymbol": {
+                            "dynamicRegistration": true,
+                            "hierarchicalDocumentSymbolSupport": true
+                        },
+                        "completion": { "dynamicRegistration": true }
+                    },
+                    "workspace": {
+                        "workspaceFolders": true,
+                        "applyEdit": true
+                    }
+                },
+                "rootUri": url::Url::from_file_path(workspace_root).map(|u| u.to_string()).unwrap_or_default()
             }
         });
-    }
+        // The same progress capability `LspClient::start` advertises (rust-analyzer only): the
+        // server's `$/progress` is broadcast to every client, which reads it for the cold-start wait.
+        if crate::lsp::init_options::wants_progress(server_command) {
+            init_request["params"]["capabilities"]["window"] = json!({"workDoneProgress": true});
+        }
+        // The same call-hierarchy declaration `LspClient::start` sends (typescript-language-server
+        // only): without it that server leaves `callHierarchyProvider` out of its capabilities.
+        if crate::lsp::init_options::wants_call_hierarchy(server_command) {
+            init_request["params"]["capabilities"]["textDocument"]["callHierarchy"] =
+                json!({ "dynamicRegistration": false });
+        }
+        // The same options `LspClient::start` sends for a server it spawns itself, so a workspace
+        // behaves alike with and without the mux. Omitted, not `null`, when there are none.
+        if let Some(options) =
+            crate::lsp::init_options::for_workspace(server_command, workspace_root)
+        {
+            init_request["params"]["initializationOptions"] = options;
+        }
 
-    // Spawn memory watcher — warns when RSS+swap exceeds expected bounds, and kills
-    // past the ceiling. The marker path lets that kill outlive this process so the
-    // manager can throttle a respawn loop; see `memkill_path_for_lock`.
-    if let Some(pid) = child.id() {
-        tokio::spawn(watch_memory(pid, super::memkill_path_for_lock(lock_path)));
-    }
+        {
+            let mut w = server_writer.lock().await;
+            write_message(&mut *w, &init_request).await?;
+        }
 
-    // 3. LSP initialize handshake
-    let mut init_request = json!({
-        "jsonrpc": "2.0",
-        "id": 0,
-        "method": "initialize",
-        "params": {
-            "processId": null,
-            "capabilities": {
-                "textDocument": {
-                    "synchronization": {
-                        "dynamicRegistration": true,
-                        "didSave": true
-                    },
-                    "definition": { "dynamicRegistration": true },
-                    "references": { "dynamicRegistration": true },
-                    "hover": { "dynamicRegistration": true },
-                    "rename": { "dynamicRegistration": true },
-                    "documentSymbol": {
-                        "dynamicRegistration": true,
-                        "hierarchicalDocumentSymbolSupport": true
-                    },
-                    "completion": { "dynamicRegistration": true }
-                },
-                "workspace": {
-                    "workspaceFolders": true,
-                    "applyEdit": true
+        // Read messages until we get the initialize response (id: 0), racing against
+        // SIGTERM/SIGINT so a signal during startup tears down the LSP process group cleanly
+        // instead of hanging until initialize finishes.
+        // LSP servers often send server-to-client requests during startup
+        // (workspace/configuration, client/registerCapability, window/workDoneProgress/create)
+        // before the actual initialize response. We auto-respond to those.
+        let init_result = loop {
+            let msg = tokio::select! {
+                biased;
+                sig = signals.recv() => {
+                    info!("mux received {sig} during LSP initialize handshake, shutting down");
+                    return Ok(());
                 }
-            },
-            "rootUri": url::Url::from_file_path(workspace_root).map(|u| u.to_string()).unwrap_or_default()
-        }
-    });
-    // The same progress capability `LspClient::start` advertises (rust-analyzer only): the
-    // server's `$/progress` is broadcast to every client, which reads it for the cold-start wait.
-    if crate::lsp::init_options::wants_progress(server_command) {
-        init_request["params"]["capabilities"]["window"] = json!({"workDoneProgress": true});
-    }
-    // The same call-hierarchy declaration `LspClient::start` sends (typescript-language-server
-    // only): without it that server leaves `callHierarchyProvider` out of its capabilities.
-    if crate::lsp::init_options::wants_call_hierarchy(server_command) {
-        init_request["params"]["capabilities"]["textDocument"]["callHierarchy"] =
-            json!({ "dynamicRegistration": false });
-    }
-    // The same options `LspClient::start` sends for a server it spawns itself, so a workspace
-    // behaves alike with and without the mux. Omitted, not `null`, when there are none.
-    if let Some(options) = crate::lsp::init_options::for_workspace(server_command, workspace_root) {
-        init_request["params"]["initializationOptions"] = options;
-    }
+                msg = read_message(&mut server_reader) => {
+                    msg.context("failed to read message during initialize handshake")?
+                }
+            };
 
-    {
-        let mut w = server_writer.lock().await;
-        write_message(&mut *w, &init_request).await?;
-    }
-
-    // Read messages until we get the initialize response (id: 0).
-    // LSP servers often send server-to-client requests during startup
-    // (workspace/configuration, client/registerCapability, window/workDoneProgress/create)
-    // before the actual initialize response. We auto-respond to those.
-    let init_result = loop {
-        let msg = read_message(&mut server_reader)
-            .await
-            .context("failed to read message during initialize handshake")?;
-
-        // Check if this is the response to our initialize request (id: 0)
-        if msg.get("id").and_then(|v| v.as_i64()) == Some(0) && msg.get("method").is_none() {
-            // This is the initialize response
-            break msg
-                .get("result")
-                .cloned()
-                .context("initialize response missing 'result'")?;
-        }
-
-        // Server-to-client request — auto-respond with null
-        if let Some(id) = msg.get("id") {
-            if msg.get("method").is_some() {
-                debug!(
-                    "auto-responding to server request during init: {}",
-                    msg.get("method").unwrap()
-                );
-                let response = json!({
-                    "jsonrpc": "2.0",
-                    "id": id,
-                    "result": null,
-                });
-                let mut w = server_writer.lock().await;
-                write_message(&mut *w, &response).await?;
+            // Check if this is the response to our initialize request (id: 0)
+            if msg.get("id").and_then(|v| v.as_i64()) == Some(0) && msg.get("method").is_none() {
+                // This is the initialize response
+                break msg
+                    .get("result")
+                    .cloned()
+                    .context("initialize response missing 'result'")?;
             }
+
+            // Server-to-client request — auto-respond with null
+            if let Some(id) = msg.get("id") {
+                if msg.get("method").is_some() {
+                    debug!(
+                        "auto-responding to server request during init: {}",
+                        msg.get("method").unwrap()
+                    );
+                    let response = json!({
+                        "jsonrpc": "2.0",
+                        "id": id,
+                        "result": null,
+                    });
+                    let mut w = server_writer.lock().await;
+                    write_message(&mut *w, &response).await?;
+                }
+            }
+            // Notifications (no id) — just ignore during init
+        };
+
+        info!("LSP server initialized successfully");
+
+        // Send initialized notification
+        let initialized_notif = json!({
+            "jsonrpc": "2.0",
+            "method": "initialized",
+            "params": {}
+        });
+        {
+            let mut w = server_writer.lock().await;
+            write_message(&mut *w, &initialized_notif).await?;
         }
-        // Notifications (no id) — just ignore during init
-    };
 
-    info!("LSP server initialized successfully");
+        // 4. Bind Unix socket
+        if socket_path.exists() {
+            std::fs::remove_file(socket_path).ok();
+        }
+        let listener = UnixListener::bind(socket_path)
+            .with_context(|| format!("failed to bind socket: {}", socket_path.display()))?;
+        socket_bound = true;
+        // Restrict socket to the current user. Defence-in-depth on top of the
+        // per-user directory: anyone with `/tmp` read access could otherwise
+        // attempt to connect on older systems where the socket was created
+        // world-writable before this chmod.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(socket_path, std::fs::Permissions::from_mode(0o600));
+        }
 
-    // Send initialized notification
-    let initialized_notif = json!({
-        "jsonrpc": "2.0",
-        "method": "initialized",
-        "params": {}
-    });
-    {
-        let mut w = server_writer.lock().await;
-        write_message(&mut *w, &initialized_notif).await?;
+        // 5. Signal ready to parent, then drop stdout
+        {
+            let mut stdout = tokio::io::stdout();
+            stdout.write_all(b"ready\n").await?;
+            stdout.flush().await?;
+        }
+        // stdout is dropped here (goes out of scope)
+
+        // Run the event loop
+        let state = Arc::new(Mutex::new(MuxState::new(init_result)));
+        event_loop(
+            &listener,
+            &mut server_reader,
+            &server_writer,
+            &state,
+            idle_timeout_secs,
+            &mut signals,
+        )
+        .await
     }
-
-    // 4. Bind Unix socket
-    if socket_path.exists() {
-        std::fs::remove_file(socket_path).ok();
-    }
-    let listener = UnixListener::bind(socket_path)
-        .with_context(|| format!("failed to bind socket: {}", socket_path.display()))?;
-    // Restrict socket to the current user. Defence-in-depth on top of the
-    // per-user directory: anyone with `/tmp` read access could otherwise
-    // attempt to connect on older systems where the socket was created
-    // world-writable before this chmod.
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(socket_path, std::fs::Permissions::from_mode(0o600));
-    }
-
-    // 5. Signal ready to parent, then drop stdout
-    {
-        let mut stdout = tokio::io::stdout();
-        stdout.write_all(b"ready\n").await?;
-        stdout.flush().await?;
-    }
-    // stdout is dropped here (goes out of scope)
-
-    // Run the event loop
-    let state = Arc::new(Mutex::new(MuxState::new(init_result)));
-    let result = event_loop(
-        &listener,
-        &mut server_reader,
-        &server_writer,
-        &state,
-        idle_timeout_secs,
-    )
     .await;
 
     // Shutdown: kill the LSP server before reclaiming its analyzer HOME so no
-    // writer holds the dir, then remove the socket.
+    // writer holds the dir, then remove any socket we bound.
     let _ = child.kill().await;
     // Kill the whole LSP process group (JVM + forks). kill_on_drop / child.kill()
     // only reap the direct child; grandchildren would orphan and squat the RocksDB
-    // index. Runs on EVERY event_loop exit path (idle timeout, server disconnect,
-    // SIGTERM/SIGINT). SIGKILL of the mux itself is uncatchable and is covered by
-    // the reap-before-spawn net on the next mux start.
+    // index. Runs on EVERY post-spawn exit path (early handshake SIGTERM/SIGINT,
+    // handshake/bind error, idle timeout, server disconnect, event-loop SIGTERM/SIGINT).
+    // SIGKILL of the mux itself is uncatchable and is covered by the reap-before-spawn
+    // net on the next mux start.
     // killpg on an already-dead group returns ESRCH — harmless.
     if let Some(pgid) = child_pgid {
         kill_process_group(pgid).await;
     }
-    std::fs::remove_file(socket_path).ok();
+    if socket_bound {
+        std::fs::remove_file(socket_path).ok();
+    }
     // flock released when lock_file drops
 
     // Reclaim a codescout-provisioned kotlin-lsp analyzer HOME, if any. The
@@ -394,19 +425,12 @@ async fn event_loop(
     server_writer: &SharedWriter,
     state: &Arc<Mutex<MuxState>>,
     idle_timeout_secs: u64,
+    signals: &mut crate::util::signals::ShutdownSignals,
 ) -> Result<()> {
     let idle_timeout = std::time::Duration::from_secs(idle_timeout_secs);
     let watchdog_interval = tokio::time::Duration::from_secs(10);
     let mut watchdog_tick = tokio::time::interval(watchdog_interval);
     watchdog_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-
-    // Install signal handlers ONCE (not per loop iteration — re-registering each
-    // select pass would leak handler registrations). Breaking the loop on
-    // SIGTERM/SIGINT lets `run` killpg the LSP process group on graceful shutdown.
-    let mut sigterm = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
-        .context("install SIGTERM handler")?;
-    let mut sigint = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())
-        .context("install SIGINT handler")?;
 
     // `read_message` is not cancel-safe: it keeps the Content-Length it parsed and the body it
     // has read in locals, so a `read_message(server_reader)` written inside the `select!` below
@@ -496,12 +520,8 @@ async fn event_loop(
             }
 
             // Signalled shutdown — break so `run` can killpg the LSP process group.
-            _ = sigterm.recv() => {
-                info!("mux received SIGTERM, exiting event loop");
-                break;
-            }
-            _ = sigint.recv() => {
-                info!("mux received SIGINT, exiting event loop");
+            sig = signals.recv() => {
+                info!("mux received {sig}, exiting event loop");
                 break;
             }
         }
