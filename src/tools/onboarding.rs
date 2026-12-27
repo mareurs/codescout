@@ -1209,6 +1209,14 @@ async fn probe_index_status(ctx: &ToolContext) -> Value {
         .await;
     match crate::retrieval::client::RetrievalClient::from_env(root.as_deref()).await {
         Ok(client) => {
+            // Another repository's index under this name is none of this project's.
+            if root
+                .as_deref()
+                .and_then(|root| client.other_index_owner(&project_id, root))
+                .is_some()
+            {
+                return json!({ "ready": false, "files": 0, "chunks": 0 });
+            }
             let coll = client.config.collection("code_chunks");
             match client.project_index_stats(&coll, &project_id).await {
                 Ok((chunks, files)) => json!({

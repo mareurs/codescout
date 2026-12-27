@@ -8,6 +8,9 @@
 //! worktree keeps reading and extending its main checkout's index (the main + delta overlay in
 //! `retrieval::sync`). Only another repository is a conflict.
 //!
+//! A reader asks [`other_owner`] first: a search, a status or a probe that finds chunks under its name
+//! has found another repository's when the record says so.
+//!
 //! The record sits in the per-user data directory, not in the runtime directory that `index_lock` uses: a
 //! reboot clears that one, and an owner forgotten at a reboot is an owner nobody checks. It sits outside
 //! any repository, for the reason `index_lock` gives. It covers one machine. A store shared by several
@@ -99,6 +102,39 @@ pub fn claim(dir: &Path, project_id: &str, root: &Path) -> Result<()> {
         ),
     )
     .into())
+}
+
+/// The other repository whose index a reader at `root` would read under `project_id`, or `None` when
+/// it may read that index as its own: the record names `root`'s repository, or, for a directory
+/// inside a linked worktree, the same directory of the main checkout.
+///
+/// No readable record, and an owner directory that no longer exists, are `None` too: an index written
+/// before the records has none, and a checkout that moved keeps its index. [`claim`] is stricter, and
+/// must be: reading the main checkout's index is safe, writing a worktree's files into it is not.
+pub fn other_owner(dir: &Path, project_id: &str, root: &Path) -> Option<PathBuf> {
+    let text = std::fs::read_to_string(record_path(dir, project_id)).ok()?;
+    let owner = PathBuf::from(text.lines().nth(1)?);
+    let own = owner == identity_of(root) || Some(&owner) == in_main_checkout(root).as_ref();
+    (!own && owner.is_dir()).then_some(owner)
+}
+
+/// The directory of the main checkout that a directory below the root of a linked worktree stands
+/// for. `None` outside a linked worktree.
+fn in_main_checkout(root: &Path) -> Option<PathBuf> {
+    let root = std::fs::canonicalize(root).ok()?;
+    let checkout = root.ancestors().find(|dir| dir.join(".git").exists())?;
+    let main = crate::util::path_security::worktree_main_root(checkout)?;
+    let twin = main.join(root.strip_prefix(checkout).ok()?);
+    Some(std::fs::canonicalize(&twin).unwrap_or(twin))
+}
+
+/// What every reader says when it finds another repository's index under its own name.
+pub fn owned_elsewhere(project_id: &str, owner: &Path) -> String {
+    format!(
+        "The index `{project_id}` belongs to another repository, {}, and this project has none of \
+         its own.",
+        owner.display()
+    )
 }
 
 #[cfg(test)]
@@ -198,6 +234,55 @@ mod tests {
         let owners2 = dir(t.path(), "owners2");
         claim(&owners2, "codescout", &wt).unwrap();
         claim(&owners2, "codescout", &main).unwrap();
+    }
+
+    #[test]
+    fn a_reader_is_told_of_the_other_repository_that_owns_the_name() {
+        let t = tempfile::tempdir().unwrap();
+        let (owners, a, b) = (
+            dir(t.path(), "owners"),
+            dir(t.path(), "a"),
+            dir(t.path(), "b"),
+        );
+        // An index written before the records has none, and its reader keeps it.
+        assert_eq!(other_owner(&owners, "widgetsvc", &b), None);
+        claim(&owners, "widgetsvc", &a).unwrap();
+        assert_eq!(other_owner(&owners, "widgetsvc", &a), None);
+        assert_eq!(other_owner(&owners, "widgetsvc", &b), Some(identity_of(&a)));
+        // A checkout that moved keeps the index it had, as `claim` lets it.
+        std::fs::remove_dir_all(&a).unwrap();
+        assert_eq!(other_owner(&owners, "widgetsvc", &b), None);
+    }
+
+    /// A workspace member has no `.git` of its own, so its directory in a linked worktree does not
+    /// name the main checkout. It reads the index of the member there all the same.
+    #[test]
+    fn a_member_directory_in_a_linked_worktree_reads_the_index_of_the_main_checkout() {
+        let t = tempfile::tempdir().unwrap();
+        let owners = dir(t.path(), "owners");
+        let main = dir(t.path(), "main");
+        let wt = dir(t.path(), "feat");
+        dir(&main, ".git/worktrees/feat");
+        std::fs::write(
+            wt.join(".git"),
+            format!("gitdir: {}/.git/worktrees/feat\n", main.display()),
+        )
+        .unwrap();
+        let (in_main, in_wt) = (dir(&main, "crates/worker"), dir(&wt, "crates/worker"));
+        claim(&owners, "worker", &in_main).unwrap();
+        assert_eq!(other_owner(&owners, "worker", &in_wt), None);
+        assert_eq!(
+            other_owner(&owners, "worker", &dir(&wt, "crates/other")),
+            Some(identity_of(&in_main))
+        );
+        // The other way round, an index built from the worktree is another directory's for main.
+        let owners2 = dir(t.path(), "owners2");
+        claim(&owners2, "worker", &in_wt).unwrap();
+        assert_eq!(other_owner(&owners2, "worker", &in_wt), None);
+        assert_eq!(
+            other_owner(&owners2, "worker", &in_main),
+            Some(identity_of(&in_wt))
+        );
     }
 
     #[test]

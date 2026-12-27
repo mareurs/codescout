@@ -526,14 +526,29 @@ async fn members(index_the_root: bool) -> Members {
 
 impl Members {
     async fn search(&self, ctx: &ToolContext, extra: Value) -> Value {
-        let client =
+        let mut client =
             client_with_store_and_embedder(self.store.clone(), Arc::new(ConstEmbedder), Some(3));
+        client.index_owner_dir = Some(self.owners());
         let mut input = json!({ "query": "anything" });
         for (k, v) in extra.as_object().unwrap() {
             input[k] = v.clone();
         }
         let prepared = prepare(&input, ctx).await.unwrap();
         execute(&input, ctx, &client, prepared).await.unwrap()
+    }
+
+    fn owners(&self) -> PathBuf {
+        self.dir.path().join("owners")
+    }
+
+    /// Index one file of another repository, `<tmp>/<name>`, under the key `project_id`.
+    async fn index_another_repository(&self, name: &str, project_id: &str) -> PathBuf {
+        let other = self.dir.path().join(name);
+        std::fs::create_dir_all(&other).unwrap();
+        crate::retrieval::index_owner::claim(&self.owners(), project_id, &other).unwrap();
+        let at_query = vec![1.0, 0.0, 0.0];
+        seed_project(&self.store, project_id, "theirs.py", "python", at_query).await;
+        std::fs::canonicalize(other).unwrap()
     }
 
     async fn search_at_the_root(&self, extra: Value) -> Value {
@@ -591,6 +606,77 @@ async fn a_member_with_an_index_of_its_own_is_searched_there() {
         .await;
     assert_eq!(files(&out), vec!["worker/own.py"], "{out}");
     assert!(out.get("scope_note").is_none(), "{out}");
+}
+
+/// Another workspace has a member `worker` too, and `codescout index -p worker` ran there.
+#[tokio::test]
+async fn a_member_does_not_read_the_index_of_a_namesake_in_another_workspace() {
+    let ws = members(true).await;
+    ws.index_another_repository("elsewhere/worker", "worker")
+        .await;
+    let out = ws
+        .search_at_the_root(json!({ "project_id": "worker" }))
+        .await;
+    let expected = vec!["worker/jobs/app.py", "worker/util.py"];
+    assert_eq!(sorted_files(&out), expected, "{out}");
+    assert!(out["scope_note"].is_string(), "{out}");
+
+    // The same from a session focused on the member, which names no id.
+    let ctx = ctx_for(&ws.root).await;
+    ctx.agent.activate_within_workspace("worker").await.unwrap();
+    let out = ws.search(&ctx, json!({})).await;
+    assert_eq!(sorted_files(&out), vec!["jobs/app.py", "util.py"], "{out}");
+}
+
+#[tokio::test]
+async fn a_member_whose_only_index_is_a_namesakes_gets_the_owner_and_the_remedy() {
+    let ws = members(false).await;
+    let other = ws
+        .index_another_repository("elsewhere/worker", "worker")
+        .await;
+    let out = ws
+        .search_at_the_root(json!({ "project_id": "worker" }))
+        .await;
+    assert!(files(&out).is_empty(), "{out}");
+    let hint = out["hint"].as_str().unwrap_or_else(|| panic!("{out}"));
+    assert!(hint.contains(&other.display().to_string()), "{hint}");
+    assert!(hint.contains("codescout index"), "{hint}");
+    assert!(!hint.contains("[project]"), "{hint}");
+
+    // A sibling with no index is not sent to the namesake's chunks either.
+    let out = ws
+        .search_at_the_root(json!({ "project_id": "worker-old" }))
+        .await;
+    let hint = out["hint"].as_str().unwrap_or_else(|| panic!("{out}"));
+    assert!(!hint.contains("`worker`"), "{hint}");
+}
+
+/// Two repositories with one `[project] name`: the second cannot index, and must not be answered
+/// with the files of the first.
+#[tokio::test]
+async fn a_project_does_not_read_the_index_of_another_repository_with_its_name() {
+    let ws = members(false).await;
+    let other = ws.index_another_repository("clone", PROJECT).await;
+    for input in [json!({}), json!({ "project_id": PROJECT })] {
+        let out = ws.search_at_the_root(input).await;
+        assert!(files(&out).is_empty(), "{out}");
+        let hint = out["hint"].as_str().unwrap_or_else(|| panic!("{out}"));
+        assert!(hint.contains(&other.display().to_string()), "{hint}");
+        assert!(hint.contains("[project]"), "{hint}");
+    }
+    // A member is not sent to that index as the one of its root.
+    let out = ws
+        .search_at_the_root(json!({ "project_id": "worker" }))
+        .await;
+    assert!(files(&out).is_empty(), "{out}");
+    assert!(out.get("scope_note").is_none(), "{out}");
+
+    // An id that names no project of this workspace is a request for that index.
+    ws.index_another_repository("third", "third").await;
+    let out = ws
+        .search_at_the_root(json!({ "project_id": "third" }))
+        .await;
+    assert_eq!(files(&out), vec!["theirs.py"], "{out}");
 }
 
 #[tokio::test]

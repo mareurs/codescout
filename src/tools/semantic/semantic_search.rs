@@ -960,6 +960,14 @@ pub(super) async fn execute(
     mut prepared: Prepared,
 ) -> anyhow::Result<Value> {
     let Some(scope) = root_index_scope(input, ctx, client, &prepared).await else {
+        if let Some(hint) = other_repository_hint(input, ctx, client, &prepared).await {
+            let mut out = search_response(&[], prepared.limit);
+            out["hint"] = json!(hint);
+            if let Some(note) = &prepared.limit_note {
+                out["limit_note"] = json!(note);
+            }
+            return Ok(out);
+        }
         return search_index(input, ctx, client, prepared).await;
     };
     let focused_root = prepared.root.replace(scope.workspace_root.clone());
@@ -995,6 +1003,79 @@ fn canonical(path: &std::path::Path) -> std::path::PathBuf {
     std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
+/// The root of the workspace this call works in: the pinned one, else the session's.
+async fn workspace_root(ctx: &ToolContext) -> Option<std::path::PathBuf> {
+    Some(canonical(&match ctx.workspace_override.as_deref() {
+        Some(pin) => pin.to_path_buf(),
+        None => ctx.agent.default_workspace_root().await?,
+    }))
+}
+
+/// The directory of the project of this workspace that `project_id` names, by the name in the
+/// root's `project.toml` or by its listed id. `None` for an id from elsewhere: the caller asks for
+/// that index, whoever owns it.
+async fn project_dir(
+    ctx: &ToolContext,
+    workspace_root: &std::path::Path,
+    project_id: &str,
+) -> Option<std::path::PathBuf> {
+    if crate::config::project::ProjectConfig::load_or_default(workspace_root)
+        .is_ok_and(|config| config.project.name == project_id)
+    {
+        return Some(workspace_root.to_path_buf());
+    }
+    let listed = ctx
+        .agent
+        .discovered_projects_at(ctx.workspace_override.as_deref())
+        .await;
+    let project = listed.into_iter().find(|p| p.id == project_id)?;
+    Some(canonical(&workspace_root.join(project.relative_root)))
+}
+
+/// Why this project's search has nothing to read, when the index under its name is another
+/// repository's: whose it is, and how this project gets one.
+async fn other_repository_hint(
+    input: &Value,
+    ctx: &ToolContext,
+    client: &crate::retrieval::client::RetrievalClient,
+    prepared: &Prepared,
+) -> Option<String> {
+    if prepared.library_id.is_some() {
+        return None;
+    }
+    let workspace_root = workspace_root(ctx).await?;
+    let (key, dir) = if has_explicit_project_id(input) {
+        let dir = project_dir(ctx, &workspace_root, &prepared.project_id).await?;
+        (prepared.project_id.clone(), dir)
+    } else {
+        let dir = canonical(prepared.root.as_deref()?);
+        // As in `search_index`: a linked worktree reads the index of its main checkout.
+        let main = crate::prompts::detect_worktree_info(&dir).and_then(|info| info.main_repo);
+        let key = match main {
+            Some(main) => crate::retrieval::sync::worktree_ids(&main, &dir).0,
+            None => prepared.project_id.clone(),
+        };
+        (key, dir)
+    };
+    let owner = client.other_index_owner(&key, &dir)?;
+    let remedy = if dir == workspace_root {
+        format!(
+            "Give this project its own name: set `name` under [project] in \
+             {}/.codescout/project.toml, then run codescout index.",
+            crate::retrieval::index_owner::identity_of(&dir).display()
+        )
+    } else {
+        format!(
+            "Run codescout index in the workspace root {}: that index covers this project.",
+            workspace_root.display()
+        )
+    };
+    Some(format!(
+        "{} Nothing was searched. {remedy}",
+        crate::retrieval::index_owner::owned_elsewhere(&key, &owner)
+    ))
+}
+
 /// Where a workspace member is searched when it has no index of its own: in the index of the
 /// workspace root, which `codescout index` builds over the files of every member.
 struct RootIndexScope {
@@ -1010,7 +1091,8 @@ struct RootIndexScope {
 /// The scope of a search that names a member of this workspace by `project_id`, or names none
 /// while the session is focused on one, when the member holds no chunks and the root's index can
 /// answer. `None` keeps the search as the caller asked for it: a library, an id that names no
-/// member, a member with its own index, a workspace with no index, a lookup that failed.
+/// member, a member with its own index, a workspace with no index, a lookup that failed. Chunks of
+/// another repository under the same name are no index here.
 async fn root_index_scope(
     input: &Value,
     ctx: &ToolContext,
@@ -1021,10 +1103,7 @@ async fn root_index_scope(
         return None;
     }
     let pin = ctx.workspace_override.as_deref();
-    let workspace_root = canonical(&match pin {
-        Some(pin) => pin.to_path_buf(),
-        None => ctx.agent.default_workspace_root().await?,
-    });
+    let workspace_root = workspace_root(ctx).await?;
     let explicit = has_explicit_project_id(input);
     let focused_root = canonical(prepared.root.as_deref()?);
     // A focused linked worktree is searched through its main checkout, member or not.
@@ -1063,9 +1142,21 @@ async fn root_index_scope(
             return None;
         }
     } else if client
-        .project_has_chunks(&collection, &prepared.project_id)
-        .await
-        .ok()?
+        .other_index_owner(
+            &prepared.project_id,
+            &workspace_root.join(&member.relative_root),
+        )
+        .is_none()
+        && client
+            .project_has_chunks(&collection, &prepared.project_id)
+            .await
+            .ok()?
+    {
+        return None;
+    }
+    if client
+        .other_index_owner(&root_id, &workspace_root)
+        .is_some()
     {
         return None;
     }
@@ -1421,8 +1512,15 @@ async fn search_index(
                 }
                 candidates.sort();
                 candidates.dedup();
+                let workspace_root = workspace_root(ctx).await;
                 for id in candidates {
+                    let dir = match &workspace_root {
+                        Some(root) => project_dir(ctx, root, &id).await,
+                        None => None,
+                    };
+                    let others = dir.and_then(|dir| client.other_index_owner(&id, &dir));
                     if id != project_id
+                        && others.is_none()
                         && client
                             .project_has_chunks(&collection, &id)
                             .await
