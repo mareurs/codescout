@@ -2492,6 +2492,32 @@ mod tests {
         );
     }
 
+    /// The prompt files are named by project id, so a member with the root's id would overwrite
+    /// the prompt of the root.
+    #[tokio::test]
+    async fn a_member_named_like_the_root_directory_has_a_prompt_of_its_own() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path().canonicalize().unwrap().join("shop");
+        for dir in ["", "shop"] {
+            std::fs::create_dir_all(root.join(dir)).unwrap();
+            std::fs::write(root.join(dir).join("go.mod"), "module m\n").unwrap();
+        }
+        let ctx = project_ctx(&root).await;
+        let (blocks, _) = Onboarding.answer_blocks(json!({}), &ctx).await.unwrap();
+        let answer: Value = serde_json::from_str(&blocks[0].as_text().unwrap().text).unwrap();
+        let prompts = answer["project_prompts"]
+            .as_array()
+            .unwrap_or_else(|| panic!("{answer}"));
+        let paths: std::collections::BTreeSet<_> = prompts
+            .iter()
+            .map(|p| p["path"].as_str().unwrap())
+            .collect();
+        assert_eq!((prompts.len(), paths.len()), (2, 2), "{prompts:?}");
+        for path in paths {
+            assert!(root.join(path).is_file(), "{path}");
+        }
+    }
+
     /// Workspace onboarding emits ONE coherent flow: the printed steps, one prompt file per
     /// project, and one synthesis file carrying the system-prompt draft and gathered workspace
     /// data. Pins all five contradictions from the two-flow bug:

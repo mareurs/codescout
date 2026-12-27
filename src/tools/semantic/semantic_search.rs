@@ -1034,23 +1034,18 @@ async fn root_index_scope(
     {
         return None;
     }
-    let mut named: Vec<_> = ctx
+    let member = ctx
         .agent
         .discovered_projects_at(pin)
         .await
         .into_iter()
-        .filter(|p| {
+        .find(|p| {
             if explicit {
                 p.id == prepared.project_id
             } else {
                 canonical(&workspace_root.join(&p.relative_root)) == focused_root
             }
-        })
-        .collect();
-    // The root can share its id with a member; `project_id` then names the member, as in
-    // `lift_explicit_member_hits`.
-    named.sort_by_key(|p| p.relative_root == std::path::Path::new("."));
-    let member = named.into_iter().next()?;
+        })?;
     let member_dir = crate::util::fs::to_forward_slash(&member.relative_root);
     let dir_parts = member_dir
         .split('/')
@@ -1061,7 +1056,8 @@ async fn root_index_scope(
         .project
         .name;
     let collection = client.config.collection("code_chunks");
-    // A member named like the root has no key of its own: the chunks under it are the root's.
+    // A member whose id is the configured name of the root has no key of its own: the chunks
+    // under it are the root's.
     if root_id == prepared.project_id {
         if is_root {
             return None;
