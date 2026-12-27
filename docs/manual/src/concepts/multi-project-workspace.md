@@ -28,6 +28,12 @@ workspace: `codescout index` at the root covers the files of every project, and 
 `project_id` reads the part under that project's directory. `codescout index -p <project root>`
 gives a project an index of its own, which its searches then use instead.
 
+An index is stored under the project's `id` (the root's: `name` under `[project]` in
+`project.toml`). On a Qdrant shared by several repositories, codescout records which repository
+built each one, and a project never reads the index of another repository with the same name: a
+member falls back to the index of its workspace root, and a root is told which repository owns the
+name and to choose another.
+
 ### Declared projects and discovered projects
 
 codescout finds projects by walking the workspace for build manifests (`Cargo.toml`,

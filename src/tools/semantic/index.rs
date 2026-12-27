@@ -192,7 +192,18 @@ impl Tool for IndexStatus {
                 let collection = client.config.collection("code_chunks");
                 configured_model = Some(client.config.model.clone());
                 model_name_authoritative = client.config.embedder_url.is_none();
+                let other_owner = root
+                    .as_deref()
+                    .and_then(|root| client.other_index_owner(&project_id, root));
                 match client.project_index_stats(&collection, &project_id).await {
+                    _ if other_owner.is_some() => json!({
+                        "indexed": false,
+                        "project_id": project_id,
+                        "message": crate::retrieval::index_owner::owned_elsewhere(
+                            &project_id,
+                            &other_owner.unwrap_or_default(),
+                        ),
+                    }),
                     Ok((0, 0)) => json!({
                         "indexed": false,
                         "project_id": project_id,

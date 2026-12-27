@@ -95,8 +95,6 @@ async fn main() -> Result<()> {
             .for_index()?,
         // Production: the lock is sited in the per-user runtime dir.
         index_lock_dir: None,
-        // Production: the owner records sit in the per-user data dir.
-        index_owner_dir: None,
         // Production: snapshot the live process inside sync_project.
         writer: None,
     };

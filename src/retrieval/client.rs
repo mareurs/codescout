@@ -101,6 +101,10 @@ pub struct RetrievalClient {
     /// True for the daemon-free lite stack (sqlite-vec backend): dense-only, no
     /// reranker server. Gates the rerank step in `search_in`.
     pub(crate) lite: bool,
+    /// Directory of the index-owner records (see `retrieval::index_owner`), read by `sync_project`
+    /// and by every reader of a project's index. `None` turns the check off: a test names a
+    /// directory only when it exercises the check.
+    pub(crate) index_owner_dir: Option<std::path::PathBuf>,
 }
 
 impl RetrievalClient {
@@ -380,7 +384,25 @@ impl RetrievalClient {
             reranker,
             config,
             lite,
+            index_owner_dir: crate::retrieval::index_owner::default_dir(),
         })
+    }
+
+    /// The other repository whose chunks the store holds under `project_id`, when that is not the
+    /// project at `root`. A sqlite-vec store belongs to its checkout, so it has no other owner.
+    pub(crate) fn other_index_owner(
+        &self,
+        project_id: &str,
+        root: &std::path::Path,
+    ) -> Option<std::path::PathBuf> {
+        if self.lite {
+            return None;
+        }
+        crate::retrieval::index_owner::other_owner(
+            self.index_owner_dir.as_deref()?,
+            project_id,
+            root,
+        )
     }
 
     /// Build the Qdrant-backed code store (server stack).
@@ -438,6 +460,7 @@ impl RetrievalClient {
             reranker,
             config,
             lite: false,
+            index_owner_dir: None,
         }
     }
 

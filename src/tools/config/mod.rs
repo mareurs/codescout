@@ -893,7 +893,8 @@ fn workspace_pin_contrast(prefix: &str, project_root: &str, home: &str) -> Strin
     )
 }
 
-/// Best-effort Qdrant probe: does this project have any chunks indexed?
+/// Best-effort Qdrant probe: does this project have any chunks indexed? Those of another
+/// repository with the same name do not count.
 ///
 /// Returns `false` when the retrieval stack is offline or the probe fails.
 /// Used by `build_activation_response` to populate the `index.status` field —
@@ -909,10 +910,11 @@ async fn check_has_index(project_id: &str, project_root: &std::path::Path) -> bo
     match crate::retrieval::client::RetrievalClient::from_env(Some(project_root)).await {
         Ok(client) => {
             let coll = client.config.collection("code_chunks");
-            client
-                .project_has_chunks(&coll, project_id)
-                .await
-                .unwrap_or(false)
+            client.other_index_owner(project_id, project_root).is_none()
+                && client
+                    .project_has_chunks(&coll, project_id)
+                    .await
+                    .unwrap_or(false)
         }
         Err(_) => false,
     }

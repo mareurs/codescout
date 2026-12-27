@@ -38,10 +38,6 @@ pub struct SyncOpts {
     /// real runtime dir, and lock files are deliberately never unlinked. See
     /// docs/issues/archive/2026-07-28-index-lock-tests-pollute-runtime-dir.md.
     pub index_lock_dir: Option<std::path::PathBuf>,
-    /// Directory of the index-owner records (see `retrieval::index_owner`). `None` — every production
-    /// caller — resolves the per-user data directory, and in a test build resolves nothing, so the
-    /// check is off. A test that exercises the check names a directory.
-    pub index_owner_dir: Option<std::path::PathBuf>,
     /// Provenance of the process performing this sync. `None` — every production
     /// caller — snapshots the live process via `index_state::current_writer()`.
     ///
@@ -1201,12 +1197,8 @@ impl crate::retrieval::client::RetrievalClient {
         // `project_id` that this tree does not hold, including the other repository's. A library
         // sync is not a repository, and a sqlite-vec store belongs to its checkout.
         if opts.record_index_state && !self.lite {
-            if let Some(dir) = opts
-                .index_owner_dir
-                .clone()
-                .or_else(crate::retrieval::index_owner::default_dir)
-            {
-                crate::retrieval::index_owner::claim(&dir, project_id, root)?;
+            if let Some(dir) = self.index_owner_dir.as_deref() {
+                crate::retrieval::index_owner::claim(dir, project_id, root)?;
             }
         }
 
@@ -3426,6 +3418,7 @@ mod tests {
                 code_sqlite_dir: std::path::PathBuf::from("/unused-in-tests/sqlite"),
             },
             lite: false,
+            index_owner_dir: None,
         }
     }
 
@@ -3537,6 +3530,7 @@ mod tests {
                 code_sqlite_dir: std::path::PathBuf::from("/unused-in-tests/sqlite"),
             },
             lite: false,
+            index_owner_dir: None,
         }
     }
 
@@ -3552,11 +3546,11 @@ mod tests {
         let recording = Arc::new(RecordingStore::default());
         let store: Arc<dyn CodeVectorStore> = recording.clone();
         let embedder: Arc<dyn CodeEmbedder> = Arc::new(CeilingEmbedder { dim: 4, limit: 500 });
-        let client = test_retrieval_client_with_embedder(store, embedder);
+        let mut client = test_retrieval_client_with_embedder(store, embedder);
+        client.index_owner_dir = Some(owners.path().to_path_buf());
         let opts = || SyncOpts {
             record_index_state: true,
             index_lock_dir: Some(locks.path().to_path_buf()),
-            index_owner_dir: Some(owners.path().to_path_buf()),
             ..SyncOpts::default()
         };
 

@@ -679,6 +679,7 @@ pub(crate) mod dim_guard_tests {
                 code_sqlite_dir: std::path::PathBuf::from("/unused-in-tests/sqlite"),
             },
             lite: false,
+            index_owner_dir: None,
         }
     }
 
