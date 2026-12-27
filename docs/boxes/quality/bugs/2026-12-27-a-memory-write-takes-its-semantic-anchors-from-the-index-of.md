@@ -20,10 +20,10 @@ The search, the activation status, the onboarding probe and `codescout index --s
 
 ## Closed
 
-Fixed in `fed2ae182` (patch-id `2b94d477b9311dd142ede1a6b721556b351ffd44`), merged to `experiments` by fast-forward; not yet in an installed binary.
+Fixed in `fed2ae182` (patch-id `2b94d477b9311dd142ede1a6b721556b351ffd44`), merged to `experiments` by fast-forward; installed with the release of `c182a8295`.
 
 `CodeChunkSearch::other_index_owner` answers who holds the index, and `find_semantic_anchors` asks it before the search, with the directory of the project that the call names (the root's directory is wrong for a member with its own index). When another repository holds the index, the memory is filed without anchors and the warning names the owner.
 
-Checked: two new tests in `semantic_search_wiring_tests.rs`. Without the owner check the first one fails; with the root's directory in place of the member's the second one fails. 973 tests of the touched areas pass on the merged tip; clippy is clean with `local-embed` and with `--no-default-features`. Not checked live with a Qdrant.
+Checked: two new tests in `semantic_search_wiring_tests.rs`. Without the owner check the first one fails; with the root's directory in place of the member's the second one fails. 973 tests of the touched areas pass on the merged tip; clippy is clean with `local-embed` and with `--no-default-features`. Checked live on the installed `c182a8295` with Qdrant: two repositories with one `[project] name`, only the first indexed. The same memory text got the anchor `src/invoice_rounding.py` in the first, and no anchor plus the warning that names the owner in the second.
 
 A memory filed before the fix keeps its wrong anchors until its topic is written again. A member with no index of its own still gets no anchors: this search does not fall back to the index of the workspace root.
