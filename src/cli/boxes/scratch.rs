@@ -2852,31 +2852,49 @@ pub(super) struct Promoted {
     pub session: String,
     pub promoted: usize,
     pub left: usize,
-    /// Why the first entry left open stays open: a short fixed cause.
-    pub cause: Option<String>,
+    /// Why its entries left open stay open: each short cause with its number of entries, in the
+    /// order they were met.
+    pub causes: Vec<(String, usize)>,
+    /// What to do about a cause, or why the target refused, by cause; [`step_lines`] prints each
+    /// once.
+    pub help: BTreeMap<String, String>,
     /// The files that its entries left open wait for ([`not_in_git`]).
     pub missing: Vec<String>,
 }
 
 impl Promoted {
     fn line(&self) -> String {
-        let id8: String = self.session.chars().take(8).collect();
+        let id8 = Session::short_label(&self.session);
         let mut line = format!(
             "scratch: {id8}: promoted {}, left open {}",
             self.promoted, self.left
         );
-        if let Some(cause) = &self.cause {
-            let _ = write!(line, " ({cause})");
+        match self.causes.as_slice() {
+            [] => {}
+            [(cause, _)] => {
+                let _ = write!(line, " ({cause})");
+            }
+            several => {
+                let counted: Vec<String> =
+                    several.iter().map(|(c, n)| format!("{n} {c}")).collect();
+                let _ = write!(line, " ({})", counted.join(", "));
+            }
         }
         line
     }
 }
 
-/// The lines of the promote step for the checkout `root`: [`promote_lines`], then the one command
-/// that commits every file the entries left open wait for. The command has its own line because a
-/// box shows its first cause only and the boxes are capped. It works from the folder `cwd`.
+/// The lines of the promote step for the checkout `root`: [`promote_lines`], then the help of each
+/// cause, once, then the one command that commits every file the entries left open wait for. The
+/// help and the command have their own lines because several boxes share a cause and the boxes are
+/// capped. The command works from the folder `cwd`.
 fn step_lines(root: &Path, cwd: &Path, all: &[Promoted], json: bool) -> Vec<String> {
     let mut lines = promote_lines(all, json);
+    let mut help: BTreeMap<&str, &str> = BTreeMap::new();
+    for (cause, text) in all.iter().flat_map(|p| &p.help) {
+        help.entry(cause).or_insert(text);
+    }
+    lines.extend(help.values().map(|text| format!("scratch: {text}")));
     let files: BTreeSet<&str> = all
         .iter()
         .flat_map(|p| p.missing.iter().map(String::as_str))
@@ -2946,6 +2964,7 @@ pub(super) async fn promote_dead_in(
         branch_asked: false,
         waits: BTreeMap::new(),
         missing: Vec::new(),
+        help: BTreeMap::new(),
         checkout: resident::checkout_id(root).ok(),
     };
     let mut all = Vec::new();
@@ -2973,6 +2992,8 @@ struct PromoteStep<'a> {
     waits: BTreeMap<(String, String), Result<Vec<String>, &'static str>>,
     /// The files that the entries of the box at hand wait for.
     missing: Vec<String>,
+    /// [`Promoted::help`] of the box at hand.
+    help: BTreeMap<String, String>,
     checkout: Option<String>,
 }
 
@@ -3030,7 +3051,8 @@ impl PromoteStep<'_> {
             session: id.to_string(),
             promoted: 0,
             left: 0,
-            cause: None,
+            causes: Vec::new(),
+            help: BTreeMap::new(),
             missing: Vec::new(),
         };
         for key in &keys {
@@ -3038,11 +3060,15 @@ impl PromoteStep<'_> {
                 Ok(()) => p.promoted += 1,
                 Err(cause) => {
                     p.left += 1;
-                    p.cause.get_or_insert(cause);
+                    match p.causes.iter_mut().find(|(c, _)| *c == cause) {
+                        Some((_, n)) => *n += 1,
+                        None => p.causes.push((cause, 1)),
+                    }
                 }
             }
         }
         p.missing = std::mem::take(&mut self.missing);
+        p.help = std::mem::take(&mut self.help);
         Some(p)
     }
 
@@ -3073,9 +3099,14 @@ impl PromoteStep<'_> {
         let found = scratch
             .entry(loaded, key)
             .map_err(|_| "cannot read the entry".to_string())?;
-        let no_target = || format!("no target for kind {}", found.kind);
-        let to = target_of(root, &found.kind, None).map_err(|_| no_target())?;
-        let targets = target_collections(root, &to).ok_or_else(no_target)?;
+        let no_target = format!("no target for kind {}", found.kind);
+        let to = target_of(root, &found.kind, None).map_err(|_| no_target.clone())?;
+        let Some(targets) = target_collections(root, &to) else {
+            if let Some(text) = no_target_text(root, &found.kind) {
+                self.help.entry(no_target.clone()).or_insert(text);
+            }
+            return Err(no_target);
+        };
         let kind = filed_kind(&targets, &found.kind);
         let filed = filed_before(root, &targets, &found, scratch.id);
         let waits = match filed {
@@ -3140,7 +3171,7 @@ impl PromoteStep<'_> {
         let target_key = match target_key_of(&filed.stdout, false) {
             Some(key) if filed.code != 2 => key,
             _ => {
-                return settled(
+                let done = settled(
                     root,
                     scratch,
                     loaded,
@@ -3149,6 +3180,15 @@ impl PromoteStep<'_> {
                     &filed,
                     &mut self.missing,
                 );
+                let refused = refused_by(&to);
+                if done.as_ref() == Err(&refused) {
+                    let first = filed.stdout.lines().next().unwrap_or_default();
+                    let reason = first.strip_prefix("NOT DONE — ").unwrap_or(first);
+                    self.help
+                        .entry(refused.clone())
+                        .or_insert_with(|| format!("{refused}: {reason}"));
+                }
+                return done;
             }
         };
         if let Some(cause) =
@@ -3243,6 +3283,11 @@ fn commit_refusal_cause(reason: &str) -> String {
     }
 }
 
+/// The cause of an entry left open because its target `to` refused it for a reason of its own.
+fn refused_by(to: &str) -> String {
+    format!("{to} refused it")
+}
+
 /// What a non-filing answer `out` of the target's `add` for the entry `found` means for the step:
 /// a refusal for a live entry with this title may be the twin another root view filed a moment ago
 /// (its `**Promoted from:**` line is this entry's), which marks the source only once
@@ -3273,7 +3318,7 @@ fn settled(
             None => Err(format!("{to} holds a live entry with this title")),
         }
     } else {
-        Err(format!("{to} refused it"))
+        Err(refused_by(to))
     }
 }
 
@@ -3474,7 +3519,7 @@ pub(super) fn scratch_text(lines: &[ScratchLine]) -> String {
     let mut text = String::new();
     for line in lines {
         let id = &line.session;
-        let id8: String = id.chars().take(8).collect();
+        let id8 = Session::short_label(id);
         let said = match &line.action {
             ScratchAction::Listed { expires } => {
                 listed.push((line, *expires));
@@ -3507,7 +3552,7 @@ pub(super) fn scratch_text(lines: &[ScratchLine]) -> String {
     });
     for (line, expires) in listed.iter().take(SCRATCH_LISTED_SHOWN) {
         let id = &line.session;
-        let id8: String = id.chars().take(8).collect();
+        let id8 = Session::short_label(id);
         let _ = writeln!(
             text,
             "scratch: {id8} {} open, expires {expires} (codescout box scratch --session {id} list)",
@@ -4129,7 +4174,7 @@ mod tests {
     }
 
     /// The line `add` of a friction or residual appends where the checkout has no target for it.
-    const NO_FRICTION_TARGET: &str = "no target for friction here: promote it with --to <box>/<collection>, or set [roles] frictions = \"<box>/<collection>\" in .codescout/box/roles.toml";
+    pub(super) const NO_FRICTION_TARGET: &str = "no target for friction here: promote it with --to <box>/<collection>, or set [roles] frictions = \"<box>/<collection>\" in .codescout/box/roles.toml";
 
     // mutation: say it for a note, say it where the target exists, or leave it out where it does
     // not.
@@ -7818,6 +7863,7 @@ mod expiry_tests {
 
 #[cfg(test)]
 mod promote_dead_tests {
+    use super::tests::NO_FRICTION_TARGET;
     use super::*;
     use crate::cli::boxes::batch;
     use crate::cli::boxes::tests::Repo;
@@ -8295,6 +8341,7 @@ mod promote_dead_tests {
             "scratch: target not in git; run: {}",
             commit_of("add", files)
         );
+        let no_home = format!("scratch: {NO_FRICTION_TARGET}");
         let all = p
             .promote_within(None, &dead, &Recorder::none(), TEST_BUDGET)
             .await;
@@ -8303,20 +8350,21 @@ mod promote_dead_tests {
         assert_eq!(
             lines,
             [
-                "scratch: a-1: promoted 0, left open 2 (no target for kind friction)",
+                "scratch: a-1: promoted 0, left open 2 (1 no target for kind friction, 1 target not in git)",
                 "scratch: b-2: promoted 0, left open 1 (no target for kind friction)",
                 "scratch: c-3: promoted 0, left open 1 (no target for kind friction)",
                 "scratch: 2 more boxes with entries left open (codescout box --json)",
+                no_home.as_str(),
                 command.as_str(),
             ]
         );
         let json = step_lines(root, root, &all, true);
-        assert_eq!(json.len(), 6, "{json:?}");
+        assert_eq!(json.len(), 7, "{json:?}");
         assert_eq!(
             json[3],
             "scratch: d-4: promoted 0, left open 1 (target not in git)"
         );
-        assert_eq!(json[5], command);
+        assert_eq!(json[5..], [no_home.as_str(), command.as_str()]);
         run_printed(&p, &lines);
         let lines = p.promote(None, &dead, &Recorder::none()).await;
         assert!(!lines.iter().any(|l| l.contains("not in git")), "{lines:?}");
@@ -8705,6 +8753,7 @@ mod promote_dead_tests {
             [
                 "scratch: a-1: promoted 0, left open 1 (no target for kind friction)",
                 "scratch: b-2: promoted 1, left open 0",
+                &format!("scratch: {NO_FRICTION_TARGET}"),
             ]
         );
         assert_eq!(p.status("a-1", &friction), "open");
@@ -9605,6 +9654,76 @@ mod promote_dead_tests {
         );
     }
 
+    // mutation: name the session by the first eight characters of the owner id (`_codex-0`), which
+    // every Codex session shares.
+    #[test]
+    fn the_lines_name_a_codex_session_by_its_thread() {
+        let session = "_codex-01a2b3c4-0390-7111-a6b7-16a94c3e1111".to_string();
+        let step = Promoted {
+            session: session.clone(),
+            promoted: 1,
+            left: 0,
+            causes: Vec::new(),
+            help: BTreeMap::new(),
+            missing: Vec::new(),
+        };
+        assert_eq!(
+            promote_lines(&[step], false),
+            ["scratch: codex:01a2b3c4: promoted 1, left open 0"]
+        );
+        let line = |action| {
+            scratch_text(&[ScratchLine {
+                session: session.clone(),
+                open: 1,
+                action,
+            }])
+        };
+        let expires = NaiveDate::from_ymd_opt(2026, 12, 27).unwrap();
+        assert_eq!(
+            line(ScratchAction::Listed { expires }),
+            format!("scratch: codex:01a2b3c4 1 open, expires 2026-12-27 (codescout box scratch --session {session} list)\n")
+        );
+        assert_eq!(
+            line(ScratchAction::RemovedTerminal),
+            "scratch: removed codex:01a2b3c4 (every entry was terminal)\n"
+        );
+    }
+
+    // mutation: keep only the first cause of a box, count each cause once, drop the reason of the
+    // refusal, or print it for each box.
+    #[tokio::test]
+    async fn each_cause_is_counted_and_a_refusal_gives_its_reason_once() {
+        let p = P::new();
+        p.collection("runtime/residuals", "residual", "");
+        p.commit_all();
+        // The checkout does not opt in to the derived index: the target refuses each entry.
+        p.checkout.write(".gitignore", "/target/\n");
+        p.git(&["commit", "-q", "-m", "opt out", "--", ".gitignore"]);
+        p.add("a-1", "friction", "A no home").await;
+        for title in ["B left", "C left"] {
+            p.add("a-1", "residual", title).await;
+        }
+        p.add("b-2", "residual", "D left").await;
+        let lines = p.promote(None, &dead, &Recorder::none()).await;
+        assert_eq!(
+            lines[..3],
+            [
+                "scratch: a-1: promoted 0, left open 3 (1 no target for kind friction, 2 residuals refused it)",
+                "scratch: b-2: promoted 0, left open 1 (residuals refused it)",
+                &format!("scratch: {NO_FRICTION_TARGET}"),
+            ]
+        );
+        assert_eq!(lines.len(), 4, "{lines:?}");
+        assert!(
+            lines[3].starts_with(
+                "scratch: residuals refused it: this checkout has not opted in to the derived index"
+            ) && lines[3].contains("`/.codescout/derived.db*`"),
+            "{lines:?}"
+        );
+        assert!(!lines[3].contains('\n'), "{lines:?}");
+        assert!(p.filed("runtime/residuals").is_empty());
+    }
+
     // mutation: drop the cap of the lines of boxes left open, cap the JSON too, or cap the boxes
     // whose entries were all promoted.
     #[tokio::test]
@@ -9645,10 +9764,12 @@ mod promote_dead_tests {
         p.commit_all();
         let key = p.add("gone-1", "friction", "No home").await;
         let lines = p.promote(None, &dead, &Recorder::none()).await;
-        assert_eq!(lines.len(), 1, "{lines:?}");
-        assert!(
-            lines[0].starts_with("scratch: gone-1: promoted 0, left open 1 ("),
-            "{lines:?}"
+        assert_eq!(
+            lines,
+            [
+                "scratch: gone-1: promoted 0, left open 1 (no target for kind friction)",
+                &format!("scratch: {NO_FRICTION_TARGET}"),
+            ]
         );
         assert_eq!(p.status("gone-1", &key), "open");
         let swept = report_and_expire(&p.boxes(), None, &dead, p.now);
