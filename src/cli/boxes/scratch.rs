@@ -1818,12 +1818,12 @@ impl Scratch<'_> {
         Ok(fields)
     }
 
-    /// The entry `found`, whole, filed in `to` through its own `add` with the fields of the
-    /// destination (`fields`, and the defaults of [`PROMOTE_FIELDS`] for a declared field the call
-    /// did not give), and only then `promoted` here. `kind` is its kind in `to`: the `--kind` of the
-    /// call, or [`filed_kind`]. The `**Promoted from:**` line names the root view that moved it, when
-    /// `mover` is one.
-    async fn promote_entry(
+    /// File `found`, whole, in `to` through its own `add` with the fields of the destination
+    /// (`fields`, and the defaults of [`PROMOTE_FIELDS`] for a declared field the call did not
+    /// give). `kind` is its kind in `to`: the `--kind` of the call, or [`filed_kind`]. The
+    /// `**Promoted from:**` line names the root view that moved it, when `mover` is one. Returns
+    /// the outcome of `write::add` and the commit step's failure reason (empty when none failed).
+    async fn file_in_target(
         &self,
         found: &Found,
         to: &str,
@@ -1831,8 +1831,7 @@ impl Scratch<'_> {
         fields: &[(String, String)],
         place: &Place<'_>,
         mover: Mover<'_>,
-    ) -> Result<Outcome, anyhow::Error> {
-        let loaded = self.load()?;
+    ) -> Result<(Outcome, String), anyhow::Error> {
         let body = frontmatter::parse(&found.text)
             .map(|(_, body)| body.trim().to_string())
             .unwrap_or_default();
@@ -1881,6 +1880,27 @@ impl Scratch<'_> {
             place.rec,
         )
         .await?;
+        Ok((filed, reason))
+    }
+
+    /// The entry `found`, whole, filed in `to` through its own `add` with the fields of the
+    /// destination (`fields`, and the defaults of [`PROMOTE_FIELDS`] for a declared field the call
+    /// did not give), and only then `promoted` here. `kind` is its kind in `to`: the `--kind` of the
+    /// call, or [`filed_kind`]. The `**Promoted from:**` line names the root view that moved it, when
+    /// `mover` is one.
+    async fn promote_entry(
+        &self,
+        found: &Found,
+        to: &str,
+        kind: &str,
+        fields: &[(String, String)],
+        place: &Place<'_>,
+        mover: Mover<'_>,
+    ) -> Result<Outcome, anyhow::Error> {
+        let loaded = self.load()?;
+        let (filed, reason) = self
+            .file_in_target(found, to, kind, fields, place, mover)
+            .await?;
         // The target filed the entry when its answer names the key. Exit 2, a `NOT DONE` answer or a
         // JSON answer without `"done": true` is its refusal, and the scratch entry stays as it was;
         // exit 1 with a key is an entry filed whose commit step failed.
@@ -3048,14 +3068,78 @@ impl PromoteStep<'_> {
             Ok(guard) => drop(guard),
             Err(_) => return Err(self.stop(LOCK_BUSY)),
         }
-        let out = match scratch
-            .promote_entry(&found, &to, kind, &[], self.place, self.mover)
+        let (filed, reason) = match scratch
+            .file_in_target(&found, &to, kind, &[], self.place, self.mover)
             .await
         {
             Err(_) => return Err(format!("error writing {to}")),
-            Ok(out) => out,
+            Ok(done) => done,
         };
-        settled(root, scratch, loaded, &found, &to, &out)
+        let target_key = match target_key_of(&filed.stdout, false) {
+            Some(key) if filed.code != 2 => key,
+            _ => {
+                return settled(
+                    self.place,
+                    scratch,
+                    loaded,
+                    &found,
+                    &to,
+                    kind,
+                    &filed,
+                    &mut self.missing,
+                );
+            }
+        };
+        if let Some(cause) = self.uncommitted_after_add(&targets, &target_key, filed.code, &reason)
+        {
+            return Err(cause);
+        }
+        scratch
+            .mark_promoted(loaded, &found, &to, &target_key)
+            .map_err(|_| "filed, and the scratch entry is not marked".to_string())
+    }
+
+    /// Whether an entry that `write::add` just filed into one of `targets` failed its commit step
+    /// or is still outside git when the target commits at once. `None` means git holds the file
+    /// (or the target does not commit at once and `write::add` succeeded), so the scratch source
+    /// may be marked `promoted`; `Some(cause)` leaves the source open with that cause.
+    fn uncommitted_after_add(
+        &mut self,
+        targets: &[LoadedCollection],
+        target_key: &str,
+        filed_code: i32,
+        reason: &str,
+    ) -> Option<String> {
+        if super::guard::is_refusal(reason) {
+            self.branch_asked = false;
+        }
+        let file_name = format!("{target_key}.md");
+        let landed = targets.iter().find(|t| {
+            self.place
+                .root
+                .join(&t.node().dir)
+                .join(&file_name)
+                .is_file()
+        });
+        if let Some(target) = landed {
+            if self.place.rec.commits_at_once(target.schema().commit) {
+                let dir = &target.node().dir;
+                let rel = format!("{dir}/{file_name}");
+                return match commit::missing_from_head(self.place.root, dir, Some(&rel)) {
+                    Ok(missing) if missing.is_empty() => None,
+                    Ok(_) if filed_code != 0 => Some(commit_refusal_cause(reason)),
+                    Ok(missing) => {
+                        self.missing.extend(missing);
+                        Some(NOT_IN_GIT.to_string())
+                    }
+                    Err(_) if filed_code != 0 && !reason.trim().is_empty() => {
+                        Some(commit_refusal_cause(reason))
+                    }
+                    Err(_) => Some(NO_GIT_ANSWER.to_string()),
+                };
+            }
+        }
+        (filed_code != 0).then(|| commit_refusal_cause(reason))
     }
 
     /// Ask the drift guard, once per step, whether this checkout may commit; a refusal stops the step.
@@ -3078,33 +3162,48 @@ impl PromoteStep<'_> {
     }
 }
 
-/// What the answer `out` of the target's `add` for the entry `found` means for the step: filed and
-/// marked, or the short cause the entry stays open. A refusal for a live entry with this title may
-/// be the twin another root view filed a moment ago (its `**Promoted from:**` line is this entry's):
-/// the target is read again, and that entry marks the source.
+/// The short one-line cause for a promotion whose target commit did not hold the file: the first
+/// line of the commit step's reason, or `"not committed"` when it gave none.
+fn commit_refusal_cause(reason: &str) -> String {
+    let first = reason.lines().next().map(str::trim).unwrap_or_default();
+    if first.is_empty() {
+        "not committed".to_string()
+    } else {
+        first.to_string()
+    }
+}
+
+/// What a non-filing answer `out` of the target's `add` for the entry `found` means for the step:
+/// a refusal for a live entry with this title may be the twin another root view filed a moment ago
+/// (its `**Promoted from:**` line is this entry's), which marks the source only once git holds it
+/// (where the target commits at once).
+#[allow(clippy::too_many_arguments)]
 fn settled(
-    root: &Path,
+    place: &Place<'_>,
     scratch: &Scratch<'_>,
     loaded: &LoadedCollection,
     found: &Found,
     to: &str,
+    kind: &str,
     out: &Outcome,
+    missing: &mut Vec<String>,
 ) -> Result<(), String> {
-    if out
-        .stdout
-        .contains(&format!("scratch entry {}: promoted", found.key))
-    {
-        Ok(())
-    } else if out.stdout.contains("a live entry already has this title") {
-        let targets = target_collections(root, to).unwrap_or_default();
-        match filed_before(root, &targets, found, scratch.id) {
-            Some(entry) => scratch
-                .mark_promoted(loaded, found, to, entry.key.as_str())
-                .map_err(|_| "cannot mark the scratch entry".to_string()),
+    if out.stdout.contains("a live entry already has this title") {
+        let targets = target_collections(place.root, to).unwrap_or_default();
+        match filed_before(place.root, &targets, found, scratch.id) {
+            Some(entry) => {
+                let waits =
+                    not_in_git(place, &targets, kind, Some(entry)).map_err(str::to_string)?;
+                if !waits.is_empty() {
+                    missing.extend(waits);
+                    return Err(NOT_IN_GIT.to_string());
+                }
+                scratch
+                    .mark_promoted(loaded, found, to, entry.key.as_str())
+                    .map_err(|_| "cannot mark the scratch entry".to_string())
+            }
             None => Err(format!("{to} holds a live entry with this title")),
         }
-    } else if out.code != 2 && target_key_of(&out.stdout, false).is_some() {
-        Err("filed, and the scratch entry is not marked".to_string())
     } else {
         Err(format!("{to} refused it"))
     }
@@ -8678,14 +8777,26 @@ mod promote_dead_tests {
             stdout: "NOT DONE: a live entry already has this title\n".to_string(),
         };
         let root = p.checkout.path();
+        let dir_in = |_: &Path, _: &str| -> Result<PathBuf, String> { unreachable!() };
+        let rec = Recorder::none();
+        let place = Place {
+            root,
+            cwd: root,
+            dir_in: &dir_in,
+            rec: &rec,
+            today: Utc::now().date_naive(),
+        };
+        let mut missing = Vec::new();
         assert_eq!(
             settled(
-                root,
+                &place,
                 &scratch,
                 &loaded,
                 &found,
                 "runtime/residuals",
-                &refused
+                "residual",
+                &refused,
+                &mut missing,
             ),
             Err("runtime/residuals holds a live entry with this title".to_string()),
             "no twin of this entry yet"
@@ -8700,17 +8811,309 @@ mod promote_dead_tests {
         .await;
         assert_eq!(
             settled(
-                root,
+                &place,
                 &scratch,
                 &loaded,
                 &found,
                 "runtime/residuals",
-                &refused
+                "residual",
+                &refused,
+                &mut missing,
             ),
             Ok(())
         );
+        assert!(missing.is_empty(), "{missing:?}");
         assert_eq!(p.status("gone-1", &key), "promoted");
         assert_eq!(p.filed_names("runtime/residuals").len(), 1);
+    }
+
+    // mutation: mark the scratch source promoted before the commit succeeds (a refusing pre-commit
+    // hook then leaves the entry untracked outside git with a terminal source, and prints
+    // `promoted 1, left open 0`).
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_refused_commit_leaves_the_scratch_source_open_until_git_holds_the_file() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let p = P::new();
+        p.collection("runtime/residuals", "residual", "commit: new-entries\n");
+        p.commit_all();
+        let hooks = tempfile::tempdir().unwrap();
+        let pre_commit = hooks.path().join("pre-commit");
+        std::fs::write(
+            &pre_commit,
+            "#!/bin/sh\necho \"private word\" >&2\nexit 1\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&pre_commit, std::fs::Permissions::from_mode(0o755)).unwrap();
+        p.git(&["config", "core.hooksPath", hooks.path().to_str().unwrap()]);
+        p.git(&["config", "commit.gpgsign", "false"]);
+
+        let key = p.add("gone-1", "residual", "Left over").await;
+        let lines = p.promote(None, &dead, &Recorder::none()).await;
+        assert_eq!(
+            lines,
+            ["scratch: gone-1: promoted 0, left open 1 (not committed: git commit refused: pre-commit hook)"]
+        );
+        assert_eq!(p.status("gone-1", &key), "open");
+        let names = p.filed_names("runtime/residuals");
+        assert_eq!(names.len(), 1, "{names:?}");
+        assert_eq!(
+            in_head(&p, "runtime/residuals"),
+            ["docs/boxes/runtime/residuals/readme.md"],
+            "the refused entry is not in HEAD"
+        );
+
+        // A second view while the hook still refuses finds the filed entry, files no duplicate,
+        // keeps the scratch source open, and names the commit command.
+        let filed = format!("docs/boxes/runtime/residuals/{}", names[0]);
+        let lines = p.promote(None, &dead, &Recorder::none()).await;
+        assert_eq!(lines, not_in_git_lines(1, &filed));
+        assert_eq!(p.status("gone-1", &key), "open");
+        assert_eq!(p.filed_names("runtime/residuals"), names);
+
+        // Hook removed and the file committed: the next view closes the source and files no second entry.
+        std::fs::remove_file(&pre_commit).unwrap();
+        run_printed(&p, &lines);
+        let lines = p.promote(None, &dead, &Recorder::none()).await;
+        assert_eq!(lines, ["scratch: gone-1: promoted 1, left open 0"]);
+        assert_eq!(p.status("gone-1", &key), "promoted");
+        assert_eq!(p.filed_names("runtime/residuals"), names);
+        assert_eq!(in_head(&p, "runtime/residuals").len(), 2);
+    }
+
+    // mutation: abort the whole step on a hook refusal of one entry (a clean sibling entry then
+    // stays open), or skip the check for a batched target with no caller session.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_selective_hook_refuses_only_the_matching_entry_and_batched_without_session_waits() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let p = P::new();
+        p.collection("runtime/residuals", "residual", "commit: new-entries\n");
+        p.collection(
+            "quality/frictions",
+            "friction",
+            &format!("commit: batched\n{SEVERITY}"),
+        );
+        p.commit_all();
+        let hooks = tempfile::tempdir().unwrap();
+        let pre_commit = hooks.path().join("pre-commit");
+        std::fs::write(
+            &pre_commit,
+            "#!/bin/sh\nif git diff --cached | grep -q 'PRIVATE_WORD'; then echo 'private' >&2; exit 1; fi\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&pre_commit, std::fs::Permissions::from_mode(0o755)).unwrap();
+        p.git(&["config", "core.hooksPath", hooks.path().to_str().unwrap()]);
+        p.git(&["config", "commit.gpgsign", "false"]);
+
+        let blocked = p.add("gone-1", "residual", "PRIVATE_WORD residual").await;
+        let clean = p.add("gone-1", "residual", "Clean residual").await;
+        let batched_blocked = p.add("gone-2", "friction", "PRIVATE_WORD friction").await;
+
+        let lines = p.promote(None, &dead, &Recorder::none()).await;
+        assert_eq!(
+            lines,
+            [
+                "scratch: gone-1: promoted 1, left open 1 (not committed: git commit refused: pre-commit hook)",
+                "scratch: gone-2: promoted 0, left open 1 (not committed: git commit refused: pre-commit hook)",
+            ]
+        );
+        assert_eq!(p.status("gone-1", &blocked), "open");
+        assert_eq!(p.status("gone-1", &clean), "promoted");
+        assert_eq!(p.status("gone-2", &batched_blocked), "open");
+        assert_eq!(
+            in_head(&p, "runtime/residuals").len(),
+            2,
+            "readme + clean entry"
+        );
+        assert_eq!(
+            in_head(&p, "quality/frictions").len(),
+            1,
+            "readme only: batched with no session commits at once and was refused"
+        );
+    }
+
+    // mutation: treat `CommitOutcome::CommitStands` (exit 1 even though HEAD holds the file) as
+    // uncommitted; the source then stays open despite the entry already being in HEAD.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn commit_stands_marks_the_source_promoted_when_head_holds_the_file() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let p = P::new();
+        p.collection("runtime/residuals", "residual", "commit: new-entries\n");
+        p.commit_all();
+        let hooks = tempfile::tempdir().unwrap();
+        let commit_msg = hooks.path().join("commit-msg");
+        // Stripping the box run trailer after commit-tree yields CommitOutcome::CommitStands
+        // (exit 1) while HEAD holds the new entry.
+        std::fs::write(
+            &commit_msg,
+            "#!/bin/sh\ngrep -v '^Codescout-Box-Run:' \"$1\" > \"$1.tmp\" && mv \"$1.tmp\" \"$1\"\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&commit_msg, std::fs::Permissions::from_mode(0o755)).unwrap();
+        p.git(&["config", "core.hooksPath", hooks.path().to_str().unwrap()]);
+        p.git(&["config", "commit.gpgsign", "false"]);
+
+        let key = p.add("gone-1", "residual", "Stands in head").await;
+        let lines = p.promote(None, &dead, &Recorder::none()).await;
+        assert_eq!(lines, ["scratch: gone-1: promoted 1, left open 0"]);
+        assert_eq!(p.status("gone-1", &key), "promoted");
+        assert_eq!(in_head(&p, "runtime/residuals").len(), 2);
+    }
+
+    // mutation: mark the source on a rival's twin without checking that git holds it.
+    #[tokio::test]
+    async fn a_rival_twin_that_is_not_committed_does_not_close_the_source() {
+        let p = P::new();
+        p.collection("runtime/residuals", "residual", "commit: new-entries\n");
+        p.commit_all();
+        let key = p.add("gone-1", "residual", "Left over").await;
+        p.git(&["config", "codescout.boxCommit", "false"]);
+        let name = file_residual(
+            &p,
+            "Left over",
+            &format!(
+                "What happened.\n\n**Promoted from:** scratch box of session gone-1, entry {key} (moved by the root view of session rival)\n"
+            ),
+        )
+        .await;
+        p.git(&["config", "--unset", "codescout.boxCommit"]);
+        let dir = p.boxes().join("gone-1");
+        let scratch = Scratch {
+            dir: &dir,
+            id: "gone-1",
+            own: false,
+            json: false,
+            today: Utc::now().date_naive(),
+        };
+        let loaded = scratch.load().unwrap();
+        let found = scratch.entry(&loaded, &key).unwrap();
+        let refused = Outcome {
+            code: 2,
+            stdout: "NOT DONE: a live entry already has this title\n".to_string(),
+        };
+        let root = p.checkout.path();
+        let dir_in = |_: &Path, _: &str| -> Result<PathBuf, String> { unreachable!() };
+        let rec = Recorder::none();
+        let place = Place {
+            root,
+            cwd: root,
+            dir_in: &dir_in,
+            rec: &rec,
+            today: Utc::now().date_naive(),
+        };
+        let mut missing = Vec::new();
+        assert_eq!(
+            settled(
+                &place,
+                &scratch,
+                &loaded,
+                &found,
+                "runtime/residuals",
+                "residual",
+                &refused,
+                &mut missing,
+            ),
+            Err(NOT_IN_GIT.to_string())
+        );
+        let filed = format!("docs/boxes/runtime/residuals/{name}");
+        assert_eq!(missing, [filed.as_str()]);
+        assert_eq!(p.status("gone-1", &key), "open");
+
+        p.git(&["add", &filed]);
+        p.git(&["commit", "-q", "-m", "twin", "--", &filed]);
+        missing.clear();
+        assert_eq!(
+            settled(
+                &place,
+                &scratch,
+                &loaded,
+                &found,
+                "runtime/residuals",
+                "residual",
+                &refused,
+                &mut missing,
+            ),
+            Ok(())
+        );
+        assert!(missing.is_empty(), "{missing:?}");
+        assert_eq!(p.status("gone-1", &key), "promoted");
+    }
+
+    // mutation: mark the source when the drift guard starts refusing after `ask_branch`, or keep
+    // `branch_asked: true` so the next entry is filed onto the spent branch too.
+    #[tokio::test]
+    async fn a_drift_guard_refusal_after_branch_check_leaves_source_open_and_halts_next_entry() {
+        let p = P::new();
+        p.collection("runtime/residuals", "residual", "commit: new-entries\n");
+        p.commit_all();
+        crate::cli::boxes::guard::tests::spend(p.checkout.path());
+        let first = p.add("gone-1", "residual", "First residual").await;
+        let second = p.add("gone-1", "residual", "Second residual").await;
+
+        let boxes_dir = p.boxes();
+        let rec = Recorder::none();
+        let dir_in = |_: &Path, id: &str| Ok(boxes_dir.join(id));
+        let place = Place {
+            root: p.checkout.path(),
+            cwd: p.checkout.path(),
+            dir_in: &dir_in,
+            rec: &rec,
+            today: DateTime::<Utc>::from(p.now).date_naive(),
+        };
+        let scratch = Scratch {
+            dir: &boxes_dir.join("gone-1"),
+            id: "gone-1",
+            own: false,
+            json: false,
+            today: place.today,
+        };
+        let loaded = scratch.load().unwrap();
+        let lock_root = crate::cli::write_lock::lock_root_for(p.checkout.path(), p.checkout.path());
+        let checkout = resident::checkout_id(p.checkout.path()).ok();
+        let mut step = PromoteStep {
+            place: &place,
+            deadline: Instant::now() + TEST_BUDGET,
+            lock_root,
+            mover: Mover::RootView { caller: None },
+            halt: None,
+            // Simulate a branch that became spent after `ask_branch` already returned Ok.
+            branch_asked: true,
+            waits: BTreeMap::new(),
+            missing: Vec::new(),
+            checkout,
+        };
+        let first_err = step
+            .promote_one(&scratch, &loaded, &first)
+            .await
+            .unwrap_err();
+        assert!(
+            first_err.starts_with("not committed: work is spent:"),
+            "{first_err}"
+        );
+        assert!(
+            step.missing.is_empty(),
+            "no commit command on a spent branch: {:?}",
+            step.missing
+        );
+        assert!(!step.branch_asked, "must re-check branch before next entry");
+        assert_eq!(p.status("gone-1", &first), "open");
+
+        let second_err = step
+            .promote_one(&scratch, &loaded, &second)
+            .await
+            .unwrap_err();
+        assert_eq!(second_err, "branch spent");
+        assert_eq!(p.status("gone-1", &second), "open");
+        assert_eq!(
+            p.filed_names("runtime/residuals").len(),
+            1,
+            "second entry was not filed onto the spent branch"
+        );
     }
 
     // mutation: print the whole session id in the line of the promote step.

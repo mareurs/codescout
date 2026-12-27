@@ -890,6 +890,155 @@ fn the_open_entries_of_a_gone_session_wait_until_the_new_root_ledger_is_committe
     assert_eq!(held.lines().count(), 3, "the readme and both: {held}");
 }
 
+// A pre-commit hook refuses the automatic promotion's commit: the scratch source stays open, the
+// root view names the refusal instead of claiming `promoted 1, left open 0`, a second view files
+// no duplicate, and once the hook is removed and the file is committed the next view closes the
+// source with no second entry.
+// mutation: mark the scratch source promoted before checking whether git holds the entry.
+#[test]
+fn a_refusing_pre_commit_hook_leaves_the_scratch_entry_open_until_committed() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let fx = fx();
+    let residuals = fx.root.join("docs/boxes/runtime/residuals");
+    std::fs::create_dir_all(&residuals).unwrap();
+    std::fs::write(
+        fx.root.join("docs/boxes/runtime/readme.md"),
+        "---\nkind: box\ntitle: runtime\n---\n",
+    )
+    .unwrap();
+    std::fs::write(
+        residuals.join("readme.md"),
+        "---\ntitle: residuals\nlifetime: ledger\nentry_kinds: [residual]\nstatuses: {open: open, done: terminal}\ninitial_status: open\ncommit: new-entries\n---\nBody.\n",
+    )
+    .unwrap();
+    commit_all(&fx);
+    // Warm up the derived index via a bare root view before installing the refusing hook.
+    ok(&boxed(&fx, claude("s-warm"), &[]));
+    commit_all(&fx);
+
+    let key = dead_entry(&fx, "s-0", "residual", "Left over", DAY * 2);
+    let hook = fx.root.join(".git/no-hooks/pre-commit");
+    std::fs::write(&hook, "#!/bin/sh\necho 'blocked by hook' >&2\nexit 1\n").unwrap();
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    // First root view: files the entry, pre-commit hook refuses, source stays open.
+    let o = boxed(&fx, claude("s-1"), &[]);
+    ok(&o);
+    assert!(
+        err(&o).contains("not committed: git commit refused: pre-commit hook")
+            && err(&o).contains("blocked by hook"),
+        "{}",
+        all(&o)
+    );
+    let line = out(&o)
+        .lines()
+        .find(|l| l.starts_with("scratch: s-0: "))
+        .unwrap_or_else(|| panic!("no promote line: {}", all(&o)))
+        .to_string();
+    assert_eq!(
+        line,
+        "scratch: s-0: promoted 0, left open 1 (not committed: git commit refused: pre-commit hook)",
+        "{}",
+        all(&o)
+    );
+    let list = out(ok(&boxed(
+        &fx,
+        claude("s-1"),
+        &["scratch", "--session", "s-0", "list"],
+    )));
+    assert!(list.contains(&key), "source must remain open: {list}");
+    let filed_files = entries_in(&residuals);
+    assert_eq!(filed_files.len(), 1, "{filed_files:?}");
+    let held = git(
+        &fx.root,
+        &[
+            "ls-tree",
+            "-r",
+            "--name-only",
+            "HEAD",
+            "--",
+            "docs/boxes/runtime/residuals",
+        ],
+    );
+    assert_eq!(
+        held.lines().collect::<Vec<_>>(),
+        ["docs/boxes/runtime/residuals/readme.md"],
+        "HEAD must not hold the refused entry: {held}"
+    );
+
+    // Second root view while the hook still refuses: no duplicate entry is filed, source stays open.
+    let o2 = boxed(&fx, claude("s-1"), &[]);
+    ok(&o2);
+    assert_eq!(entries_in(&residuals), filed_files, "no second entry filed");
+    let out2 = out(&o2);
+    let promote_lines: Vec<&str> = out2
+        .lines()
+        .filter(|l| l.starts_with("scratch: s-0: ") || l.starts_with("scratch: target not in git"))
+        .collect();
+    assert_eq!(promote_lines.len(), 2, "{}", all(&o2));
+    assert_eq!(
+        promote_lines[0],
+        "scratch: s-0: promoted 0, left open 1 (target not in git)"
+    );
+    let command = promote_lines[1]
+        .split_once("; run: ")
+        .unwrap_or_else(|| panic!("no commit command: {promote_lines:?}"))
+        .1;
+
+    // Remove the hook, commit the filed entry, and run a third root view: closes source, no second entry.
+    std::fs::remove_file(&hook).unwrap();
+    let mut sh = Command::new("sh");
+    sh.arg("-c").arg(command).current_dir(&fx.root);
+    for (var, _) in std::env::vars_os() {
+        if var.to_string_lossy().starts_with("GIT_") {
+            sh.env_remove(var);
+        }
+    }
+    let ran = sh.output().unwrap();
+    assert!(ran.status.success(), "{}", all(&ran));
+
+    let o3 = boxed(&fx, claude("s-1"), &[]);
+    ok(&o3);
+    assert!(
+        out(&o3)
+            .lines()
+            .any(|l| l == "scratch: s-0: promoted 1, left open 0"),
+        "{}",
+        all(&o3)
+    );
+    assert_eq!(
+        entries_in(&residuals),
+        filed_files,
+        "no second entry filed after commit"
+    );
+    let list_after = out(ok(&boxed(
+        &fx,
+        claude("s-1"),
+        &["scratch", "--session", "s-0", "list"],
+    )));
+    assert!(
+        !list_after.contains(&key),
+        "source must now be promoted: {list_after}"
+    );
+    let held_after = git(
+        &fx.root,
+        &[
+            "ls-tree",
+            "-r",
+            "--name-only",
+            "HEAD",
+            "--",
+            "docs/boxes/runtime/residuals",
+        ],
+    );
+    assert_eq!(
+        held_after.lines().count(),
+        2,
+        "readme + entry in HEAD: {held_after}"
+    );
+}
+
 /// Every file below `dir` with its bytes, sorted.
 fn snapshot(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
     files_under(dir)
