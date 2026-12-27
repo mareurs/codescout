@@ -111,7 +111,7 @@ fn build_per_project_prompt_contains_project_context() {
         manifest: Some("pyproject.toml".to_string()),
     };
     let all = vec![root_project.clone(), mcp_project.clone(), py_project];
-    let prompt = build_per_project_prompt(&root_project, &all);
+    let prompt = build_per_project_prompt(&root_project, &all, None);
 
     // Must contain project identity
     assert!(prompt.contains("backend"), "must contain project id");
@@ -174,7 +174,7 @@ fn build_per_project_prompt_contains_project_context() {
     );
 
     // A nested member project gets sibling-scoped wording
-    let member_prompt = build_per_project_prompt(&mcp_project, &all);
+    let member_prompt = build_per_project_prompt(&mcp_project, &all, None);
     assert!(
         member_prompt.contains("Do NOT explore sibling projects"),
         "nested member prompt should forbid exploring sibling projects: {member_prompt}"
@@ -311,7 +311,7 @@ fn no_workspace_memory_has_the_name_of_a_member_memory() {
         languages: vec!["rust".to_string()],
         manifest: None,
     };
-    let member = build_per_project_prompt(&project, &[]);
+    let member = build_per_project_prompt(&project, &[], None);
     let member = memory_names(&member);
     let synthesis = build_synthesis_prompt(&[("backend".to_string(), vec!["rust".to_string()])]);
     let shared = memory_names(&synthesis);

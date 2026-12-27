@@ -6,7 +6,7 @@ use crate::hardware::{detect_hardware_context, model_options_for_hardware, Model
 use crate::librarian::identity::repo_name::{self, RepoName, REPO_FILE_REL};
 use crate::prompts::builders::{
     build_language_patterns_memory, build_per_project_prompt, build_synthesis_prompt,
-    build_system_prompt_draft, build_workspace_instructions,
+    build_system_prompt_draft, build_workspace_instructions, fence_markdown_block,
 };
 use serde_json::{json, Value};
 
@@ -446,8 +446,9 @@ impl Onboarding {
                     .collect();
 
                 let mut project_prompts = Vec::with_capacity(discovered.len());
-                for project in &discovered {
-                    let prompt_content = build_per_project_prompt(project, &discovered);
+                for (project, raw_project) in discovered.iter().zip(projects.iter()) {
+                    let protected = raw_project.get("protected_memories");
+                    let prompt_content = build_per_project_prompt(project, &discovered, protected);
                     let file_name = format!("onboarding-project-{}.md", project.id);
                     let file_path = tmp_dir.join(&file_name);
                     std::fs::write(&file_path, &prompt_content)?;
@@ -1270,12 +1271,34 @@ async fn gather_per_project_protected(
             Some(project.relative_root.as_path()),
         );
         let project_root = root.join(&project.relative_root);
+        // Merge workspace-level protected topics with any configured in this member's own
+        // `.codescout/project.toml` (`[memory].protected`).
+        let mut effective_protected = protected.clone();
+        let member_config_path = project_root.join(PROJECT_TOML_REL);
+        if member_config_path != root.join(PROJECT_TOML_REL) {
+            if let Ok(text) = crate::util::fs::read_regular_config_text(&member_config_path) {
+                if let Ok(doc) = toml::from_str::<toml::Table>(&text) {
+                    if let Some(arr) = doc
+                        .get("memory")
+                        .and_then(|m| m.get("protected"))
+                        .and_then(|p| p.as_array())
+                    {
+                        for topic in arr.iter().filter_map(|v| v.as_str()) {
+                            if !effective_protected.iter().any(|t| t == topic) {
+                                effective_protected.push(topic.to_string());
+                            }
+                        }
+                    }
+                }
+            }
+        }
         // Read-only: `gather_protected_memory_state` only calls `read` and
         // `exists`. `from_dir`'s `create_dir_all` made this loop materialise
         // `projects/<id>/memories` for every project in the workspace as a
         // side effect of reporting staleness.
         let store = crate::memory::MemoryStore::from_dir_readonly(mem_dir.clone());
-        let state = gather_protected_memory_state(&store, &mem_dir, &project_root, &protected);
+        let state =
+            gather_protected_memory_state(&store, &mem_dir, &project_root, &effective_protected);
         map.insert(project.id.clone(), state);
     }
     (true, Some(Value::Object(map)))
@@ -1523,19 +1546,6 @@ async fn perform_full_onboarding(
         is_workspace,
     };
 
-    let discovered_projects: Vec<serde_json::Value> = gathered
-        .projects
-        .iter()
-        .map(|p| {
-            serde_json::json!({
-                "id": p.id,
-                "root": crate::util::fs::to_forward_slash(&p.relative_root),
-                "languages": p.languages,
-                "manifest": p.manifest,
-            })
-        })
-        .collect();
-
     let features_suggestion = gathered.features_md.is_none().then_some(
         "No FEATURES.md found. Consider creating docs/FEATURES.md to document \
          implemented capabilities — helps agents understand what's already built \
@@ -1545,6 +1555,27 @@ async fn perform_full_onboarding(
     // Per-project protected memory state for workspace mode.
     let (workspace_mode, per_project_protected) =
         gather_per_project_protected(ctx, &root, &gathered).await;
+
+    let discovered_projects: Vec<serde_json::Value> = gathered
+        .projects
+        .iter()
+        .map(|p| {
+            let mut obj = serde_json::json!({
+                "id": p.id,
+                "root": crate::util::fs::to_forward_slash(&p.relative_root),
+                "languages": p.languages,
+                "manifest": p.manifest,
+            });
+            if let Some(pm) = per_project_protected
+                .as_ref()
+                .and_then(|map| map.get(&p.id))
+                .filter(|v| v.as_object().is_some_and(|o| !o.is_empty()))
+            {
+                obj["protected_memories"] = pm.clone();
+            }
+            obj
+        })
+        .collect();
 
     // One project: the agent that reads the response follows the prompt itself. A workspace:
     // the synthesis file carries the synthesis steps, the system-prompt draft, and the gathered
@@ -1578,12 +1609,13 @@ async fn perform_full_onboarding(
         let mut sp = build_synthesis_prompt(&all_projects);
         if !system_prompt_draft.is_empty() {
             sp.push_str("\n---\n\n## System Prompt Draft\n\n");
-            sp.push_str(&system_prompt_draft);
+            sp.push_str(&fence_markdown_block(&system_prompt_draft));
         }
         if let Some(suggestion) = features_suggestion {
-            sp.push_str(&format!("\n\n> {suggestion}"));
+            sp.push_str("\n---\n\n## Optional: FEATURES.md\n\n");
+            sp.push_str(&format!("> {suggestion}\n"));
         }
-        sp.push_str("\n\n---\n\n## Gathered Workspace Data\n\n");
+        sp.push_str("\n---\n\n## Gathered Workspace Data\n\n");
         sp.push_str(&crate::prompts::format_gathered_project_data(
             &onboarding_ctx,
         ));
@@ -2319,7 +2351,7 @@ mod tests {
             ),
             (
                 "per_project_prompt",
-                build_per_project_prompt(&sample_project, &[]),
+                build_per_project_prompt(&sample_project, &[], None),
             ),
             (
                 "synthesis_prompt",
@@ -2490,9 +2522,17 @@ mod tests {
             let body = std::fs::read_to_string(root.join(rel))
                 .unwrap_or_else(|e| panic!("missing per-project prompt {rel}: {e}"));
 
-            // Exactly 3 per-project memories matching synthesis readback.
-            for topic in ["`project-overview`", "`architecture`", "`conventions`"] {
-                assert!(body.contains(topic), "{id} missing {topic}:\n{body}");
+            // Exactly 3 per-project memories matching synthesis readback, with explicit
+            // homes for per-project build/test commands, domain terms, and gotchas.
+            for required in [
+                "`project-overview`",
+                "`architecture`",
+                "`conventions`",
+                "per-project build/test/run commands",
+                "project-specific domain terms",
+                "project-specific gotchas",
+            ] {
+                assert!(body.contains(required), "{id} missing {required}:\n{body}");
             }
 
             if body.contains("- **Root:** .\n") {
@@ -2504,8 +2544,9 @@ mod tests {
                 assert!(
                     body.contains("Nested member projects")
                         && body.contains("`api/`")
-                        && body.contains("`worker/`"),
-                    "root project prompt must list nested member directories to skip:\n{body}"
+                        && body.contains("`worker/`")
+                        && body.contains("including its own source directories"),
+                    "root project prompt must preserve its own source dirs and list nested member directories to skip:\n{body}"
                 );
             } else {
                 saw_nested_member = true;
@@ -2520,10 +2561,12 @@ mod tests {
         assert!(saw_root, "expected a root (`.`) project in the workspace");
         assert!(saw_nested_member, "expected nested member projects");
 
-        // Synthesis file carries the system-prompt draft and gathered workspace data.
+        // Synthesis file carries the system-prompt draft and gathered workspace data, and
+        // names the exact per-project memory homes matching `build_per_project_prompt`.
         for required in [
             "## Generate System Prompt",
             "## System Prompt Draft",
+            "## Optional: FEATURES.md",
             "## Gathered Workspace Data",
             "**Discovered projects:**",
             "**Hardware:**",
@@ -2533,10 +2576,46 @@ mod tests {
             ".codescout/system-prompt.md",
             "get_guide(\"scribe\")",
             "get_guide(\"box\")",
+            "live in each project's `project-overview` memory",
+            "live in each project's `project-overview` / `architecture` memory",
+            "live in each project's `conventions` memory",
         ] {
             assert!(
                 synthesis_text.contains(required),
                 "synthesis file missing {required:?}"
+            );
+        }
+
+        // `read_file(..., heading="## System Prompt Draft")` must return the complete draft
+        // (not cut off at the draft's `# Project — Code Explorer Guidance` H1) and exclude
+        // `## Optional: FEATURES.md` and `## Gathered Workspace Data`.
+        let draft_range = crate::markdown::headings::resolve_section_range(
+            &synthesis_text,
+            "## System Prompt Draft",
+        )
+        .expect("resolve_section_range for ## System Prompt Draft");
+        let synthesis_lines: Vec<&str> = synthesis_text.lines().collect();
+        let draft_section =
+            synthesis_lines[draft_range.heading_line - 1..draft_range.end_line].join("\n");
+        for in_draft in [
+            "# Project — Code Explorer Guidance",
+            "## Entry Points",
+            "## Project Rules",
+            "## Workspace Projects",
+        ] {
+            assert!(
+                draft_section.contains(in_draft),
+                "resolved ## System Prompt Draft section missing {in_draft:?}:\n{draft_section}"
+            );
+        }
+        for outside_draft in [
+            "## Optional: FEATURES.md",
+            "No FEATURES.md found",
+            "## Gathered Workspace Data",
+        ] {
+            assert!(
+                !draft_section.contains(outside_draft),
+                "resolved ## System Prompt Draft section must not contain {outside_draft:?}:\n{draft_section}"
             );
         }
 
@@ -2561,6 +2640,81 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// A project's protected memories must be surfaced in its OWN per-project prompt BEFORE
+    /// the subagent writes, with preserve/merge guidance (not buried only in the synthesis
+    /// file that runs after every subagent has already written).
+    #[tokio::test]
+    async fn per_project_prompt_surfaces_protected_memories_before_writing() {
+        let d = fresh_repo();
+        let root = d.path().canonicalize().unwrap();
+
+        std::fs::create_dir_all(root.join(".codescout")).unwrap();
+        std::fs::write(
+            root.join(".codescout/project.toml"),
+            "[project]\nname = \"ws\"\n\n[memory]\nprotected = [\"conventions\"]\n",
+        )
+        .unwrap();
+
+        std::fs::create_dir_all(root.join("api/src")).unwrap();
+        std::fs::write(
+            root.join("api/Cargo.toml"),
+            "[package]\nname = \"api\"\nversion = \"0.1.0\"\n",
+        )
+        .unwrap();
+        std::fs::write(root.join("api/src/lib.rs"), "pub fn api() {}\n").unwrap();
+
+        std::fs::create_dir_all(root.join("web")).unwrap();
+        std::fs::write(root.join("web/package.json"), "{\"name\":\"web\"}\n").unwrap();
+        std::fs::write(root.join("web/index.ts"), "export const x = 1;\n").unwrap();
+
+        // Pre-populate an existing user-authored `conventions` memory for `api`.
+        let api_mem = root.join(".codescout/projects/api/memories");
+        std::fs::create_dir_all(&api_mem).unwrap();
+        std::fs::write(
+            api_mem.join("conventions.md"),
+            "# API Conventions\n\nAlways wrap errors with anyhow::Context.\n",
+        )
+        .unwrap();
+
+        let ctx = project_ctx(&root).await;
+        let blocks = Onboarding.answer_blocks(json!({}), &ctx).await.unwrap().0;
+        let text = blocks[0].as_text().map(|t| t.text.as_str()).unwrap_or("");
+        let parsed: Value = serde_json::from_str(text).expect("one JSON block");
+
+        let api_prompt_path = parsed["project_prompts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|pp| pp["id"].as_str() == Some("api"))
+            .and_then(|pp| pp["path"].as_str())
+            .expect("api project prompt");
+        let api_prompt = std::fs::read_to_string(root.join(api_prompt_path)).unwrap();
+
+        assert!(
+            api_prompt.contains("Protected Memories"),
+            "api prompt must include Protected Memories guidance:\n{api_prompt}"
+        );
+        assert!(
+            api_prompt.contains("`conventions`")
+                && api_prompt.contains("preserve")
+                && api_prompt.contains("merge"),
+            "api prompt must name `conventions` and instruct preserve/merge:\n{api_prompt}"
+        );
+        assert!(
+            api_prompt.contains("Always wrap errors with anyhow::Context."),
+            "api prompt must include the existing protected memory content:\n{api_prompt}"
+        );
+        // The protected guidance must appear BEFORE the write instructions for the 3 memories.
+        let protected_at = api_prompt.find("Protected Memories").unwrap();
+        let write_at = api_prompt
+            .find("Write these memories using `memory(action=\"write\"")
+            .unwrap();
+        assert!(
+            protected_at < write_at,
+            "protected memory guidance must precede the write instructions"
+        );
     }
 
     #[test]

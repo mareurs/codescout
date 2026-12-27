@@ -1379,7 +1379,7 @@ mod tests {
         };
         let synthesis =
             builders::build_synthesis_prompt(&[("api".to_string(), vec!["rust".to_string()])]);
-        let per_project = builders::build_per_project_prompt(&sample_project, &[]);
+        let per_project = builders::build_per_project_prompt(&sample_project, &[], None);
         let ws_instructions = builders::build_workspace_instructions(
             &[(
                 "api".to_string(),
