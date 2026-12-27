@@ -31,7 +31,7 @@ use crate::librarian::lifecycle::resident;
 use crate::librarian::lifecycle::timeline::is_in_force_status;
 
 /// Freshness window (`3600` seconds = 1 hour, matching `SCRATCH_FRESH_GUARD_SECS`) within which an
-/// `Unknown` session (Codex thread or unregistered CLI call) counts as active.
+/// `Unknown` session (one that no registry and no open lock shows) counts as active.
 pub const OVERLAY_FRESH_GUARD_SECS: i64 = 3600;
 
 /// Maximum advisory peer-activity rows attached to one write or `show` response.
