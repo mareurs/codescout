@@ -286,6 +286,14 @@ pub async fn run(
         write_message(&mut *w, &initialized_notif).await?;
     }
 
+    // Install SIGTERM/SIGINT handlers via the POSIX self-pipe BEFORE binding the socket and
+    // signalling "ready" to the parent, so any SIGTERM/SIGINT sent once the mux is reachable
+    // is caught (and held until `event_loop` polls `signals.recv()`), never hitting `SIG_DFL`
+    // and stranding the LSP child process group. `SIGHUP` is deliberately left untouched so a
+    // parent terminal hangup does not tear down the detached mux.
+    let mut signals = crate::util::signals::ShutdownSignals::install_term_and_int()
+        .context("install SIGTERM/SIGINT handlers")?;
+
     // 4. Bind Unix socket
     if socket_path.exists() {
         std::fs::remove_file(socket_path).ok();
@@ -318,6 +326,7 @@ pub async fn run(
         &server_writer,
         &state,
         idle_timeout_secs,
+        &mut signals,
     )
     .await;
 
@@ -390,19 +399,12 @@ async fn event_loop(
     server_writer: &SharedWriter,
     state: &Arc<Mutex<MuxState>>,
     idle_timeout_secs: u64,
+    signals: &mut crate::util::signals::ShutdownSignals,
 ) -> Result<()> {
     let idle_timeout = std::time::Duration::from_secs(idle_timeout_secs);
     let watchdog_interval = tokio::time::Duration::from_secs(10);
     let mut watchdog_tick = tokio::time::interval(watchdog_interval);
     watchdog_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-
-    // Install signal handlers ONCE (not per loop iteration — re-registering each
-    // select pass would leak handler registrations). Breaking the loop on
-    // SIGTERM/SIGINT lets `run` killpg the LSP process group on graceful shutdown.
-    let mut sigterm = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
-        .context("install SIGTERM handler")?;
-    let mut sigint = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())
-        .context("install SIGINT handler")?;
 
     // `read_message` is not cancel-safe: it keeps the Content-Length it parsed and the body it
     // has read in locals, so a `read_message(server_reader)` written inside the `select!` below
@@ -492,12 +494,8 @@ async fn event_loop(
             }
 
             // Signalled shutdown — break so `run` can killpg the LSP process group.
-            _ = sigterm.recv() => {
-                info!("mux received SIGTERM, exiting event loop");
-                break;
-            }
-            _ = sigint.recv() => {
-                info!("mux received SIGINT, exiting event loop");
+            sig = signals.recv() => {
+                info!("mux received {sig}, exiting event loop");
                 break;
             }
         }
