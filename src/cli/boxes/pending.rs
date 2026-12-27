@@ -18,7 +18,8 @@ use serde_json::{json, Value};
 
 use super::batch::{self, Verdict, BATCH_DIR};
 use super::flush::{
-    flush, head_commit, held_once, hold_exists, run_lines, swept_sessions, verdict_of, Flusher,
+    flush, head_commit, held_once, hold_exists, readme_once, run_lines, swept_sessions, verdict_of,
+    Flusher,
 };
 use super::guard::BranchGuard;
 use super::liveness::liveness_from;
@@ -93,10 +94,13 @@ pub(super) fn read(root: &Path) -> Pending {
             return out;
         }
     };
-    // Each session's hold is looked up once.
+    // Each session's hold and each collection folder's readmes are looked up once.
     let held = held_once(|sid: &str| hold_exists(root, sid));
+    let missing_readme = readme_once(root, &base);
     for chain in &all {
-        if let Verdict::Stuck(why) = verdict_of(root, &base, chain, &held, batch::blob_read) {
+        if let Verdict::Stuck(why) =
+            verdict_of(root, &base, chain, &held, &missing_readme, batch::blob_read)
+        {
             out.stuck.push((chain.path.clone(), why));
         }
     }
@@ -296,9 +300,10 @@ pub(super) async fn sweep_at(root: &Path, home: Option<PathBuf>, now: SystemTime
         Err(e) => return failed(&e),
     };
     let held = held_once(|sid: &str| hold_exists(root, sid));
+    let missing_readme = readme_once(root, &base);
     let worth_a_flush = taken.iter().any(|c| {
         !matches!(
-            verdict_of(root, &base, c, &held, batch::blob_read),
+            verdict_of(root, &base, c, &held, &missing_readme, batch::blob_read),
             Verdict::Stuck(_)
         )
     });
@@ -778,6 +783,55 @@ mod tests {
         assert!(lines.is_empty(), "{lines:?}");
         assert_eq!(commits(&t), before);
         assert!(record_file(&t, "dead-1").exists(), "the records stay");
+    }
+
+    // mutation: `pending::read` or `pending::sweep_at` passes a no-op readme checker to
+    // `verdict_of`; views then miss the stuck entries and `sweep_at` takes the write lock.
+    #[tokio::test]
+    async fn pending_read_and_sweep_treat_entries_with_untracked_readme_as_stuck() {
+        let t = repo();
+        short_lock_wait(&t);
+        let readme = "docs/boxes/l/l/readme.md";
+        let b = "docs/boxes/l/l/b.md";
+        t.g(&["rm", "-q", "--cached", readme]);
+        t.g(&["commit", "-q", "-m", "untrack collection readme"]);
+        write_as(&t, "dead-1", A, Some("a\n"), 1);
+        write_as(&t, "dead-1", b, Some("b\n"), 2);
+
+        let view = read(t.repo.path());
+        assert_eq!(view.stuck.len(), 2, "{view:?}");
+        assert_eq!(view.stuck[0].0, A);
+        assert_eq!(view.stuck[1].0, b);
+        for (_, why) in &view.stuck {
+            assert!(
+                why.contains(readme) && why.contains("is not committed; commit it first"),
+                "{why}"
+            );
+        }
+
+        // While the write lock is held, `sweep_at` sees only stuck chains and takes no lock.
+        let lock = crate::cli::write_lock::take_at(
+            t.repo.path(),
+            Duration::from_secs(1),
+            "the test holds the lock",
+        )
+        .await
+        .unwrap();
+        let before = commits(&t);
+        let lines = sweep_at(t.repo.path(), None, later()).await;
+        assert!(lines.is_empty(), "{lines:?}");
+        assert_eq!(commits(&t), before);
+        assert!(record_file(&t, "dead-1").exists(), "the records stay");
+        drop(lock);
+
+        // Once the readme is committed, views clear and the dead-session sweep commits both.
+        t.g(&["add", "--", readme]);
+        t.g(&["commit", "-q", "-m", "commit readme", "--", readme]);
+        assert!(read(t.repo.path()).stuck.is_empty());
+        let after_readme = commits(&t);
+        let lines = sweep_at(t.repo.path(), None, later()).await;
+        assert_eq!(commits(&t), after_readme + 1, "{lines:?}");
+        assert!(!record_file(&t, "dead-1").exists());
     }
 
     #[tokio::test]

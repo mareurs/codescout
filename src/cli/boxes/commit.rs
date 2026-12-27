@@ -595,25 +595,12 @@ fn commit_with(
         }
     }
     // An entry never lands before the readmes that define its collection and its box.
-    if let Some(readme) = uncommitted_readmes(git, dir, Some(&base))?
-        .into_iter()
-        .next()
-    {
-        // One line commits the readme with the entries it blocks: an agent that wrote the readme by
-        // hand has no commit line of `codescout box new` to run.
-        let files = std::iter::once(readme.as_str())
-            .chain(paths.iter().map(String::as_str))
-            .map(super::promote::quoted)
-            .collect::<Vec<_>>()
-            .join(" ");
-        let message = super::promote::quoted(&format!("docs: {readme}"));
-        return no(
-            format!(
-                "{readme} is not committed; commit it first, with its entries: \
-                 git add -- {files} && git commit -m {message} -- {files}"
-            ),
-            &paths,
-        );
+    let missing = uncommitted_readmes(git, dir, Some(&base))?;
+    if !missing.is_empty() {
+        // One line commits the readme(s) with the entries they block: an agent that wrote the
+        // readme by hand has no commit line of `codescout box new` to run.
+        let entry_paths: Vec<&str> = paths.iter().map(String::as_str).collect();
+        return no(uncommitted_readme_refusal(&missing, &entry_paths), &paths);
     }
 
     // The private index lives in a folder of its own outside the repository, so git creates it.
@@ -711,23 +698,104 @@ fn holds(git: &Git, base: Option<&str>, path: &str) -> Result<bool> {
     }
 }
 
-/// The readmes of the collection folder `dir` and of its box that `base` lacks: the collection
-/// readme always; the box readme (`dir`'s parent) only when the file exists in the working tree.
-fn uncommitted_readmes(git: &Git, dir: &str, base: Option<&str>) -> Result<Vec<String>> {
-    let collection = format!("{dir}/readme.md");
-    let box_readme = Path::new(dir)
+/// Whether the commit `base` holds any case-variant of `readme.md` directly inside `folder`; no
+/// commit holds nothing.
+pub(super) fn holds_readme(git: &Git, base: Option<&str>, folder: &str) -> Result<bool> {
+    let Some(base) = base else {
+        return Ok(false);
+    };
+    if holds(git, Some(base), &format!("{folder}/readme.md"))? {
+        return Ok(true);
+    }
+    let tree_spec = format!("{base}:./{folder}");
+    let kind = git.run(&["cat-file", "-t", &tree_spec], None)?;
+    if !kind.status.success() || kind.stdout.trim_ascii() != b"tree" {
+        return Ok(false);
+    }
+    let out = git.run(&["ls-tree", "--full-tree", "-z", &tree_spec], None)?;
+    anyhow::ensure!(
+        out.status.success(),
+        "git ls-tree {tree_spec} failed: {}",
+        said(&out)
+    );
+    Ok(out
+        .stdout
+        .split(|b| *b == 0)
+        .filter(|entry| !entry.is_empty())
+        .any(|entry| {
+            let Some(tab) = entry.iter().position(|b| *b == b'\t') else {
+                return false;
+            };
+            let meta = &entry[..tab];
+            let name = String::from_utf8_lossy(&entry[tab + 1..]);
+            meta.windows(6).any(|w| w == b" blob ") && name.eq_ignore_ascii_case("readme.md")
+        }))
+}
+
+/// The repo-relative path of the readme file in `folder` on disk (matching `readme.md`
+/// case-insensitively), or `None` when `folder` holds no such regular file.
+pub(super) fn disk_readme(root: &Path, folder: &str) -> Option<String> {
+    let entries = std::fs::read_dir(root.join(folder)).ok()?;
+    let mut matches: Vec<String> = entries
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name().into_string().ok()?;
+            (name.eq_ignore_ascii_case("readme.md") && e.path().is_file())
+                .then(|| format!("{folder}/{name}"))
+        })
+        .collect();
+    matches.sort();
+    matches
+        .iter()
+        .find(|p| p.ends_with("/readme.md"))
+        .cloned()
+        .or_else(|| matches.into_iter().next())
+}
+
+/// The refusal line when `missing` (one or more collection/box readmes) are not in `HEAD` yet:
+/// names one command that commits every missing readme together with the `paths` they block.
+pub(super) fn uncommitted_readme_refusal(missing: &[String], paths: &[&str]) -> String {
+    let files = missing
+        .iter()
+        .map(String::as_str)
+        .chain(paths.iter().copied())
+        .map(super::promote::quoted)
+        .collect::<Vec<_>>()
+        .join(" ");
+    let first = missing.first().map(String::as_str).unwrap_or_default();
+    let message = super::promote::quoted(&format!("docs: {first}"));
+    match missing {
+        [one] => format!(
+            "{one} is not committed; commit it first, with its entries: \
+             git add -- {files} && git commit -m {message} -- {files}"
+        ),
+        many => format!(
+            "{} are not committed; commit them first, with their entries: \
+             git add -- {files} && git commit -m {message} -- {files}",
+            many.join(", ")
+        ),
+    }
+}
+
+/// The readmes of the collection folder `dir` and of its box that `base` lacks: the box readme
+/// (`dir`'s parent) when a readme exists there in the working tree; the collection readme always.
+/// Recognizes any case variant of `readme.md` in `base` and on disk.
+pub(super) fn uncommitted_readmes(git: &Git, dir: &str, base: Option<&str>) -> Result<Vec<String>> {
+    let mut missing = Vec::new();
+    if let Some(parent) = Path::new(dir)
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
-        .map(|p| format!("{}/readme.md", p.display()));
-    let candidates = std::iter::once((collection, true)).chain(box_readme.map(|b| (b, false)));
-    let mut missing = Vec::new();
-    for (readme, required) in candidates {
-        if !required && !git.root.join(&readme).is_file() {
-            continue;
+    {
+        let parent = parent.to_string_lossy();
+        if let Some(box_readme) = disk_readme(git.root, &parent) {
+            if !holds_readme(git, base, &parent)? {
+                missing.push(box_readme);
+            }
         }
-        if !holds(git, base, &readme)? {
-            missing.push(readme);
-        }
+    }
+    if !holds_readme(git, base, dir)? {
+        let collection = disk_readme(git.root, dir).unwrap_or_else(|| format!("{dir}/readme.md"));
+        missing.push(collection);
     }
     Ok(missing)
 }
@@ -1939,6 +2007,92 @@ pub(super) mod tests {
         let reason = not_committed(t.commit(&[&entry], &[]));
         assert!(reason.contains(box_readme), "{reason}");
         assert_eq!(t.state(), before);
+    }
+
+    #[test]
+    fn when_both_box_and_collection_readmes_are_untracked_the_refusal_commits_both() {
+        let t = repo(true);
+        let coll_readme = format!("{DIR}/readme.md");
+        let box_readme = "docs/boxes/l/readme.md";
+        t.g(&["rm", "-q", "--cached", &coll_readme]);
+        t.g(&["commit", "-q", "-m", "untrack collection readme"]);
+        t.write(box_readme, "---\nkind: box\n---\n");
+        let entry = new_entry(&t, "n.md");
+        let reason = not_committed(t.commit(&[&entry], &[]));
+        assert!(
+            reason.contains(&format!("{box_readme}, {coll_readme} are not committed")),
+            "{reason}"
+        );
+        assert!(
+            reason.contains(&format!(
+                "git add -- {box_readme} {coll_readme} {entry} && git commit"
+            )),
+            "{reason}"
+        );
+        assert!(
+            reason.contains(&format!("-- {box_readme} {coll_readme} {entry}")),
+            "{reason}"
+        );
+    }
+
+    #[test]
+    fn uppercase_readme_is_recognized_when_committed_and_named_accurately_when_untracked() {
+        let t = repo(true);
+        let lower = format!("{DIR}/readme.md");
+        let upper = format!("{DIR}/README.md");
+        t.g(&["rm", "-q", &lower]);
+        t.write(&upper, &readme(true));
+        t.g(&["commit", "-q", "-m", "remove lowercase readme"]);
+
+        let entry = new_entry(&t, "n.md");
+        let reason = not_committed(t.commit(&[&entry], &[]));
+        assert!(reason.contains(&upper), "{reason}");
+        assert!(
+            reason.contains(&format!("git add -- {upper} {entry} && git commit")),
+            "{reason}"
+        );
+
+        t.g(&["add", "--", &upper]);
+        t.g(&[
+            "commit",
+            "-q",
+            "-m",
+            "commit uppercase readme",
+            "--",
+            &upper,
+        ]);
+        assert!(matches!(
+            t.commit(&[&entry], &[]),
+            CommitOutcome::Committed { .. }
+        ));
+    }
+
+    // mutation: drop `--full-tree` from `git ls-tree` in `holds_readme`; running from a
+    // subdirectory root then filters out the tree entries and falsely reports `README.md` missing.
+    #[test]
+    fn holds_readme_recognizes_uppercase_readme_from_a_subdirectory_root() {
+        let t = repo(true);
+        let upper = format!("sub/{DIR}/README.md");
+        t.write(&upper, &readme(true));
+        t.g(&["add", "--", &upper]);
+        t.g(&[
+            "commit",
+            "-q",
+            "-m",
+            "add subdir uppercase readme",
+            "--",
+            &upper,
+        ]);
+        let base = t.g(&["rev-parse", "HEAD"]);
+        let sub = t.repo.path().join("sub");
+        let git = Git {
+            root: &sub,
+            ..t.git()
+        };
+        assert_eq!(
+            uncommitted_readmes(&git, DIR, Some(&base)).unwrap(),
+            Vec::<String>::new()
+        );
     }
 
     #[test]

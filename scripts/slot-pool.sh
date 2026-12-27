@@ -910,19 +910,196 @@ pool_wait_load() {
     return 0
 }
 
+# _GATE_TURN_TICKET / _GATE_TURN_TICKET_FD / _GATE_TURN_SLEEP_PID / _GATE_TURN_CALLER_EXIT —
+# process-local state held only while gate_turn_take is waiting in `<pool>/turn-queue/`.
+# Cleared and closed before gate_turn_take returns.
+_GATE_TURN_TICKET=""
+_GATE_TURN_TICKET_FD=""
+_GATE_TURN_SLEEP_PID=""
+_GATE_TURN_CALLER_EXIT=""
+
+_gate_turn_set_rc() { return "$1"; }
+
+_gate_turn_cleanup_ticket() {
+    if [ -n "${_GATE_TURN_SLEEP_PID:-}" ]; then
+        kill "$_GATE_TURN_SLEEP_PID" 2>/dev/null || true
+        _GATE_TURN_SLEEP_PID=""
+    fi
+    # Unlink BEFORE closing the ticket fd so no peer can observe an unlocked file on disk
+    # while we are already tearing it down.
+    if [ -n "${_GATE_TURN_TICKET:-}" ]; then
+        rm -f -- "$_GATE_TURN_TICKET" 2>/dev/null || true
+        _GATE_TURN_TICKET=""
+    fi
+    if [ -n "${_GATE_TURN_TICKET_FD:-}" ]; then
+        { exec {_GATE_TURN_TICKET_FD}>&-; } 2>/dev/null || true
+        _GATE_TURN_TICKET_FD=""
+    fi
+}
+
+_gate_turn_trap_cmd() {
+    local line="$1"
+    [ -n "$line" ] || return 0
+    line="${line#trap -- }"
+    line="${line% *}"
+    eval "printf '%s' $line"
+}
+
+_gate_turn_install_traps() {
+    local old_exit="$1" old_int="$2" old_term="$3" old_hup="$4" sig old cmd
+    _GATE_TURN_CALLER_EXIT=""
+    if [ -z "$old_exit" ]; then
+        trap '_gate_turn_cleanup_ticket' EXIT
+    else
+        cmd=$(_gate_turn_trap_cmd "$old_exit")
+        if [ -n "$cmd" ]; then
+            _GATE_TURN_CALLER_EXIT="$cmd"
+            # Preserve $? across cleanup even under `set -e`: `_gate_turn_set_rc || eval`
+            # suppresses errexit on the non-zero return while setting $? for the caller's EXIT trap.
+            trap '_gt_exit_rc=$?; _gate_turn_cleanup_ticket; if [ "$_gt_exit_rc" -eq 0 ]; then true && eval "$_GATE_TURN_CALLER_EXIT"; else _gate_turn_set_rc "$_gt_exit_rc" || eval "$_GATE_TURN_CALLER_EXIT"; fi' EXIT
+        fi
+    fi
+    # Only install signal traps when the caller has the default disposition (no trap).
+    # A caller-installed INT/TERM/HUP trap is left untouched: if it exits, the wrapped EXIT trap
+    # above cleans up our ticket; if it returns, our ticket stays live and the wait loop resumes.
+    for sig in INT TERM HUP; do
+        case "$sig" in
+            INT)  old="$old_int" ;;
+            TERM) old="$old_term" ;;
+            HUP)  old="$old_hup" ;;
+        esac
+        if [ -z "$old" ]; then
+            trap "_gate_turn_cleanup_ticket; trap - $sig; kill -$sig \"\${BASHPID:-\$\$}\"" "$sig"
+        fi
+    done
+}
+
+_gate_turn_restore_traps() {
+    local old_exit="$1" old_int="$2" old_term="$3" old_hup="$4"
+    _GATE_TURN_CALLER_EXIT=""
+    eval "${old_exit:-trap - EXIT}"
+    eval "${old_int:-trap - INT}"
+    eval "${old_term:-trap - TERM}"
+    eval "${old_hup:-trap - HUP}"
+}
+
+# _gate_turn_ahead <who> <qdir> [my_ticket] — count live, non-stale tickets in <qdir> strictly older
+# than <my_ticket> (or all live, non-stale tickets when <my_ticket> is empty).
+#   - Unlocked (dead/SIGKILLed) `.ticket` files are pruned under flock.
+#   - Locked `.ticket` files whose heartbeat mtime is older than CODESCOUT_GATE_TURN_STALE_S
+#     (default 35s; 0 disables) — e.g. a SIGSTOPped waiter — are skipped WITHOUT unlinking so other
+#     waiters are not blocked and the stopped waiter keeps its FIFO slot if later resumed via SIGCONT.
+#   - Unlocked `.tmp.*` leftovers older than 5s are pruned under flock.
+# Sets GATE_TURN_AHEAD. Returns 0 on success, 2 if flock itself fails.
+_gate_turn_ahead() {
+    local LC_ALL=C
+    local who="$1" qdir="$2" my_ticket="${3:-}" f pfd prc now mtime stale_s="${CODESCOUT_GATE_TURN_STALE_S:-35}"
+    GATE_TURN_AHEAD=0
+    [ -d "$qdir" ] || return 0
+    case "$stale_s" in ''|*[!0-9]*) stale_s=35 ;; esac
+    now=$(date +%s)
+    for f in "$qdir"/*.ticket; do
+        [ -e "$f" ] || continue
+        if [ -n "$my_ticket" ]; then
+            [ "$f" != "$my_ticket" ] || break
+            [[ "$f" < "$my_ticket" ]] || break
+        fi
+        # Open read-only so a ticket unlinked concurrently is never recreated by the probe.
+        # Wrap exec in a brace group so 2>/dev/null does not redirect the shell's own stderr.
+        { exec {pfd}<"$f"; } 2>/dev/null || continue
+        prc=0; flock -n "$pfd" || prc=$?
+        if [ "$prc" -eq 0 ]; then
+            # Unlocked ticket: owner died (or crashed without cleanup). Unlink while holding the flock.
+            rm -f -- "$f" 2>/dev/null || true
+            exec {pfd}>&-
+            continue
+        fi
+        exec {pfd}>&-
+        if [ "$prc" -ne 1 ]; then
+            echo "$who: flock failed with exit $prc; nothing was run" >&2
+            return 2
+        fi
+        # If the owner or another pruner unlinked it as we probed, it is already gone.
+        [ -e "$f" ] || continue
+        # A locked ticket whose heartbeat has gone stale (e.g. SIGSTOPped waiter) is skipped
+        # without unlinking so it does not stall the whole machine.
+        if [ "$stale_s" -gt 0 ]; then
+            mtime=$(stat -c %Y -- "$f" 2>/dev/null || true)
+            if [[ "$mtime" =~ ^[0-9]+$ ]] && [ $((now - mtime)) -gt "$stale_s" ]; then
+                continue
+            fi
+        fi
+        GATE_TURN_AHEAD=$((GATE_TURN_AHEAD + 1))
+    done
+    # Prune abandoned unlocked .tmp.* files left by a process killed before mv.
+    for f in "$qdir"/.tmp.*; do
+        [ -e "$f" ] || continue
+        mtime=$(stat -c %Y -- "$f" 2>/dev/null || true)
+        [[ "$mtime" =~ ^[0-9]+$ ]] && [ $((now - mtime)) -ge 5 ] || continue
+        { exec {pfd}<"$f"; } 2>/dev/null || continue
+        prc=0; flock -n "$pfd" || prc=$?
+        if [ "$prc" -eq 0 ]; then
+            rm -f -- "$f" 2>/dev/null || true
+        fi
+        exec {pfd}>&-
+    done
+    return 0
+}
+
+# _gate_turn_ticket_make <who> <qdir> — create and flock a FIFO ticket in <qdir>.
+# Locks a dot-prefixed temp file first, then atomically renames it to `<ts>-<pid>.ticket`, so no
+# peer can ever observe an unlocked live ticket. Sets _GATE_TURN_TICKET and _GATE_TURN_TICKET_FD.
+_gate_turn_ticket_make() {
+    local who="$1" qdir="$2" mypid="${BASHPID:-$$}" tmp ts pid_pad ticket rc
+    mkdir -p "$qdir" || return 2
+    tmp="$qdir/.tmp.${mypid}.${RANDOM}"
+    _GATE_TURN_TICKET="$tmp"
+    exec {_GATE_TURN_TICKET_FD}>"$tmp" || { _GATE_TURN_TICKET=""; return 2; }
+    rc=0; flock -n "$_GATE_TURN_TICKET_FD" || rc=$?
+    if [ "$rc" -ne 0 ]; then
+        _gate_turn_cleanup_ticket
+        echo "$who: flock failed with exit $rc; nothing was run" >&2
+        return 2
+    fi
+    ts=$(date +%s%N 2>/dev/null || true)
+    case "$ts" in
+        ''|*[!0-9]*) ts="$(date +%s)000000000" ;;
+    esac
+    while [ "${#ts}" -lt 20 ]; do ts="0$ts"; done
+    printf -v pid_pad '%010d' "$mypid"
+    ticket="$qdir/${ts}-${pid_pad}.ticket"
+    if ! mv -f -- "$tmp" "$ticket" 2>/dev/null; then
+        _gate_turn_cleanup_ticket
+        echo "$who: cannot enqueue turn ticket in $qdir; nothing was run" >&2
+        return 2
+    fi
+    _GATE_TURN_TICKET="$ticket"
+    return 0
+}
+
 # gate_turn_take <who> — ONE BUILD AT A TIME ON THIS MACHINE, opt-in. With CODESCOUT_GATE_ONE_BUILD=1 (the
 # environment, else that line in ${XDG_CONFIG_HOME:-~/.config}/codescout/gate-pool.env) every unnamed lease, rb.sh and
 # mutation-probe.sh first take `<pool>/turn.lock`, held on GATE_TURN_FD until the run ends. It is not
 # CODESCOUT_GATE_POOL_MAX=1: that bound drops slot 1, the incremental one, and never saw a release build, which has a
 # target dir of its own. 2026-12-26, a laptop with 30 GB of RAM: one rustc of this crate takes up to 6 GB, two builds
 # overlapped in 4.8 of the 21.7 hours that held a lease in two days, and swap was full.
+# Contended waiters queue in FIFO order via locked ticket files in `<pool>/turn-queue/` (`<epoch_ns>-<pid>.ticket`).
+# When uncontended and no live ticket is queued, the fast path takes `turn.lock` directly without creating a ticket
+# (re-checking the queue once after acquiring `turn.lock` and yielding if a waiter finished enqueueing concurrently).
+# Each ticket stays flocked and heartbeated (capped at <=10s per poll) while its waiter is alive: a SIGKILLed waiter's
+# unlocked ticket is pruned without PID-reuse hazards, and a SIGSTOPped waiter whose heartbeat exceeds
+# CODESCOUT_GATE_TURN_STALE_S (default 35s) is skipped without unlinking so it does not stall the machine and regains
+# its FIFO position upon SIGCONT. Only the oldest live, non-stale ticket may acquire `turn.lock`, and waiting runs
+# report holder changes and queue position.
 # The wait is that of a full pool (CODESCOUT_GATE_POOL_WAIT_S, CODESCOUT_GATE_POOL_POLL_S). The holder writes a line
 # into the lock file, and a waiting run prints it. CODESCOUT_GATE_TURN, exported by the holder, lets a script that runs
 # inside the turn pass (a gate.sh under mutation-probe.sh) instead of waiting for its own parent. A NAMED slot is the
 # operator's and takes no turn. Returns 0 to go on, 2 with "nothing was run".
 gate_turn_take() {
     local who="$1" on="${CODESCOUT_GATE_ONE_BUILD:-}" cfgdir="${XDG_CONFIG_HOME:-${HOME:+$HOME/.config}}"
-    local pool="${CODESCOUT_GATE_POOL:-$HOME/.cache/codescout-gate}" lock holder waited=0 rc
+    local pool="${CODESCOUT_GATE_POOL:-$HOME/.cache/codescout-gate}" lock qdir
+    local holder="" last_holder="" waited=0 rc mypid="${BASHPID:-$$}" step sleep_start wait_rc
+    local _gt_old_exit _gt_old_int _gt_old_term _gt_old_hup
     if [ -z "$on" ] && [ -n "$cfgdir" ] && [ -r "$cfgdir/codescout/gate-pool.env" ]; then
         on=$(sed -n 's/^CODESCOUT_GATE_ONE_BUILD=//p' "$cfgdir/codescout/gate-pool.env" | tail -n 1)
     fi
@@ -931,29 +1108,150 @@ gate_turn_take() {
         return 2 ;;
     esac
     lock="$pool/turn.lock"
+    qdir="$pool/turn-queue"
     [ "${CODESCOUT_GATE_TURN:-}" != "$lock" ] || return 0
     pool_wait_load "$who" || return 2
     mkdir -p "$pool" || return 2
     # Opened for append: a plain > would empty the holder's line.
     exec {GATE_TURN_FD}>>"$lock" || return 2
-    while :; do
-        flock -n "$GATE_TURN_FD"; rc=$?
-        [ "$rc" -ne 0 ] || break
-        [ "$rc" -eq 1 ] || { echo "$who: flock failed with exit $rc; nothing was run" >&2; return 2; }
-        holder=$(head -n 1 "$lock" 2>/dev/null)
-        if [ "$waited" -ge "$POOL_WAIT_S" ]; then
-            echo "$who: another build still has this machine's turn after ${waited}s (${holder:-unknown holder}); nothing was run. Run again when it ends (CODESCOUT_GATE_ONE_BUILD)" >&2
-            gate_pool_event turn_refused who="$who" waited_s="$waited" holder="$holder"
+
+    # Fast path: if no older live ticket is queued, try turn.lock directly without creating a ticket.
+    if ! _gate_turn_ahead "$who" "$qdir" ""; then
+        exec {GATE_TURN_FD}>&-; unset GATE_TURN_FD
+        return 2
+    fi
+    if [ "$GATE_TURN_AHEAD" -eq 0 ]; then
+        rc=0; flock -n "$GATE_TURN_FD" || rc=$?
+        if [ "$rc" -eq 0 ]; then
+            # Re-check the queue once while holding turn.lock so a waiter that finished
+            # enqueueing during our fast-path attempt is not jumped.
+            if ! _gate_turn_ahead "$who" "$qdir" ""; then
+                exec {GATE_TURN_FD}>&-; unset GATE_TURN_FD
+                return 2
+            fi
+            if [ "$GATE_TURN_AHEAD" -eq 0 ]; then
+                printf '%s pid %s in %s since %s\n' "$who" "$mypid" "$PWD" "$(date '+%H:%M:%S')" > "$lock"
+                export CODESCOUT_GATE_TURN="$lock"
+                return 0
+            fi
+            flock -u "$GATE_TURN_FD" 2>/dev/null || { exec {GATE_TURN_FD}>&-; exec {GATE_TURN_FD}>>"$lock" || return 2; }
+        elif [ "$rc" -ne 1 ]; then
+            echo "$who: flock failed with exit $rc; nothing was run" >&2
             exec {GATE_TURN_FD}>&-; unset GATE_TURN_FD
             return 2
         fi
-        [ "$waited" -gt 0 ] || echo "$who: one build at a time on this machine (CODESCOUT_GATE_ONE_BUILD): waiting up to ${POOL_WAIT_S}s for ${holder:-another build}, no slot held" >&2
-        sleep "$POOL_POLL_S"; waited=$((waited + POOL_POLL_S))
+    fi
+
+    # Contended: if POOL_WAIT_S is 0, refuse immediately without enqueueing a ticket.
+    if [ "$POOL_WAIT_S" -eq 0 ]; then
+        holder=$(head -n 1 "$lock" 2>/dev/null || true)
+        if [ "$GATE_TURN_AHEAD" -gt 0 ]; then
+            echo "$who: $GATE_TURN_AHEAD older run(s) are already queued for this machine's turn (last holder: ${holder:-unknown}); nothing was run. Run again when they end (CODESCOUT_GATE_ONE_BUILD)" >&2
+        else
+            echo "$who: another build still has this machine's turn after 0s (${holder:-unknown holder}); nothing was run. Run again when it ends (CODESCOUT_GATE_ONE_BUILD)" >&2
+        fi
+        gate_pool_event turn_refused who="$who" waited_s=0 holder="$holder"
+        exec {GATE_TURN_FD}>&-; unset GATE_TURN_FD
+        return 2
+    fi
+
+    _gt_old_exit=$(trap -p EXIT)
+    _gt_old_int=$(trap -p INT)
+    _gt_old_term=$(trap -p TERM)
+    _gt_old_hup=$(trap -p HUP)
+    _gate_turn_install_traps "$_gt_old_exit" "$_gt_old_int" "$_gt_old_term" "$_gt_old_hup"
+
+    if ! _gate_turn_ticket_make "$who" "$qdir"; then
+        _gate_turn_cleanup_ticket
+        _gate_turn_restore_traps "$_gt_old_exit" "$_gt_old_int" "$_gt_old_term" "$_gt_old_hup"
+        exec {GATE_TURN_FD}>&-; unset GATE_TURN_FD
+        return 2
+    fi
+
+    # Cap per-iteration sleep at 10s so queued waiters heartbeat well under the 35s staleness cutoff
+    # and a head waiter with a large CODESCOUT_GATE_POOL_POLL_S never leaves the machine idle for minutes.
+    step="$POOL_POLL_S"
+    [ "$step" -le 10 ] || step=10
+
+    while :; do
+        # Refresh ticket mtime on every poll so peers can tell a live waiter from a SIGSTOPped one.
+        touch -- "$_GATE_TURN_TICKET" 2>/dev/null || true
+        # Read holder BEFORE scanning the queue; because a winner unlinks its ticket BEFORE writing
+        # its holder line, any peer seeing the new holder is guaranteed not to double-count its ticket.
+        holder=$(head -n 1 "$lock" 2>/dev/null || true)
+        if ! _gate_turn_ahead "$who" "$qdir" "$_GATE_TURN_TICKET"; then
+            _gate_turn_cleanup_ticket
+            _gate_turn_restore_traps "$_gt_old_exit" "$_gt_old_int" "$_gt_old_term" "$_gt_old_hup"
+            exec {GATE_TURN_FD}>&-; unset GATE_TURN_FD
+            return 2
+        fi
+        if [ "$GATE_TURN_AHEAD" -eq 0 ]; then
+            rc=0; flock -n "$GATE_TURN_FD" || rc=$?
+            if [ "$rc" -eq 0 ]; then
+                # Unlink our ticket BEFORE writing the new holder line (while holding turn.lock).
+                _gate_turn_cleanup_ticket
+                printf '%s pid %s in %s since %s\n' "$who" "$mypid" "$PWD" "$(date '+%H:%M:%S')" > "$lock"
+                _gate_turn_restore_traps "$_gt_old_exit" "$_gt_old_int" "$_gt_old_term" "$_gt_old_hup"
+                export CODESCOUT_GATE_TURN="$lock"
+                [ "$waited" -eq 0 ] || gate_pool_event turn_waited who="$who" waited_s="$waited" holder="$holder"
+                return 0
+            fi
+            if [ "$rc" -ne 1 ]; then
+                echo "$who: flock failed with exit $rc; nothing was run" >&2
+                _gate_turn_cleanup_ticket
+                _gate_turn_restore_traps "$_gt_old_exit" "$_gt_old_int" "$_gt_old_term" "$_gt_old_hup"
+                exec {GATE_TURN_FD}>&-; unset GATE_TURN_FD
+                return 2
+            fi
+            # Safe to refresh holder when GATE_TURN_AHEAD == 0 (we are already queue position 1).
+            holder=$(head -n 1 "$lock" 2>/dev/null || true)
+        fi
+
+        if [ "$waited" -ge "$POOL_WAIT_S" ]; then
+            if [ "$GATE_TURN_AHEAD" -gt 0 ]; then
+                echo "$who: $GATE_TURN_AHEAD older run(s) still ahead in queue after ${waited}s (last holder: ${holder:-unknown}); nothing was run. Run again when they end (CODESCOUT_GATE_ONE_BUILD)" >&2
+            else
+                echo "$who: another build still has this machine's turn after ${waited}s (${holder:-unknown holder}); nothing was run. Run again when it ends (CODESCOUT_GATE_ONE_BUILD)" >&2
+            fi
+            gate_pool_event turn_refused who="$who" waited_s="$waited" holder="$holder"
+            _gate_turn_cleanup_ticket
+            _gate_turn_restore_traps "$_gt_old_exit" "$_gt_old_int" "$_gt_old_term" "$_gt_old_hup"
+            exec {GATE_TURN_FD}>&-; unset GATE_TURN_FD
+            return 2
+        fi
+        if [ "$waited" -eq 0 ]; then
+            if [ "$GATE_TURN_AHEAD" -gt 0 ]; then
+                echo "$who: one build at a time on this machine (CODESCOUT_GATE_ONE_BUILD): waiting up to ${POOL_WAIT_S}s (queue position $((GATE_TURN_AHEAD + 1)), $GATE_TURN_AHEAD older run(s) queued; last holder: ${holder:-unknown}), no slot held" >&2
+            else
+                echo "$who: one build at a time on this machine (CODESCOUT_GATE_ONE_BUILD): waiting up to ${POOL_WAIT_S}s for ${holder:-another build}, no slot held" >&2
+            fi
+            last_holder="$holder"
+        elif [ -n "$holder" ] && [ "$holder" != "$last_holder" ]; then
+            if [ "$GATE_TURN_AHEAD" -gt 0 ]; then
+                echo "$who: still waiting (${waited}s/${POOL_WAIT_S}s, queue position $((GATE_TURN_AHEAD + 1)), $GATE_TURN_AHEAD older run(s) queued): last holder is now $holder" >&2
+            else
+                echo "$who: still waiting (${waited}s/${POOL_WAIT_S}s, queue position 1): turn is now held by $holder" >&2
+            fi
+            last_holder="$holder"
+        fi
+        # Sleep in the background with both lock fds closed so signals interrupt wait immediately
+        # and the sleep process never holds a lock fd.
+        sleep_start=$SECONDS
+        sleep "$step" {GATE_TURN_FD}>&- {_GATE_TURN_TICKET_FD}>&- &
+        _GATE_TURN_SLEEP_PID=$!
+        wait_rc=0; wait "$_GATE_TURN_SLEEP_PID" 2>/dev/null || wait_rc=$?
+        if [ "$wait_rc" -ge 128 ]; then
+            # Interrupted by a returning caller signal trap: stop the leftover sleep child
+            # and account only for actual elapsed seconds before re-polling.
+            kill "$_GATE_TURN_SLEEP_PID" 2>/dev/null || true
+            wait "$_GATE_TURN_SLEEP_PID" 2>/dev/null || true
+            _GATE_TURN_SLEEP_PID=""
+            waited=$((waited + SECONDS - sleep_start))
+        else
+            _GATE_TURN_SLEEP_PID=""
+            waited=$((waited + step))
+        fi
     done
-    printf '%s pid %s in %s since %s\n' "$who" "$$" "$PWD" "$(date '+%H:%M:%S')" > "$lock"
-    export CODESCOUT_GATE_TURN="$lock"
-    [ "$waited" -eq 0 ] || gate_pool_event turn_waited who="$who" waited_s="$waited" holder="$holder"
-    return 0
 }
 
 # lease_gate_target <who> [slot] — lease a cargo target dir and export CARGO_TARGET_DIR. Sets
@@ -1299,12 +1597,19 @@ sccache_server_start() {
     local log="${SCCACHE_ERROR_LOG-${HOME:-}/.cache/sccache-server.log}" idle="${SCCACHE_IDLE_TIMEOUT:-}"
     [ -n "$idle" ] || idle=$(sed -n 's/^SCCACHE_IDLE_TIMEOUT *= *"\([0-9]*\)".*/\1/p' \
         "$(dirname "${BASH_SOURCE[0]}")/../.cargo/config.toml" 2>/dev/null) || :
-    if { : >> "$log"; } 2>/dev/null; then
-        SCCACHE_IDLE_TIMEOUT="${idle:-600}" SCCACHE_ERROR_LOG="$log" SCCACHE_LOG="${SCCACHE_LOG-sccache::server=info}" \
-            sccache --start-server >/dev/null 2>&1
-    else
-        (unset SCCACHE_ERROR_LOG; SCCACHE_IDLE_TIMEOUT="${idle:-600}" sccache --start-server) >/dev/null 2>&1
-    fi
+    # Close leased lock fds before starting the daemon so sccache can never inherit and hold
+    # slot-N.lock or turn.lock past the end of this run.
+    (
+        [ -z "${SLOT_FD:-}" ] || exec {SLOT_FD}>&-
+        [ -z "${GATE_TURN_FD:-}" ] || exec {GATE_TURN_FD}>&-
+        if { : >> "$log"; } 2>/dev/null; then
+            SCCACHE_IDLE_TIMEOUT="${idle:-600}" SCCACHE_ERROR_LOG="$log" SCCACHE_LOG="${SCCACHE_LOG-sccache::server=info}" \
+                sccache --start-server
+        else
+            unset SCCACHE_ERROR_LOG
+            SCCACHE_IDLE_TIMEOUT="${idle:-600}" sccache --start-server
+        fi
+    ) >/dev/null 2>&1
 }
 
 sccache_server_fix() {
