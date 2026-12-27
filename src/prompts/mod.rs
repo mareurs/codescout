@@ -3638,7 +3638,7 @@ mod tests {
     /// fit the persistent instructions channel, so it arrives once, in a tool response. The
     /// ratchet keeps it from growing back into a copy of the other surfaces.
     // cap-class: NOT_A_CAP — test-only ratchet asserting a document's size; it bounds no runtime path
-    const SYSTEM_PROMPT_BYTE_BUDGET: usize = 1_100;
+    const SYSTEM_PROMPT_BYTE_BUDGET: usize = 800;
 
     /// Whether a ratcheted `budget` sits within [`MAX_RATCHET_SLACK`] of the `len` it bounds.
     fn ratchet_slack_verdict(label: &str, len: usize, budget: usize) -> Result<(), String> {
