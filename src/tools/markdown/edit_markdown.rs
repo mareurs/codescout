@@ -96,7 +96,7 @@ pub(crate) async fn edit(input: Value, ctx: &ToolContext) -> Result<Value> {
             &input,
             "heading",
             &[],
-            "Name the section to edit, e.g. heading=\"## Section\". For multiple edits use edits=[{heading, action, content}].",
+            "Name the section to edit, e.g. heading=\"## Section\". For multiple edits use edits=[{heading, action, body}].",
         )?;
         // 1-indexed selector among identical headings — the only way to reach
         // either of two byte-identical ones. See `HeadingQuery`.

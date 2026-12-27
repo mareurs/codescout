@@ -231,58 +231,64 @@ async fn edit_file_takes_body_and_still_accepts_content_as_an_alias() {
     }
 }
 
-/// The deliberate ASYMMETRY, pinned so nobody "fixes" it into consistency
-/// without meeting the argument. `edits[]` ITEMS keep `content` while the
-/// tool's own parameter is `body`, because `normalize_params` rewrites
-/// top-level keys only, so a renamed item key would have no alias to repair it.
-///
-/// The `body` on the same call is not decoration: it is what makes this a test
-/// of the asymmetry rather than of batch mode, and it fails if a future change
-/// unifies the two spellings in either direction.
+/// An `edits[]` item names its section text `body`, as the top level does. `content` is accepted
+/// too (batch callers use it), and an item with both is refused: it has no single reading.
+/// `usage.db`, 2026-11-28 to 2026-12-28: 20 of 20 items that said `body` were refused.
 #[tokio::test]
-async fn a_batch_item_keeps_content_while_the_tool_parameter_is_body() {
+async fn a_batch_item_takes_body_or_content_and_refuses_both() {
     let (dir, ctx) = project_ctx().await;
     let file = dir.path().join("batch.md");
-    std::fs::write(&file, "# A\n\nold a\n\n# B\n\nold b\n").unwrap();
+    let original = "# A\n\nold a\n\n# B\n\nold b\n";
+    for key in ["body", "content"] {
+        std::fs::write(&file, original).unwrap();
+        for (action, text) in [("replace", "new a"), ("insert_after", "# C\n\nnew c\n")] {
+            super::edit_markdown::edit(
+                json!({
+                    "path": file.to_str().unwrap(),
+                    "edits": [{ "heading": "# A", "action": action, key: text }],
+                }),
+                &ctx,
+            )
+            .await
+            .unwrap_or_else(|e| panic!("{key} with {action}: {e}"));
+        }
+        let after = std::fs::read_to_string(&file).unwrap();
+        for part in ["new a", "new c", "old b"] {
+            assert!(after.contains(part), "{key}: {part} is missing: {after}");
+        }
+        assert!(!after.contains("old a"), "{key}: {after}");
 
-    super::edit_markdown::edit(
-        json!({
-            "path": file.to_str().unwrap(),
-            "edits": [
-                { "heading": "# A", "action": "replace", "content": "new a" },
-            ],
-        }),
-        &ctx,
-    )
-    .await
-    .expect("an edits[] item must still be spelled `content`");
+        let msg = format!(
+            "{:?}",
+            super::edit_markdown::edit(
+                json!({
+                    "path": file.to_str().unwrap(),
+                    "edits": [{ "heading": "# B", "action": "edit", "old_string": "old b", key: "x" }],
+                }),
+                &ctx,
+            )
+            .await
+        );
+        assert!(
+            msg.contains(&format!("Rename {key} to new_string")),
+            "the refusal must name the key that the caller used: {msg}"
+        );
+    }
 
-    let after = std::fs::read_to_string(&file).unwrap();
-    assert!(after.contains("new a"), "item content must apply: {after}");
-    assert!(
-        after.contains("old b"),
-        "untargeted section intact: {after}"
+    std::fs::write(&file, original).unwrap();
+    let msg = format!(
+        "{:?}",
+        super::edit_markdown::edit(
+            json!({
+                "path": file.to_str().unwrap(),
+                "edits": [{ "heading": "# A", "action": "replace", "body": "x", "content": "y" }],
+            }),
+            &ctx,
+        )
+        .await
     );
-
-    // And the top-level key on the SAME tool is `body`, not `content` — the
-    // control that makes the assertion above an asymmetry rather than a
-    // statement that nothing was renamed.
-    super::edit_markdown::edit(
-        json!({
-            "path": file.to_str().unwrap(),
-            "heading": "# B",
-            "action": "replace",
-            "body": "new b",
-        }),
-        &ctx,
-    )
-    .await
-    .expect("the top-level key must be `body`");
-    let after = std::fs::read_to_string(&file).unwrap();
-    assert!(
-        after.contains("new b"),
-        "top-level body must apply: {after}"
-    );
+    assert!(msg.contains("edits[0]: both body and content"), "{msg}");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), original);
 }
 
 /// `action="edit"` + `content` is the mistake this whole guard exists for: `content`
@@ -326,7 +332,7 @@ async fn edit_action_with_content_instead_of_new_string_is_refused_and_changes_n
     assert!(
         msg.contains("body"),
         "the error must name the key the caller actually passed AT THIS LEVEL — \
-         `body` at the top level, `content` inside edits[] — or it reads as a \
+         `body` here — or it reads as a \
          missing-param error and the caller re-sends the same key; got: {msg}"
     );
     assert_eq!(

@@ -51,7 +51,7 @@ numbers.
 | `path` | string | yes | File path relative to project root |
 | `heading` | string | yes | Section heading to target (e.g. `## Auth`) |
 | `action` | string | yes | `replace`, `insert_before`, `insert_after`, or `remove` |
-| `body` | string | for replace/insert | New section body. `content` is accepted as an alias; nested `edits[]` items still use `content`. |
+| `body` | string | for replace/insert | New section body. `content` is accepted as an alias. The same holds for an `edits[]` item. |
 
 **Actions:**
 

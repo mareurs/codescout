@@ -941,13 +941,10 @@ impl Tool for EditFile {
                             "new_string": { "type": "string" },
                             "replace_all": { "type": "boolean" },
                             "heading": { "type": "string" },
-                            "occurrence": { "type": "integer", "minimum": 1 },
-                            "action": { "type": "string", "enum": ["replace", "insert_before", "insert_after", "remove", "edit"] },
-                            "content": { "type": "string", "description": "The new section body." },
-                            "at": { "type": "string", "enum": ["end-of-section", "after-heading-line"] },
-                            "include_subsections": { "type": "boolean" }
+                            "action": { "type": "string" },
+                            "body": { "type": "string" }
                         },
-                        "description": "A text item (old_string+new_string) or a markdown item (heading+action)."
+                        "description": "A text item (old_string+new_string) or a markdown item (heading+action), with the fields above."
                     },
                     "description": "Batch, applied atomically. Every item must use the same grammar (text or markdown)."
                 }
@@ -968,8 +965,8 @@ impl Tool for EditFile {
         // same shape `edit_code` already carries, and for the same reason.
         //
         // The top-level text parameter is `body`, as on `edit_code`; `create_file` and
-        // `memory` keep `content`. `edits[]` ITEMS keep `content`, and `normalize_params`
-        // rewrites top-level keys only, so it would not repair an item.
+        // `memory` keep `content`. An `edits[]` item says `body` too; `normalize_params` rewrites
+        // top-level keys only, so `section_edit::item_body_key` accepts `content` there.
         &[
             ("file_path", "path"),
             ("relative_path", "path"),

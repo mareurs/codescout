@@ -130,7 +130,7 @@ pub(crate) fn plan_section_edit<'q, Q: Into<crate::markdown::headings::HeadingQu
     match action {
         "replace" => {
             let new = new_content
-                .ok_or_else(|| anyhow::anyhow!("the section body is required for the 'replace' action — `body` at the top level, `content` inside edits[] (it overwrites the whole section body); for a scoped text swap pass action='edit' with old_string + new_string"))?;
+                .ok_or_else(|| anyhow::anyhow!("the section body is required for the 'replace' action — `body` in edit_file, `content` in doc's body_edits[] (it overwrites the whole section body); for a scoped text swap pass action='edit' with old_string + new_string"))?;
 
             // F-7: prompt-marker-preservation gate.
             // The section's body may contain `<!-- @surface NAME -->`,
@@ -287,7 +287,7 @@ pub(crate) fn plan_section_edit<'q, Q: Into<crate::markdown::headings::HeadingQu
 
         "insert_before" => {
             let new = new_content.ok_or_else(|| {
-                anyhow::anyhow!("the section body is required for the insert_before action — `body` at the top level, `content` inside edits[]")
+                anyhow::anyhow!("the section body is required for the insert_before action — `body` in edit_file, `content` in doc's body_edits[]")
             })?;
             // `insert_before` adds a SIBLING section, and `heading` names the ANCHOR, not the
             // new section's title. The splice lands at the anchor's line start, which is the
@@ -329,7 +329,7 @@ pub(crate) fn plan_section_edit<'q, Q: Into<crate::markdown::headings::HeadingQu
 
         "insert_after" => {
             let new = new_content.ok_or_else(|| {
-                anyhow::anyhow!("the section body is required for the insert_after action — `body` at the top level, `content` inside edits[]")
+                anyhow::anyhow!("the section body is required for the insert_after action — `body` in edit_file, `content` in doc's body_edits[]")
             })?;
             let insert_idx = match at.unwrap_or("end-of-section") {
                 "end-of-section" => end_idx,
@@ -583,14 +583,9 @@ pub(crate) fn subsection_guard_error(
 /// `prefix` locates the entry for batch callers (`"edits[3]: "`,
 /// `"body_edits[0]: "`) and is empty for the single-edit path.
 ///
-/// `body_key` is the name of the whole-section text key AT THIS LEVEL, and it is
-/// a parameter rather than a constant because the two levels genuinely differ:
-/// `edit_file`'s top-level parameter is `body`, while an `edits[]` / `body_edits[]`
-/// ITEM keeps `content`. Checking both spellings everywhere
-/// was the alternative and was rejected: each level would carry one branch no
-/// caller can reach, and the remedy text below would have to name a key the
-/// caller cannot pass — the shape this repo records as untested residue that
-/// reads as coverage.
+/// `body_key` is the whole-section text key the caller used, so that the remedy text below
+/// names a key that is in the call: `body` in `edit_file` (an `edits[]` item may also say
+/// `content`, see [`item_body_key`]), `content` in `doc`'s `body_edits[]`.
 ///
 /// See `docs/issues/archive/2026-08-17-edit-markdown-edit-action-deletes-when-new-string-is-omitted.md`.
 pub(crate) fn require_new_string<'a>(
@@ -817,6 +812,21 @@ pub(crate) fn apply_planned_edits(original: &str, mut edits: Vec<PlannedEdit>) -
     normalize_trailing_newline(&out)
 }
 
+/// The key that holds the whole-section text of one `edits[]` item: `body`, as at the top level
+/// of `edit_file`, or `content`, which is also accepted. An item that holds both has no single
+/// reading and is refused.
+fn item_body_key(edit: &Value, i: usize) -> Result<&'static str> {
+    match (edit.get("body").is_some(), edit.get("content").is_some()) {
+        (true, true) => Err(RecoverableError::with_hint(
+            format!("edits[{i}]: both body and content are given"),
+            "They name the same section text. Pass body only.",
+        )
+        .into()),
+        (false, true) => Ok("content"),
+        _ => Ok("body"),
+    }
+}
+
 /// Plan a whole `edits[]` batch against a single, unmutated `snapshot`.
 ///
 /// Every entry resolves its `heading` against `snapshot` — never against a
@@ -851,6 +861,7 @@ pub(crate) fn plan_batch(snapshot: &str, edits: &[Value], force: bool) -> Result
             )
         })?;
         require_dispatchable_action(action, &format!("edits[{i}]: "))?;
+        let body_key = item_body_key(edit, i)?;
         // 1-indexed selector among identical headings. Absent keeps today's contract:
         // one match resolves, several are an ambiguity error.
         let query = crate::markdown::headings::HeadingQuery::new(
@@ -862,7 +873,7 @@ pub(crate) fn plan_batch(snapshot: &str, edits: &[Value], force: bool) -> Result
             let old_string = edit["old_string"].as_str().ok_or_else(|| {
                 anyhow::anyhow!("edits[{}]: old_string is required for action='edit'", i)
             })?;
-            let new_string = require_new_string(edit, &format!("edits[{i}]: "), "content")?;
+            let new_string = require_new_string(edit, &format!("edits[{i}]: "), body_key)?;
             let replace_all = edit["replace_all"].as_bool().unwrap_or(false);
             plan_scoped_edit(
                 snapshot,
@@ -893,7 +904,7 @@ pub(crate) fn plan_batch(snapshot: &str, edits: &[Value], force: bool) -> Result
                 &off,
                 query,
                 action,
-                edit["content"].as_str(),
+                edit[body_key].as_str(),
                 edit["at"].as_str(),
                 force,
                 i,
