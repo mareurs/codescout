@@ -1116,7 +1116,7 @@ pub(crate) fn format_gathered_project_data(ctx: &OnboardingContext) -> String {
         // The synthesis step of a workspace reads this after the printed steps built the index.
         out.push_str(
             "**Semantic index:** not built when this was written. If it still is not, \
-             run `codescout index` (a background job on a large repository): \
+             run `codescout index` (with `run_in_background=true` on a large repository): \
              `search_by_description` finds nothing without it.\n\n",
         );
     }

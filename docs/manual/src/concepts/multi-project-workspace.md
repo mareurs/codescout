@@ -23,7 +23,10 @@ The `languages` and `depends_on` fields are optional: `languages` restricts whic
 servers are started for the project; `depends_on` lists project IDs whose symbols are
 visible during cross-project navigation.
 
-Each project gets its own LSP servers, memory store, and semantic index.
+Each project gets its own LSP servers and memory store. The semantic index is one for the
+workspace: `codescout index` at the root covers the files of every project, and a search with
+`project_id` reads the part under that project's directory. `codescout index -p <project root>`
+gives a project an index of its own, which its searches then use instead.
 
 ### Declared projects and discovered projects
 

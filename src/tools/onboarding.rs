@@ -2533,7 +2533,7 @@ mod tests {
         std::fs::write(root.join("worker/app.py"), "def run(): pass\n").unwrap();
 
         let ctx = project_ctx(&root).await;
-        let blocks = Onboarding.answer_blocks(json!({}), &ctx).await.unwrap().0;
+        let (blocks, val) = Onboarding.answer_blocks(json!({}), &ctx).await.unwrap();
         assert_eq!(blocks.len(), 1, "{blocks:?}");
         let text = blocks[0].as_text().map(|t| t.text.as_str()).unwrap_or("");
         let parsed: Value = serde_json::from_str(text).expect("one JSON block");
@@ -2555,6 +2555,13 @@ mod tests {
         let instructions = parsed["instructions"]
             .as_str()
             .expect("workspace instructions");
+        // The index step follows the probe, whatever this machine's retrieval store answers.
+        assert_eq!(
+            instructions.contains("codescout index"),
+            index_is_missing(&val["index_status"]),
+            "{}: {instructions}",
+            val["index_status"]
+        );
         let synthesis_rel = parsed["synthesis_prompt_path"]
             .as_str()
             .expect("synthesis_prompt_path");

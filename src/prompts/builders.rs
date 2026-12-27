@@ -874,9 +874,9 @@ pub(crate) fn build_workspace_instructions(
 ) -> String {
     // The project prompts search the index, so it is built before the first of them is read.
     let index_first = if index_missing {
-        "Run `codescout index` and wait for it (a background job on a large repository): the \
-         semantic\n  index is not built, and the project prompts search it. If it fails, go on: \
-         they use `grep`.\n  Then "
+        "Run `codescout index` and wait for it (with `run_in_background=true` on a large \
+         repository):\n  the semantic index is not built, and the project prompts search it. If \
+         it fails, go on: they\n  use `grep`. Then "
     } else {
         ""
     };
