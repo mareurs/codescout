@@ -601,6 +601,98 @@ for mode in "" --shared; do
 done
 exec {HELD30}>&-
 
+# 31. Linked worktree uses the main checkout's `<main>.worktrees` pool (creating NO
+#     `<linked>.worktrees` beside itself), still probes the linked worktree's own HEAD
+#     plus uncommitted tracked/untracked changes (not main's), shares the slot with main,
+#     and leaves no orphan worktrees or locks after `git worktree remove`.
+R=$(newrepo)
+WT="$R/.worktrees/feat"
+git -C "$R" worktree add -q -b feat "$WT" HEAD
+printf 'fn a() {\n    branch_guard();\n    return;\n}\n' > "$WT/src/lib.rs"
+printf '// COMMITTED-ON-BRANCH\n' > "$WT/src/branch_only.rs"
+git -C "$WT" add -A >/dev/null; git -C "$WT" commit -qm feat-commit
+printf 'fn a() {\n    branch_guard();\n    return;\n}\n// DIRTY-IN-LINKED-WT\n' > "$WT/src/lib.rs"
+printf '// UNTRACKED-IN-LINKED-WT\n' > "$WT/src/wt_untracked.rs"
+run "$WT" "$SID" --file src/lib.rs --find 'branch_guard();' --replace '' \
+    -- sh -c 'cat src/lib.rs src/branch_only.rs src/wt_untracked.rs 2>/dev/null; echo "running 1 test"; echo "test result: ok. 1 passed"'
+eq   "31 linked worktree probe succeeds" "$RC" "0"
+eq   "31 slot lives in main checkout's pool" "$(tree_of "$OUT")" "$R.worktrees/mutation-slot-0"
+eq   "31 no sibling pool created beside linked worktree" "$([ -e "$WT.worktrees" ] && echo exists || echo absent)" "absent"
+has  "31 probes linked worktree's own committed files" "$OUT" "COMMITTED-ON-BRANCH"
+has  "31 carries linked worktree's uncommitted tracked edit" "$OUT" "DIRTY-IN-LINKED-WT"
+has  "31 carries linked worktree's untracked file" "$OUT" "UNTRACKED-IN-LINKED-WT"
+eq   "31 main checkout is untouched" "$(grep -c 'guard();' "$R/src/lib.rs")" "1"
+eq   "31 linked worktree is untouched" "$(grep -c 'branch_guard();' "$WT/src/lib.rs")" "1"
+# A subsequent probe from the main checkout reuses the same slot and resets it to main's HEAD.
+run "$R" "$SID" --file src/lib.rs --find 'guard();' --replace '' \
+    -- sh -c '[ -e src/branch_only.rs ] && echo STALE-BRANCH-FILE || echo CLEAN-MAIN; echo "running 1 test"'
+eq   "31 main checkout probe succeeds" "$RC" "0"
+eq   "31 main checkout reuses the same slot" "$(tree_of "$OUT")" "$R.worktrees/mutation-slot-0"
+eq   "31 only one probe worktree exists" "$(probe_trees "$R")" "1"
+has  "31 slot reset to main HEAD drops branch-only file" "$OUT" "CLEAN-MAIN"
+# Cleaning and removing the linked worktree leaves no orphan worktrees or locks beside it.
+git -C "$WT" checkout -- . && rm -f "$WT/src/wt_untracked.rs"
+git -C "$R" worktree remove "$WT" 2>/dev/null; RM_RC=$?
+eq   "31 git worktree remove succeeds cleanly" "$RM_RC" "0"
+eq   "31 linked worktree is gone" "$([ -e "$WT" ] && echo exists || echo gone)" "gone"
+eq   "31 no orphan .worktrees dir beside removed worktree" "$([ -e "$WT.worktrees" ] && echo exists || echo absent)" "absent"
+eq   "31 git worktree list holds only main and main's slot-0" "$(git -C "$R" worktree list | wc -l | tr -d ' ')" "2"
+
+# 32. Reusing an ALREADY-EXISTING main-created slot from a linked worktree resets it to
+#     the linked worktree's own HEAD (the `else` branch of slot creation).
+R=$(newrepo)
+run "$R" "$SID" --file src/lib.rs --find 'guard();' --replace '' -- true
+eq   "32 main creates slot-0 first" "$(tree_of "$OUT")" "$R.worktrees/mutation-slot-0"
+WT="$R/.worktrees/wt-reuse"
+git -C "$R" worktree add -q -b wt-reuse "$WT" HEAD
+printf 'fn a() {\n    wt_reuse_guard();\n    return;\n}\n' > "$WT/src/lib.rs"
+git -C "$WT" add -A >/dev/null; git -C "$WT" commit -qm wt-reuse-commit
+run "$WT" "$SID" --file src/lib.rs --find 'wt_reuse_guard();' --replace '' \
+    -- sh -c 'cat src/lib.rs; echo "running 1 test"'
+eq   "32 linked worktree reuses slot-0 and probes its own HEAD" "$RC" "0"
+eq   "32 reused tree is main's slot-0" "$(tree_of "$OUT")" "$R.worktrees/mutation-slot-0"
+eq   "32 no sibling pool created beside linked worktree" "$([ -e "$WT.worktrees" ] && echo exists || echo absent)" "absent"
+hasnt "32 mutation applied in reused slot" "$OUT" "wt_reuse_guard();"
+
+# 33. Concurrent runs from main checkout and a linked worktree share the main pool without
+#     colliding, and tending from the linked worktree reclaims extra slots in the main pool.
+R=$(newrepo)
+WT="$R/.worktrees/wt-conc"
+git -C "$R" worktree add -q -b wt-conc "$WT" HEAD
+printf 'fn a() {\n    conc_guard();\n    return;\n}\n' > "$WT/src/lib.rs"
+git -C "$WT" add -A >/dev/null; git -C "$WT" commit -qm wt-conc-commit
+: > "$WORK/hold-wt33"
+( cd "$R" && CLAUDE_CODE_SESSION_ID=sid-main exec "$PROBE" --file src/lib.rs --find 'guard();' \
+    --replace '' -- bash -c "$(hold_cmd wt33)" ) > "$WORK/out-wt33" 2>&1 & BGPIDS+=("$!")
+if wait_for "$WORK/started-wt33"; then
+    BGPIDS+=("$(cat "$WORK/cmd-wt33.pid")")
+    run "$WT" sid-wt --file src/lib.rs --find 'conc_guard();' --replace '' -- true
+    TMAIN=$(tree_of "$(cat "$WORK/out-wt33")"); TWT=$(tree_of "$OUT")
+    eq "33 main holds slot-0" "$TMAIN" "$R.worktrees/mutation-slot-0"
+    eq "33 concurrent linked worktree leases slot-1 in main pool" "$TWT" "$R.worktrees/mutation-slot-1"
+    eq "33 no sibling pool created beside linked worktree" "$([ -e "$WT.worktrees" ] && echo exists || echo absent)" "absent"
+else
+    FAIL=$((FAIL + 1)); echo "FAIL: 33 holder never started: $(cat "$WORK/out-wt33")"
+fi
+rm -f "$WORK/hold-wt33"; wait 2>/dev/null
+OUT=$(cd "$WT" && CODESCOUT_PROBE_POOL_KEEP=1 CLAUDE_CODE_SESSION_ID=sid-wt "$PROBE" \
+    --file src/lib.rs --find 'conc_guard();' --replace '' -- true 2>&1)
+eq   "33 tending from linked worktree reclaims slot-1 in main pool" "$(probe_trees "$R")" "1"
+eq   "33 slot-1 directory is gone" "$([ -e "$R.worktrees/mutation-slot-1" ] && echo kept || echo gone)" "gone"
+
+# 34. Linked worktree of a bare repository puts slots in `<bare>.worktrees`, not `<linked>.worktrees`.
+SRC34=$(newrepo)
+BARE34="$WORK/bare$RANDOM.git"
+BWT34="$WORK/bare-wt$RANDOM"
+git clone -q --bare "$SRC34" "$BARE34"
+git -C "$BARE34" worktree add -q "$BWT34" -b bare-feat
+run "$BWT34" "$SID" --file src/lib.rs --find 'guard();' --replace '' -- true
+eq   "34 bare-repo linked worktree probe succeeds" "$RC" "0"
+eq   "34 slot lives beside the bare repo" "$(tree_of "$OUT")" "$BARE34.worktrees/mutation-slot-0"
+eq   "34 no sibling pool created beside bare-repo linked worktree" "$([ -e "$BWT34.worktrees" ] && echo exists || echo absent)" "absent"
+git -C "$BARE34" worktree remove "$BWT34" 2>/dev/null; RM34_RC=$?
+eq   "34 bare-repo linked worktree removes cleanly" "$RM34_RC" "0"
+
 echo
 echo "mutation-probe: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ] || exit 1

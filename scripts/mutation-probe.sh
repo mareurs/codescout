@@ -162,6 +162,39 @@ mkdir -p "$MARKER_DIR"
 . "$(dirname "${BASH_SOURCE[0]}")/slot-pool.sh" || exit 2
 gate_turn_take mutation-probe || exit 2
 
+# Resolve the root that owns the slot pool. When invoked from a linked worktree
+# (`.worktrees/<name>` or elsewhere), return the main checkout root so slots live
+# in `<main>.worktrees` and are shared and tended across the repository instead of
+# leaving an orphaned `<linked>.worktrees` tree and lock file behind after
+# `git worktree remove`. When not in a linked worktree (`git_dir == common`, including
+# the main checkout and a submodule's primary tree), return `$root`. For a linked
+# worktree of a bare repository, return the bare common dir so slots sit beside it.
+resolve_pool_root() {
+    local root="$1" common git_dir
+    common=$(git -C "$root" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || {
+        common=$(git -C "$root" rev-parse --git-common-dir 2>/dev/null) || { printf '%s\n' "$root"; return 0; }
+        if [ "${common#/}" = "$common" ]; then
+            common=$(cd "$root" && cd "$common" 2>/dev/null && pwd -P) || { printf '%s\n' "$root"; return 0; }
+        fi
+    }
+    git_dir=$(git -C "$root" rev-parse --path-format=absolute --git-dir 2>/dev/null) || {
+        git_dir=$(git -C "$root" rev-parse --git-dir 2>/dev/null) || git_dir=""
+        if [ -n "$git_dir" ] && [ "${git_dir#/}" = "$git_dir" ]; then
+            git_dir=$(cd "$root" && cd "$git_dir" 2>/dev/null && pwd -P) || git_dir=""
+        fi
+    }
+    common="${common%/}"
+    git_dir="${git_dir%/}"
+    if [ -n "$git_dir" ] && [ "$git_dir" = "$common" ]; then
+        printf '%s\n' "$root"
+        return 0
+    fi
+    case "$common" in
+        ?*/.git) printf '%s\n' "${common%/.git}" ;;
+        *)       printf '%s\n' "$common" ;;
+    esac
+}
+
 if [ "$SHARED" -eq 1 ]; then
     TREE="$ROOT"; MODE="shared"
 else
@@ -173,7 +206,7 @@ else
     # This tree is built with the full debug info and the incremental state, which made a slot of 29 to 31 GB, so the
     # default of the gate slots would empty it at every run.
     SLOT_CEILING_MB_DEFAULT=49152
-    POOL="${ROOT}.worktrees"
+    POOL="$(resolve_pool_root "$ROOT").worktrees"
     slot_lease "$POOL" mutation-slot- mutation-probe || exit 2
     TREE="$SLOT_DIR"; MODE="isolated"
 fi
