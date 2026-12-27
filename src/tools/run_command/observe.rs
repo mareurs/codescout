@@ -71,8 +71,17 @@ use crate::usage::declared_effect;
 const SNAPSHOT_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// Tighter per-snapshot budget for `write`-overlay `git status` so a slow or huge untracked tree
-/// never burns multiple seconds of foreground latency.
+/// never burns multiple seconds of foreground latency. Relaxed under `cfg(test)` so loaded
+/// parallel test runs do not flake.
+#[cfg(not(test))]
 const OVERLAY_SNAPSHOT_TIMEOUT: Duration = Duration::from_millis(500);
+#[cfg(test)]
+const OVERLAY_SNAPSHOT_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Tolerance for kernel coarse-clock lag (`CLOCK_REALTIME_COARSE` vs `CLOCK_REALTIME`, typically
+/// 1–4 ms on Linux) when checking whether a path newly appearing in `git status` was actually
+/// touched on disk during this command.
+const COARSE_CLOCK_TOLERANCE_NS: i128 = 20_000_000; // 20 ms
 
 /// Maximum changed working-tree paths recorded into `overlay_edit` by one `run_command` call.
 // cap-class: NOT_A_CAP — bounds best-effort internal `overlay_edit` rows written per shell command; never shapes or truncates the command's response payload
@@ -82,14 +91,44 @@ const MAX_OVERLAY_SHELL_EDITS: usize = 256;
 // cap-class: NOT_A_CAP — bounds best-effort internal `symlink_metadata` stat work per write-overlay snapshot so huge dirty trees skip overlay tracking cleanly without delaying or shaping the command response
 const MAX_OVERLAY_STATUS_ENTRIES: usize = 2048;
 
+/// File metadata snapshot used to detect on-disk mutations even when `git status` letters stay
+/// identical (e.g. rewriting an already-dirty file with the same length, `cp -p`, or `mv`), and
+/// to reject index-only additions (`git reset --soft HEAD~1`, `git rm --cached`) whose inode was
+/// never touched during the command.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct FileStat {
+    len: u64,
+    mtime_ns: i128,
+    #[cfg(unix)]
+    ctime_ns: i128,
+    #[cfg(unix)]
+    ino: u64,
+}
+
+impl FileStat {
+    /// Change timestamp compared against `started_ns` for paths newly appearing in `after`:
+    /// `ctime` on Unix (updated by writes, `mv`, `cp -p`, and inode replacements even when `mtime`
+    /// is preserved), `mtime` on non-Unix.
+    fn change_ns(self) -> i128 {
+        #[cfg(unix)]
+        {
+            self.ctime_ns
+        }
+        #[cfg(not(unix))]
+        {
+            self.mtime_ns
+        }
+    }
+}
+
 /// One path `git status` lists, with enough of its stat to see a second edit.
 #[derive(Debug, PartialEq, Eq)]
 struct Entry {
     status: String,
     path: String,
-    /// `(len, mtime in ns since the epoch)`, or `None` for a path that no longer exists
+    /// On-disk metadata via `symlink_metadata`, or `None` for a path that no longer exists
     /// (a deletion) or cannot be stat-ed.
-    stat: Option<(u64, u128)>,
+    stat: Option<FileStat>,
 }
 
 /// The git-visible state of a tree at one instant: where HEAD points, and every path
@@ -108,6 +147,7 @@ enum Mode {
     WriteOverlay {
         session_id: String,
         started_at: i64,
+        started_ns: i128,
         before: Vec<Entry>,
     },
 }
@@ -199,18 +239,40 @@ async fn git(dir: &Path, args: &[&str]) -> Option<Vec<u8>> {
     git_with_timeout(dir, args, SNAPSHOT_TIMEOUT).await
 }
 
-/// Stat a single checkout-relative path via `symlink_metadata`, returning `(len, mtime_ns)` or
-/// `None` if absent or unreadable.
-fn stat_path(top: &Path, rel_path: &str) -> Option<(u64, u128)> {
-    use std::time::UNIX_EPOCH;
-    std::fs::symlink_metadata(top.join(rel_path)).ok().map(|m| {
-        let mtime = m
-            .modified()
-            .ok()
-            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-            .map_or(0, |d| d.as_nanos());
-        (m.len(), mtime)
-    })
+fn system_time_ns(t: std::time::SystemTime) -> i128 {
+    match t.duration_since(std::time::UNIX_EPOCH) {
+        Ok(d) => d.as_nanos() as i128,
+        Err(e) => -(e.duration().as_nanos() as i128),
+    }
+}
+
+fn now_unix_ns() -> i128 {
+    system_time_ns(std::time::SystemTime::now())
+}
+
+/// Stat a single checkout-relative path via `symlink_metadata`, returning [`FileStat`] or `None`
+/// if absent or unreadable.
+fn stat_path(top: &Path, rel_path: &str) -> Option<FileStat> {
+    let m = std::fs::symlink_metadata(top.join(rel_path)).ok()?;
+    let mtime_ns = m.modified().ok().map_or(0, system_time_ns);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let ctime_ns = i128::from(m.ctime()) * 1_000_000_000 + i128::from(m.ctime_nsec());
+        Some(FileStat {
+            len: m.len(),
+            mtime_ns,
+            ctime_ns,
+            ino: m.ino(),
+        })
+    }
+    #[cfg(not(unix))]
+    {
+        Some(FileStat {
+            len: m.len(),
+            mtime_ns,
+        })
+    }
 }
 
 /// Snapshot every dirty/untracked path `git status` lists under `top`, along with its status
@@ -282,28 +344,41 @@ pub(super) async fn fingerprint(top: &Path) -> Option<TreeFingerprint> {
 
 /// Compute the repo-relative paths whose on-disk working-tree state changed between `before` and
 /// `after`:
-/// - paths newly appearing in `after` (created untracked files, newly modified/deleted tracked
-///   files),
-/// - paths present in `before` whose on-disk `(len, mtime_ns)` changed (including vanishing from
-///   disk on delete, or reverting on disk via `git checkout -- <f>` / `git reset --hard`).
+/// - paths newly appearing in `after` whose on-disk inode change timestamp (`ctime` on Unix,
+///   `mtime` off Unix) is `>= started_ns - COARSE_CLOCK_TOLERANCE_NS`, OR whose stat is `None`
+///   (a clean tracked file was deleted, leaving no inode to stat — note the inherent ambiguity
+///   that an unattributed peer deletion mid-command looks identical),
+/// - paths present in `before` whose on-disk [`FileStat`] changed (including vanishing from disk
+///   on delete, or reverting on disk via `git checkout -- <f>` / `git reset --hard`).
 ///
-/// Git index-only transitions (` M` -> `M ` on `git add`) and commits (including a peer committing
-/// its own dirty file mid-command, making it vanish from `after` while its on-disk `(len, mtime)`
-/// stays identical) are deliberately ignored so untouched peer files are never credited.
-/// Clean-tree `HEAD` moves are also intentionally not diffed for the same shared-checkout reason.
+/// Git index-only transitions (` M` -> `M ` on `git add`, `git reset --soft HEAD~1`,
+/// `git reset HEAD~1`, `git rm --cached`), `.gitignore` rule removals revealing untouched files,
+/// and commits (including a peer committing its own dirty file mid-command) leave on-disk state
+/// untouched and are deliberately ignored so peer files are never credited. Clean-tree `HEAD`
+/// moves are also intentionally not diffed for the same shared-checkout reason.
 fn diff_changed_paths_with(
     before: &[Entry],
     after: &[Entry],
-    mut stat_on_disk: impl FnMut(&str) -> Option<(u64, u128)>,
+    started_ns: i128,
+    mut stat_on_disk: impl FnMut(&str) -> Option<FileStat>,
 ) -> Vec<String> {
     let before_map: BTreeMap<&str, &Entry> = before.iter().map(|e| (e.path.as_str(), e)).collect();
     let after_map: BTreeMap<&str, &Entry> = after.iter().map(|e| (e.path.as_str(), e)).collect();
+    let fresh_cutoff_ns = started_ns.saturating_sub(COARSE_CLOCK_TOLERANCE_NS);
 
     let mut changed = BTreeSet::new();
     for (path, after_entry) in &after_map {
         match before_map.get(path) {
             None => {
-                changed.insert((*path).to_owned());
+                // Only credit newly appearing paths that were actually touched on disk during this
+                // command (or deleted from disk, where no inode remains to stat).
+                let touched = match after_entry.stat {
+                    Some(stat) => stat.change_ns() >= fresh_cutoff_ns,
+                    None => true,
+                };
+                if touched {
+                    changed.insert((*path).to_owned());
+                }
             }
             Some(before_entry) => {
                 // Ignore status-letter-only changes (e.g. ` M` -> `M ` on `git add`); require an
@@ -333,8 +408,13 @@ fn diff_changed_paths_with(
     changed.into_iter().take(MAX_OVERLAY_SHELL_EDITS).collect()
 }
 
-fn diff_changed_paths(top: &Path, before: &[Entry], after: &[Entry]) -> Vec<String> {
-    diff_changed_paths_with(before, after, |rel| stat_path(top, rel))
+fn diff_changed_paths(
+    top: &Path,
+    before: &[Entry],
+    after: &[Entry],
+    started_ns: i128,
+) -> Vec<String> {
+    diff_changed_paths_with(before, after, started_ns, |rel| stat_path(top, rel))
 }
 
 /// The git toplevel containing `root`, or `None` when it is not inside a checkout. Needed
@@ -432,6 +512,7 @@ pub(super) async fn begin(input: &Value, ctx: &ToolContext) -> Option<Observatio
                 .ok()?;
             let top = write_toplevel(&root, cwd_param.as_deref(), &effective_command)?;
             let started_at = chrono::Utc::now().timestamp();
+            let started_ns = now_unix_ns();
             let before = status_entries_bounded(
                 &top,
                 OVERLAY_SNAPSHOT_TIMEOUT,
@@ -443,6 +524,7 @@ pub(super) async fn begin(input: &Value, ctx: &ToolContext) -> Option<Observatio
                 mode: Mode::WriteOverlay {
                     session_id,
                     started_at,
+                    started_ns,
                     before,
                 },
             })
@@ -463,6 +545,7 @@ impl Observation {
             Mode::WriteOverlay {
                 session_id,
                 started_at,
+                started_ns,
                 before,
             } => {
                 let Some(after) = status_entries_bounded(
@@ -476,7 +559,7 @@ impl Observation {
                 };
                 let top = self.top;
                 let _ = tokio::task::spawn_blocking(move || {
-                    let changed = diff_changed_paths(&top, &before, &after);
+                    let changed = diff_changed_paths(&top, &before, &after, started_ns);
                     if changed.is_empty() {
                         return;
                     }
@@ -1026,28 +1109,50 @@ mod tests {
         )
     }
 
+    fn fstat(len: u64, mtime_ns: i128, ctime_ns: i128, ino: u64) -> FileStat {
+        #[cfg(unix)]
+        {
+            FileStat {
+                len,
+                mtime_ns,
+                ctime_ns,
+                ino,
+            }
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = (ctime_ns, ino);
+            FileStat { len, mtime_ns }
+        }
+    }
+
     #[test]
     fn diff_changed_paths_isolates_on_disk_changes_ignores_index_ops_and_caps_deterministically() {
+        let started_ns: i128 = 5_000_000_000;
+        let old_ns: i128 = started_ns - COARSE_CLOCK_TOLERANCE_NS - 5_000_000;
+        let fresh_ns: i128 = started_ns + 1_000_000;
+        let within_coarse_ns: i128 = started_ns - 5_000_000;
+
         let before = vec![
             Entry {
                 status: " M".into(),
                 path: "peer_dirty.rs".into(),
-                stat: Some((100, 1000)),
+                stat: Some(fstat(100, old_ns, old_ns, 1)),
             },
             Entry {
                 status: " M".into(),
                 path: "rewritten.rs".into(),
-                stat: Some((50, 1000)),
+                stat: Some(fstat(50, old_ns, old_ns, 2)),
             },
             Entry {
                 status: " M".into(),
                 path: "staged_untouched.rs".into(),
-                stat: Some((40, 1000)),
+                stat: Some(fstat(40, old_ns, old_ns, 3)),
             },
             Entry {
                 status: " M".into(),
                 path: "peer_committed.rs".into(),
-                stat: Some((30, 1000)),
+                stat: Some(fstat(30, old_ns, old_ns, 4)),
             },
             Entry {
                 status: " D".into(),
@@ -1057,34 +1162,48 @@ mod tests {
             Entry {
                 status: " M".into(),
                 path: "reverted_on_disk.rs".into(),
-                stat: Some((25, 1000)),
+                stat: Some(fstat(25, old_ns, old_ns, 5)),
             },
             Entry {
                 status: "??".into(),
                 path: "removed_untracked.rs".into(),
-                stat: Some((10, 1000)),
+                stat: Some(fstat(10, old_ns, old_ns, 6)),
             },
         ];
         let after = vec![
             Entry {
                 status: " M".into(),
                 path: "peer_dirty.rs".into(),
-                stat: Some((100, 1000)),
+                stat: Some(fstat(100, old_ns, old_ns, 1)),
             },
             Entry {
                 status: " M".into(),
                 path: "rewritten.rs".into(),
-                stat: Some((50, 2000)),
+                stat: Some(fstat(50, fresh_ns, fresh_ns, 2)),
             },
             Entry {
                 status: "M ".into(),
                 path: "staged_untouched.rs".into(),
-                stat: Some((40, 1000)),
+                stat: Some(fstat(40, old_ns, old_ns, 3)),
             },
             Entry {
                 status: "??".into(),
                 path: "created.rs".into(),
-                stat: Some((12, 3000)),
+                stat: Some(fstat(12, fresh_ns, fresh_ns, 7)),
+            },
+            // Coarse-clock lag (5 ms before `started_ns`, within 20 ms tolerance) still counts.
+            Entry {
+                status: "??".into(),
+                path: "coarse_clock_created.rs".into(),
+                stat: Some(fstat(12, within_coarse_ns, within_coarse_ns, 8)),
+            },
+            // Newly appearing in `after` from `git reset --soft HEAD~1` / `git rm --cached` /
+            // un-ignoring an old file: inode change timestamp is strictly older than
+            // `started_ns - COARSE_CLOCK_TOLERANCE_NS` -> NOT recorded!
+            Entry {
+                status: "M ".into(),
+                path: "reset_untouched.rs".into(),
+                stat: Some(fstat(99, old_ns, old_ns, 9)),
             },
             Entry {
                 status: " D".into(),
@@ -1094,21 +1213,22 @@ mod tests {
         ];
 
         // On-disk stat for paths that vanished from `after`:
-        // - `peer_committed.rs`: still on disk with exact same `(30, 1000)` -> NOT recorded
+        // - `peer_committed.rs`: still on disk with exact same stat -> NOT recorded
         // - `peer_committed_delete.rs`: still absent (`None == None`) -> NOT recorded
-        // - `reverted_on_disk.rs`: restored on disk with different `(20, 4000)` -> RECORDED
+        // - `reverted_on_disk.rs`: restored on disk with different stat -> RECORDED
         // - `removed_untracked.rs`: deleted from disk (`None != Some`) -> RECORDED
         let disk = |path: &str| match path {
-            "peer_committed.rs" => Some((30, 1000)),
+            "peer_committed.rs" => Some(fstat(30, old_ns, old_ns, 4)),
             "peer_committed_delete.rs" => None,
-            "reverted_on_disk.rs" => Some((20, 4000)),
+            "reverted_on_disk.rs" => Some(fstat(20, fresh_ns, fresh_ns, 5)),
             "removed_untracked.rs" => None,
             other => panic!("unexpected re-stat for {other}"),
         };
 
         assert_eq!(
-            diff_changed_paths_with(&before, &after, disk),
+            diff_changed_paths_with(&before, &after, started_ns, disk),
             vec![
+                "coarse_clock_created.rs".to_owned(),
                 "created.rs".to_owned(),
                 "deleted_tracked.rs".to_owned(),
                 "removed_untracked.rs".to_owned(),
@@ -1122,10 +1242,10 @@ mod tests {
             .map(|i| Entry {
                 status: "??".into(),
                 path: format!("f_{i:04}.txt"),
-                stat: Some((1, 1)),
+                stat: Some(fstat(1, fresh_ns, fresh_ns, i as u64 + 100)),
             })
             .collect();
-        let capped = diff_changed_paths_with(&[], &many, |_| None);
+        let capped = diff_changed_paths_with(&[], &many, started_ns, |_| None);
         assert_eq!(capped.len(), MAX_OVERLAY_SHELL_EDITS);
         assert_eq!(capped.first().map(String::as_str), Some("f_0000.txt"));
         assert_eq!(
@@ -1248,7 +1368,7 @@ mod tests {
         );
 
         // Committing the staged peer file makes it vanish from `git status` while keeping its
-        // exact on-disk `(len, mtime)` unchanged.
+        // exact on-disk stat unchanged.
         call_in(&ctx, json!({ "command": "git commit -q -m 'peer commit'" }))
             .await
             .0
@@ -1257,6 +1377,86 @@ mod tests {
             crate::librarian::kg::overlay::active_edits_readonly(p, &peer_overlay_ctx()).is_empty(),
             "committing an untouched dirty file must not record an overlay_edit row"
         );
+
+        // Positive control: a real file write in the same repo & session DOES record a row,
+        // proving the negative assertions above did not pass from a timeout or misconfiguration.
+        call_in(&ctx, json!({ "command": "echo real > control.txt" }))
+            .await
+            .0
+            .unwrap();
+        let edits = crate::librarian::kg::overlay::active_edits_readonly(p, &peer_overlay_ctx());
+        let paths: Vec<String> = edits.into_iter().map(|e| e.rel_path).collect();
+        assert_eq!(paths, vec!["control.txt".to_owned()]);
+    }
+
+    /// `git reset --soft HEAD~1`, `git reset HEAD~1` (mixed), and `git rm --cached` cause
+    /// previously clean tracked files to newly appear in `git status` without touching them on
+    /// disk; none of those untouched files may be credited in `overlay_edit`.
+    #[tokio::test]
+    async fn git_reset_and_rm_cached_of_untouched_files_do_not_record_overlay_edit() {
+        let dir = repo();
+        let p = dir.path();
+        std::fs::write(p.join("committed_a.txt"), "a\n").unwrap();
+        std::fs::write(p.join("committed_b.txt"), "b\n").unwrap();
+        git_sync(p, &["add", "committed_a.txt", "committed_b.txt"]);
+        git_sync(p, &["commit", "-q", "-m", "second commit"]);
+
+        // Wait past `COARSE_CLOCK_TOLERANCE_NS` (20 ms) so the committed files' `ctime`/`mtime`
+        // are strictly older than `started_ns - 20 ms`.
+        tokio::time::sleep(Duration::from_millis(50)).await;
+
+        let ctx = ctx_with_session(p, "sess-git-reset").await;
+
+        // 1. `git reset --soft HEAD~1`: both files newly appear as `A ` with untouched inodes.
+        call_in(&ctx, json!({ "command": "git reset --soft HEAD~1" }))
+            .await
+            .0
+            .unwrap();
+        assert!(
+            crate::librarian::kg::overlay::active_edits_readonly(p, &peer_overlay_ctx()).is_empty(),
+            "`git reset --soft HEAD~1` must not credit untouched files"
+        );
+
+        // Re-commit, wait past tolerance, then test mixed `git reset HEAD~1`.
+        git_sync(p, &["commit", "-q", "-m", "recommit"]);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+
+        // 2. `git reset HEAD~1` (mixed): files newly appear as `??` with untouched inodes.
+        call_in(&ctx, json!({ "command": "git reset HEAD~1" }))
+            .await
+            .0
+            .unwrap();
+        assert!(
+            crate::librarian::kg::overlay::active_edits_readonly(p, &peer_overlay_ctx()).is_empty(),
+            "`git reset HEAD~1` must not credit untouched files"
+        );
+
+        // Re-commit, wait past tolerance, then test `git rm --cached`.
+        git_sync(p, &["add", "committed_a.txt", "committed_b.txt"]);
+        git_sync(p, &["commit", "-q", "-m", "recommit 2"]);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+
+        // 3. `git rm --cached committed_a.txt`: newly appears as `D ` / `??` without touching disk.
+        call_in(
+            &ctx,
+            json!({ "command": "git rm -q --cached committed_a.txt" }),
+        )
+        .await
+        .0
+        .unwrap();
+        assert!(
+            crate::librarian::kg::overlay::active_edits_readonly(p, &peer_overlay_ctx()).is_empty(),
+            "`git rm --cached` must not credit an untouched file"
+        );
+
+        // Positive control: writing a file in the same session still records cleanly.
+        call_in(&ctx, json!({ "command": "echo fresh > fresh_write.txt" }))
+            .await
+            .0
+            .unwrap();
+        let edits = crate::librarian::kg::overlay::active_edits_readonly(p, &peer_overlay_ctx());
+        let paths: Vec<String> = edits.into_iter().map(|e| e.rel_path).collect();
+        assert_eq!(paths, vec!["fresh_write.txt".to_owned()]);
     }
 
     /// Reverting a dirty tracked file (`git checkout --`) or deleting a dirty/untracked file
@@ -1326,6 +1526,18 @@ mod tests {
             crate::librarian::kg::overlay::active_edits_readonly(p, &peer_overlay_ctx()).is_empty(),
             "unresolvable leading `cd` must not snapshot or record into the starting checkout"
         );
+
+        // `.git/` internals are also rejected by `write_toplevel`.
+        assert_eq!(
+            write_toplevel(p, Some(".git"), "touch x"),
+            None,
+            "cwd inside .git/ must skip write-overlay"
+        );
+        assert_eq!(
+            write_toplevel(p, None, "cd .git/hooks && touch x"),
+            None,
+            "leading cd into .git/ must skip write-overlay"
+        );
     }
 
     /// Failed write-mode `before` / `after` snapshots and oversized dirty status trees skip
@@ -1333,24 +1545,23 @@ mod tests {
     #[tokio::test]
     async fn failed_before_after_and_oversized_snapshots_in_write_mode_record_nothing() {
         let dir = repo();
-        std::fs::write(dir.path().join("dirty1.txt"), "1").unwrap();
-        std::fs::write(dir.path().join("dirty2.txt"), "2").unwrap();
+        let p = dir.path();
+        std::fs::write(p.join("dirty1.txt"), "1").unwrap();
+        std::fs::write(p.join("dirty2.txt"), "2").unwrap();
         assert!(
-            status_entries_bounded(dir.path(), OVERLAY_SNAPSHOT_TIMEOUT, Some(1))
+            status_entries_bounded(p, OVERLAY_SNAPSHOT_TIMEOUT, Some(1))
                 .await
                 .is_none(),
             "status snapshot must bail out cleanly when dirty entries exceed max_entries"
         );
 
-        let before = status_entries_bounded(dir.path(), OVERLAY_SNAPSHOT_TIMEOUT, None)
-            .await
-            .unwrap();
+        // Failed `before` snapshot on a non-existent directory returns `None`.
         let gone = tempfile::tempdir().unwrap();
-        let top = gone.path().to_path_buf();
+        let gone_path = gone.path().to_path_buf();
         drop(gone);
         assert!(
             status_entries_bounded(
-                &top,
+                &gone_path,
                 OVERLAY_SNAPSHOT_TIMEOUT,
                 Some(MAX_OVERLAY_STATUS_ENTRIES)
             )
@@ -1358,21 +1569,37 @@ mod tests {
             .is_none(),
             "failed before snapshot returns None"
         );
-        Observation {
-            top,
-            mode: Mode::WriteOverlay {
-                session_id: "sess-gone".to_owned(),
-                started_at: chrono::Utc::now().timestamp(),
-                before,
-            },
-        }
-        .finish()
-        .await;
-        assert!(crate::librarian::kg::overlay::active_edits_readonly(
-            dir.path(),
-            &peer_overlay_ctx()
+
+        // Non-tautological failed `after` snapshot on a LIVE checkout: `begin()` succeeds on `p`,
+        // then the command creates `after_fail.txt` AND corrupts `.git/index` so the `after`
+        // `git status` genuinely fails on `p`. `finish()` must bail cleanly and record zero rows
+        // in `p`'s overlay.
+        let ctx = ctx_with_session(p, "sess-after-fail").await;
+        call_in(
+            &ctx,
+            json!({ "command": "echo written > after_fail.txt && printf 'corrupt' > .git/index" }),
         )
-        .is_empty());
+        .await
+        .0
+        .unwrap();
+        assert!(
+            p.join("after_fail.txt").exists(),
+            "premise: command wrote after_fail.txt before corrupting .git/index"
+        );
+        assert!(
+            status_entries_bounded(
+                p,
+                OVERLAY_SNAPSHOT_TIMEOUT,
+                Some(MAX_OVERLAY_STATUS_ENTRIES)
+            )
+            .await
+            .is_none(),
+            "premise: after git status must fail on corrupt .git/index"
+        );
+        assert!(
+            crate::librarian::kg::overlay::active_edits_readonly(p, &peer_overlay_ctx()).is_empty(),
+            "failed after snapshot must record zero rows in the same checkout's overlay"
+        );
     }
 
     /// An `@ack_*` replay in default `write` mode records overlay edits for the held command.

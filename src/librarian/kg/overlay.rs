@@ -898,9 +898,11 @@ pub fn record_observed_edit_for_abs_path(
 /// checkout-relative and need not exist on disk.
 ///
 /// When `skip_peer_edits_since` is `Some(since_unix)`, any path that another active session
-/// already recorded in `overlay_edit` for the same `worktree_root` at `updated_at >= since_unix`
-/// is skipped so a concurrent peer edit landing mid-command is not falsely attributed to a shell
-/// snapshot.
+/// already recorded in `overlay_edit` for the same `worktree_root` via a direct edit tool
+/// (`tool_name != 'run_command'`) at `updated_at >= since_unix` is skipped so a concurrent peer
+/// direct edit landing mid-command is not falsely attributed to a shell snapshot. Overlapping
+/// `run_command` sessions do not suppress each other so both record their shell-observed row
+/// regardless of finish order.
 pub fn record_observed_edits(
     checkout: &Path,
     rel_paths: &[String],
@@ -928,7 +930,8 @@ pub fn record_observed_edits(
         let mut peer_recent = BTreeSet::new();
         if let Ok(mut stmt) = conn.prepare(
             "SELECT rel_path, session_id, updated_at FROM overlay_edit \
-             WHERE checkout_id = ?1 AND worktree_root = ?2 AND session_id != ?3 AND updated_at >= ?4",
+             WHERE checkout_id = ?1 AND worktree_root = ?2 AND session_id != ?3 \
+               AND tool_name != 'run_command' AND updated_at >= ?4",
         ) {
             if let Ok(rows) = stmt.query_map(
                 params![loc.checkout_id, loc.worktree_root, sid, since_unix],
@@ -2198,5 +2201,69 @@ mod tests {
                 "other_wt.rs".to_owned(),
             ]
         );
+    }
+
+    #[test]
+    fn overlapping_run_commands_do_not_suppress_each_other_in_either_finish_order() {
+        for a_finishes_first in [true, false] {
+            let tmp = tempfile::tempdir().unwrap();
+            let resident = tmp.path().join("resident");
+            let main = init_repo(tmp.path(), "main");
+
+            // Direct tool edit (`create_file`) from a third session during the window MUST still
+            // suppress both shell sessions, while overlapping `run_command` sessions MUST NOT
+            // suppress each other regardless of which finishes first.
+            let direct_ctx = ctx_with(&resident, Some("sess-direct"), 6_002, |_| {
+                OverlayLiveness::Live
+            });
+            record_observed_edit(&main, "direct.rs", "", "create_file", &direct_ctx).unwrap();
+
+            let ctx_a = ctx_with(&resident, Some("sess-shell-a"), 6_005, |_| {
+                OverlayLiveness::Live
+            });
+            let ctx_b = ctx_with(&resident, Some("sess-shell-b"), 6_008, |_| {
+                OverlayLiveness::Live
+            });
+            let paths = ["shared.rs".to_owned(), "direct.rs".to_owned()];
+
+            if a_finishes_first {
+                record_observed_edits(&main, &paths, "run_command", Some(6_000), &ctx_a).unwrap();
+                record_observed_edits(&main, &paths, "run_command", Some(6_001), &ctx_b).unwrap();
+            } else {
+                record_observed_edits(&main, &paths, "run_command", Some(6_001), &ctx_b).unwrap();
+                record_observed_edits(&main, &paths, "run_command", Some(6_000), &ctx_a).unwrap();
+            }
+
+            let observer = ctx_with(&resident, Some("sess-obs"), 6_010, |_| {
+                OverlayLiveness::Live
+            });
+            let edits = active_edits_readonly(&main, &observer);
+            let mut got: Vec<(String, String, String)> = edits
+                .into_iter()
+                .map(|e| (e.session_id, e.rel_path, e.tool_name))
+                .collect();
+            got.sort();
+            assert_eq!(
+                got,
+                vec![
+                    (
+                        "sess-direct".to_owned(),
+                        "direct.rs".to_owned(),
+                        "create_file".to_owned(),
+                    ),
+                    (
+                        "sess-shell-a".to_owned(),
+                        "shared.rs".to_owned(),
+                        "run_command".to_owned(),
+                    ),
+                    (
+                        "sess-shell-b".to_owned(),
+                        "shared.rs".to_owned(),
+                        "run_command".to_owned(),
+                    ),
+                ],
+                "a_finishes_first={a_finishes_first}"
+            );
+        }
     }
 }
