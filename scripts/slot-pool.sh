@@ -1514,6 +1514,17 @@ slot_drop_pins() {
     [ "$n" -eq 0 ] || echo "$who: removed test pin links of $tree (links: $n): no other run holds this slot (CODESCOUT_SLOT_GC=off keeps them)" >&2
 }
 
+# slot_drop_failed_rustc <who> <tree> — call it holding a lease. Cargo keeps the output of `rustc -vV` in
+# `<tree>/.rustc_info.json`, a failed one too, and replays it without starting rustc. One refused sccache
+# connection then fails every later run in the slot at once, while sccache answers again (2026-12-27, two
+# runs lost after 28 and 14 minutes in the queue). Cargo writes the file again.
+slot_drop_failed_rustc() {
+    local who="$1" info="$2/.rustc_info.json"
+    grep -q '"success":false' "$info" 2>/dev/null || return 0
+    rm -f -- "$info"
+    echo "$who: removed $info: it held a failed rustc call, which cargo would replay in every run" >&2
+}
+
 # lease_evict_lessee <who> — call it holding a lease. The lessee is whichever checkout the command
 # will build, which is the cwd's, not the one this script lives in. Outside a git tree there is
 # none, and nothing is evicted.
@@ -1523,6 +1534,7 @@ lease_evict_lessee() {
     slot_evict_foreign_members "$1" "$SLOT_DIR" \
         "$(git rev-parse --show-toplevel 2>/dev/null)" "${CARGO_HOME:-$HOME/.cargo}"
     slot_drop_pins "$1" "$SLOT_DIR"
+    slot_drop_failed_rustc "$1" "$SLOT_DIR"
 }
 
 # test_tmp_base — print the TMPDIR that this machine's git-ignored .cargo/config.local.toml gives cargo

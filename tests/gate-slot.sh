@@ -1047,6 +1047,18 @@ POOL="$WORK/pool-r5g"; fixture_p "$POOL/slot-0"; mk_inc "$POOL/slot-0"
 run_gate r5g sid-r5g CODESCOUT_SLOT_GC=off
 eq "R5 through a lease with CODESCOUT_SLOT_GC=off nothing is removed" "$(inc_p)$(state "$POOL/slot-0/debug/.cli_doc-pin-111")" "keptkept"
 
+echo "R5b. a cached failed rustc call goes at a lease, a good one stays"
+RI_GOOD='{"rustc_fingerprint":1,"outputs":{"2":{"success":true,"status":"","code":0,"stdout":"says \\"success\\":false","stderr":""}}}'
+RI_BAD='{"rustc_fingerprint":1,"outputs":{"2":{"success":true,"status":"","code":0,"stdout":"","stderr":""},"3":{"success":false,"status":"exit status: 2","code":2,"stdout":"","stderr":"sccache: error: Connection refused"}}}'
+POOL="$WORK/pool-r5h"; fixture_p "$POOL/slot-0"; printf '%s' "$RI_BAD" > "$POOL/slot-0/.rustc_info.json"
+run_gate r5h sid-r5h
+eq "R5b a lease removes a .rustc_info.json that holds a failed call" "$(state "$POOL/slot-0/.rustc_info.json")" "gone"
+eq "R5b and says so in one line" "$(grep -c 'removed .*/.rustc_info.json: it held a failed rustc call' "$WORK/out-r5h")" "1"
+printf '%s' "$RI_GOOD" > "$POOL/slot-0/.rustc_info.json"
+run_gate r5i sid-r5i
+eq "R5b one with only good calls stays, whatever their output quotes" "$(cat "$POOL/slot-0/.rustc_info.json" 2>/dev/null)" "$RI_GOOD"
+eq "R5b and the lease says nothing" "$(grep -c 'rustc_info' "$WORK/out-r5i")" "0"
+
 echo "R6. a lease sets CARGO_ENCODED_RUSTFLAGS once from the checkout's own config, so a nested checkout and the main one build the same hashes"
 # The probe prints "<flags with 0x1f shown as ,>|<marker>"; `<unset>` marks a name that is not in the environment.
 RF_HOST="$(rustc -vV 2>/dev/null | sed -n 's/^host: //p')"
