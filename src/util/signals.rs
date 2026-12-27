@@ -402,10 +402,12 @@ impl ShutdownSignals {
         }
     }
 
-    /// Register SIGTERM and SIGINT now (unix), leaving `SIGHUP`'s disposition untouched.
+    /// Register `SIGTERM` and `SIGINT` now (unix), preserving the process's existing `SIGHUP`
+    /// disposition (matching the prior `tokio::signal::unix` setup, which registered only
+    /// `SIGTERM` and `SIGINT`).
     ///
-    /// Used by detached daemons such as the LSP mux that must shut down cleanly on explicit
-    /// `SIGTERM`/`SIGINT` without reacting to a parent terminal's `SIGHUP`.
+    /// Note: if [`Self::install`] ran earlier in the same process, its `SIGHUP` handler remains
+    /// installed and `SIGHUP` stays unwatched by `MASK_TERM_INT`.
     #[cfg(unix)]
     pub(crate) fn install_term_and_int() -> std::io::Result<Self> {
         Ok(Self {

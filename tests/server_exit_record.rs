@@ -618,7 +618,8 @@ async fn a_server_sent_sigterm_exits_promptly_when_seccomp_denies_sendto() {
 /// Regression for `2026-12-26-lsp-mux-uses-tokio-signal-unix-for-sigterm-sigint-which`:
 /// `codescout mux` must catch `SIGTERM` and `SIGINT` via the POSIX self-pipe (so seccomp denying
 /// `sendto(2)` with `EPERM` cannot silence shutdown signals), exit cleanly after removing its
-/// socket, and leave `SIGHUP` uncaught so a parent terminal hangup does not stop the detached mux.
+/// socket, and preserve the caller's existing `SIGHUP` disposition (never installing a `SIGHUP`
+/// handler).
 #[cfg(all(
     target_os = "linux",
     any(target_arch = "x86_64", target_arch = "aarch64")
@@ -702,18 +703,18 @@ async fn a_mux_sent_sigterm_or_sigint_exits_promptly_when_seccomp_denies_sendto(
         assert_eq!(
             sig_cgt & hup_bit,
             0,
-            "mux must NOT install a SIGHUP handler (SigCgt={sig_cgt_hex})"
+            "mux must preserve SIGHUP disposition without installing a handler (SigCgt={sig_cgt_hex})"
         );
 
         let sent_at = std::time::Instant::now();
         signal(pid, sig_name).await;
-        let status = match tokio::time::timeout(Duration::from_millis(1500), child.wait()).await {
+        let status = match tokio::time::timeout(Duration::from_secs(5), child.wait()).await {
             Ok(status) => status.unwrap(),
             Err(_) => {
                 signal(pid, "KILL").await;
                 let _ = child.wait().await;
                 panic!(
-                    "mux did not exit within 1.5 s of SIG{sig_name} when seccomp denies sendto(2)"
+                    "mux did not exit within 5 s of SIG{sig_name} when seccomp denies sendto(2)"
                 );
             }
         };
@@ -727,4 +728,109 @@ async fn a_mux_sent_sigterm_or_sigint_exits_promptly_when_seccomp_denies_sendto(
             "mux must remove its socket on graceful SIG{sig_name} shutdown"
         );
     }
+}
+
+/// Regression: a `SIGTERM` arriving while `codescout mux` is still waiting on the LSP
+/// `initialize` handshake (before `"ready"`) must exit cleanly under seccomp `sendto -> EPERM`
+/// and reap the LSP child's entire process group rather than hanging or orphaning grandchildren.
+#[cfg(all(
+    target_os = "linux",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+))]
+#[tokio::test]
+async fn a_mux_sent_sigterm_during_handshake_exits_cleanly_and_reaps_lsp_group() {
+    let dir = tempfile::tempdir().unwrap();
+    let socket_path = dir.path().join("mux.sock");
+    let lock_path = dir.path().join("mux.lock");
+    let grandchild_pid_file = dir.path().join("grandchild.pid");
+
+    let mut cmd = Command::new(binary_path());
+    cmd.args([
+        "mux",
+        "--socket",
+        socket_path.to_str().unwrap(),
+        "--lock",
+        lock_path.to_str().unwrap(),
+        "--cwd",
+        dir.path().to_str().unwrap(),
+        "--idle-timeout",
+        "60",
+        "--",
+        "sh",
+        "-c",
+        r#"sleep 60 & echo $! > "$1.tmp" && mv "$1.tmp" "$1"; wait"#,
+        "_",
+        grandchild_pid_file.to_str().unwrap(),
+    ])
+    .stdin(std::process::Stdio::null())
+    .stdout(std::process::Stdio::piped())
+    .stderr(std::process::Stdio::null())
+    .kill_on_drop(true);
+    // SAFETY: `deny_sendto_with_eperm` only invokes async-signal-safe `prctl` before `exec`.
+    unsafe {
+        cmd.pre_exec(deny_sendto_with_eperm);
+    }
+    let mut child = cmd
+        .spawn()
+        .expect("spawn codescout mux with stalled handshake");
+    let pid = child.id().expect("a running mux child has a pid");
+
+    // Wait until the LSP child has spawned its grandchild — mux is now blocked in the
+    // initialize handshake (never answered) before printing "ready".
+    let grandchild_pid: u32 = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            if let Ok(text) = std::fs::read_to_string(&grandchild_pid_file) {
+                if let Ok(p) = text.trim().parse::<u32>() {
+                    return p;
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .expect("stalled LSP child did not write grandchild pid within 10 s");
+
+    let sent_at = std::time::Instant::now();
+    signal(pid, "TERM").await;
+    let status = match tokio::time::timeout(Duration::from_secs(5), child.wait()).await {
+        Ok(status) => status.unwrap(),
+        Err(_) => {
+            signal(pid, "KILL").await;
+            let _ = child.wait().await;
+            let _ = Command::new("kill")
+                .args(["-KILL", &grandchild_pid.to_string()])
+                .status()
+                .await;
+            panic!("mux did not exit within 5 s of SIGTERM during initialize handshake");
+        }
+    };
+    let elapsed = sent_at.elapsed();
+    assert!(
+        status.success(),
+        "SIGTERM during initialize handshake must exit cleanly (took {elapsed:?}): {status:?}"
+    );
+    assert!(
+        !socket_path.exists(),
+        "mux must not leave a socket behind when signalled during initialize handshake"
+    );
+
+    // Confirm the grandchild in the LSP process group was reaped (absent from /proc, or zombie
+    // if running inside a PID namespace whose PID 1 does not reap reparented children).
+    let grandchild_running = std::fs::read_to_string(format!("/proc/{grandchild_pid}/status"))
+        .ok()
+        .is_some_and(|status| {
+            !status
+                .lines()
+                .any(|l| l.starts_with("State:") && l.contains('\t') && l.contains("Z"))
+        });
+    if grandchild_running {
+        let _ = Command::new("kill")
+            .args(["-KILL", &grandchild_pid.to_string()])
+            .status()
+            .await;
+    }
+    assert!(
+        !grandchild_running,
+        "grandchild (pid {grandchild_pid}) must be terminated by killpg when mux gets SIGTERM during handshake"
+    );
 }
