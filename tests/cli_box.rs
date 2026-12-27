@@ -19852,3 +19852,140 @@ fn slice3_readonly_kg_verbs_create_zero_files_under_codescout_and_garden_emits_e
         text(&lc_exec.stderr)
     );
 }
+
+#[test]
+fn box_check_open_and_root_agree_when_a_duplicate_cited_file_is_deleted_from_disk() {
+    let fx = repo_fixture();
+    put(&fx, "docs/boxes/l/l/readme.md", DECISION_BOX);
+    put(&fx, "docs/boxes/m/m/readme.md", DECISION_BOX);
+    put(&fx, "docs/boxes/n/n/readme.md", DECISION_BOX);
+    put(&fx, "docs/boxes/p/p/readme.md", DECISION_BOX);
+    put(
+        &fx,
+        "docs/boxes/l/l/2026-11-01-a.md",
+        &decision_file(
+            "A",
+            "done",
+            "2026-11-01",
+            "closed: 2026-11-01\n",
+            "**Rests on:** [[2026-11-02-twin]]",
+        ),
+    );
+    let twin = decision_file("Twin", "open", "2026-11-02", "", "");
+    put(&fx, "docs/boxes/m/m/2026-11-02-twin.md", &twin);
+    put(&fx, "docs/boxes/n/n/2026-11-02-twin.md", &twin);
+    commit_all(&fx);
+
+    // 1. One of two tracked files deleted from disk (unstaged `rm`): only `n/n/2026-11-02-twin.md`
+    //    survives, so `box l check`, `box l`, `box l show`, and the root view must all agree and
+    //    must NOT emit "names 2 documents".
+    std::fs::remove_file(fx.root.join("docs/boxes/m/m/2026-11-02-twin.md")).unwrap();
+
+    let check_out = boxed(&fx, &["l", "check"]);
+    let check_text = text(&check_out.stdout);
+    assert_eq!(
+        check_out.status.code(),
+        Some(0),
+        "{check_text}{}",
+        text(&check_out.stderr)
+    );
+    assert!(check_text.contains("no findings."), "{check_text}");
+    assert!(!check_text.contains("names 2 documents"), "{check_text}");
+
+    let open_out = boxed(&fx, &["l", "--json"]);
+    assert_eq!(
+        open_out.status.code(),
+        Some(0),
+        "{}",
+        text(&open_out.stderr)
+    );
+    let open_json: serde_json::Value = serde_json::from_slice(&open_out.stdout).unwrap();
+    assert_eq!(open_json["decisions"]["suspect"], 0, "{open_json}");
+
+    let root_out = boxed(&fx, &["--json"]);
+    assert_eq!(
+        root_out.status.code(),
+        Some(0),
+        "{}",
+        text(&root_out.stderr)
+    );
+    let root_json: serde_json::Value = serde_json::from_slice(&root_out.stdout).unwrap();
+    let l_col = root_json["collections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["key"] == "l")
+        .expect("collection l in root view");
+    assert_eq!(l_col["hot"], 0, "{root_json}");
+
+    let show_out = boxed(&fx, &["l", "show", "2026-11-01-a", "--json"]);
+    assert_eq!(
+        show_out.status.code(),
+        Some(0),
+        "{}",
+        text(&show_out.stderr)
+    );
+    let show_json: serde_json::Value = serde_json::from_slice(&show_out.stdout).unwrap();
+    assert_eq!(
+        show_json["edges"]["suspect"],
+        serde_json::json!([]),
+        "{show_json}"
+    );
+
+    // 2. Both tracked files deleted from disk: must report "names no document", not "names 2
+    //    documents", and agree with the root view.
+    std::fs::remove_file(fx.root.join("docs/boxes/n/n/2026-11-02-twin.md")).unwrap();
+
+    let check_both_gone = boxed(&fx, &["l", "check", "--json"]);
+    let both_gone_json: serde_json::Value =
+        serde_json::from_slice(&check_both_gone.stdout).unwrap();
+    let suspect = both_gone_json["suspect"].as_array().unwrap();
+    assert_eq!(suspect.len(), 1, "{both_gone_json}");
+    assert!(
+        suspect[0]
+            .as_str()
+            .unwrap()
+            .contains("rests on [[2026-11-02-twin]], which names no document"),
+        "{both_gone_json}"
+    );
+    let root_both_gone: serde_json::Value =
+        serde_json::from_slice(&boxed(&fx, &["--json"]).stdout).unwrap();
+    let l_col = root_both_gone["collections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["key"] == "l")
+        .expect("collection l");
+    assert_eq!(l_col["hot"], 1, "{root_both_gone}");
+
+    // 3. Unstaged move into box p (m and n tracked-and-gone, p untracked-and-present): resolves
+    //    to the one file on disk, so check is clean again.
+    put(&fx, "docs/boxes/p/p/2026-11-02-twin.md", &twin);
+    let check_moved = boxed(&fx, &["l", "check"]);
+    assert_eq!(
+        check_moved.status.code(),
+        Some(0),
+        "{}{}",
+        text(&check_moved.stdout),
+        text(&check_moved.stderr)
+    );
+
+    // 4. Three tracked files, one removed from disk (2 remain): reports "names 2 documents", not
+    //    "names 3 documents".
+    put(&fx, "docs/boxes/m/m/2026-11-02-twin.md", &twin);
+    put(&fx, "docs/boxes/n/n/2026-11-02-twin.md", &twin);
+    commit_all(&fx);
+    std::fs::remove_file(fx.root.join("docs/boxes/m/m/2026-11-02-twin.md")).unwrap();
+
+    let check_trio: serde_json::Value =
+        serde_json::from_slice(&boxed(&fx, &["l", "check", "--json"]).stdout).unwrap();
+    let suspect = check_trio["suspect"].as_array().unwrap();
+    assert_eq!(suspect.len(), 1, "{check_trio}");
+    assert!(
+        suspect[0]
+            .as_str()
+            .unwrap()
+            .contains("rests on [[2026-11-02-twin]], which names 2 documents"),
+        "{check_trio}"
+    );
+}
