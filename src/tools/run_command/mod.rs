@@ -426,8 +426,9 @@ impl Tool for RunCommand {
              - `run_in_background=true`: detach and return immediately.\n\
              - `effect`: `\"read\"` or `\"write\"` (default) — what the command does to files. \
              Recorded in telemetry so reads and writes are separable; it takes no lock. A call \
-             declared `read` is also checked afterwards for a changed working tree (recorded, \
-             never enforced), so declare `read` only for commands that do not write.\n\
+             declared `read` is checked afterwards for a changed working tree (recorded, never \
+             enforced) and skips live-overlay edit tracking for peers, so declare `read` only for \
+             commands that do not write.\n\
              - `acknowledge_risk=true`: bypass the dangerous-command gate (use the `@ack_*` \
              handle from the rejection response instead).\n\
              \n\
@@ -460,7 +461,7 @@ impl Tool for RunCommand {
                 "cwd": { "type": "string", "description": "Subdirectory of project root." },
                 "acknowledge_risk": { "type": "boolean", "description": "Bypass dangerous-command check. Prefer @ack_* handle from the rejection." },
                 "run_in_background": { "type": "boolean", "description": "Detach, return immediately. For long-running or `&` commands." },
-                "effect": { "type": "string", "enum": ["read", "write"], "default": "write", "description": "Effect on files. Telemetry only; takes no lock." }
+                "effect": { "type": "string", "enum": ["read", "write"], "default": "write", "description": "Effect on files. Takes no lock; `read` records telemetry and skips live-overlay edit tracking for peers." }
             }
         })
     }
@@ -537,8 +538,9 @@ impl Tool for RunCommand {
             if crate::usage::declared_effect(&input).is_none() {
                 return Err(crate::error::RecoverableError::with_hint(
                 format!("unknown `effect`: {}", input["effect"]),
-                "`effect` is \"read\" or \"write\" (the default when omitted). It is recorded in \
-                 telemetry and takes no lock, so declare what the command does to files.",
+                "`effect` is \"read\" or \"write\" (the default when omitted). It takes no lock; \
+                 `read` records telemetry and skips live-overlay edit tracking for peers, so \
+                 declare what the command does to files.",
             )
             .into());
             }
