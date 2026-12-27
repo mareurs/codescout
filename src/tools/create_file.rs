@@ -231,6 +231,13 @@ impl Tool for CreateFile {
             answer["note"] =
                 json!("executable: the content starts with `#!`; `chmod -x` undoes it");
         }
+        let sid = ctx.caller_session_for_overlay();
+        crate::librarian::kg::overlay::record_observed_edit_for_abs_path(
+            &resolved,
+            "",
+            "create_file",
+            sid.as_deref(),
+        );
         ctx.lsp.notify_file_changed(&resolved).await;
         ctx.agent
             .mark_file_dirty_for(ctx.workspace_override.as_deref(), resolved)
@@ -599,5 +606,165 @@ mod tests {
             .unwrap();
 
         assert_eq!(out["lines"], json!([]), "{out}");
+    }
+
+    async fn git_project_ctx(session_id: &str) -> (tempfile::TempDir, ToolContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path();
+        for args in [
+            &["init", "-q"][..],
+            &["config", "user.email", "t@example.invalid"],
+            &["config", "user.name", "t"],
+            &["config", "commit.gpgsign", "false"],
+        ] {
+            let mut cmd = std::process::Command::new("git");
+            cmd.args(args).current_dir(p);
+            for v in crate::util::git_env::GIT_REDIRECTING_ENV {
+                cmd.env_remove(v);
+            }
+            assert!(cmd.status().unwrap().success(), "git {args:?}");
+        }
+        std::fs::create_dir_all(p.join(".codescout")).unwrap();
+        std::fs::write(p.join(".gitignore"), ".codescout/\n").unwrap();
+        std::fs::write(p.join("tracked.txt"), "hello\n").unwrap();
+        for args in [&["add", "."][..], &["commit", "-q", "-m", "init"]] {
+            let mut cmd = std::process::Command::new("git");
+            cmd.args(args).current_dir(p);
+            for v in crate::util::git_env::GIT_REDIRECTING_ENV {
+                cmd.env_remove(v);
+            }
+            assert!(cmd.status().unwrap().success(), "git {args:?}");
+        }
+        let agent = Agent::new(Some(p.to_path_buf())).await.unwrap();
+        let ledger = crate::tools::guide_ledger::GuideLedger::load(session_id, None);
+        (
+            dir,
+            ToolContext {
+                agent,
+                lsp: LspManager::new_arc(),
+                output_buffer: std::sync::Arc::new(crate::tools::output_buffer::OutputBuffer::new(
+                    20,
+                )),
+                progress: None,
+                peer: None,
+                section_coverage: std::sync::Arc::new(std::sync::Mutex::new(
+                    crate::tools::section_coverage::SectionCoverage::new(),
+                )),
+                guide_hints_emitted: std::sync::Arc::new(parking_lot::Mutex::new(ledger)),
+                workspace_override: None,
+            },
+        )
+    }
+
+    #[tokio::test]
+    async fn create_file_records_observed_edit_in_overlay_for_new_and_overwritten_files() {
+        use crate::librarian::kg::overlay::{
+            active_edits_readonly, query_peer_activity_readonly, OverlayContext, OverlayLiveness,
+            PeerActivityQuery,
+        };
+        use std::collections::BTreeSet;
+        use std::sync::Arc;
+
+        let (dir, ctx) = git_project_ctx("sess-create-1").await;
+
+        // New file via relative path records an `overlay_edit` row visible to a peer session.
+        CreateFile
+            .call(
+                json!({ "path": "src/new_mod.rs", "content": "pub fn hi() {}\n" }),
+                &ctx,
+            )
+            .await
+            .unwrap();
+
+        // Overwrite existing file via absolute path also records an `overlay_edit` row.
+        let tracked = dir.path().join("tracked.txt");
+        CreateFile
+            .call(
+                json!({
+                    "path": tracked.to_str().unwrap(),
+                    "content": "hello updated\n",
+                    "overwrite": true
+                }),
+                &ctx,
+            )
+            .await
+            .unwrap();
+
+        // Refused create_file without overwrite does not record a row for a second session.
+        let mut refused_ctx = ctx;
+        refused_ctx.guide_hints_emitted = Arc::new(parking_lot::Mutex::new(
+            crate::tools::guide_ledger::GuideLedger::load("sess-refused-create", None),
+        ));
+        assert!(CreateFile
+            .call(
+                json!({ "path": "tracked.txt", "content": "nope\n" }),
+                &refused_ctx,
+            )
+            .await
+            .is_err());
+
+        let peer_ctx = OverlayContext::new(
+            None,
+            Some("sess-peer-observer".to_owned()),
+            Arc::new(|_| OverlayLiveness::Live),
+            chrono::Utc::now().timestamp(),
+        );
+        let edits = active_edits_readonly(dir.path(), &peer_ctx);
+        let mut got: Vec<(String, String, String, String)> = edits
+            .into_iter()
+            .map(|e| (e.session_id, e.rel_path, e.symbol, e.tool_name))
+            .collect();
+        got.sort();
+        assert_eq!(
+            got,
+            vec![
+                (
+                    "sess-create-1".to_owned(),
+                    "src/new_mod.rs".to_owned(),
+                    "".to_owned(),
+                    "create_file".to_owned(),
+                ),
+                (
+                    "sess-create-1".to_owned(),
+                    "tracked.txt".to_owned(),
+                    "".to_owned(),
+                    "create_file".to_owned(),
+                ),
+            ]
+        );
+
+        let peer_hits = query_peer_activity_readonly(
+            dir.path(),
+            &PeerActivityQuery {
+                self_key: "",
+                anchors: &["src/new_mod.rs".to_owned()],
+                rel_targets: &BTreeSet::new(),
+            },
+            &peer_ctx,
+        );
+        assert_eq!(peer_hits.len(), 1, "{peer_hits:?}");
+        assert_eq!(peer_hits[0].kind, "edit");
+        assert!(peer_hits[0].why.contains("create_file"), "{peer_hits:?}");
+    }
+
+    #[tokio::test]
+    async fn create_file_outside_git_repo_succeeds_without_recording_overlay_row() {
+        let (dir, mut ctx) = project_ctx().await;
+        if crate::librarian::current_project::lookup_git_root(dir.path()).is_some() {
+            return; // ambient $TMPDIR is inside a git repo; premise does not hold
+        }
+        ctx.guide_hints_emitted = std::sync::Arc::new(parking_lot::Mutex::new(
+            crate::tools::guide_ledger::GuideLedger::load("sess-non-git-create", None),
+        ));
+        let file = dir.path().join("scratch.txt");
+        let out = CreateFile
+            .call(
+                json!({ "path": file.to_str().unwrap(), "content": "outside git\n" }),
+                &ctx,
+            )
+            .await
+            .unwrap();
+        assert_eq!(out["status"], "ok");
+        assert!(crate::librarian::kg::overlay::resolve_location(dir.path(), None).is_none());
     }
 }

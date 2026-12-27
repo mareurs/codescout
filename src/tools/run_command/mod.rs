@@ -522,8 +522,11 @@ impl Tool for RunCommand {
     }
 
     async fn call(&self, input: Value, ctx: &ToolContext) -> anyhow::Result<Value> {
-        // Only a call that declared `read` takes a snapshot; everything else pays nothing.
-        // See `observe` for what the resulting `observed_changed` does and does not mean.
+        // Takes a pre-command snapshot when either:
+        // - the call declared `read` (to record `observed_changed` telemetry), or
+        // - the call is a foreground non-read command with a session id (to record newly changed
+        //   working-tree paths in `overlay_edit`).
+        // Buffer queries, background commands, and anonymous write calls pay nothing.
         let observation = observe::begin(&input, ctx).await;
         // An `async` block, so the body's early `return`s leave the BLOCK and the
         // observation below still runs for every outcome that reaches it.

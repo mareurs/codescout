@@ -861,9 +861,10 @@ pub fn record_observed_edit(
     Ok(())
 }
 
-/// Best-effort helper for `edit_file` / `edit_code` given an absolute edited file path on disk.
-/// Resolves the enclosing git root, computes `rel_path`, and records into `overlay_edit`,
-/// swallowing all errors so tool execution never fails if `overlay.db` is unreachable.
+/// Best-effort helper for `create_file` / `edit_file` / `edit_code` given an absolute edited file
+/// path on disk. Resolves the enclosing git root, computes `rel_path`, and records into
+/// `overlay_edit`, swallowing all errors so tool execution never fails if `overlay.db` is
+/// unreachable.
 pub fn record_observed_edit_for_abs_path(
     abs_file: &Path,
     symbol: &str,
@@ -889,6 +890,91 @@ pub fn record_observed_edit_for_abs_path(
     let ctx =
         OverlayContext::from_session_and_home(Some(sid.to_owned()), crate::platform::home_dir());
     let _ = record_observed_edit(&canon_root, &rel_str, symbol, tool_name, &ctx);
+}
+
+/// Record a batch of observed whole-file edits (`symbol = ""`) for `checkout` in a single SQLite
+/// transaction. No-op when `checkout` is outside git, `ctx.session_id` is absent/anonymous, or
+/// `rel_paths` normalizes to empty. Works for deleted paths too because `rel_paths` are already
+/// checkout-relative and need not exist on disk.
+pub fn record_observed_edits(
+    checkout: &Path,
+    rel_paths: &[String],
+    tool_name: &str,
+    ctx: &OverlayContext,
+) -> anyhow::Result<()> {
+    let sid = ctx.caller_session().trim();
+    if sid.is_empty() || sid == "anonymous" {
+        return Ok(());
+    }
+    let normalized: BTreeSet<String> = rel_paths
+        .iter()
+        .map(|p| normalize_rel_path(p))
+        .filter(|p| !p.is_empty())
+        .collect();
+    if normalized.is_empty() {
+        return Ok(());
+    }
+    let Some(loc) = resolve_location(checkout, ctx.resident_root.as_deref()) else {
+        return Ok(());
+    };
+    let conn = open_readwrite_and_prune(&loc, ctx)?;
+    let tx = conn.unchecked_transaction()?;
+    {
+        let mut stmt = tx.prepare(
+            "INSERT INTO overlay_edit \
+             (checkout_id, session_id, worktree_root, rel_path, symbol, tool_name, updated_at) \
+             VALUES (?1, ?2, ?3, ?4, '', ?5, ?6) \
+             ON CONFLICT(checkout_id, session_id, worktree_root, rel_path, symbol) DO UPDATE SET \
+                 tool_name = excluded.tool_name, \
+                 updated_at = excluded.updated_at",
+        )?;
+        for norm_rel in normalized {
+            stmt.execute(params![
+                loc.checkout_id,
+                sid,
+                loc.worktree_root,
+                norm_rel,
+                tool_name,
+                ctx.now_unix,
+            ])?;
+        }
+    }
+    tx.commit()?;
+    Ok(())
+}
+
+/// Best-effort batch helper for `run_command` given a checkout root and repo-relative changed
+/// paths. Swallows all errors so shell execution never fails if `overlay.db` is unreachable.
+pub fn record_observed_edits_for_checkout(
+    checkout: &Path,
+    rel_paths: &[String],
+    tool_name: &str,
+    session_id: Option<&str>,
+) {
+    if rel_paths.is_empty() {
+        return;
+    }
+    let Some(sid) = session_id
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && *s != "anonymous")
+    else {
+        return;
+    };
+    let canon_root = std::fs::canonicalize(checkout).unwrap_or_else(|_| checkout.to_path_buf());
+    let ctx =
+        OverlayContext::from_session_and_home(Some(sid.to_owned()), crate::platform::home_dir());
+    let _ = record_observed_edits(&canon_root, rel_paths, tool_name, &ctx);
+}
+
+#[cfg(test)]
+pub(crate) fn active_edits_readonly(checkout: &Path, ctx: &OverlayContext) -> Vec<OverlayEdit> {
+    let Some(loc) = resolve_location(checkout, ctx.resident_root.as_deref()) else {
+        return Vec::new();
+    };
+    let Some(conn) = open_readonly(&loc) else {
+        return Vec::new();
+    };
+    load_active_edits(&conn, &loc.checkout_id, ctx)
 }
 
 // ---------------------------------------------------------------------------
@@ -1914,5 +2000,68 @@ mod tests {
             .query_row("SELECT count(*) FROM overlay_decision", [], |r| r.get(0))
             .unwrap();
         assert_eq!(remaining, 0, "deleted entry row must be pruned on write");
+    }
+
+    #[test]
+    fn record_observed_edits_batches_normalizes_and_handles_deleted_paths_and_non_git() {
+        let tmp = tempfile::tempdir().unwrap();
+        let resident = tmp.path().join("resident");
+        let main = init_repo(tmp.path(), "main");
+        let non_git = tmp.path().join("plain");
+        std::fs::create_dir_all(&non_git).unwrap();
+
+        let writer_ctx = ctx_with(&resident, Some("sess-writer"), 3_000, |_| {
+            OverlayLiveness::Live
+        });
+        let peer_ctx = ctx_with(&resident, Some("sess-peer"), 3_005, |_| {
+            OverlayLiveness::Live
+        });
+        let anon_ctx = ctx_with(&resident, None, 3_000, |_| OverlayLiveness::Live);
+
+        // Non-git, anonymous, and empty batches create nothing.
+        record_observed_edits(&non_git, &["a.rs".to_owned()], "run_command", &writer_ctx).unwrap();
+        record_observed_edits(&main, &["a.rs".to_owned()], "run_command", &anon_ctx).unwrap();
+        record_observed_edits(&main, &[], "run_command", &writer_ctx).unwrap();
+        assert!(!resident.exists());
+
+        // Batch with duplicates, backslashes, leading `./`, empty string, and a path not on disk.
+        record_observed_edits(
+            &main,
+            &[
+                "./src\\new.rs".to_owned(),
+                "src/new.rs".to_owned(),
+                "gone/deleted.rs".to_owned(),
+                "".to_owned(),
+            ],
+            "run_command",
+            &writer_ctx,
+        )
+        .unwrap();
+
+        let edits = active_edits_readonly(&main, &peer_ctx);
+        let recorded: Vec<(&str, &str, &str)> = edits
+            .iter()
+            .map(|e| (e.rel_path.as_str(), e.symbol.as_str(), e.tool_name.as_str()))
+            .collect();
+        assert_eq!(
+            recorded,
+            vec![
+                ("gone/deleted.rs", "", "run_command"),
+                ("src/new.rs", "", "run_command"),
+            ]
+        );
+
+        let hits = query_peer_activity_readonly(
+            &main,
+            &PeerActivityQuery {
+                self_key: "",
+                anchors: &["gone/deleted.rs".to_owned()],
+                rel_targets: &BTreeSet::new(),
+            },
+            &peer_ctx,
+        );
+        assert_eq!(hits.len(), 1, "{hits:?}");
+        assert_eq!(hits[0].kind, "edit");
+        assert!(hits[0].why.contains("run_command"), "{hits:?}");
     }
 }
