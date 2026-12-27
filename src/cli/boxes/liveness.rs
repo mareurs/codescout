@@ -34,49 +34,49 @@ pub fn liveness_of(claim: &ClaimLiveness) -> Liveness {
 }
 
 /// The liveness of a session id: as the registry of the `.claude*/sessions` folders under `home`
-/// tells it (`None`: no registry), and for a session that registry does not know, `Live` when an
-/// Antigravity CLI process holds its presence lock open ([`agy_live_sessions_in`]). The registry
-/// is read on the first question, and the processes on the first question it cannot answer, so a
-/// caller that never asks reads neither.
+/// tells it (`None`: no registry), and for a session that registry does not know, `Live` when a
+/// process of its harness holds its lock open ([`lock_live_sessions_in`]). A Codex owner
+/// ([`Session::codex_root`]) is never in that registry, so only the processes are asked for it. The
+/// registry is read on the first question, and the processes on the first question it cannot
+/// answer, so a caller that never asks reads neither.
 pub(crate) fn liveness_from(home: Option<PathBuf>) -> Box<dyn Fn(&str) -> Liveness + Send + Sync> {
-    liveness_with(home, agy_live_sessions)
+    liveness_with(home, lock_live_sessions)
 }
 
-/// [`liveness_from`] with the read of the live Antigravity CLI sessions given.
+/// [`liveness_from`] with the read of the sessions that hold a lock given.
 pub(crate) fn liveness_with(
     home: Option<PathBuf>,
-    agy_scan: impl Fn() -> HashMap<String, i64> + Send + Sync + 'static,
+    lock_scan: impl Fn() -> HashMap<String, i64> + Send + Sync + 'static,
 ) -> Box<dyn Fn(&str) -> Liveness + Send + Sync> {
     let registry: std::sync::OnceLock<Option<SessionRegistry>> = std::sync::OnceLock::new();
-    let agy: std::sync::OnceLock<HashMap<String, i64>> = std::sync::OnceLock::new();
+    let locks: std::sync::OnceLock<HashMap<String, i64>> = std::sync::OnceLock::new();
     Box::new(move |sid: &str| {
-        if Session::codex_root(sid).is_some() {
-            return Liveness::Unknown;
+        if Session::codex_root(sid).is_none() {
+            let loaded = registry.get_or_init(|| {
+                home.as_ref()
+                    .map(|home| SessionRegistry::load(&default_profile_dirs(home)))
+            });
+            let claimed = match loaded {
+                Some(r) => liveness_of(&r.resolve(sid, &RealProcProbe)),
+                None => Liveness::Unknown,
+            };
+            if claimed != Liveness::Unknown {
+                return claimed;
+            }
         }
-        let loaded = registry.get_or_init(|| {
-            home.as_ref()
-                .map(|home| SessionRegistry::load(&default_profile_dirs(home)))
-        });
-        let claimed = match loaded {
-            Some(r) => liveness_of(&r.resolve(sid, &RealProcProbe)),
-            None => Liveness::Unknown,
-        };
-        if claimed != Liveness::Unknown {
-            return claimed;
-        }
-        match agy.get_or_init(&agy_scan).get(sid) {
+        match locks.get_or_init(&lock_scan).get(sid) {
             Some(pid) => Liveness::Live { pid: *pid },
             None => Liveness::Unknown,
         }
     })
 }
 
-/// The live Antigravity CLI sessions of this machine: conversation id to process id. Only Linux
+/// The live Antigravity CLI and Codex sessions of this machine: owner id to process id. Only Linux
 /// has a `/proc` to read; elsewhere the map is empty.
-fn agy_live_sessions() -> HashMap<String, i64> {
+fn lock_live_sessions() -> HashMap<String, i64> {
     #[cfg(target_os = "linux")]
     {
-        agy_live_sessions_in(Path::new("/proc"))
+        lock_live_sessions_in(Path::new("/proc"))
     }
     #[cfg(not(target_os = "linux"))]
     {
@@ -87,13 +87,35 @@ fn agy_live_sessions() -> HashMap<String, i64> {
 // cap-class: NOT_A_CAP — a bound on the read of one command line, of which only argv[0] is used
 const CMDLINE_READ_MAX: u64 = 64 * 1024;
 
-/// The conversations the Antigravity CLI processes under `proc_root` hold: each such process (the
-/// basename of `argv[0]` is `agy`, or `agy.<suffix>` as an update renames a running binary) keeps
-/// `<data dir>/presence/<conversation id>.lock` open while the conversation runs. The file stays on
-/// disk afterwards, so only an open descriptor counts. A process that cannot be read, or that ends
-/// during the scan, is passed over. Two holders of one conversation give the lowest pid.
+/// A harness whose process keeps `<folder>/<session id>.lock` open while the session runs.
 #[cfg(any(target_os = "linux", test))]
-pub(super) fn agy_live_sessions_in(proc_root: &Path) -> HashMap<String, i64> {
+struct LockHolder {
+    folder: &'static str,
+    /// What codescout puts before the session id in the owner id.
+    owner_prefix: &'static str,
+}
+
+/// The Antigravity CLI holds `<data dir>/presence/<conversation id>.lock`.
+#[cfg(any(target_os = "linux", test))]
+const AGY: LockHolder = LockHolder {
+    folder: "presence",
+    owner_prefix: "",
+};
+
+/// Codex (its app server, or a TUI that runs the thread itself) holds
+/// `$CODEX_HOME/thread-writer-locks/<thread id>.lock`.
+#[cfg(any(target_os = "linux", test))]
+const CODEX: LockHolder = LockHolder {
+    folder: "thread-writer-locks",
+    owner_prefix: crate::librarian::lifecycle::resident::CODEX_BATCH_PREFIX,
+};
+
+/// The sessions that the processes under `proc_root` hold a lock of ([`LockHolder`]), as owner id to
+/// process id. The file can stay on disk after the session, so only an open descriptor counts. A
+/// process that cannot be read, or that ends during the scan, is passed over. Two holders of one
+/// session give the lowest pid.
+#[cfg(any(target_os = "linux", test))]
+pub(super) fn lock_live_sessions_in(proc_root: &Path) -> HashMap<String, i64> {
     let mut live = HashMap::new();
     let Ok(processes) = std::fs::read_dir(proc_root) else {
         return live;
@@ -106,9 +128,9 @@ pub(super) fn agy_live_sessions_in(proc_root: &Path) -> HashMap<String, i64> {
         else {
             continue;
         };
-        if !is_agy(&process.path()) {
+        let Some(holder) = lock_holder(&process.path()) else {
             continue;
-        }
+        };
         let Ok(descriptors) = std::fs::read_dir(process.path().join("fd")) else {
             continue;
         };
@@ -116,8 +138,8 @@ pub(super) fn agy_live_sessions_in(proc_root: &Path) -> HashMap<String, i64> {
             .filter_map(Result::ok)
             .filter_map(|fd| std::fs::read_link(fd.path()).ok())
         {
-            if let Some(sid) = presence_lock_id(&target) {
-                live.entry(sid)
+            if let Some(sid) = lock_id(&target, holder.folder) {
+                live.entry(format!("{}{sid}", holder.owner_prefix))
                     .and_modify(|held: &mut i64| *held = (*held).min(pid))
                     .or_insert(pid);
             }
@@ -126,26 +148,31 @@ pub(super) fn agy_live_sessions_in(proc_root: &Path) -> HashMap<String, i64> {
     live
 }
 
-/// Whether the process of the `/proc` folder `process` is the Antigravity CLI, by its `argv[0]`.
+/// The harness of the process of the `/proc` folder `process`, by the basename of its `argv[0]`:
+/// `codex`, or `agy` and `agy.<suffix>` (an update renames a running binary).
 #[cfg(any(target_os = "linux", test))]
-fn is_agy(process: &Path) -> bool {
+fn lock_holder(process: &Path) -> Option<LockHolder> {
     let mut cmdline = Vec::new();
     let read = std::fs::File::open(process.join("cmdline"))
         .and_then(|file| file.take(CMDLINE_READ_MAX).read_to_end(&mut cmdline));
-    if read.is_err() {
-        return false;
-    }
+    read.ok()?;
     let argv0 = cmdline.split(|b| *b == 0).next().unwrap_or_default();
     let name = argv0.rsplit(|b| *b == b'/').next().unwrap_or_default();
-    name == b"agy" || name.starts_with(b"agy.")
+    if name == b"codex" {
+        Some(CODEX)
+    } else if name == b"agy" || name.starts_with(b"agy.") {
+        Some(AGY)
+    } else {
+        None
+    }
 }
 
-/// The conversation id of the presence lock at `target`, the target of an open descriptor:
-/// `…/presence/<id>.lock`, and not a removed file.
+/// The session id of the lock at `target`, the target of an open descriptor: `…/<folder>/<id>.lock`,
+/// and not a removed file.
 #[cfg(any(target_os = "linux", test))]
-fn presence_lock_id(target: &Path) -> Option<String> {
+fn lock_id(target: &Path, folder: &str) -> Option<String> {
     let path = target.to_str()?;
-    if path.ends_with(" (deleted)") || target.parent()?.file_name()? != "presence" {
+    if path.ends_with(" (deleted)") || target.parent()?.file_name()? != folder {
         return None;
     }
     let sid = target.file_name()?.to_str()?.strip_suffix(".lock")?;
@@ -176,9 +203,9 @@ mod tests {
 
     /// The liveness answers of a machine whose `/proc` is `proc` and that has no Claude registry.
     #[cfg(unix)]
-    fn agy_only(proc: &Path) -> Box<dyn Fn(&str) -> Liveness + Send + Sync> {
+    fn locks_only(proc: &Path) -> Box<dyn Fn(&str) -> Liveness + Send + Sync> {
         let proc = proc.to_path_buf();
-        liveness_with(None, move || agy_live_sessions_in(&proc))
+        liveness_with(None, move || lock_live_sessions_in(&proc))
     }
 
     // mutation: match only the basename `agy` (drop the `agy.` prefix), or take the whole argv[0]
@@ -201,7 +228,7 @@ mod tests {
             &["agy.1.old"],
             &[Path::new("/dev/null"), &presence.join("updated.lock")],
         );
-        let live = agy_only(&proc);
+        let live = locks_only(&proc);
         assert_eq!(live(SID), Liveness::Live { pid: 41 });
         assert_eq!(live("updated"), Liveness::Live { pid: 42 });
         assert_eq!(live("nobody"), Liveness::Unknown);
@@ -244,7 +271,7 @@ mod tests {
         // Not a process folder.
         proc_entry(&proc, 45, &["/usr/bin/agy"], &[&presence.join("self.lock")]);
         std::fs::rename(proc.join("45"), proc.join("self")).unwrap();
-        let live = agy_only(&proc);
+        let live = locks_only(&proc);
         for sid in [
             "on-disk",
             "other-process",
@@ -258,8 +285,51 @@ mod tests {
         ] {
             assert_eq!(live(sid), Liveness::Unknown, "{sid:?}");
         }
-        assert!(agy_live_sessions_in(&proc).is_empty());
-        assert!(agy_live_sessions_in(&tmp.path().join("no-proc")).is_empty());
+        assert!(lock_live_sessions_in(&proc).is_empty());
+        assert!(lock_live_sessions_in(&tmp.path().join("no-proc")).is_empty());
+    }
+
+    // mutation: answer `Unknown` for every Codex owner, or key the map by the bare thread id.
+    #[cfg(unix)]
+    #[test]
+    fn a_codex_session_whose_writer_lock_a_codex_process_holds_is_live() {
+        let tmp = tempfile::tempdir().unwrap();
+        let proc = tmp.path().join("proc");
+        let locks = tmp.path().join("thread-writer-locks");
+        proc_entry(
+            &proc,
+            51,
+            &["/opt/codex/bin/codex", "app-server"],
+            &[
+                &locks.join(".coordination.lock"),
+                &locks.join(format!("{SID}.lock")),
+            ],
+        );
+        let live = locks_only(&proc);
+        assert_eq!(live(&format!("_codex-{SID}")), Liveness::Live { pid: 51 });
+        assert_eq!(live(SID), Liveness::Unknown, "a bare id is no Codex owner");
+        assert_eq!(live("_codex-nobody"), Liveness::Unknown);
+        assert_eq!(live("_codex-.coordination"), Liveness::Unknown);
+    }
+
+    // mutation: read either lock folder for either program, or match the program by a prefix.
+    #[cfg(unix)]
+    #[test]
+    fn a_lock_counts_only_in_the_folder_of_the_program_that_holds_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let proc = tmp.path().join("proc");
+        let locks = tmp.path().join("thread-writer-locks");
+        let presence = tmp.path().join("presence");
+        proc_entry(&proc, 51, &["codex"], &[&presence.join("a.lock")]);
+        proc_entry(&proc, 52, &["agy"], &[&locks.join("b.lock")]);
+        proc_entry(&proc, 53, &["codex-host"], &[&locks.join("c.lock")]);
+        proc_entry(&proc, 54, &["cat", "codex"], &[&locks.join("d.lock")]);
+        proc_entry(&proc, 55, &["codex"], &[&locks.join("e.lock (deleted)")]);
+        let live = locks_only(&proc);
+        for sid in ["a", "b", "c", "d", "e"] {
+            assert_eq!(live(sid), Liveness::Unknown, "{sid}");
+            assert_eq!(live(&format!("_codex-{sid}")), Liveness::Unknown, "{sid}");
+        }
     }
 
     // mutation: keep the last pid seen for a session two processes hold.
@@ -272,7 +342,7 @@ mod tests {
         for pid in [900, 7, 81] {
             proc_entry(&proc, pid, &["agy"], &[&lock]);
         }
-        assert_eq!(agy_live_sessions_in(&proc).get(SID), Some(&7));
+        assert_eq!(lock_live_sessions_in(&proc).get(SID), Some(&7));
     }
 
     // mutation: give `liveness_from` an empty scan, or one that reads another folder than `/proc`.
