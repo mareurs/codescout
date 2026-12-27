@@ -3011,40 +3011,56 @@ sys.exit(1)
     /// The real mux spawn path in `get_or_start_via_mux_waiting` must mark inherited descriptors
     /// `>= 3` close-on-exec so a long-lived mux cannot keep a caller's non-CLOEXEC `flock`
     /// (such as `with-slot.sh`'s `GATE_TURN_FD` / `SLOT_FD`) held after the parent closes it.
+    ///
+    /// Runs inside an isolated child process (`test_child::run`) so no parallel unit test's
+    /// `Command::spawn` in the shared `cargo test --lib` process can inherit the test's
+    /// non-CLOEXEC fixture fd and cause a false failure.
     // mutation: remove `close_inherited_fds_on_exec` from `get_or_start_via_mux_waiting`.
     #[cfg(unix)]
-    #[tokio::test]
-    async fn mux_spawn_does_not_inherit_caller_flock() {
-        use std::os::fd::AsRawFd;
+    #[test]
+    fn mux_spawn_does_not_inherit_caller_flock() {
+        crate::platform::test_child::run(
+            module_path!(),
+            "mux_spawn_does_not_inherit_caller_flock",
+            &[],
+            || {
+                let rt = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .unwrap();
+                rt.block_on(async {
+                    use std::os::fd::AsRawFd;
 
-        let dir = tempfile::tempdir().unwrap();
-        let ws = dir.path().join("ws");
-        std::fs::create_dir_all(&ws).unwrap();
+                    let dir = tempfile::tempdir().unwrap();
+                    let ws = dir.path().join("ws");
+                    std::fs::create_dir_all(&ws).unwrap();
 
-        let lock_path = dir.path().join("turn.lock");
-        let lock_file = std::fs::OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .open(&lock_path)
-            .unwrap();
-        // SAFETY: `lock_file` is open; `F_DUPFD` returns a new fd >= 3 without FD_CLOEXEC,
-        // mirroring bash's `exec {GATE_TURN_FD}>>turn.lock`. Closed below.
-        let inherited_fd = unsafe { libc::fcntl(lock_file.as_raw_fd(), libc::F_DUPFD, 3) };
-        assert!(inherited_fd >= 3);
-        // SAFETY: `inherited_fd` is a valid open descriptor owned by this test.
-        assert_eq!(
-            unsafe { libc::flock(inherited_fd, libc::LOCK_EX | libc::LOCK_NB) },
-            0
-        );
-        drop(lock_file);
+                    let lock_path = dir.path().join("turn.lock");
+                    let lock_file = std::fs::OpenOptions::new()
+                        .create(true)
+                        .truncate(false)
+                        .write(true)
+                        .open(&lock_path)
+                        .unwrap();
+                    let inherited_fd = {
+                        // SAFETY: `lock_file` is open; `F_DUPFD` returns a new fd >= 3 without
+                        // FD_CLOEXEC, mirroring bash's `exec {GATE_TURN_FD}>>turn.lock`. Closed below.
+                        unsafe { libc::fcntl(lock_file.as_raw_fd(), libc::F_DUPFD, 3) }
+                    };
+                    assert!(inherited_fd >= 3);
+                    // SAFETY: `inherited_fd` is a valid open descriptor owned by this test.
+                    assert_eq!(
+                        unsafe { libc::flock(inherited_fd, libc::LOCK_EX | libc::LOCK_NB) },
+                        0
+                    );
+                    drop(lock_file);
 
-        let pid_file = dir.path().join("mux.pid");
-        let stop_file = dir.path().join("stop");
-        let fake_mux = dir.path().join("fake-mux-hold.py");
-        std::fs::write(
-            &fake_mux,
-            r#"import os, sys, time
+                    let pid_file = dir.path().join("mux.pid");
+                    let stop_file = dir.path().join("stop");
+                    let fake_mux = dir.path().join("fake-mux-hold.py");
+                    std::fs::write(
+                        &fake_mux,
+                        r#"import os, sys, time
 pid_file, stop_file = sys.argv[1], sys.argv[2]
 with open(pid_file, "w") as f:
     f.write(str(os.getpid()))
@@ -3055,74 +3071,84 @@ while not os.path.exists(stop_file) and time.monotonic() < deadline:
 sys.stderr.write("fake mux stopped\n")
 sys.exit(1)
 "#,
-        )
-        .unwrap();
+                    )
+                    .unwrap();
 
-        let mgr = std::sync::Arc::new(LspManager::new());
-        *mgr.mux_binary_for_test.lock().unwrap() = Some((
-            PathBuf::from("python3"),
-            vec![
-                fake_mux.to_string_lossy().into_owned(),
-                pid_file.to_string_lossy().into_owned(),
-                stop_file.to_string_lossy().into_owned(),
-            ],
-        ));
-        let config = LspServerConfig {
-            command: "rust-analyzer".into(),
-            args: vec![],
-            workspace_root: ws.clone(),
-            init_timeout: None,
-            mux: true,
-            env: vec![],
-            idle_timeout_secs: None,
-        };
+                    let mgr = std::sync::Arc::new(LspManager::new());
+                    *mgr.mux_binary_for_test.lock().unwrap() = Some((
+                        PathBuf::from("python3"),
+                        vec![
+                            fake_mux.to_string_lossy().into_owned(),
+                            pid_file.to_string_lossy().into_owned(),
+                            stop_file.to_string_lossy().into_owned(),
+                        ],
+                    ));
+                    let config = LspServerConfig {
+                        command: "rust-analyzer".into(),
+                        args: vec![],
+                        workspace_root: ws.clone(),
+                        init_timeout: None,
+                        mux: true,
+                        env: vec![],
+                        idle_timeout_secs: None,
+                    };
 
-        let mgr_task = mgr.clone();
-        let ws_task = ws.clone();
-        let spawn_handle = tokio::spawn(async move {
-            mgr_task
-                .get_or_start_via_mux_waiting("rust", &ws_task, config, Duration::from_secs(2))
-                .await
-        });
+                    let mgr_task = mgr.clone();
+                    let ws_task = ws.clone();
+                    let spawn_handle = tokio::spawn(async move {
+                        mgr_task
+                            .get_or_start_via_mux_waiting(
+                                "rust",
+                                &ws_task,
+                                config,
+                                Duration::from_secs(2),
+                            )
+                            .await
+                    });
 
-        // Wait until the spawned mux child is running and has written its PID.
-        let deadline = std::time::Instant::now() + Duration::from_secs(10);
-        let child_pid: u32 = loop {
-            if let Ok(text) = std::fs::read_to_string(&pid_file) {
-                if let Ok(pid) = text.trim().parse::<u32>() {
-                    break pid;
-                }
-            }
-            assert!(
-                std::time::Instant::now() < deadline,
-                "fake mux never wrote its PID"
-            );
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        };
+                    // Wait until the spawned mux child is running and has written its PID.
+                    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+                    let child_pid: u32 = loop {
+                        if let Ok(text) = std::fs::read_to_string(&pid_file) {
+                            if let Ok(pid) = text.trim().parse::<u32>() {
+                                break pid;
+                            }
+                        }
+                        assert!(
+                            std::time::Instant::now() < deadline,
+                            "fake mux never wrote its PID"
+                        );
+                        tokio::time::sleep(Duration::from_millis(20)).await;
+                    };
 
-        // Close our copy of the lock fd while the mux child is still alive.
-        // SAFETY: `inherited_fd` was created with `F_DUPFD` above and is closed once here.
-        unsafe { libc::close(inherited_fd) };
+                    // Close our copy of the lock fd while the mux child is still alive.
+                    // SAFETY: `inherited_fd` was created with `F_DUPFD` above and is closed once here.
+                    unsafe { libc::close(inherited_fd) };
 
-        assert!(
-            crate::platform::process_alive(child_pid),
-            "fake mux (pid {child_pid}) must still be alive while probing the flock"
-        );
+                    assert!(
+                        crate::platform::process_alive(child_pid),
+                        "fake mux (pid {child_pid}) must still be alive while probing the flock"
+                    );
 
-        let probe = std::fs::OpenOptions::new()
-            .write(true)
-            .open(&lock_path)
-            .unwrap();
-        // SAFETY: `probe` is a live open descriptor owned by this test.
-        let flock_rc = unsafe { libc::flock(probe.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
+                    let probe = std::fs::OpenOptions::new()
+                        .write(true)
+                        .open(&lock_path)
+                        .unwrap();
+                    let flock_rc = {
+                        // SAFETY: `probe` is a live open descriptor owned by this test.
+                        unsafe { libc::flock(probe.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) }
+                    };
 
-        // Release the fake mux regardless of assertion outcome so no process lingers.
-        let _ = std::fs::write(&stop_file, b"go");
-        let _ = tokio::time::timeout(Duration::from_secs(10), spawn_handle).await;
+                    // Release the fake mux regardless of assertion outcome so no process lingers.
+                    let _ = std::fs::write(&stop_file, b"go");
+                    let _ = tokio::time::timeout(Duration::from_secs(10), spawn_handle).await;
 
-        assert_eq!(
-            flock_rc, 0,
-            "turn.lock flock must be immediately free after parent closes its fd, even while mux is alive"
+                    assert_eq!(
+                        flock_rc, 0,
+                        "turn.lock flock must be immediately free after parent closes its fd, even while mux is alive"
+                    );
+                });
+            },
         );
     }
 

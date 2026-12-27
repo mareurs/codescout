@@ -77,13 +77,17 @@ pub async fn ensure_peer_serve(target: &Path, read_only: bool) -> Result<PeerCli
         let exe = std::env::current_exe().context("failed to determine codescout binary path")?;
         let args = build_peer_serve_args(&socket_path, target, PEER_IDLE_TIMEOUT_SECS);
 
-        let mut child = tokio::process::Command::new(&exe)
-            .args(&args)
+        let mut cmd = tokio::process::Command::new(&exe);
+        cmd.args(&args)
             .stdout(std::process::Stdio::piped())
             .stdin(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .spawn()
-            .context("failed to spawn peer-serve process")?;
+            .stderr(std::process::Stdio::null());
+        // Mark inherited descriptors >= 3 close-on-exec so the detached peer-serve daemon
+        // (300 s idle timeout) never holds caller flocks (e.g. `with-slot.sh`'s `GATE_TURN_FD`
+        // / `SLOT_FD`) open after the parent exits.
+        #[cfg(unix)]
+        crate::platform::close_inherited_fds_on_exec(cmd.as_std_mut());
+        let mut child = cmd.spawn().context("failed to spawn peer-serve process")?;
 
         let stdout = child.stdout.take().expect("stdout piped");
         let mut reader = tokio::io::BufReader::new(stdout);

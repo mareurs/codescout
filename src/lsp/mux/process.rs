@@ -148,6 +148,8 @@ pub async fn run(
         .stderr(std::process::Stdio::piped())
         .process_group(0) // own group so killpg reaps grandchildren (JVM forks)
         .kill_on_drop(true);
+    // Defense-in-depth for callers invoking `mux::process::run` in-process (outside `main()`):
+    // ensure the LSP server child never inherits caller descriptors >= 3.
     crate::platform::close_inherited_fds_on_exec(cmd.as_std_mut());
     let mut child = cmd
         .spawn()

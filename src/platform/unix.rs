@@ -347,8 +347,12 @@ pub fn lsp_binary_name(base: &str) -> String {
 }
 
 /// Upper bound used when falling back to a per-fd loop on platforms without `close_range`.
+///
+/// Called outside `pre_exec` (before `fork`) so the post-fork closure never calls `sysconf`.
+/// Caps the fallback scan at `65_536` descriptors when `close_range` is unavailable so huge
+/// `RLIMIT_NOFILE` limits (e.g. `1_048_576`) do not stall spawn.
 fn fallback_open_max() -> libc::c_int {
-    // SAFETY: `sysconf(_SC_OPEN_MAX)` takes an integer constant and is async-signal-safe.
+    // SAFETY: `sysconf(_SC_OPEN_MAX)` takes an integer constant and has no preconditions.
     let raw = unsafe { libc::sysconf(libc::_SC_OPEN_MAX) };
     if raw < 0 {
         4096
@@ -359,11 +363,13 @@ fn fallback_open_max() -> libc::c_int {
 
 /// Mark every open file descriptor `>= 3` close-on-exec (`FD_CLOEXEC`).
 ///
-/// Async-signal-safe (syscalls only, no allocation or locks), so it is safe to call inside a
-/// `CommandExt::pre_exec` hook. Marks descriptors `FD_CLOEXEC` rather than calling `close(2)`
-/// because Rust's `std::process::Command` relies on an internal `O_CLOEXEC` pipe to report
-/// `execve` failures back to the parent; closing that pipe would break spawn error reporting.
-fn mark_inherited_fds_cloexec() {
+/// Uses only POSIX.1-2008 async-signal-safe syscalls (`close_range` on Linux, `fcntl` fallback up
+/// to the pre-computed `open_max`, capped at `65_536` when `close_range` is unavailable), with no
+/// allocation, locks, or `sysconf` calls post-fork, so it is safe inside `CommandExt::pre_exec`.
+/// Marks descriptors `FD_CLOEXEC` rather than calling `close(2)` because Rust's
+/// `std::process::Command` relies on an internal `O_CLOEXEC` pipe to report `execve` failures back
+/// to the parent; closing that pipe would break spawn error reporting.
+fn mark_inherited_fds_cloexec(open_max: libc::c_int) {
     #[cfg(target_os = "linux")]
     {
         // SAFETY: plain syscall with integer arguments. Invoked via `libc::syscall` because the
@@ -381,7 +387,6 @@ fn mark_inherited_fds_cloexec() {
             return;
         }
     }
-    let open_max = fallback_open_max();
     for fd in 3..open_max {
         // SAFETY: `fcntl(F_GETFD)` / `fcntl(F_SETFD)` on an integer descriptor are
         // async-signal-safe; a closed descriptor returns `-1` (`EBADF`) and is skipped.
@@ -397,16 +402,18 @@ fn mark_inherited_fds_cloexec() {
 /// Configure `cmd` so the child marks every inherited file descriptor `>= 3` close-on-exec before
 /// `execve`.
 ///
-/// Detached daemons (`codescout mux`, background sync workers) and their LSP server children must
-/// not keep caller-held descriptors — such as `with-slot.sh`'s `GATE_TURN_FD` and `SLOT_FD`
-/// locks — open after the caller exits.
+/// Detached daemons (`codescout mux`, `codescout peer-serve`, background sync workers) and their
+/// LSP server children must not keep caller-held descriptors — such as `with-slot.sh`'s
+/// `GATE_TURN_FD` and `SLOT_FD` locks — open after the caller exits.
 pub fn close_inherited_fds_on_exec(cmd: &mut std::process::Command) {
     use std::os::unix::process::CommandExt;
-    // SAFETY: `pre_exec` runs post-fork, pre-exec in the child; `mark_inherited_fds_cloexec`
-    // performs only async-signal-safe syscalls and never closes Rust's internal exec-error pipe.
+    let open_max = fallback_open_max();
+    // SAFETY: `pre_exec` runs post-fork, pre-exec in the child; `open_max` was computed before
+    // fork, so `mark_inherited_fds_cloexec` executes only async-signal-safe syscalls and never
+    // closes Rust's internal exec-error pipe.
     unsafe {
-        cmd.pre_exec(|| {
-            mark_inherited_fds_cloexec();
+        cmd.pre_exec(move || {
+            mark_inherited_fds_cloexec(open_max);
             Ok(())
         });
     }
@@ -895,74 +902,85 @@ mod tests {
     /// A child spawned with `close_inherited_fds_on_exec` must NOT keep a caller's non-CLOEXEC
     /// `flock` open after the parent closes its own descriptor (the exact mechanism by which a
     /// detached daemon held `with-slot.sh`'s `turn.lock` / `slot-N.lock` after the lease ended).
+    ///
+    /// Runs inside an isolated child process (`test_child::run`) so a parallel unit test's
+    /// `Command::spawn` in the shared `cargo test --lib` process cannot inherit the test's
+    /// non-CLOEXEC fixture fd and cause a false failure.
     // mutation: make `close_inherited_fds_on_exec` a no-op.
     #[test]
     fn close_inherited_fds_on_exec_drops_inherited_flock_while_child_is_alive() {
-        use std::os::fd::AsRawFd;
+        crate::platform::test_child::run(
+            module_path!(),
+            "close_inherited_fds_on_exec_drops_inherited_flock_while_child_is_alive",
+            &[],
+            || {
+                use std::os::fd::AsRawFd;
 
-        struct KillOnDrop(std::process::Child);
-        impl Drop for KillOnDrop {
-            fn drop(&mut self) {
-                let _ = self.0.kill();
-                let _ = self.0.wait();
-            }
-        }
+                struct KillOnDrop(std::process::Child);
+                impl Drop for KillOnDrop {
+                    fn drop(&mut self) {
+                        let _ = self.0.kill();
+                        let _ = self.0.wait();
+                    }
+                }
 
-        let dir = tempfile::tempdir().unwrap();
-        let lock_path = dir.path().join("turn.lock");
-        let lock_file = std::fs::OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .open(&lock_path)
-            .unwrap();
+                let dir = tempfile::tempdir().unwrap();
+                let lock_path = dir.path().join("turn.lock");
+                let lock_file = std::fs::OpenOptions::new()
+                    .create(true)
+                    .truncate(false)
+                    .write(true)
+                    .open(&lock_path)
+                    .unwrap();
 
-        // Duplicate to an fd >= 3 with FD_CLOEXEC explicitly cleared, mirroring bash's
-        // `exec {GATE_TURN_FD}>>turn.lock`.
-        // SAFETY: `lock_file` owns a live descriptor; `F_DUPFD` returns a new owned fd >= 3
-        // with FD_CLOEXEC clear, which we close below.
-        let inherited_fd = unsafe { libc::fcntl(lock_file.as_raw_fd(), libc::F_DUPFD, 3) };
-        assert!(inherited_fd >= 3, "F_DUPFD failed");
-        // SAFETY: `inherited_fd` is a valid open descriptor owned by this test.
-        let flags = unsafe { libc::fcntl(inherited_fd, libc::F_GETFD) };
-        assert_eq!(flags & libc::FD_CLOEXEC, 0, "fixture fd must lack CLOEXEC");
+                // Duplicate to an fd >= 3 with FD_CLOEXEC explicitly cleared, mirroring bash's
+                // `exec {GATE_TURN_FD}>>turn.lock`.
+                // SAFETY: `lock_file` owns a live descriptor; `F_DUPFD` returns a new owned
+                // fd >= 3 with FD_CLOEXEC clear, which we close below.
+                let inherited_fd = unsafe { libc::fcntl(lock_file.as_raw_fd(), libc::F_DUPFD, 3) };
+                assert!(inherited_fd >= 3, "F_DUPFD failed");
+                // SAFETY: `inherited_fd` is a valid open descriptor owned by this test.
+                let flags = unsafe { libc::fcntl(inherited_fd, libc::F_GETFD) };
+                assert_eq!(flags & libc::FD_CLOEXEC, 0, "fixture fd must lack CLOEXEC");
 
-        // Hold an exclusive flock on the open file description, then close the original `File`
-        // so `inherited_fd` is the sole holder in the parent.
-        // SAFETY: `inherited_fd` is a valid open descriptor.
-        assert_eq!(
-            unsafe { libc::flock(inherited_fd, libc::LOCK_EX | libc::LOCK_NB) },
-            0,
-            "parent must acquire flock"
-        );
-        drop(lock_file);
+                // Hold an exclusive flock on the open file description, then close the original
+                // `File` so `inherited_fd` is the sole holder in the parent.
+                // SAFETY: `inherited_fd` is a valid open descriptor.
+                assert_eq!(
+                    unsafe { libc::flock(inherited_fd, libc::LOCK_EX | libc::LOCK_NB) },
+                    0,
+                    "parent must acquire flock"
+                );
+                drop(lock_file);
 
-        let mut cmd = std::process::Command::new("sleep");
-        cmd.arg("30")
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null());
-        close_inherited_fds_on_exec(&mut cmd);
-        let mut child = KillOnDrop(cmd.spawn().expect("spawn sleep"));
+                let mut cmd = std::process::Command::new("sleep");
+                cmd.arg("30")
+                    .stdin(std::process::Stdio::null())
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null());
+                close_inherited_fds_on_exec(&mut cmd);
+                let mut child = KillOnDrop(cmd.spawn().expect("spawn sleep"));
 
-        // Release the parent's fd; if the child inherited it, the flock remains held.
-        // SAFETY: `inherited_fd` was obtained from `F_DUPFD` above and is closed once here.
-        unsafe { libc::close(inherited_fd) };
+                // Release the parent's fd; if the child inherited it, the flock remains held.
+                // SAFETY: `inherited_fd` was obtained from `F_DUPFD` above and is closed once here.
+                unsafe { libc::close(inherited_fd) };
 
-        assert!(
-            child.0.try_wait().unwrap().is_none(),
-            "child must still be alive when probing the flock"
-        );
+                assert!(
+                    child.0.try_wait().unwrap().is_none(),
+                    "child must still be alive when probing the flock"
+                );
 
-        let probe = std::fs::OpenOptions::new()
-            .write(true)
-            .open(&lock_path)
-            .unwrap();
-        // SAFETY: `probe` is a live open descriptor owned by this test.
-        let rc = unsafe { libc::flock(probe.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
-        assert_eq!(
-            rc, 0,
-            "flock must be immediately acquirable while child is still alive (child inherited the fd!)"
+                let probe = std::fs::OpenOptions::new()
+                    .write(true)
+                    .open(&lock_path)
+                    .unwrap();
+                // SAFETY: `probe` is a live open descriptor owned by this test.
+                let rc = unsafe { libc::flock(probe.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
+                assert_eq!(
+                    rc, 0,
+                    "flock must be immediately acquirable while child is still alive (child inherited the fd!)"
+                );
+            },
         );
     }
 

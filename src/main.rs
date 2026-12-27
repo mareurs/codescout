@@ -538,10 +538,11 @@ fn parse_env_kv(s: &str) -> Result<(String, String), String> {
     Ok((k.to_string(), v.to_string()))
 }
 
-/// Whether `args` invokes the `mux` subcommand, accounting for the top-level `--client` option
-/// that may precede the subcommand name.
+/// Whether `args` invokes a detached daemon subcommand (`mux` or `peer-serve`) that expects only
+/// stdin/stdout/stderr (0/1/2), accounting for the top-level `--client` option that may precede
+/// the subcommand name.
 #[cfg(unix)]
-fn is_mux_invocation(args: &[std::ffi::OsString]) -> bool {
+fn is_detached_daemon_invocation(args: &[std::ffi::OsString]) -> bool {
     use std::os::unix::ffi::OsStrExt;
     let mut i = 1;
     while i < args.len() {
@@ -554,7 +555,7 @@ fn is_mux_invocation(args: &[std::ffi::OsString]) -> bool {
             i += 1;
             continue;
         }
-        return arg == "mux";
+        return arg == "mux" || arg == "peer-serve";
     }
     false
 }
@@ -577,13 +578,14 @@ fn main() -> Result<()> {
     if let Some(code) = codescout::launcher::run_if_needed(&args) {
         std::process::exit(code);
     }
-    // Detached `codescout mux` uses only stdio (0/1/2). Drop any inherited descriptors >= 3
-    // before building the Tokio runtime so even a direct `codescout mux` spawn cannot hold a
-    // caller's flocks (e.g. `with-slot.sh`'s `GATE_TURN_FD` / `SLOT_FD`) for its idle timeout.
+    // Detached daemon subcommands (`mux`, `peer-serve`) use only stdio (0/1/2). Run
+    // `close_inherited_fds_now` for these detached daemons only, before building the Tokio
+    // runtime, so even a direct spawn cannot hold a caller's flocks (e.g. `with-slot.sh`'s
+    // `GATE_TURN_FD` / `SLOT_FD`) for the daemon's idle timeout.
     #[cfg(unix)]
-    if is_mux_invocation(&args) {
+    if is_detached_daemon_invocation(&args) {
         // SAFETY: runs at process entry before the Tokio runtime, logger, or any owned
-        // descriptor >= 3 is created; `codescout mux` only expects stdin/stdout/stderr.
+        // descriptor >= 3 is created; `mux` and `peer-serve` only expect stdin/stdout/stderr.
         unsafe {
             codescout::platform::close_inherited_fds_now();
         }
@@ -1353,9 +1355,9 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn is_mux_invocation_matches_mux_with_or_without_client_flag() {
+    fn is_detached_daemon_invocation_matches_mux_and_peer_serve_only() {
         let check = |args: &[&str]| {
-            super::is_mux_invocation(
+            super::is_detached_daemon_invocation(
                 &args
                     .iter()
                     .map(std::ffi::OsString::from)
@@ -1365,9 +1367,19 @@ mod tests {
         assert!(check(&["codescout", "mux", "--socket", "/tmp/s"]));
         assert!(check(&["codescout", "--client", "ci", "mux"]));
         assert!(check(&["codescout", "--client=ci", "mux"]));
+        assert!(check(&["codescout", "peer-serve", "--workspace", "/tmp/w"]));
+        assert!(check(&["codescout", "--client", "ci", "peer-serve"]));
+        assert!(check(&["codescout", "--client=ci", "peer-serve"]));
         assert!(!check(&["codescout"]));
         assert!(!check(&["codescout", "start"]));
         assert!(!check(&["codescout", "--client", "mux", "box", "list"]));
+        assert!(!check(&[
+            "codescout",
+            "--client",
+            "peer-serve",
+            "box",
+            "list"
+        ]));
         assert!(!check(&["codescout", "box", "find", "mux"]));
     }
 }
