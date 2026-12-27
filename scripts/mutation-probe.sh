@@ -162,6 +162,39 @@ mkdir -p "$MARKER_DIR"
 . "$(dirname "${BASH_SOURCE[0]}")/slot-pool.sh" || exit 2
 gate_turn_take mutation-probe || exit 2
 
+# Resolve the root that owns the slot pool. When not in a linked worktree
+# (`git_dir == common`, including the main checkout and a submodule's or
+# `--separate-git-dir` repo's primary tree), return `$root`. When invoked from
+# a linked worktree (`git_dir != common`):
+#   - if `common` ends in `/.git` (standard non-bare repo), return the main
+#     checkout root (`${common%/.git}`) so slots live in `<main>.worktrees`,
+#     shared and tended across the repository instead of leaving an orphaned
+#     `<linked>.worktrees` tree and lock file behind after `git worktree remove`;
+#   - otherwise (bare repository, or a linked worktree of a submodule or
+#     `--separate-git-dir` repo), return `$common` so slots live beside the
+#     common git dir in `<common>.worktrees` rather than beside the linked tree.
+# Uses plain `--git-common-dir` / `--git-dir` + `cd && pwd -P` (not
+# `--path-format=absolute`, which git < 2.31 echoes literally with exit 0).
+resolve_pool_root() {
+    local root="$1" common git_dir
+    common=$(git -C "$root" rev-parse --git-common-dir 2>/dev/null) || { printf '%s\n' "$root"; return 0; }
+    common=$(cd -- "$root" && cd -- "$common" 2>/dev/null && pwd -P) || { printf '%s\n' "$root"; return 0; }
+    git_dir=$(git -C "$root" rev-parse --git-dir 2>/dev/null) || git_dir=""
+    if [ -n "$git_dir" ]; then
+        git_dir=$(cd -- "$root" && cd -- "$git_dir" 2>/dev/null && pwd -P) || git_dir=""
+    fi
+    common="${common%/}"
+    git_dir="${git_dir%/}"
+    if [ -n "$git_dir" ] && [ "$git_dir" = "$common" ]; then
+        printf '%s\n' "$root"
+        return 0
+    fi
+    case "$common" in
+        ?*/.git) printf '%s\n' "${common%/.git}" ;;
+        *)       printf '%s\n' "$common" ;;
+    esac
+}
+
 if [ "$SHARED" -eq 1 ]; then
     TREE="$ROOT"; MODE="shared"
 else
@@ -173,7 +206,7 @@ else
     # This tree is built with the full debug info and the incremental state, which made a slot of 29 to 31 GB, so the
     # default of the gate slots would empty it at every run.
     SLOT_CEILING_MB_DEFAULT=49152
-    POOL="${ROOT}.worktrees"
+    POOL="$(resolve_pool_root "$ROOT").worktrees"
     slot_lease "$POOL" mutation-slot- mutation-probe || exit 2
     TREE="$SLOT_DIR"; MODE="isolated"
 fi
@@ -224,8 +257,15 @@ if [ "$MODE" = "isolated" ]; then
     else
         # Re-point an existing probe worktree at current HEAD so the mutation is
         # measured against the tree you are actually working on.
-        git -C "$TREE" checkout --detach HEAD >/dev/null 2>&1
-        git -C "$TREE" reset --hard "$(git -C "$ROOT" rev-parse HEAD)" >/dev/null 2>&1
+        head_sha=$(git -C "$ROOT" rev-parse HEAD 2>/dev/null) || {
+            echo "mutation-probe: REFUSING — could not resolve HEAD of $ROOT." >&2
+            exit 2
+        }
+        if ! git -C "$TREE" checkout --detach --force "$head_sha" >/dev/null 2>&1; then
+            echo "mutation-probe: REFUSING — could not reset isolated worktree $TREE to $head_sha." >&2
+            echo "  A verdict from a stale slot would be about another commit. Nothing armed, nothing run." >&2
+            exit 2
+        fi
     fi
 
     # A worktree is created at HEAD, so it does NOT carry your uncommitted work —
