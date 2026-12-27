@@ -54,7 +54,8 @@ fn reads_by_query(input: &Value) -> bool {
 /// `read` with a query and no topic or box: the `recall` arm, unchanged, then a zero names the
 /// store it searched (the ADR `docs/boxes/knowledge/adr/2026-11-23-a-negative-result-names-the-scope-it-examined-and-stays.md`). A hit
 /// list that is not empty carries no note, and neither does a zero with `has_more` (a `limit` of 0
-/// let no hit through while some match).
+/// let no hit through while some match). In a project with a memories box every answer has a `hint`
+/// that names the box, because this search does not read it.
 async fn read_by_query(input: &Value, ctx: &ToolContext) -> anyhow::Result<Value> {
     let mut recall = input.clone();
     recall["action"] = json!("recall");
@@ -73,6 +74,14 @@ async fn read_by_query(input: &Value, ctx: &ToolContext) -> anyhow::Result<Value
         answer["hint"] = json!(
             "rephrase the query, or list the topics with memory(action=\"list\") and read one by \
              `topic`; a topic is searchable only if its last write reached the embedder"
+        );
+    }
+    // The search read the topic store alone, so its hits (or none) are not the project's memories.
+    let dirs = super::resolve_memory_dirs(input, ctx).await.ok();
+    if dirs.is_some_and(|dirs| super::keeps_memories_in_a_box(&dirs.root)) {
+        answer["hint"] = json!(
+            "this searched the topic store only, and this project keeps its memories in a box: \
+             `codescout box memories find \"<words>\"`"
         );
     }
     Ok(answer)

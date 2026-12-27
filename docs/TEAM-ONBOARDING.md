@@ -117,9 +117,9 @@ alternative.
 
 ## Layer 2: the knowledge system
 
-**Memories** — `memory(action="list")`, then `memory(action="read", topic="architecture")`.
-Read `architecture`, `conventions`, `gotchas` before deep work; they are the distilled
-project knowledge, auto-listed at session start.
+**Memories** — `codescout box memories list`, then `codescout box memories show <entry> --full`.
+Read `repo-architecture` and `conventions` before deep work; they are the distilled project
+knowledge. The traps are in `codescout box knowledge/laws`.
 
 **Guides** — `get_guide(topic)` for workflows and conventions (`box`, `scribe`). The server also auto-injects relevant internal guide topics the first time a call of yours triggers one.
 

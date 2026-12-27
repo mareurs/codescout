@@ -236,6 +236,15 @@ async fn topic_cap(input: &Value, ctx: &ToolContext) -> anyhow::Result<Option<us
         .await
 }
 
+/// Where the memories of a project with a memories box are.
+const BOX_HOME: &str = "this project keeps its memories in a box: `codescout box memories list`, \
+                        then `codescout box memories show <entry> --full`";
+
+/// Whether the project at `root` keeps its memories in a `memories/` box, not in the topic store.
+fn keeps_memories_in_a_box(root: &Path) -> bool {
+    crate::map::gather::gather(root).has_memories_box()
+}
+
 /// Build the "topic not found" error for memory reads. Rather than a bare
 /// warning telling the caller to go run `list`, the response embeds a *preview*
 /// of the store — up to five `did_you_mean` suggestions, plus the full
@@ -243,7 +252,9 @@ async fn topic_cap(input: &Value, ctx: &ToolContext) -> anyhow::Result<Option<us
 /// in one round-trip. A large store reports only `available_count`.
 /// Stays a `RecoverableError` (`ok:false`) so genuine misconfiguration (wrong
 /// `project_id`, empty store) still surfaces rather than reading as success.
-fn topic_not_found_error(topic: &str, available: Vec<String>) -> RecoverableError {
+/// `boxed` says that the project keeps its memories in a box ([`keeps_memories_in_a_box`]): the
+/// hint then names the box first, because the topic store holds only what is left there.
+fn topic_not_found_error(topic: &str, available: Vec<String>, boxed: bool) -> RecoverableError {
     /// A store this small is listed in full: the list is shorter than the advice.
     const LIST_IN_FULL_UP_TO: usize = 10;
     let suggestions = closest_topics(topic, &available);
@@ -274,6 +285,11 @@ fn topic_not_found_error(topic: &str, available: Vec<String>) -> RecoverableErro
             suggestions.join(", "),
             available.len()
         )
+    };
+    let hint = match (boxed, available.is_empty()) {
+        (false, _) => hint,
+        (true, true) => BOX_HOME.to_string(),
+        (true, false) => format!("{BOX_HOME}; in the topic store: {hint}"),
     };
     let count = available.len();
     let mut err = RecoverableError::with_hint(format!("topic '{topic}' not found"), hint)
@@ -1493,6 +1509,7 @@ impl Tool for Memory {
                                 None => Err(topic_not_found_error(
                                     topic,
                                     p.private_memory.list().unwrap_or_default(),
+                                    false,
                                 )
                                 .into()),
                             }
@@ -1555,6 +1572,7 @@ impl Tool for Memory {
                         None => Err(topic_not_found_error(
                             topic,
                             dirs.list_union().unwrap_or_default(),
+                            keeps_memories_in_a_box(&dirs.root),
                         )
                         .into()),
                     }
