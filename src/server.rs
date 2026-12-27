@@ -7183,7 +7183,7 @@ mod tests {
     /// measured audit keeps has its own guard: `augment_schema_does_not_restate_the_merge_rule_per_field`
     /// and `injected_workspace_description_keeps_the_routing_clause`.
     // cap-class: NOT_A_CAP — test-only ratchet on the advertised tool surface; it bounds no runtime path
-    const TOOL_SURFACE_CHAR_BUDGET: usize = 18_150;
+    const TOOL_SURFACE_CHAR_BUDGET: usize = 17_720;
 
     #[tokio::test]
     async fn tool_surface_under_budget() {
@@ -13399,9 +13399,8 @@ mod tests {
     /// (run_command p95 43 s) into every peer's refused edits.
     ///
     /// INERT for a red on the fixing commit — `is_write` returned false before it too. It
-    /// guards the other direction: someone later "fixing" the missing override by returning
-    /// the declared effect, which is the natural reading of the bug file's title. That change
-    /// reds here and points at the ruling.
+    /// guards the other direction: someone later "fixing" the missing override, which is the
+    /// natural reading of the bug file's title. That change reds here and points at the ruling.
     #[tokio::test]
     async fn run_command_never_takes_the_write_lock_whatever_it_declares() {
         use serde_json::json;
@@ -17340,15 +17339,13 @@ mod guide_hint_tests {
     ///
     /// The overlap is real, not simulated. X's command sleeps, and Y's call starts
     /// inside that sleep, so Y's adoption lands between X's adoption and X's
-    /// post-phase. Both calls pass `effect: "read"`: a write call takes the write
-    /// guard, which would serialize the two and hide the race, so this test would
-    /// pass against the defect.
+    /// post-phase. `run_command` takes no write guard, which would serialize the two and
+    /// hide the race.
     #[tokio::test]
     async fn concurrent_principals_each_receive_their_own_first_call_guide() {
         async fn call(server: &CodeScoutServer, principal: &str, command: &str) -> Vec<String> {
             let mut arguments = serde_json::Map::new();
             arguments.insert("command".to_string(), json!(command));
-            arguments.insert("effect".to_string(), json!("read"));
             arguments.insert(
                 crate::session_key::PRINCIPAL_ARG_KEY.to_string(),
                 json!(principal),

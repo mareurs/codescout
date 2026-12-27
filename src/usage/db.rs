@@ -190,13 +190,10 @@ pub(crate) fn open_db_waiting(
         )?;
     }
 
-    // Migration: the effect a `run_command` caller DECLARED (#56) — `read` or `write`, the
-    // latter when it said nothing. The only column that can tell `run_command "ls"` from
-    // `run_command "git reset --hard"`; before it, both recorded identically. NULL for every
-    // other tool (their effect is fixed by `is_write`, derivable from `tool_name` + `action`)
-    // AND for every row older than this column — the same NULL ambiguity `read_output_ids`
-    // states above, separable only by `called_at`. A DECLARATION, not an observation: it says
-    // what the caller claimed, never what the command did.
+    // Migration: the effect that a `run_command` caller DECLARED (#56), `read` or `write`, on rows
+    // of builds up to 2026-12-28. Later builds write NULL: the caller declares nothing, and
+    // `observed_changed` below holds what the server saw. NULL also for every other tool and for
+    // every row older than this column.
     // docs/issues/archive/2026-09-20-run-command-never-overrides-is-write.md
     let has_effect_class: bool = conn
         .prepare("SELECT effect_class FROM tool_calls LIMIT 0")
@@ -243,36 +240,24 @@ pub(crate) fn open_db_waiting(
         conn.execute_batch("ALTER TABLE tool_calls ADD COLUMN deliveries_json TEXT;")?;
     }
 
-    // Migration: the OBSERVED half of a `run_command` call's effect, next to the DECLARED
-    // `effect_class` above — `1` when a before/after snapshot of the repository (where HEAD
-    // points, plus every path `git status` lists with its size and mtime) DIFFERED, `0` when
-    // it did not, NULL when nothing was observed. It exists so a wrong `read` declaration
-    // can be detected after the fact: only a call that declared `read` is ever observed.
+    // Migration: whether the working tree changed while a `run_command` call ran — `1` when a
+    // path that `git status` lists had a different on-disk stat after the command, `0` when none
+    // had, NULL when nothing was observed.
+    //
+    // Two meanings share this column; separate them by `codescout_sha`. Builds up to 2026-12-28
+    // observed only calls that declared `read`, in the project's own checkout, and also counted a
+    // HEAD move and a status-letter change. Later builds observe every foreground command that has
+    // a session, in the checkout that its `cwd` or leading `cd` names, and count neither.
     //
     // WHAT A VALUE MEANS, and does not — read this before querying it:
-    //   * `1` is "HEAD moved or a listed path changed during the call", NOT "this command
-    //     wrote". On a checkout shared with other sessions (CLAUDE.md puts ~6 on this one)
-    //     a peer's edit or commit that lands during the call is indistinguishable from the
-    //     command's own. Rank it as a falsifier of "this was quiet", never as attribution.
-    //   * `0` is "the snapshot saw no difference", NOT "the command changed nothing", and a
-    //     wrong `read` declaration CAN read `0`. The snapshot is blind to gitignored paths
-    //     (`target/`, `.codescout/`), to anything outside the repository (a write to $HOME
-    //     or /tmp), to a change undone before the second snapshot or reverted by a peer, to a
-    //     branch switch onto the same commit, and to a rewrite that leaves an already-dirty
-    //     file's size and mtime alone. Trust `1` as evidence; never trust `0` as clearance.
-    //   * NULL is "nothing observed" and covers: every other tool; any call that declared
-    //     `write` (or nothing, which means write); a `run_in_background` call (it returns
-    //     before the command finishes, so `0` would be a false reassurance); a command that
-    //     named a buffer handle; an `Err` outcome; a command HELD for acknowledgement
-    //     (`pending_ack` — it ran nothing); a repository with no commit, a project that is
-    //     not a git checkout, or a `git` that failed or exceeded its 2 s budget; AND every
-    //     row older than this column — the NULL ambiguity `read_output_ids` states,
-    //     separable only by `called_at`. It never means "no change": that is `0`.
-    //   * An `@ack_*` replay is observed under the REPLAY's own declared effect (the held
-    //     command's original declaration is not stored), so the row that held a dangerous
-    //     command reads NULL and the replay row carries the observation, or NULL if the
-    //     replay declared `write` or the held command was a background job.
-    // Mechanism and costs: `src/tools/run_command/observe.rs`.
+    //   * `1` is "a listed path changed during the call", NOT "this command wrote". On a checkout
+    //     shared with other sessions a peer's edit that lands during the call is
+    //     indistinguishable from the command's own, and a longer command meets more of them.
+    //   * `0` is "the snapshot saw no difference", NOT "the command changed nothing": it is blind
+    //     to gitignored paths, to anything outside the checkout, to a clean-tree HEAD move and to
+    //     a change undone before the second snapshot. Never trust `0` as clearance.
+    //   * NULL never means "no change". Its causes are listed in the module header of
+    //     `src/tools/run_command/observe.rs`, next to every row older than this column.
     let has_observed_changed: bool = conn
         .prepare("SELECT observed_changed FROM tool_calls LIMIT 0")
         .is_ok();
@@ -499,8 +484,8 @@ pub struct MeasurementLinkage<'a> {
     /// `crate::usage::deliveries::to_column`. Record-only. `None` (NULL) means the
     /// fan-out never ran; `Some("[]")` means it ran and delivered nothing.
     pub deliveries_json: Option<&'a str>,
-    /// Whether the git-visible tree changed during a `run_command` call that declared
-    /// `read` (`true` = changed, `false` = observed no change, `None` = not observed).
+    /// Whether the git-visible tree changed during a `run_command` call (`true` = changed,
+    /// `false` = observed no change, `None` = not observed).
     /// Record-only. See the `observed_changed` migration in `open_db` for what each state
     /// does and does not mean on a shared checkout — it is NOT "this command wrote".
     pub observed_changed: Option<bool>,
@@ -2482,8 +2467,7 @@ mod tests {
         assert_eq!(old, None);
     }
 
-    /// `observed_changed` (the OBSERVED half of a `run_command` call's effect, next to the
-    /// declared `effect_class`): a real pre-migration table gains the column, the old row
+    /// `observed_changed` (whether the tree changed during a `run_command` call): a real pre-migration table gains the column, the old row
     /// reads NULL, and the three states a new row can hold survive a `write_record`
     /// round-trip as `1`, `0` and NULL. `0` and NULL must stay distinct — "observed no
     /// change" and "observed nothing" are different claims.

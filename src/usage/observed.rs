@@ -1,9 +1,6 @@
-//! The OBSERVED half of a `run_command` call's effect — record-only.
+//! Whether the working tree changed while a `run_command` call ran — record-only.
 //!
-//! `usage.db`'s `effect_class` column holds what the caller DECLARED (`read` or
-//! `write`). A wrong declaration is invisible in that column alone; this sink carries the
-//! one observation that can contradict it — "the working tree changed while a command
-//! declared `read` ran" — to `observed_changed`.
+//! This sink carries the verdict of `run_command::observe` to `usage.db`'s `observed_changed`.
 //!
 //! The channel is a task-local rather than a `ToolContext` field for the reason
 //! `deliveries::DELIVERY_SINK` records: `ToolContext` is built by bare struct literal at
@@ -12,8 +9,8 @@
 //! [`record`] a silent no-op and every row NULL.
 //!
 //! What a value means is stated on the column's migration in `db::open_db`, because that
-//! is where a reader of the database lands. In short: `true` is "something under the
-//! project's git-visible tree changed during the call", NOT "this command wrote" — on a
+//! is where a reader of the database lands. In short: `true` is "something in the
+//! git-visible tree changed during the call", NOT "this command wrote" — on a
 //! checkout shared with peer sessions the change may be theirs.
 
 use std::cell::RefCell;
@@ -21,10 +18,10 @@ use std::cell::RefCell;
 tokio::task_local! {
     /// Scoped around exactly one tool call's future by `UsageRecorder::record_content`
     /// and drained there. Inside a scope `None` means no observation was made (the tool
-    /// is not `run_command`, the call declared `write`, the snapshot failed, ...), which
+    /// is not `run_command`, the call has no session, the snapshot failed, ...), which
     /// becomes the column's NULL. `Some(false)` is an observation of NO CHANGE IN WHAT THE
-    /// SNAPSHOT SEES, which a wrong `read` declaration can still produce (gitignored paths,
-    /// writes outside the repo, a reverted change); see `run_command::observe`.
+    /// SNAPSHOT SEES (not gitignored paths, writes outside the checkout, a reverted change);
+    /// see `run_command::observe`.
     pub(crate) static OBSERVED_SINK: RefCell<Option<bool>>;
 }
 

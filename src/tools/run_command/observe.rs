@@ -1,68 +1,53 @@
-//! Observe working-tree changes across a foreground `run_command` call:
+//! Observe working-tree changes across a foreground `run_command` call.
 //!
-//! 1. **Read telemetry (`effect: "read"`)**: `effect_class` records what the caller DECLARED; this
-//!    records the one observation that can contradict a `read` declaration, into `usage.db`'s
-//!    `observed_changed` via `usage::observed`. The ruling that shaped it (operator, 2026-09-24
-//!    and its follow-up): observe only calls that declared `read`, from a `git status` snapshot
-//!    before and after, and record it as "the tree changed during the call", never as "this
-//!    command wrote".
-//! 2. **Live overlay recording (`effect: "write"` / omitted, with an active session)**: snapshots
-//!    dirty working-tree entries before and after the command and records ONLY paths whose on-disk
-//!    [`FileStat`] (`len`, `mtime_ns`, plus `ctime_ns` and `ino` on Unix) actually changed (newly
-//!    appeared in `git status` with a fresh inode change timestamp, or present in `before` with a
-//!    different on-disk stat afterwards, including deletions/reverts; note `chmod` and hard-link
-//!    changes also update `ctime` on Unix). Index-only transitions such as `git add` (` M` -> `M `),
-//!    `git reset --soft HEAD~1`, `git reset HEAD~1`, `git rm --cached`, and commits (including a
-//!    peer committing its own dirty file mid-command) leave on-disk [`FileStat`] unchanged and are
-//!    NOT recorded.
-//!    Clean-tree `HEAD` moves (e.g. `git checkout` / `git pull` on a clean tree) are intentionally
-//!    not tracked by write-overlay diffing: in a shared checkout a peer committing mid-command
-//!    advances `HEAD` without this command touching any files.
+//! The server takes a `git status` snapshot before and after the command and records the paths
+//! whose on-disk [`FileStat`] (`len`, `mtime_ns`, plus `ctime_ns` and `ino` on Unix) changed:
+//!
+//! - each path in `overlay_edit`, so that peer sessions see it as "changed during run_command";
+//! - whether there was any, in `usage.db`'s `observed_changed` through `usage::observed`.
+//!
+//! No caller declares what its command does: the snapshots answer for every command they can see
+//! (ADR `knowledge/adr`, "run_command observes what changed; the caller declares nothing"). One key
+//! is still read: `effect: "read"`, which the schema does not list, means "take no snapshot".
+//!
+//! # What is recorded and what is not
+//!
+//! Recorded: a path that newly appears in `git status` with a fresh inode change timestamp, or that
+//! was listed before and has a different stat afterwards, deletions and reverts included (`chmod`
+//! and hard-link changes also update `ctime` on Unix).
+//!
+//! NOT recorded, because the on-disk stat is unchanged: index-only transitions such as `git add`
+//! (` M` -> `M `), `git reset --soft HEAD~1`, `git reset HEAD~1`, `git rm --cached`, and commits
+//! (including a peer committing its own dirty file mid-command). Clean-tree `HEAD` moves
+//! (`git checkout`, `git pull`) are not tracked either: in a shared checkout a peer committing
+//! mid-command advances `HEAD` without this command touching any files.
 //!
 //! # What a value does and does not mean
 //!
-//! The telemetry snapshot sees two things: where HEAD points, and every path `git status` lists
-//! (status letters, plus [`FileStat`]: size, `mtime`, and on Unix `ctime` and `ino`). A value is
-//! a statement about THAT and nothing wider.
-//!
-//! - `true` — HEAD moved, or a listed path differed, between the two snapshots. It does NOT
-//!   say the command did it: on a checkout shared with other sessions a peer's edit or commit
-//!   that lands during the call reads identically. It is a falsifier of "this was quiet", not
-//!   an attribution. It also counts codescout's own writes into a `.codescout/` that the
-//!   project does not gitignore.
-//! - `false` — HEAD and every listed path were the same at both instants. It does NOT say the
-//!   command wrote nothing, and a wrong `read` declaration CAN produce it. Blind spots, each
-//!   pinned or named: gitignored paths (`target/`, `.codescout/`); anything outside the
-//!   repository (a write to `$HOME` or `/tmp`); a change that was undone before the second
-//!   snapshot; a write the command made and a peer session reverted (or the reverse); a
-//!   branch switch to the same commit; and on non-Unix a rewrite of an already-dirty file that
-//!   leaves size and mtime unchanged (on Unix `ctime` and `ino` catch in-place writes, renames,
-//!   and `chmod`/hard-link changes too).
-//! - no value — nothing was observed for `usage::observed`: the call declared `write`, ran in the
-//!   background (the call returns before the command finishes, so "unchanged" would be a false
-//!   reassurance), named a buffer handle (a query of captured output, not a tree operation), was
-//!   refused or failed, was HELD for acknowledgement (it ran nothing; its `@ack_*` replay is
-//!   observed instead, under the replay's own declaration), or either snapshot could not be taken
-//!   (not a git checkout, no commit yet, `git` missing, the 2 s budget exceeded).
-//!
-//! # What the snapshot compares
-//!
-//! The porcelain status list alone is not enough, in two ways. A file already modified and
-//! modified AGAIN keeps the same ` M` entry, so each listed path is fingerprinted with its
-//! status letters, size and mtime. And `git status` cannot see HEAD move: on a clean tree
-//! `git checkout other` rewrites tracked files and leaves the list empty on both sides, so
-//! `git rev-parse HEAD` is part of the telemetry fingerprint.
+//! - changed: a listed path differed between the two snapshots. It does NOT say the command did it:
+//!   on a checkout shared with other sessions, a peer's shell or native edit that lands during the
+//!   call reads identically. (A path that a peer recorded with codescout's own edit tools during the
+//!   call is left to that peer.) The longer the command, the likelier this is.
+//! - unchanged: every listed path was the same at both instants. It does NOT say the command wrote
+//!   nothing. Blind spots: gitignored paths (`target/`, `.codescout/`); anything outside the
+//!   observed checkout; a clean-tree `HEAD` move; a change that was undone before the second
+//!   snapshot; and on non-Unix a rewrite of an already-dirty file that leaves size and mtime
+//!   unchanged.
+//! - no value: nothing was observed. The call ran in the background (it returns before the command
+//!   finishes, so "unchanged" would be a false reassurance), named a buffer handle (a query of
+//!   captured output, not a tree operation), said `effect: "read"`, has no session, was refused or
+//!   failed, was HELD for acknowledgement (it ran nothing; its `@ack_*` replay is observed instead),
+//!   starts with a `cd` that cannot be resolved, or a snapshot could not be taken (not a git
+//!   checkout, `git` missing, more than [`MAX_OVERLAY_STATUS_ENTRIES`] dirty entries, the
+//!   [`OVERLAY_SNAPSHOT_TIMEOUT`] budget exceeded).
 //!
 //! # Cost, and its bound
 //!
 //! `GIT_OPTIONAL_LOCKS=0` stops `git status` from refreshing the index — otherwise an observation
 //! would contend with a peer's `git commit` for `index.lock`. A snapshot that does not finish in
-//! [`SNAPSHOT_TIMEOUT`] (telemetry) or [`OVERLAY_SNAPSHOT_TIMEOUT`] (write-overlay) is killed and
-//! records nothing; it can never fail the command, only forgo its observation. Overlay recording
-//! resolves the checkout root in pure Rust (no `git rev-parse` subprocess), skips anonymous calls,
-//! read-declared calls, buffer queries, background jobs, unresolvable leading `cd`s, and non-git
-//! directories, bails out on huge dirty trees above [`MAX_OVERLAY_STATUS_ENTRIES`], and caps
-//! recorded paths per command at [`MAX_OVERLAY_SHELL_EDITS`].
+//! [`OVERLAY_SNAPSHOT_TIMEOUT`] is killed and records nothing; it can never fail the command, only
+//! forgo its observation. The checkout root is resolved in pure Rust (no `git rev-parse`
+//! subprocess), and one command records at most [`MAX_OVERLAY_SHELL_EDITS`] paths.
 
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -70,12 +55,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use super::{parse_bool_param, ToolContext};
-use crate::usage::declared_effect;
 
-/// Longest one `git` call may take for `read` telemetry before the observation is abandoned.
-const SNAPSHOT_TIMEOUT: Duration = Duration::from_secs(2);
-
-/// Tighter per-snapshot budget for `write`-overlay `git status` so a slow or huge untracked tree
+/// Longest one snapshot's `git status` may take, so that a slow or huge untracked tree
 /// never burns multiple seconds of foreground latency. Relaxed under `cfg(test)` so loaded
 /// parallel test runs do not flake.
 #[cfg(not(test))]
@@ -136,31 +117,13 @@ struct Entry {
     stat: Option<FileStat>,
 }
 
-/// The git-visible state of a tree at one instant: where HEAD points, and every path
-/// `git status` lists. Gitignored paths and anything outside the repository are not in it.
-#[derive(Debug, PartialEq, Eq)]
-pub(super) struct TreeFingerprint {
-    head: String,
-    entries: Vec<Entry>,
-}
-
-enum Mode {
-    /// Declared `read`: compare full tree fingerprint (HEAD + status) and report to `usage::observed`.
-    ReadTelemetry { before: TreeFingerprint },
-    /// Declared `write` (or omitted) with an active session: diff dirty status entries before vs
-    /// after and record only paths whose on-disk bytes/stat changed in `overlay_edit`.
-    WriteOverlay {
-        session_id: String,
-        started_at: i64,
-        started_ns: i128,
-        before: Vec<Entry>,
-    },
-}
-
 /// A taken "before" snapshot, waiting for its "after".
 pub(super) struct Observation {
     top: PathBuf,
-    mode: Mode,
+    session_id: String,
+    started_at: i64,
+    started_ns: i128,
+    before: Vec<Entry>,
 }
 
 /// A handle to one of the session's output buffers, anywhere in the command. Such a
@@ -175,37 +138,15 @@ fn names_a_buffer_handle(command: &str) -> bool {
         .is_match(command)
 }
 
-enum ObservationKind {
-    ReadTelemetry,
-    WriteOverlay,
-}
-
-/// Classify whether this call should take a pre/post working-tree snapshot: foreground calls
-/// naming no buffer handle take read telemetry when `effect == "read"`, or live overlay edit
-/// recording when `effect == "write"` (the default).
-///
-/// Keyed on the SAME [`declared_effect`] the tool's own validation and the recorder use, so
-/// the three cannot disagree about what a declared class is.
-fn observation_kind(input: &Value) -> Option<ObservationKind> {
-    if parse_bool_param(&input["run_in_background"])
-        || input["command"].as_str().is_none_or(names_a_buffer_handle)
-    {
-        return None;
-    }
-    match declared_effect(input)? {
-        "read" => Some(ObservationKind::ReadTelemetry),
-        "write" => Some(ObservationKind::WriteOverlay),
-        _ => None,
-    }
-}
-
-/// Whether this call is one whose tree effect is observed for `usage::observed` (`read` telemetry).
-#[cfg(test)]
-pub(super) fn should_observe(input: &Value) -> bool {
-    matches!(
-        observation_kind(input),
-        Some(ObservationKind::ReadTelemetry)
-    )
+/// Whether this call may take the two snapshots: a foreground command that names no buffer handle
+/// and did not opt out with `effect: "read"` (a caller's way to keep a long wait from being named
+/// for a peer's edit). Any other `effect` value changes nothing.
+fn may_observe(input: &Value) -> bool {
+    !parse_bool_param(&input["run_in_background"])
+        && input["effect"].as_str() != Some("read")
+        && input["command"]
+            .as_str()
+            .is_some_and(|command| !names_a_buffer_handle(command))
 }
 
 /// Run `cmd` and return its stdout, or `None` when it fails to spawn, exits non-zero, or
@@ -238,10 +179,6 @@ async fn git_with_timeout(dir: &Path, args: &[&str], budget: Duration) -> Option
         cmd.env_remove(v);
     }
     output_within(cmd, budget).await
-}
-
-async fn git(dir: &Path, args: &[&str]) -> Option<Vec<u8>> {
-    git_with_timeout(dir, args, SNAPSHOT_TIMEOUT).await
 }
 
 fn system_time_ns(t: std::time::SystemTime) -> i128 {
@@ -285,12 +222,12 @@ fn stat_path(top: &Path, rel_path: &str) -> Option<FileStat> {
 ///
 /// `--no-renames` turns every rename/copy (even when `status.renames=copies` is configured) into
 /// plain delete + add records, so each `-z` record is exactly `XY<space>path` with no look-ahead.
-/// When `max_entries` is set and the status output exceeds it, bails out cleanly with `None`
+/// When the status output holds more than `max_entries` records, bails out cleanly with `None`
 /// before statting thousands of files.
 async fn status_entries_bounded(
     top: &Path,
     budget: Duration,
-    max_entries: Option<usize>,
+    max_entries: usize,
 ) -> Option<Vec<Entry>> {
     let out = git_with_timeout(
         top,
@@ -308,14 +245,12 @@ async fn status_entries_bounded(
     tokio::task::spawn_blocking(move || {
         let mut entries = Vec::new();
         for record in out.split(|b| *b == 0).filter(|r| !r.is_empty()) {
-            if let Some(limit) = max_entries {
-                if entries.len() >= limit {
-                    tracing::debug!(
-                        limit,
-                        "run_command write-overlay snapshot skipped: dirty entry count exceeded bound"
-                    );
-                    return None;
-                }
+            if entries.len() >= max_entries {
+                tracing::debug!(
+                    max_entries,
+                    "run_command write-overlay snapshot skipped: dirty entry count exceeded bound"
+                );
+                return None;
             }
             // `XY` + one space + at least a one-byte path.
             if record.len() < 4 {
@@ -330,21 +265,6 @@ async fn status_entries_bounded(
     })
     .await
     .ok()?
-}
-
-/// Fingerprint the tree rooted at `top` (a git toplevel), or `None` when `git status` or
-/// `git rev-parse HEAD` fails or exceeds [`SNAPSHOT_TIMEOUT`]. A repository with no commit
-/// yet has no HEAD to read, so it is not observed.
-///
-/// HEAD is part of the fingerprint because `git status` is blind to it: on a clean tree,
-/// `git checkout other` rewrites tracked files and the porcelain list is empty on both sides.
-pub(super) async fn fingerprint(top: &Path) -> Option<TreeFingerprint> {
-    let head = String::from_utf8(git(top, &["rev-parse", "HEAD"]).await?).ok()?;
-    let entries = status_entries_bounded(top, SNAPSHOT_TIMEOUT, None).await?;
-    Some(TreeFingerprint {
-        head: head.trim().to_string(),
-        entries,
-    })
 }
 
 /// Compute the repo-relative paths whose on-disk working-tree state changed between `before` and
@@ -424,16 +344,7 @@ fn diff_changed_paths(
     diff_changed_paths_with(before, after, started_ns, |rel| stat_path(top, rel))
 }
 
-/// The git toplevel containing `root`, or `None` when it is not inside a checkout. Needed
-/// because `git status --porcelain` paths are relative to the toplevel, not to `root`.
-async fn toplevel(root: &Path) -> Option<PathBuf> {
-    let out = git(root, &["rev-parse", "--show-toplevel"]).await?;
-    let text = String::from_utf8(out).ok()?;
-    let top = text.trim_end_matches('\n');
-    (!top.is_empty()).then(|| PathBuf::from(top))
-}
-
-/// Resolve the git checkout root for a write command in pure Rust (avoiding a `git rev-parse`
+/// Resolve the git checkout root of a command in pure Rust (avoiding a `git rev-parse`
 /// subprocess on every default command), following explicit `cwd` and resolvable leading `cd`
 /// prefixes so commands targeting a linked worktree (e.g. `.worktrees/<name>`) snapshot that
 /// worktree instead of the parent checkout.
@@ -468,20 +379,20 @@ fn write_toplevel(
     Some(std::fs::canonicalize(&git_root).unwrap_or(git_root))
 }
 
-/// Take the "before" snapshot when the call is observable (read telemetry) or eligible for live
-/// overlay edit recording (foreground non-read write with an active session), else `None`.
+/// Take the "before" snapshot when the call is one that [`may_observe`] admits and has a session,
+/// else `None`.
 ///
 /// Every failure is `None`, never an error: the observation is a side channel and must not
 /// be able to fail, or noticeably delay, the command it describes.
 ///
-/// An `@ack_*` replay runs a command held by the dangerous-command gate, and is observed
-/// under the REPLAY's own declaration (the held command's original `effect` is not stored,
-/// so it cannot be recovered; the replay's is what that row's `effect_class` records). Two
-/// replays are not observed: an unknown or expired handle (it runs nothing), and a held
-/// command stored with `run_in_background`, which replays in the background whatever the
+/// An `@ack_*` replay runs a command held by the dangerous-command gate, and is observed like any
+/// other call. Two replays are not observed: an unknown or expired handle (it runs nothing), and a
+/// held command stored with `run_in_background`, which replays in the background whatever the
 /// replay's own input says — so "unchanged" would be a false reassurance there too.
 pub(super) async fn begin(input: &Value, ctx: &ToolContext) -> Option<Observation> {
-    let kind = observation_kind(input)?;
+    if !may_observe(input) {
+        return None;
+    }
     let command = input["command"].as_str()?;
     let (effective_command, cwd_param) =
         if crate::tools::output_buffer::looks_like_ack_handle(command) {
@@ -493,93 +404,59 @@ pub(super) async fn begin(input: &Value, ctx: &ToolContext) -> Option<Observatio
         } else {
             (command.to_owned(), input["cwd"].as_str().map(str::to_owned))
         };
-
-    match kind {
-        ObservationKind::ReadTelemetry => {
-            let root = ctx
-                .agent
-                .require_project_root_for(ctx.workspace_override.as_deref())
-                .await
-                .ok()?;
-            let top = toplevel(&root).await?;
-            let before = fingerprint(&top).await?;
-            Some(Observation {
-                top,
-                mode: Mode::ReadTelemetry { before },
-            })
-        }
-        ObservationKind::WriteOverlay => {
-            let session_id = ctx
-                .caller_session_for_overlay()
-                .filter(|s| !s.trim().is_empty() && s != "anonymous")?;
-            let root = ctx
-                .agent
-                .require_project_root_for(ctx.workspace_override.as_deref())
-                .await
-                .ok()?;
-            let top = write_toplevel(&root, cwd_param.as_deref(), &effective_command)?;
-            let started_at = chrono::Utc::now().timestamp();
-            let started_ns = now_unix_ns();
-            let before = status_entries_bounded(
-                &top,
-                OVERLAY_SNAPSHOT_TIMEOUT,
-                Some(MAX_OVERLAY_STATUS_ENTRIES),
-            )
-            .await?;
-            Some(Observation {
-                top,
-                mode: Mode::WriteOverlay {
-                    session_id,
-                    started_at,
-                    started_ns,
-                    before,
-                },
-            })
-        }
-    }
+    let session_id = ctx
+        .caller_session_for_overlay()
+        .filter(|s| !s.trim().is_empty() && s != "anonymous")?;
+    let root = ctx
+        .agent
+        .require_project_root_for(ctx.workspace_override.as_deref())
+        .await
+        .ok()?;
+    let top = write_toplevel(&root, cwd_param.as_deref(), &effective_command)?;
+    let started_at = chrono::Utc::now().timestamp();
+    let started_ns = now_unix_ns();
+    let before =
+        status_entries_bounded(&top, OVERLAY_SNAPSHOT_TIMEOUT, MAX_OVERLAY_STATUS_ENTRIES).await?;
+    Some(Observation {
+        top,
+        session_id,
+        started_at,
+        started_ns,
+        before,
+    })
 }
 
 impl Observation {
-    /// Take the "after" snapshot and record either the telemetry verdict (`read`) or newly
-    /// changed paths in `overlay_edit` (`write`). Records nothing when the snapshot fails.
+    /// Take the "after" snapshot, record the changed paths in `overlay_edit`, and tell
+    /// `usage::observed` whether there were any. Records nothing when the snapshot fails.
     pub(super) async fn finish(self) {
-        match self.mode {
-            Mode::ReadTelemetry { before } => {
-                if let Some(after) = fingerprint(&self.top).await {
-                    crate::usage::observed::record(after != before);
-                }
+        let Some(after) = status_entries_bounded(
+            &self.top,
+            OVERLAY_SNAPSHOT_TIMEOUT,
+            MAX_OVERLAY_STATUS_ENTRIES,
+        )
+        .await
+        else {
+            return;
+        };
+        let changed = tokio::task::spawn_blocking(move || {
+            let changed = diff_changed_paths(&self.top, &self.before, &after, self.started_ns);
+            if changed.is_empty() {
+                return false;
             }
-            Mode::WriteOverlay {
-                session_id,
-                started_at,
-                started_ns,
-                before,
-            } => {
-                let Some(after) = status_entries_bounded(
-                    &self.top,
-                    OVERLAY_SNAPSHOT_TIMEOUT,
-                    Some(MAX_OVERLAY_STATUS_ENTRIES),
-                )
-                .await
-                else {
-                    return;
-                };
-                let top = self.top;
-                let _ = tokio::task::spawn_blocking(move || {
-                    let changed = diff_changed_paths(&top, &before, &after, started_ns);
-                    if changed.is_empty() {
-                        return;
-                    }
-                    crate::librarian::kg::overlay::record_observed_edits_for_checkout(
-                        &top,
-                        &changed,
-                        "run_command",
-                        Some(&session_id),
-                        Some(started_at),
-                    );
-                })
-                .await;
-            }
+            crate::librarian::kg::overlay::record_observed_edits_for_checkout(
+                &self.top,
+                &changed,
+                "run_command",
+                Some(&self.session_id),
+                Some(self.started_at),
+            );
+            true
+        })
+        .await;
+        // The sink is a task-local: it is written here, not in the blocking closure above.
+        if let Ok(changed) = changed {
+            crate::usage::observed::record(changed);
         }
     }
 }
@@ -620,126 +497,25 @@ mod tests {
         dir
     }
 
-    async fn snap(p: &Path) -> TreeFingerprint {
-        fingerprint(p)
-            .await
-            .expect("a git checkout must fingerprint")
-    }
-
-    #[tokio::test]
-    async fn an_untouched_tree_fingerprints_equal() {
-        let dir = repo();
-        assert_eq!(snap(dir.path()).await, snap(dir.path()).await);
-    }
-
-    #[tokio::test]
-    async fn editing_a_tracked_file_changes_the_fingerprint() {
-        let dir = repo();
-        let before = snap(dir.path()).await;
-        std::fs::write(dir.path().join("tracked.txt"), "one\ntwo\n").unwrap();
-        assert_ne!(before, snap(dir.path()).await);
-    }
-
-    /// The case the porcelain list alone cannot see: ` M` stays ` M` when an already
-    /// dirty file is written again. The edit keeps the SAME length so only the mtime
-    /// can tell, and the mtime is pinned apart explicitly rather than trusting the
-    /// filesystem's clock granularity.
-    #[tokio::test]
-    async fn rewriting_an_already_dirty_file_changes_the_fingerprint() {
-        let dir = repo();
-        let f = dir.path().join("tracked.txt");
-        std::fs::write(&f, "two\n").unwrap();
-        let before = snap(dir.path()).await;
-        std::fs::write(&f, "TWO\n").unwrap();
-        let later = std::time::SystemTime::now() + Duration::from_secs(5);
-        std::fs::File::options()
-            .write(true)
-            .open(&f)
-            .unwrap()
-            .set_modified(later)
-            .unwrap();
-        assert_ne!(before, snap(dir.path()).await);
-    }
-
-    #[tokio::test]
-    async fn a_new_untracked_file_changes_the_fingerprint() {
-        let dir = repo();
-        let before = snap(dir.path()).await;
-        std::fs::write(dir.path().join("new.txt"), "x").unwrap();
-        assert_ne!(before, snap(dir.path()).await);
-    }
-
-    #[tokio::test]
-    async fn a_deleted_file_changes_the_fingerprint() {
-        let dir = repo();
-        let before = snap(dir.path()).await;
-        std::fs::remove_file(dir.path().join("tracked.txt")).unwrap();
-        assert_ne!(before, snap(dir.path()).await);
-    }
-
-    /// The documented blind spot, pinned so it cannot silently change: a gitignored write
-    /// is not visible. If this ever fails, the column's stated meaning is out of date.
-    #[tokio::test]
-    async fn a_gitignored_write_is_invisible() {
-        let dir = repo();
-        let before = snap(dir.path()).await;
-        std::fs::create_dir_all(dir.path().join("ignored")).unwrap();
-        std::fs::write(dir.path().join("ignored/out.bin"), "x").unwrap();
-        assert_eq!(before, snap(dir.path()).await);
-    }
-
-    #[tokio::test]
-    async fn a_directory_outside_any_checkout_fingerprints_to_nothing() {
-        // Isolated from any enclosing repo: `GIT_CEILING_DIRECTORIES` stops git walking
-        // up from the tempdir into whatever contains `$TMPDIR`.
-        let dir = tempfile::tempdir().unwrap();
-        let parent = dir.path().parent().unwrap().to_path_buf();
-        let out = std::process::Command::new("git")
-            .args(["rev-parse", "--show-toplevel"])
-            .current_dir(dir.path())
-            .env("GIT_CEILING_DIRECTORIES", &parent)
-            .output()
-            .unwrap();
-        assert!(
-            !out.status.success(),
-            "precondition: the tempdir must not be inside a checkout"
-        );
-        // The code under test runs `git` without the ceiling, so skip when the ambient
-        // `$TMPDIR` is itself inside a repo rather than assert something untrue.
-        if toplevel(dir.path()).await.is_some() {
-            return;
-        }
-        assert!(fingerprint(dir.path()).await.is_none());
-    }
-
     #[test]
-    fn only_a_foreground_read_that_names_no_buffer_is_observed() {
-        assert!(should_observe(&json!({"command": "ls", "effect": "read"})));
-        assert!(
-            !should_observe(&json!({"command": "ls"})),
-            "absent effect means write: never observed"
-        );
-        assert!(!should_observe(
-            &json!({"command": "ls", "effect": "write"})
-        ));
-        assert!(
-            !should_observe(&json!({"command": "ls", "effect": "bogus"})),
-            "an unknown effect is refused by `call`, so it is not observed either"
-        );
-        assert!(
-            !should_observe(
-                &json!({"command": "sleep 1", "effect": "read", "run_in_background": true})
-            ),
-            "the call returns before a background command finishes"
-        );
-        assert!(
-            !should_observe(&json!({"command": "grep ERROR @cmd_0123abcd", "effect": "read"})),
-            "a buffer query is not a tree operation"
-        );
-        assert!(
-            should_observe(&json!({"command": "@ack_0123abcd", "effect": "read"})),
-            "an ack replay runs the held command, so it is a candidate; `begin` decides"
-        );
+    fn a_foreground_command_that_names_no_buffer_may_be_observed() {
+        for input in [
+            json!({"command": "ls"}),
+            json!({"command": "ls", "effect": "write"}),
+            json!({"command": "ls", "effect": "bogus"}),
+            // An ack replay runs the held command, so it is a candidate; `begin` decides.
+            json!({"command": "@ack_0123abcd"}),
+        ] {
+            assert!(may_observe(&input), "{input}");
+        }
+        for input in [
+            json!({"command": "sleep 1", "run_in_background": true}),
+            json!({"command": "grep ERROR @cmd_0123abcd"}),
+            json!({"command": "sleep 1", "effect": "read"}),
+            json!({}),
+        ] {
+            assert!(!may_observe(&input), "{input}");
+        }
     }
 
     async fn ctx_for(root: &Path) -> ToolContext {
@@ -764,7 +540,7 @@ mod tests {
     /// sink ended with. `None` = nothing observed.
     async fn observed_by_a_real_call(root: &Path, input: Value) -> Option<bool> {
         use crate::tools::Tool;
-        let ctx = ctx_for(root).await;
+        let ctx = ctx_with_session(root, "sess-observed").await;
         crate::usage::observed::OBSERVED_SINK
             .scope(RefCell::new(None), async {
                 let _ = super::super::RunCommand.call(input, &ctx).await;
@@ -776,44 +552,59 @@ mod tests {
     /// End to end through the real tool: the command itself writes the file. Paired with
     /// the unchanged case below so neither passes on a constant.
     #[tokio::test]
-    async fn a_read_declared_command_that_writes_is_observed_as_changed() {
+    async fn a_command_that_writes_is_observed_as_changed() {
         let dir = repo();
         let seen = observed_by_a_real_call(
             dir.path(),
-            json!({"command": "echo surprise > surprise.txt", "effect": "read"}),
+            json!({"command": "echo surprise > surprise.txt"}),
         )
         .await;
         assert_eq!(seen, Some(true));
     }
 
     #[tokio::test]
-    async fn a_read_declared_command_that_only_reads_is_observed_as_unchanged() {
+    async fn a_command_that_only_reads_is_observed_as_unchanged() {
         let dir = repo();
+        let seen = observed_by_a_real_call(dir.path(), json!({"command": "cat tracked.txt"})).await;
+        assert_eq!(seen, Some(false));
+    }
+
+    /// The documented blind spots, pinned so that they cannot change without the module header: a
+    /// gitignored write, and a checkout that moves HEAD on a clean tree.
+    #[tokio::test]
+    async fn a_gitignored_write_and_a_clean_tree_checkout_read_as_unchanged() {
+        let dir = repo();
+        let p = dir.path();
         let seen = observed_by_a_real_call(
-            dir.path(),
-            json!({"command": "cat tracked.txt", "effect": "read"}),
+            p,
+            json!({"command": "mkdir -p ignored && echo x > ignored/out.bin"}),
         )
         .await;
+        assert!(p.join("ignored/out.bin").exists(), "premise: it wrote");
+        assert_eq!(seen, Some(false));
+
+        git_sync(p, &["checkout", "-q", "-b", "other"]);
+        std::fs::write(p.join("tracked.txt"), "other\n").unwrap();
+        git_sync(p, &["commit", "-q", "-am", "other"]);
+        git_sync(p, &["checkout", "-q", "-"]);
+        let seen = observed_by_a_real_call(p, json!({"command": "git checkout -q other"})).await;
+        assert_eq!(
+            // Git for Windows checks out with CRLF (`core.autocrlf`): compare the content.
+            std::fs::read_to_string(p.join("tracked.txt"))
+                .unwrap()
+                .replace("\r\n", "\n"),
+            "other\n",
+            "premise: the checkout ran"
+        );
         assert_eq!(seen, Some(false));
     }
 
     #[tokio::test]
-    async fn a_write_declared_command_is_never_observed() {
+    async fn a_background_command_is_never_observed() {
         let dir = repo();
         let seen = observed_by_a_real_call(
             dir.path(),
-            json!({"command": "echo x > w.txt", "effect": "write"}),
-        )
-        .await;
-        assert_eq!(seen, None);
-    }
-
-    #[tokio::test]
-    async fn a_background_read_is_never_observed() {
-        let dir = repo();
-        let seen = observed_by_a_real_call(
-            dir.path(),
-            json!({"command": "cat tracked.txt", "effect": "read", "run_in_background": true}),
+            json!({"command": "cat tracked.txt", "run_in_background": true}),
         )
         .await;
         assert_eq!(seen, None);
@@ -822,18 +613,18 @@ mod tests {
     /// A project that is not a git checkout must neither fail the command nor record a
     /// guess. The ceiling keeps git from finding a repo above the tempdir.
     #[tokio::test]
-    async fn a_read_in_a_non_git_project_runs_and_observes_nothing() {
+    async fn a_command_in_a_non_git_project_runs_and_observes_nothing() {
         let dir = tempfile::tempdir().unwrap();
-        if toplevel(dir.path()).await.is_some() {
+        if write_toplevel(dir.path(), None, "cat f.txt").is_some() {
             return; // ambient $TMPDIR is inside a repo; the premise does not hold
         }
         std::fs::write(dir.path().join("f.txt"), "x").unwrap();
         use crate::tools::Tool;
-        let ctx = ctx_for(dir.path()).await;
+        let ctx = ctx_with_session(dir.path(), "sess-no-git").await;
         let (result, seen) = crate::usage::observed::OBSERVED_SINK
             .scope(RefCell::new(None), async {
                 let r = super::super::RunCommand
-                    .call(json!({"command": "cat f.txt", "effect": "read"}), &ctx)
+                    .call(json!({"command": "cat f.txt"}), &ctx)
                     .await;
                 (
                     r,
@@ -875,7 +666,7 @@ mod tests {
         );
     }
 
-    /// The claim `git()`'s doc makes: an observation must not rewrite `.git/index`.
+    /// The claim `git_with_timeout`'s doc makes: an observation must not rewrite `.git/index`.
     /// Setup makes a tracked file stat-dirty WITHOUT changing its content (a later mtime),
     /// which is exactly the state in which `git status` would refresh and rewrite the index
     /// unless told not to. The index's mtime is first pinned into the past so the
@@ -899,7 +690,13 @@ mod tests {
             .unwrap();
         let before = std::fs::metadata(&index).unwrap().modified().unwrap();
 
-        let _ = snap(dir.path()).await;
+        let snapshot = status_entries_bounded(
+            dir.path(),
+            OVERLAY_SNAPSHOT_TIMEOUT,
+            MAX_OVERLAY_STATUS_ENTRIES,
+        )
+        .await;
+        assert!(snapshot.is_some(), "premise: the snapshot was taken");
 
         assert_eq!(
             std::fs::metadata(&index).unwrap().modified().unwrap(),
@@ -909,25 +706,19 @@ mod tests {
     }
 
     /// A refused call ran no command, so it records no observation: `Err` must not become
-    /// "observed, unchanged". The call is a FOREGROUND `read` (a background one takes no snapshot, so
+    /// "observed, unchanged". The call is a FOREGROUND one (a background one takes no snapshot, so
     /// `seen == None` would hold whatever the refusal path did): an unbounded `rg` piped through a
     /// trimmer into `cat`, which is no terminal filter, so no capture can be kept and the IL-3 gate
     /// refuses it AFTER the before-snapshot is taken. That is the path that needs this guard.
     #[tokio::test]
     async fn a_refused_call_records_no_observation() {
         let dir = repo();
-        let ctx = ctx_for(dir.path()).await;
+        let ctx = ctx_with_session(dir.path(), "sess-refused").await;
         use crate::tools::Tool;
         let (result, seen) = crate::usage::observed::OBSERVED_SINK
             .scope(RefCell::new(None), async {
                 let r = super::super::RunCommand
-                    .call(
-                        json!({
-                            "command": "rg needle . | grep x | cat",
-                            "effect": "read"
-                        }),
-                        &ctx,
-                    )
+                    .call(json!({"command": "rg needle . | grep x | cat"}), &ctx)
                     .await;
                 (
                     r,
@@ -942,8 +733,6 @@ mod tests {
     /// An "after" snapshot that cannot be taken records nothing rather than a guess.
     #[tokio::test]
     async fn a_failed_after_snapshot_records_nothing() {
-        let dir = repo();
-        let before = snap(dir.path()).await;
         let gone = tempfile::tempdir().unwrap();
         let top = gone.path().to_path_buf();
         drop(gone); // the directory no longer exists, so `git status` cannot run in it
@@ -951,7 +740,10 @@ mod tests {
             .scope(RefCell::new(None), async {
                 Observation {
                     top,
-                    mode: Mode::ReadTelemetry { before },
+                    session_id: "sess-gone".to_owned(),
+                    started_at: 0,
+                    started_ns: 0,
+                    before: Vec::new(),
                 }
                 .finish()
                 .await;
@@ -984,7 +776,7 @@ mod tests {
             .await
     }
 
-    /// A dangerous command declared `read` is HELD for acknowledgement and runs nothing, so it
+    /// A dangerous command is HELD for acknowledgement and runs nothing, so it
     /// must not be recorded as "observed, unchanged" (`0`) — it was not observed at all. The
     /// tree check pairs it: the victim is still there, which is why `Some(false)` would have
     /// been a claim about a command that never ran.
@@ -992,51 +784,14 @@ mod tests {
     async fn a_command_held_for_acknowledgement_records_no_observation() {
         let dir = repo();
         commit_victim(dir.path());
-        let ctx = ctx_for(dir.path()).await;
-        let (result, seen) =
-            call_in(&ctx, json!({"command": "rm -rf victim", "effect": "read"})).await;
+        let ctx = ctx_with_session(dir.path(), "sess-held").await;
+        let (result, seen) = call_in(&ctx, json!({"command": "rm -rf victim"})).await;
         let out = result.unwrap();
         assert!(
             out.get("pending_ack").is_some(),
             "premise: the dangerous-command gate must hold this, got {out}"
         );
         assert!(dir.path().join("victim/gone.txt").exists());
-        assert_eq!(seen, None);
-    }
-
-    /// The replay is the call that actually runs the held command, so it is the one whose
-    /// tree effect is observed — under the REPLAY's own declaration, which is also what that
-    /// row's `effect_class` records (the held command's original declaration is not stored,
-    /// so it is not recoverable at replay). Declared `read`: observed, and the removal shows.
-    #[tokio::test]
-    async fn an_ack_replay_declared_read_observes_the_command_it_runs() {
-        let dir = repo();
-        commit_victim(dir.path());
-        let ctx = ctx_for(dir.path()).await;
-        let (held, _) = call_in(&ctx, json!({"command": "rm -rf victim", "effect": "read"})).await;
-        let handle = held.unwrap()["pending_ack"].as_str().unwrap().to_string();
-
-        let (result, seen) = call_in(&ctx, json!({"command": handle, "effect": "read"})).await;
-        result.unwrap();
-        assert!(
-            !dir.path().join("victim").exists(),
-            "premise: the replay ran the command"
-        );
-        assert_eq!(seen, Some(true));
-    }
-
-    /// A replay that declares nothing means `write`, so it is not observed — the same rule
-    /// as any other call.
-    #[tokio::test]
-    async fn an_ack_replay_declaring_write_is_not_observed() {
-        let dir = repo();
-        commit_victim(dir.path());
-        let ctx = ctx_for(dir.path()).await;
-        let (held, _) = call_in(&ctx, json!({"command": "rm -rf victim"})).await;
-        let handle = held.unwrap()["pending_ack"].as_str().unwrap().to_string();
-        let (result, seen) = call_in(&ctx, json!({"command": handle})).await;
-        result.unwrap();
-        assert!(!dir.path().join("victim").exists());
         assert_eq!(seen, None);
     }
 
@@ -1047,56 +802,16 @@ mod tests {
     async fn an_ack_replay_of_a_background_command_is_not_observed() {
         let dir = repo();
         commit_victim(dir.path());
-        let ctx = ctx_for(dir.path()).await;
+        let ctx = ctx_with_session(dir.path(), "sess-ack-background").await;
         let (held, _) = call_in(
             &ctx,
             json!({"command": "rm -rf victim", "run_in_background": true}),
         )
         .await;
         let handle = held.unwrap()["pending_ack"].as_str().unwrap().to_string();
-        let (result, seen) = call_in(&ctx, json!({"command": handle, "effect": "read"})).await;
+        let (result, seen) = call_in(&ctx, json!({"command": handle})).await;
         result.unwrap();
         assert_eq!(seen, None);
-    }
-
-    /// `git status` cannot see HEAD move: on a clean tree, `git checkout other` rewrites
-    /// tracked files and leaves the porcelain list empty before and after. The fingerprint
-    /// carries HEAD for exactly this, so a declared-`read` checkout reads as changed.
-    #[tokio::test]
-    async fn a_read_declared_checkout_that_moves_head_is_observed_as_changed() {
-        let dir = repo();
-        let p = dir.path();
-        git_sync(p, &["checkout", "-q", "-b", "other"]);
-        std::fs::write(p.join("tracked.txt"), "other\n").unwrap();
-        git_sync(p, &["commit", "-q", "-am", "other"]);
-        git_sync(p, &["checkout", "-q", "-"]);
-        let ctx = ctx_for(p).await;
-        let (result, seen) = call_in(
-            &ctx,
-            json!({"command": "git checkout -q other", "effect": "read"}),
-        )
-        .await;
-        result.unwrap();
-        assert_eq!(
-            // Git for Windows checks out with CRLF (`core.autocrlf`): compare the content.
-            std::fs::read_to_string(p.join("tracked.txt"))
-                .unwrap()
-                .replace("\r\n", "\n"),
-            "other\n",
-            "premise: the checkout ran"
-        );
-        assert_eq!(seen, Some(true));
-    }
-
-    #[tokio::test]
-    async fn moving_head_changes_the_fingerprint() {
-        let dir = repo();
-        let before = snap(dir.path()).await;
-        git_sync(
-            dir.path(),
-            &["commit", "-q", "--allow-empty", "-m", "empty"],
-        );
-        assert_ne!(before, snap(dir.path()).await);
     }
 
     async fn ctx_with_session(root: &Path, session_id: &str) -> ToolContext {
@@ -1261,7 +976,7 @@ mod tests {
         );
     }
 
-    /// A non-read `run_command` that creates, modifies, and deletes files records ONLY the
+    /// A `run_command` that creates, modifies, and deletes files records ONLY the
     /// newly changed paths in `overlay_edit`, and never attributes pre-existing dirty files left
     /// by another session in the same shared checkout.
     #[tokio::test]
@@ -1291,10 +1006,7 @@ mod tests {
         )
         .await;
         result.unwrap();
-        assert_eq!(
-            observed, None,
-            "write command must not record read telemetry"
-        );
+        assert_eq!(observed, Some(true));
 
         let peer_ctx = peer_overlay_ctx();
         let edits = crate::librarian::kg::overlay::active_edits_readonly(p, &peer_ctx);
@@ -1566,7 +1278,7 @@ mod tests {
         std::fs::write(p.join("dirty1.txt"), "1").unwrap();
         std::fs::write(p.join("dirty2.txt"), "2").unwrap();
         assert!(
-            status_entries_bounded(p, OVERLAY_SNAPSHOT_TIMEOUT, Some(1))
+            status_entries_bounded(p, OVERLAY_SNAPSHOT_TIMEOUT, 1)
                 .await
                 .is_none(),
             "status snapshot must bail out cleanly when dirty entries exceed max_entries"
@@ -1580,7 +1292,7 @@ mod tests {
             status_entries_bounded(
                 &gone_path,
                 OVERLAY_SNAPSHOT_TIMEOUT,
-                Some(MAX_OVERLAY_STATUS_ENTRIES)
+                MAX_OVERLAY_STATUS_ENTRIES
             )
             .await
             .is_none(),
@@ -1615,13 +1327,9 @@ mod tests {
             "premise: command wrote after_fail.txt before corrupting .git/index"
         );
         assert!(
-            status_entries_bounded(
-                p,
-                OVERLAY_SNAPSHOT_TIMEOUT,
-                Some(MAX_OVERLAY_STATUS_ENTRIES)
-            )
-            .await
-            .is_none(),
+            status_entries_bounded(p, OVERLAY_SNAPSHOT_TIMEOUT, MAX_OVERLAY_STATUS_ENTRIES)
+                .await
+                .is_none(),
             "premise: after git status must fail on corrupt .git/index"
         );
         let edits = crate::librarian::kg::overlay::active_edits_readonly(p, &peer_overlay_ctx());
@@ -1633,9 +1341,9 @@ mod tests {
         );
     }
 
-    /// An `@ack_*` replay in default `write` mode records overlay edits for the held command.
+    /// The replay is the call that runs the held command, so it is the one that is observed.
     #[tokio::test]
-    async fn ack_replay_in_write_mode_records_overlay_edits() {
+    async fn an_ack_replay_records_the_edits_of_the_command_it_runs() {
         let dir = repo();
         let p = dir.path();
         commit_victim(p);
@@ -1649,7 +1357,7 @@ mod tests {
 
         let (replayed, observed) = call_in(&ctx, json!({ "command": handle })).await;
         replayed.unwrap();
-        assert_eq!(observed, None);
+        assert_eq!(observed, Some(true));
 
         let edits = crate::librarian::kg::overlay::active_edits_readonly(p, &peer_overlay_ctx());
         assert_eq!(edits.len(), 1, "{edits:?}");
@@ -1721,32 +1429,57 @@ mod tests {
         );
     }
 
-    /// A command marked `effect: "read"` skips overlay recording even if it writes a file
-    /// (while still recording `observed_changed = Some(true)` in read telemetry).
+    /// `effect: "read"` is not in the schema and still means "take no snapshot".
     #[tokio::test]
-    async fn read_declared_run_command_skips_overlay_recording() {
+    async fn effect_read_opts_out_of_the_observation() {
         let dir = repo();
         let p = dir.path();
-        let ctx = ctx_with_session(p, "sess-shell-read-only").await;
+        let ctx = ctx_with_session(p, "sess-opt-out").await;
         let (result, observed) = call_in(
             &ctx,
-            json!({
-                "command": "echo sneaky > sneaky.txt",
-                "effect": "read"
-            }),
+            json!({"command": "echo sneaky > sneaky.txt", "effect": "read"}),
         )
         .await;
         result.unwrap();
-        assert_eq!(observed, Some(true));
-
+        assert!(p.join("sneaky.txt").exists(), "premise: it wrote");
+        assert_eq!(observed, None);
         let edits = crate::librarian::kg::overlay::active_edits_readonly(p, &peer_overlay_ctx());
-        assert!(
-            edits.is_empty(),
-            "read-declared command must not write overlay_edit rows: {edits:?}"
+        assert!(edits.is_empty(), "{edits:?}");
+    }
+
+    /// The worst failure of observing every command: a wait is named for the file that a peer
+    /// wrote meanwhile. A write through codescout's own tools stays the peer's. (A peer's shell or
+    /// native edit is still named for the waiting session; the module header says so.)
+    #[tokio::test]
+    async fn a_wait_is_not_named_for_the_file_a_peer_creates_meanwhile() {
+        use crate::tools::Tool;
+        let dir = repo();
+        let p = dir.path();
+        let waiting = ctx_with_session(p, "sess-waiting").await;
+        let writing = ctx_with_session(p, "sess-writing").await;
+        let peer_write = async {
+            tokio::time::sleep(Duration::from_millis(700)).await;
+            crate::tools::create_file::CreateFile
+                .call(json!({"path": "peer.txt", "content": "x\n"}), &writing)
+                .await
+        };
+        let ((waited, _), written) =
+            tokio::join!(call_in(&waiting, json!({"command": "sleep 2"})), peer_write);
+        waited.unwrap();
+        written.unwrap();
+        assert!(p.join("peer.txt").exists(), "premise: the peer wrote");
+        let owners: Vec<(String, String)> =
+            crate::librarian::kg::overlay::active_edits_readonly(p, &peer_overlay_ctx())
+                .into_iter()
+                .map(|e| (e.session_id, e.rel_path))
+                .collect();
+        assert_eq!(
+            owners,
+            vec![("sess-writing".to_owned(), "peer.txt".to_owned())]
         );
     }
 
-    /// A non-read `run_command` that writes a file and then exits non-zero still records the
+    /// A `run_command` that writes a file and then exits non-zero still records the
     /// written file in `overlay_edit`.
     #[tokio::test]
     async fn failing_write_run_command_still_records_written_file() {
@@ -1762,7 +1495,7 @@ mod tests {
         .await;
         let out = result.unwrap();
         assert_eq!(out["exit_code"], 1, "{out}");
-        assert_eq!(observed, None);
+        assert_eq!(observed, Some(true));
 
         let edits = crate::librarian::kg::overlay::active_edits_readonly(p, &peer_overlay_ctx());
         assert_eq!(edits.len(), 1, "{edits:?}");

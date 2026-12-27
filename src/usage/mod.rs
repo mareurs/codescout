@@ -27,27 +27,6 @@ use rmcp::model::Content;
 use serde_json::Value;
 use std::time::Instant;
 
-/// The effect a `run_command` caller DECLARES for its command: `"write"` (the default) or
-/// `"read"`, or `None` when `effect` is present but is neither.
-///
-/// **Absent means write.** Nothing can derive a shell command's effect from its string — that
-/// is the halting problem wearing a costume — so the safe reading of silence is the mutating
-/// one: a command is a write unless its caller says otherwise
-/// (`docs/issues/archive/2026-09-20-run-command-never-overrides-is-write.md`).
-///
-/// **Recorded, never enforced.** The value lands in `usage.db`'s `effect_class` so telemetry
-/// can separate `ls` from `git reset --hard`; it does NOT take the write lock. One definition,
-/// read by `run_command`'s `call` (which refuses `None`) and by the usage recorder (which then
-/// records no class rather than guessing one).
-pub(crate) fn declared_effect(input: &Value) -> Option<&'static str> {
-    match input.get("effect") {
-        None | Some(Value::Null) => Some("write"),
-        Some(Value::String(s)) if s == "write" => Some("write"),
-        Some(Value::String(s)) if s == "read" => Some("read"),
-        Some(_) => None,
-    }
-}
-
 /// The build a dropped-row line names: the `sha`, with `+dirty` when the tree was not clean.
 pub(crate) fn build_label() -> String {
     let build = db::BuildProvenance::current();
@@ -479,12 +458,9 @@ impl UsageRecorder {
                     emitted: emitted_output_id.as_deref(),
                     reads: read_output_ids.as_deref(),
                 },
-                // Keyed on the TOOL, not on the presence of an `effect` key: another tool's
-                // input carrying one declares nothing. Shares `declared_effect` with the tool's
-                // own validation, so the recorder and the refusal agree on what a class is.
-                (tool_name == "run_command")
-                    .then(|| declared_effect(input))
-                    .flatten(),
+                // `effect_class`: no caller declares an effect, so nothing is written. The column
+                // stays for the rows that hold one (see its migration in `db::open_db`).
+                None,
                 // Extracted unconditionally, never behind `self.debug` — same rationale as
                 // the buffer linkage above: this is a column, not something a debug-only
                 // query could derive after the fact.
@@ -1619,58 +1595,6 @@ mod content_tests {
         assert!(!cs.is_empty(), "codescout_sha should be set");
     }
 
-    /// #56: `effect_class` records what a `run_command` caller DECLARED — `write` when it said
-    /// nothing — and is NULL for every other tool, whose effect is fixed by its own `is_write`
-    /// and derivable from `tool_name` + `action`. It is the only column that can tell
-    /// `run_command "ls"` from `run_command "git reset --hard"`.
-    ///
-    /// Load-bearing: the `symbols` row passes `"effect": "read"` too. A recorder keyed on the
-    /// presence of an `effect` key instead of on the tool would write it for that row.
-    #[tokio::test]
-    async fn record_content_stores_run_commands_declared_effect_and_nothing_for_other_tools() {
-        use serde_json::json;
-
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(dir.path().join(".codescout")).unwrap();
-        let agent = crate::agent::Agent::new(Some(dir.path().to_path_buf()))
-            .await
-            .unwrap();
-        let recorder = UsageRecorder::new(
-            agent,
-            false,
-            "test-session".to_string(),
-            "cc-test".to_string(),
-            None,
-            None,
-        );
-        for (tool, input) in [
-            ("run_command", json!({"command": "ls"})),
-            ("run_command", json!({"command": "ls", "effect": "read"})),
-            ("symbols", json!({"name": "x", "effect": "read"})),
-        ] {
-            let _ = recorder
-                .record_content(tool, &input, None, || async {
-                    Ok(vec![Content::text("ok")])
-                })
-                .await;
-        }
-
-        let conn = crate::usage::db::open_db(dir.path()).unwrap();
-        let mut stmt = conn
-            .prepare("SELECT effect_class FROM tool_calls ORDER BY id")
-            .unwrap();
-        let got: Vec<Option<String>> = stmt
-            .query_map([], |r| r.get(0))
-            .unwrap()
-            .collect::<rusqlite::Result<_>>()
-            .unwrap();
-        assert_eq!(
-            got,
-            vec![Some("write".to_string()), Some("read".to_string()), None],
-            "run_command: declared (default write); every other tool: NULL"
-        );
-    }
-
     /// `observed_changed` is the sink's verdict, carried through `record_content`: the
     /// closure stands in for a tool that observed the tree. `1` and `0` are different
     /// claims ("changed" / "observed no change") and both differ from NULL ("nothing was
@@ -1696,7 +1620,7 @@ mod content_tests {
             let _ = recorder
                 .record_content(
                     "run_command",
-                    &json!({"command": "ls", "effect": "read"}),
+                    &json!({"command": "ls"}),
                     None,
                     || async move {
                         if let Some(changed) = observed {
@@ -1739,7 +1663,7 @@ mod content_tests {
             None,
             None,
         );
-        let input = json!({"command": "ls", "effect": "read"});
+        let input = json!({"command": "ls"});
         // One enclosing scope across both calls: if `record_content` did not open its own
         // fresh scope per call, the second call would inherit the first's `Some(true)`.
         observed::OBSERVED_SINK
@@ -2977,36 +2901,5 @@ mod content_tests {
             .query_row("SELECT query FROM concept_searches", [], |r| r.get(0))
             .unwrap();
         assert_eq!(q.as_deref(), Some("how does retry work"));
-    }
-
-    /// `effect` is the caller's declaration of what the command does to files. Absent means
-    /// WRITE — a shell command is a write unless someone says otherwise, because nothing can
-    /// derive it from the command string (`docs/issues/archive/2026-09-20-run-command-never-overrides-is-write.md`).
-    /// `None` for anything else, so `call` can refuse it and the recorder records no class
-    /// rather than guessing one.
-    #[test]
-    fn declared_effect_defaults_to_write_and_accepts_only_read_or_write() {
-        use serde_json::json;
-        assert_eq!(
-            declared_effect(&json!({"command": "ls"})),
-            Some("write"),
-            "absent must mean write"
-        );
-        assert_eq!(
-            declared_effect(&json!({"command": "ls", "effect": "read"})),
-            Some("read")
-        );
-        assert_eq!(
-            declared_effect(&json!({"command": "ls", "effect": "write"})),
-            Some("write")
-        );
-        assert_eq!(
-            declared_effect(&json!({"command": "ls", "effect": "delete"})),
-            None
-        );
-        assert_eq!(
-            declared_effect(&json!({"command": "ls", "effect": true})),
-            None
-        );
     }
 }

@@ -386,9 +386,10 @@ impl Tool for RunCommand {
     }
 
     /// `timeout` is answered by name (`timeout_hint`: "Interpreted N as seconds"), so the
-    /// generic "not applied" note would contradict it.
+    /// generic "not applied" note would contradict it. `effect` is read by `observe`: `"read"`
+    /// takes no snapshot of the working tree, and any other value is the normal path.
     fn accepted_undeclared_params(&self) -> &'static [&'static str] {
-        &["timeout"]
+        &["timeout", "effect"]
     }
 
     fn relevant_guide_topic(&self, _result: &Value) -> Option<&str> {
@@ -424,11 +425,9 @@ impl Tool for RunCommand {
              - `cwd`: subdirectory relative to project root.\n\
              - `timeout_secs`: default 60; raise for long builds.\n\
              - `run_in_background=true`: detach and return immediately.\n\
-             - `effect`: `\"read\"` or `\"write\"` (default) — what the command does to files. \
-             Recorded in telemetry so reads and writes are separable; it takes no lock. A call \
-             declared `read` is checked afterwards for a changed working tree (recorded, never \
-             enforced) and skips live-overlay edit tracking for peers, so declare `read` only for \
-             commands that do not write.\n\
+             - A foreground command is followed by a check of the working tree: a file that changed \
+             during it is shown to peer sessions under this session's name. `effect=\"read\"` skips \
+             the check; use it for a long wait.\n\
              - `acknowledge_risk=true`: bypass the dangerous-command gate (use the `@ack_*` \
              handle from the rejection response instead).\n\
              \n\
@@ -460,21 +459,17 @@ impl Tool for RunCommand {
                 "timeout_secs": { "type": "integer", "default": DEFAULT_TIMEOUT_SECS, "description": "Max seconds. A client may cut a foreground call earlier (agy: 180 s, Codex: 300 s): for longer work use run_in_background." },
                 "cwd": { "type": "string", "description": "Subdirectory of project root." },
                 "acknowledge_risk": { "type": "boolean", "description": "Bypass dangerous-command check. Prefer @ack_* handle from the rejection." },
-                "run_in_background": { "type": "boolean", "description": "Detach, return immediately. For long-running or `&` commands." },
-                "effect": { "type": "string", "enum": ["read", "write"], "default": "write", "description": "Effect on files. Takes no lock; `read` records telemetry and skips live-overlay edit tracking for peers." }
+                "run_in_background": { "type": "boolean", "description": "Detach, return immediately. For long-running or `&` commands." }
             }
         })
     }
 
-    /// **Deliberately `false` for every input, including `effect: "write"` — an operator
-    /// ruling (2026-09-24), not an omission.** `run_command` was the one tool with no
-    /// override, and the natural repair is to return the declared effect. It was measured and
-    /// rejected: the server holds the cross-process write lock for the WHOLE call and refuses
-    /// waiters after `write_lock_timeout_secs` (5), while `run_command`'s p95 is 43 s — so a
-    /// default-write lock turns one session's foreground `cargo test` into every peer's
-    /// refused edits. The declared effect is recorded instead ([`declared_effect`], usage.db
-    /// `effect_class`); shell writes stay unserialized against the edit tools, exactly as
-    /// before. Pinned by `run_command_never_takes_the_write_lock_whatever_it_declares`.
+    /// **Deliberately `false` for every input — an operator ruling (2026-09-24), not an
+    /// omission.** The server holds the cross-process write lock for the WHOLE call and refuses
+    /// waiters after `write_lock_timeout_secs` (5), while `run_command`'s p95 is 43 s, so a lock
+    /// would turn one session's foreground `cargo test` into every peer's refused edits. What a
+    /// command changed is observed instead (`observe`). Pinned by
+    /// `run_command_never_takes_the_write_lock_whatever_it_declares`.
     /// docs/issues/archive/2026-09-20-run-command-never-overrides-is-write.md
     fn is_write(&self, _input: &Value) -> bool {
         false
@@ -523,11 +518,8 @@ impl Tool for RunCommand {
     }
 
     async fn call(&self, input: Value, ctx: &ToolContext) -> anyhow::Result<Value> {
-        // Takes a pre-command snapshot when either:
-        // - the call declared `read` (to record `observed_changed` telemetry), or
-        // - the call is a foreground non-read command with a session id (to record newly changed
-        //   working-tree paths in `overlay_edit`).
-        // Buffer queries, background commands, and anonymous write calls pay nothing.
+        // The "before" snapshot of the working tree, for a foreground command with a session.
+        // Buffer queries, background commands and anonymous calls pay nothing.
         let observation = observe::begin(&input, ctx).await;
         // An `async` block, so the body's early `return`s leave the BLOCK and the
         // observation below still runs for every outcome that reaches it.
@@ -535,15 +527,6 @@ impl Tool for RunCommand {
             use super::output_buffer::OutputBuffer;
 
             let command = super::require_str_param(&input, "command")?;
-            if crate::usage::declared_effect(&input).is_none() {
-                return Err(crate::error::RecoverableError::with_hint(
-                format!("unknown `effect`: {}", input["effect"]),
-                "`effect` is \"read\" or \"write\" (the default when omitted). It takes no lock; \
-                 `read` records telemetry and skips live-overlay edit tracking for peers, so \
-                 declare what the command does to files.",
-            )
-            .into());
-            }
             let (timeout_secs, timeout_hint) = parse_timeout_input(&input);
             let acknowledge_risk = parse_bool_param(&input["acknowledge_risk"]);
             let run_in_background = parse_bool_param(&input["run_in_background"]);
@@ -712,64 +695,7 @@ impl Tool for RunCommand {
 #[cfg(test)]
 mod tests;
 
-/// #56 lives here rather than in `tests.rs` on purpose: that file carries a live peer's
-/// uncommitted work, and a path commit takes the whole working-tree file.
-#[cfg(test)]
-mod effect_tests {
-    use super::*;
-    use crate::tools::Tool;
-
-    async fn ctx() -> (tempfile::TempDir, ToolContext) {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(dir.path().join(".codescout")).unwrap();
-        let agent = crate::agent::Agent::new(Some(dir.path().to_path_buf()))
-            .await
-            .unwrap();
-        (
-            dir,
-            ToolContext {
-                agent,
-                lsp: crate::lsp::LspManager::new_arc(),
-                output_buffer: std::sync::Arc::new(crate::tools::output_buffer::OutputBuffer::new(
-                    20,
-                )),
-                progress: None,
-                peer: None,
-                section_coverage: std::sync::Arc::new(std::sync::Mutex::new(
-                    crate::tools::section_coverage::SectionCoverage::new(),
-                )),
-                guide_hints_emitted: std::sync::Arc::new(parking_lot::Mutex::new(
-                    Default::default(),
-                )),
-                workspace_override: None,
-            },
-        )
-    }
-
-    /// An `effect` outside the two classes is refused before anything runs, naming both valid
-    /// values — silently treating `"delete"` as a write would record a class nobody declared.
-    /// Load-bearing: `echo` succeeds when the refusal is missing, so a pass here cannot be the
-    /// command failing for some other reason.
-    #[tokio::test]
-    async fn run_command_refuses_an_effect_it_does_not_know() {
-        let (_dir, ctx) = ctx().await;
-        let err = RunCommand
-            .call(json!({"command": "echo hi", "effect": "delete"}), &ctx)
-            .await
-            .expect_err("an unknown effect must be refused, not run");
-        let rec = err
-            .downcast_ref::<crate::error::RecoverableError>()
-            .expect("recoverable, so sibling calls survive");
-        let text = format!("{} {}", rec.message, rec.hint().unwrap_or_default());
-        assert!(
-            text.contains("\"read\"") && text.contains("\"write\""),
-            "must name both valid values: {text}"
-        );
-    }
-}
-
-/// The concept-search path of a `grep`/`rg` command. A file of its own for the reason
-/// `effect_tests` gives.
+/// The concept-search path of a `grep`/`rg` command.
 #[cfg(all(test, unix))]
 #[path = "concept_tests.rs"]
 mod concept_tests;
