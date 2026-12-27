@@ -20,13 +20,13 @@ received, and a `hint` with the recommended next step (e.g. drill down with
 
 ## Forcing a mode
 
-Use `force_mode` to override the adaptive selection:
+`force_mode: "symbols"` returns the symbols of every file, whatever the directory size:
 
 ```json
-{ "path": "src/", "force_mode": "class_overview" }
+{ "path": "src/", "force_mode": "symbols" }
 ```
 
-Accepted values: `"full_tree"`, `"class_overview"`, `"directory_map"`.
+The tool schema does not list this parameter; the call accepts it.
 
 ## Why this matters
 

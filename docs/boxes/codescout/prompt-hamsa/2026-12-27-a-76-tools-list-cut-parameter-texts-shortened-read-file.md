@@ -19,6 +19,8 @@ status_since: 2026-12-27
 
 **Move:** (1) Shorten texts, with no parameter removed. (2) Two second spellings leave the schema and stay accepted, listed in `accepted_undeclared_params` so no "not applied" note appears: `read_file.offset`/`limit` (the method is `start_line`/`end_line`) and `tree.recursive` (the method is `max_depth`).
 
+(3) `symbols.force_mode` and `symbols.time_budget_ms` leave the schema and stay accepted (the operator's yes, 2026-12-27): 0 calls sent either from 2026-12-14 to 2026-12-27. The message of a cut search still names `time_budget_ms`.
+
 **Kept on purpose:** the injected `workspace` text (A-28: 10/10 to 8/10 without the routing clause); `symbols.path`, whose cost text is decided in `docs/superpowers/specs/2026-12-14-symbols-states-what-its-path-costs-design.md`; each `REQUIRED for action=` text (pinned by a test); `memory.project_id` (A-57: prompts teach it); `symbols.detail_level` (`offset` pages only when it is "full", `src/tools/output.rs`); in short form, the clauses that came from a bug: `reindent` for mixed indentation levels, `insert_before` needs its own heading line, `uses=?` is unknown.
 
 **Prediction:** over the 14 days after the release: (a) `tools/list` is at least 2,000 chars below 20,784; (b) the error rate of each touched tool stays within +1.5 points of its rate over 2026-12-14 to 2026-12-27: `edit_file` 3.63%, `edit_code` 7.92%, `symbols` 1.58%, `read_file` 0.40%, `create_file` 0.92%, `run_command` 0.18%, `tree` 0.00% (85 calls); (c) no answer to `offset`, `limit` or `recursive` carries a "not applied" note. A tool that breaks (b) gets the text of the parameter named in its new errors back.

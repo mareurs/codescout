@@ -184,15 +184,9 @@ impl Tool for Symbols {
                 "depth": { "type": "integer", "description": "Children depth (default 0, the top level only; a directory overview 1)." },
                 "include_docs": { "type": "boolean", "default": false, "description": "Attach each symbol's own docstring (overview and search modes)." },
                 "with_uses": { "type": "boolean", "default": true, "description": "Single-file overview: add `uses`, the number of places that use each top-level symbol (`uses=?`: unknown). false skips the count." },
-                "force_mode": {
-                    "type": "string",
-                    "enum": ["auto", "symbols"],
-                    "description": "Overview only: 'symbols' forces full symbol output whatever the directory size."
-                },
                 "detail_level": { "type": "string", "description": "'full' for bodies (default: compact)" },
                 "offset": { "type": "integer", "description": "Pagination offset" },
-                "limit": { "type": "integer", "description": "Max results (default 50)" },
-                "time_budget_ms": { "type": "integer", "description": "Path-search wall-clock ms (default 20000)." }
+                "limit": { "type": "integer", "description": "Max results (default 50)" }
             }
         })
     }
@@ -211,6 +205,12 @@ impl Tool for Symbols {
         // Declaration order is the precedence order when a caller sends several:
         // the first to claim `name` wins and the rest are reported superseded.
         &[("query", "name"), ("symbol", "name"), ("name_path", "name")]
+    }
+
+    /// Rarely sent (no call from 2026-12-14 to 2026-12-27), so the schema does not carry them. The
+    /// message of a search that ran out of time names `time_budget_ms`.
+    fn accepted_undeclared_params(&self) -> &'static [&'static str] {
+        &["force_mode", "time_budget_ms"]
     }
 
     async fn call(&self, input: Value, ctx: &ToolContext) -> anyhow::Result<Value> {

@@ -451,6 +451,45 @@ async fn the_second_spellings_that_left_the_schema_still_work_without_a_note() {
 }
 
 #[tokio::test]
+async fn the_rare_symbols_keys_that_left_the_schema_still_work_without_a_note() {
+    let (dir, server) = make_server().await;
+    std::fs::create_dir_all(dir.path().join("src")).unwrap();
+    // The clock starts after the first file, so a cut needs more than one.
+    for file in ["a.rs", "b.rs", "c.rs"] {
+        std::fs::write(dir.path().join("src").join(file), "pub fn zqfind() {}\n").unwrap();
+    }
+
+    let search = |extra: serde_json::Value| {
+        let mut input = serde_json::json!({ "name": "zqfind", "path": "src" });
+        input
+            .as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        input
+    };
+    let whole = call_text(&server, "symbols", search(serde_json::json!({}))).await;
+    assert!(!whole.contains("search cut"), "{whole}");
+    let cut = call_text(
+        &server,
+        "symbols",
+        search(serde_json::json!({ "time_budget_ms": 0 })),
+    )
+    .await;
+    assert!(cut.contains("search cut"), "a budget of 0 cuts: {cut}");
+    let forced = call_text(
+        &server,
+        "symbols",
+        serde_json::json!({ "path": "src", "force_mode": "symbols" }),
+    )
+    .await;
+    assert!(forced.contains("zqfind"), "{forced}");
+
+    for text in [cut, forced] {
+        assert!(!text.contains("not applied"), "{text}");
+    }
+}
+
+#[tokio::test]
 async fn every_accepted_undeclared_key_is_read_and_is_not_declared() {
     // The list is an admission. An entry that the schema declares needs no entry; an entry that
     // no served code reads is a key `call_content` would stop naming for nothing.
