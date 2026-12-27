@@ -36,13 +36,14 @@ use crate::librarian::lifecycle::anchor::document::read_doc_anchors;
 use crate::librarian::lifecycle::anchor::{hash_text, Anchor, AnchorTarget, Source};
 use crate::librarian::lifecycle::box_folder::{is_dangling_entry, DANGLING_SYMLINK};
 use crate::librarian::lifecycle::checks::local_target;
+use crate::librarian::lifecycle::collection::LoadedCollection;
 use crate::librarian::lifecycle::entry::{parse_entry, EntryMeta};
 use crate::librarian::lifecycle::layout::{place, Placement, Role, BOXES_DIR};
 use crate::librarian::lifecycle::relations::{relations_outside_events, Relation};
 use crate::librarian::lifecycle::scan::{
     git, is_tracker_file, portable_reason, require_top_level, GitFor,
 };
-use crate::librarian::lifecycle::tree::closed_of;
+use crate::librarian::lifecycle::tree::{closed_of, EntryNode};
 use crate::librarian::read_door::{self, ReadDoor, ReadError};
 use crate::markdown::frontmatter;
 
@@ -298,6 +299,20 @@ fn parse_doc(rel_path: &str, text: &str) -> Option<Doc> {
     })
 }
 
+/// The document of an entry that a collection load parsed: what [`parse_doc`] gives for its text.
+fn doc_of_entry(entry: &EntryNode) -> Doc {
+    Doc {
+        key: entry.key.clone(),
+        rel_path: entry.rel_path.clone(),
+        placement: place(&entry.rel_path).and_then(Result::ok),
+        doc_live: true,
+        doc_anchors: Vec::new(),
+        meta: Some(entry.meta.clone()),
+        relations: entry.relations.clone(),
+        closed: entry.closed,
+    }
+}
+
 /// Whether the file `rel_path`, parsed as `doc`, sits where an entry sits and is none.
 fn is_unparsed_entry(rel_path: &str, doc: Option<&Doc>) -> bool {
     doc.is_none_or(|d| d.meta.is_none()) && is_entry_path(rel_path)
@@ -363,6 +378,8 @@ struct Loader<'r> {
     unread: BTreeMap<String, String>,
     /// Every path already tried, whatever came of it.
     seen: BTreeSet<String>,
+    /// Entries the caller has read and parsed, by path: taken in place of a second read.
+    known: BTreeMap<&'r str, &'r EntryNode>,
 }
 
 impl<'r> Loader<'r> {
@@ -377,6 +394,7 @@ impl<'r> Loader<'r> {
             unparsed: BTreeSet::new(),
             unread: BTreeMap::new(),
             seen: BTreeSet::new(),
+            known: BTreeMap::new(),
         }
     }
 
@@ -387,6 +405,10 @@ impl<'r> Loader<'r> {
     fn load<'p>(&mut self, paths: impl IntoIterator<Item = &'p str>) -> anyhow::Result<()> {
         for rel_path in paths {
             if !self.seen.insert(rel_path.to_string()) {
+                continue;
+            }
+            if let Some(entry) = self.known.get(rel_path) {
+                self.docs.insert(rel_path.to_string(), doc_of_entry(entry));
                 continue;
             }
             match self.door.text(&self.root.join(rel_path)) {
@@ -447,12 +469,39 @@ pub fn load_for_box(graph: &RepoGraph, box_dirs: &[String]) -> anyhow::Result<Do
     load_for_box_in(graph, repo_markdown(graph.root())?, box_dirs)
 }
 
+/// [`load_for_box`] of the boxes `judged`, for a caller that has loaded collections: an entry of
+/// `loaded` is taken as it was parsed there and its file is not read again. `loaded` adds no
+/// document to the set; it may hold more boxes than `judged`, whose entries are taken when cited.
+pub fn load_for_loaded(
+    graph: &RepoGraph,
+    judged: &[&LoadedCollection],
+    loaded: &[&LoadedCollection],
+) -> anyhow::Result<DocSet> {
+    let dirs: Vec<String> = judged.iter().map(|l| l.dir.clone()).collect();
+    let known = loaded
+        .iter()
+        .flat_map(|l| &l.node().entries)
+        .map(|e| (e.rel_path.as_str(), e))
+        .collect();
+    load_with(graph, repo_markdown(graph.root())?, &dirs, known)
+}
+
 /// [`load_for_box`] over a list of the repository's markdown (see [`repo_markdown`]) that the
 /// caller already holds, so a caller that needs the list for more than the load lists it once.
 pub fn load_for_box_in(
     graph: &RepoGraph,
     listed: Vec<String>,
     box_dirs: &[String],
+) -> anyhow::Result<DocSet> {
+    load_with(graph, listed, box_dirs, BTreeMap::new())
+}
+
+/// [`load_for_box_in`] with the entries `known` to the caller, by path ([`Loader::known`]).
+fn load_with(
+    graph: &RepoGraph,
+    listed: Vec<String>,
+    box_dirs: &[String],
+    known: BTreeMap<&str, &EntryNode>,
 ) -> anyhow::Result<DocSet> {
     let box_paths: Vec<&str> = listed
         .iter()
@@ -464,6 +513,7 @@ pub fn load_for_box_in(
         KeyIndex::from_paths(listed.iter().filter(|p| !missing.contains(*p)).cloned())
     };
     let mut loader = Loader::new(graph.root());
+    loader.known = known;
 
     // The box itself.
     loader.load(box_paths.iter().copied())?;
@@ -1004,6 +1054,70 @@ mod tests {
         assert_eq!(paths(&via_list), paths(&direct));
         assert_eq!(via_list.docs, direct.docs);
         assert!(paths(&via_list).contains(&"docs/boxes/l/l/c.md"));
+    }
+
+    // mutation: take `closed` or `relations` of `doc_of_entry` as empty, or put every known entry in
+    // the set (then the uncited `z.md` is in it).
+    #[test]
+    fn the_docset_of_loaded_boxes_is_the_docset_of_load_for_box() {
+        use crate::librarian::lifecycle::collection::load_collection_lenient;
+        let r = Repo::new();
+        for key in ["l", "s"] {
+            r.track(&format!("docs/boxes/{key}/{key}/readme.md"), README);
+        }
+        let anchor = format!("anchors:\n  - \"src/a.rs sha256:{}\"\n", "0".repeat(64));
+        r.track(
+            "docs/boxes/l/l/a.md",
+            &decision(&anchor, "**Rests on:** [[b]] and [[p]]\n"),
+        );
+        r.track(
+            "docs/boxes/l/l/old.md",
+            &decision(
+                "archived: 2026-10-03\nclosed: 2026-10-02\n",
+                "**Superseded by:** [[a]]\n",
+            ),
+        );
+        r.track(
+            "docs/boxes/l/l/broken.md",
+            "---\nentry_kind: decision\n---\nx\n",
+        );
+        r.track(
+            "docs/boxes/s/s/b.md",
+            &decision("closed: 2026-10-04\n", "x\n"),
+        );
+        r.track("docs/boxes/s/s/z.md", &decision("", "nobody cites it\n"));
+        r.track("docs/p.md", "---\nstatus: active\n---\nA plan.\n");
+        let load = |key: &str| load_collection_lenient(r.root(), key).unwrap();
+        let (l, s) = (load("l"), load("s"));
+        let graph = RepoGraph::new(r.root());
+
+        let read = load_for_box(&graph, std::slice::from_ref(&l.dir)).unwrap();
+        assert_eq!(load_for_loaded(&graph, &[&l], &[&l, &s]).unwrap(), read);
+        assert_eq!(load_for_loaded(&graph, &[&l], &[&l]).unwrap(), read);
+        assert_eq!(
+            paths(&read),
+            [
+                "docs/boxes/l/l/a.md",
+                "docs/boxes/l/l/broken.md",
+                "docs/boxes/l/l/old.md",
+                "docs/boxes/l/l/readme.md",
+                "docs/boxes/s/s/b.md",
+                "docs/p.md",
+            ]
+        );
+        assert_eq!(
+            read.docs["docs/boxes/l/l/old.md"].closed,
+            NaiveDate::from_ymd_opt(2026, 10, 2)
+        );
+        assert_eq!(read.docs["docs/boxes/l/l/a.md"].relations.len(), 2);
+
+        // The entry is the one the caller loaded: its file is not read a second time.
+        r.write(
+            "docs/boxes/s/s/b.md",
+            &decision("closed: 2026-11-11\n", "x\n"),
+        );
+        let again = load_for_loaded(&graph, &[&l], &[&l, &s]).unwrap();
+        assert_eq!(again.docs, read.docs);
     }
 
     #[test]

@@ -31,6 +31,8 @@ pub struct EntryNode {
     pub archived: bool,
     pub meta: EntryMeta,
     pub relations: Vec<Relation>,
+    /// The frontmatter `closed` date of this file ([`closed_of`]).
+    pub closed: Option<NaiveDate>,
 }
 
 /// One collection whose readme gave a valid schema, with the entries found below it.
@@ -310,6 +312,7 @@ impl LifecycleTree {
                     archived: fm.extra.contains_key(KEY_ARCHIVED),
                     meta,
                     relations: relations_outside_events(&doc.text),
+                    closed: closed_of(&fm),
                 }),
                 Err(errors) => {
                     collection.unparsed.push(doc.rel_path.clone());
