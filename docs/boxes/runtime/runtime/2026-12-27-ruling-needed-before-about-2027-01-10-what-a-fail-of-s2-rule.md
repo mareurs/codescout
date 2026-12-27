@@ -6,7 +6,10 @@ created: 2026-12-27
 entry_kind: question
 log:
 - '2026-12-27 open created codescout:097928bc-cddd-4b86-94ea-4b1edcde9ae7'
+- '2026-12-27 edited:topics codescout:097928bc-cddd-4b86-94ea-4b1edcde9ae7'
 status_since: 2026-12-27
+topics:
+- measurement
 ---
 
 **Question for the operator:** when S2 rule (e) of [[2026-12-21-s2-experiment-anchored-box-entries-arrive-at-the-edit]] reaches 150 combinations in both groups and the lift is under 15 points, what happens to the `anchored-entries` engine?
