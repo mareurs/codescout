@@ -861,9 +861,10 @@ pub fn record_observed_edit(
     Ok(())
 }
 
-/// Best-effort helper for `edit_file` / `edit_code` given an absolute edited file path on disk.
-/// Resolves the enclosing git root, computes `rel_path`, and records into `overlay_edit`,
-/// swallowing all errors so tool execution never fails if `overlay.db` is unreachable.
+/// Best-effort helper for `create_file` / `edit_file` / `edit_code` given an absolute edited file
+/// path on disk. Resolves the enclosing git root, computes `rel_path`, and records into
+/// `overlay_edit`, swallowing all errors so tool execution never fails if `overlay.db` is
+/// unreachable.
 pub fn record_observed_edit_for_abs_path(
     abs_file: &Path,
     symbol: &str,
@@ -889,6 +890,135 @@ pub fn record_observed_edit_for_abs_path(
     let ctx =
         OverlayContext::from_session_and_home(Some(sid.to_owned()), crate::platform::home_dir());
     let _ = record_observed_edit(&canon_root, &rel_str, symbol, tool_name, &ctx);
+}
+
+/// Record a batch of observed whole-file edits (`symbol = ""`) for `checkout` in a single SQLite
+/// transaction. No-op when `checkout` is outside git, `ctx.session_id` is absent/anonymous, or
+/// `rel_paths` normalizes to empty. Works for deleted paths too because `rel_paths` are already
+/// checkout-relative and need not exist on disk.
+///
+/// When `skip_peer_edits_since` is `Some(since_unix)`, any path that another active session
+/// already recorded in `overlay_edit` for the same `worktree_root` via a direct edit tool
+/// (`tool_name != 'run_command'`) at `updated_at >= since_unix` is skipped so a concurrent peer
+/// direct edit landing mid-command is not falsely attributed to a shell snapshot. Overlapping
+/// `run_command` sessions do not suppress each other so both record their shell-observed row
+/// regardless of finish order.
+pub fn record_observed_edits(
+    checkout: &Path,
+    rel_paths: &[String],
+    tool_name: &str,
+    skip_peer_edits_since: Option<i64>,
+    ctx: &OverlayContext,
+) -> anyhow::Result<()> {
+    let sid = ctx.caller_session().trim();
+    if sid.is_empty() || sid == "anonymous" {
+        return Ok(());
+    }
+    let mut normalized: BTreeSet<String> = rel_paths
+        .iter()
+        .map(|p| normalize_rel_path(p))
+        .filter(|p| !p.is_empty())
+        .collect();
+    if normalized.is_empty() {
+        return Ok(());
+    }
+    let Some(loc) = resolve_location(checkout, ctx.resident_root.as_deref()) else {
+        return Ok(());
+    };
+    let conn = open_readwrite_and_prune(&loc, ctx)?;
+    if let Some(since_unix) = skip_peer_edits_since {
+        let mut peer_recent = BTreeSet::new();
+        if let Ok(mut stmt) = conn.prepare(
+            "SELECT rel_path, session_id, updated_at FROM overlay_edit \
+             WHERE checkout_id = ?1 AND worktree_root = ?2 AND session_id != ?3 \
+               AND tool_name != 'run_command' AND updated_at >= ?4",
+        ) {
+            if let Ok(rows) = stmt.query_map(
+                params![loc.checkout_id, loc.worktree_root, sid, since_unix],
+                |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, i64>(2)?,
+                    ))
+                },
+            ) {
+                for (rp, peer_sid, ts) in rows.flatten() {
+                    if is_session_active(&peer_sid, ts, ctx.now_unix, &*ctx.liveness) {
+                        peer_recent.insert(rp);
+                    }
+                }
+            }
+        }
+        normalized.retain(|p| !peer_recent.contains(p));
+        if normalized.is_empty() {
+            return Ok(());
+        }
+    }
+    let tx = conn.unchecked_transaction()?;
+    {
+        let mut stmt = tx.prepare(
+            "INSERT INTO overlay_edit \
+             (checkout_id, session_id, worktree_root, rel_path, symbol, tool_name, updated_at) \
+             VALUES (?1, ?2, ?3, ?4, '', ?5, ?6) \
+             ON CONFLICT(checkout_id, session_id, worktree_root, rel_path, symbol) DO UPDATE SET \
+                 tool_name = excluded.tool_name, \
+                 updated_at = excluded.updated_at",
+        )?;
+        for norm_rel in normalized {
+            stmt.execute(params![
+                loc.checkout_id,
+                sid,
+                loc.worktree_root,
+                norm_rel,
+                tool_name,
+                ctx.now_unix,
+            ])?;
+        }
+    }
+    tx.commit()?;
+    Ok(())
+}
+
+/// Best-effort batch helper for `run_command` given a checkout root and repo-relative changed
+/// paths. Swallows all errors so shell execution never fails if `overlay.db` is unreachable.
+pub fn record_observed_edits_for_checkout(
+    checkout: &Path,
+    rel_paths: &[String],
+    tool_name: &str,
+    session_id: Option<&str>,
+    skip_peer_edits_since: Option<i64>,
+) {
+    if rel_paths.is_empty() {
+        return;
+    }
+    let Some(sid) = session_id
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && *s != "anonymous")
+    else {
+        return;
+    };
+    let canon_root = std::fs::canonicalize(checkout).unwrap_or_else(|_| checkout.to_path_buf());
+    let ctx =
+        OverlayContext::from_session_and_home(Some(sid.to_owned()), crate::platform::home_dir());
+    let _ = record_observed_edits(
+        &canon_root,
+        rel_paths,
+        tool_name,
+        skip_peer_edits_since,
+        &ctx,
+    );
+}
+
+#[cfg(test)]
+pub(crate) fn active_edits_readonly(checkout: &Path, ctx: &OverlayContext) -> Vec<OverlayEdit> {
+    let Some(loc) = resolve_location(checkout, ctx.resident_root.as_deref()) else {
+        return Vec::new();
+    };
+    let Some(conn) = open_readonly(&loc) else {
+        return Vec::new();
+    };
+    load_active_edits(&conn, &loc.checkout_id, ctx)
 }
 
 // ---------------------------------------------------------------------------
@@ -1361,10 +1491,14 @@ pub fn query_peer_activity_readonly(
                 continue;
             }
             let wt_base = worktree_basename(&edit.worktree_root).to_owned();
-            let why = format!(
-                "active {} on {edit_target} in worktree {wt_base}",
-                edit.tool_name
-            );
+            let why = if edit.tool_name == "run_command" {
+                format!("changed during run_command on {edit_target} in worktree {wt_base}")
+            } else {
+                format!(
+                    "active {} on {edit_target} in worktree {wt_base}",
+                    edit.tool_name
+                )
+            };
             items.push(PeerActivityItem {
                 kind: "edit".to_owned(),
                 session: edit.session_id.clone(),
@@ -1533,15 +1667,17 @@ pub fn query_peer_path_collisions_readonly(
         };
         let id_prefix = format!("- [PEER EDIT session {who}] {target_disp}");
         let min_identity_bytes = id_prefix.len();
+        let wt_base = worktree_basename(&edit.worktree_root);
+        let detail = if edit.tool_name == "run_command" {
+            format!("changed during run_command in {wt_base}")
+        } else {
+            format!("active {} in {wt_base}", edit.tool_name)
+        };
         out.push(PeerPathCollision {
             ledger_key: format!("overlay:edit:{}:{target_disp}", edit.session_id),
             symbol_match: sym_match,
             sort_key: format!("2:{}:{target_disp}", edit.session_id),
-            line: format!(
-                "{id_prefix}: active {} in {}",
-                edit.tool_name,
-                worktree_basename(&edit.worktree_root)
-            ),
+            line: format!("{id_prefix}: {detail}"),
             min_identity_bytes,
         });
     }
@@ -1914,5 +2050,220 @@ mod tests {
             .query_row("SELECT count(*) FROM overlay_decision", [], |r| r.get(0))
             .unwrap();
         assert_eq!(remaining, 0, "deleted entry row must be pruned on write");
+    }
+
+    #[test]
+    fn record_observed_edits_batches_normalizes_and_handles_deleted_paths_and_non_git() {
+        let tmp = tempfile::tempdir().unwrap();
+        let resident = tmp.path().join("resident");
+        let main = init_repo(tmp.path(), "main");
+        let non_git = tmp.path().join("plain");
+        std::fs::create_dir_all(&non_git).unwrap();
+
+        let writer_ctx = ctx_with(&resident, Some("sess-writer"), 3_000, |_| {
+            OverlayLiveness::Live
+        });
+        let peer_ctx = ctx_with(&resident, Some("sess-peer"), 3_005, |_| {
+            OverlayLiveness::Live
+        });
+        let anon_ctx = ctx_with(&resident, None, 3_000, |_| OverlayLiveness::Live);
+
+        // Non-git, anonymous, and empty batches create nothing.
+        record_observed_edits(
+            &non_git,
+            &["a.rs".to_owned()],
+            "run_command",
+            None,
+            &writer_ctx,
+        )
+        .unwrap();
+        record_observed_edits(&main, &["a.rs".to_owned()], "run_command", None, &anon_ctx).unwrap();
+        record_observed_edits(&main, &[], "run_command", None, &writer_ctx).unwrap();
+        assert!(!resident.exists());
+
+        // Batch with duplicates, backslashes, leading `./`, empty string, and a path not on disk.
+        record_observed_edits(
+            &main,
+            &[
+                "./src\\new.rs".to_owned(),
+                "src/new.rs".to_owned(),
+                "gone/deleted.rs".to_owned(),
+                "".to_owned(),
+            ],
+            "run_command",
+            None,
+            &writer_ctx,
+        )
+        .unwrap();
+
+        let edits = active_edits_readonly(&main, &peer_ctx);
+        let recorded: Vec<(&str, &str, &str)> = edits
+            .iter()
+            .map(|e| (e.rel_path.as_str(), e.symbol.as_str(), e.tool_name.as_str()))
+            .collect();
+        assert_eq!(
+            recorded,
+            vec![
+                ("gone/deleted.rs", "", "run_command"),
+                ("src/new.rs", "", "run_command"),
+            ]
+        );
+
+        let hits = query_peer_activity_readonly(
+            &main,
+            &PeerActivityQuery {
+                self_key: "",
+                anchors: &["gone/deleted.rs".to_owned()],
+                rel_targets: &BTreeSet::new(),
+            },
+            &peer_ctx,
+        );
+        assert_eq!(hits.len(), 1, "{hits:?}");
+        assert_eq!(hits[0].kind, "edit");
+        assert!(
+            hits[0].why.contains("changed during run_command"),
+            "{hits:?}"
+        );
+
+        let collisions =
+            query_peer_path_collisions_readonly(&main, "gone/deleted.rs", &[], &peer_ctx);
+        assert_eq!(collisions.len(), 1, "{collisions:?}");
+        assert!(
+            collisions[0].line.contains("changed during run_command"),
+            "{collisions:?}"
+        );
+    }
+
+    #[test]
+    fn record_observed_edits_skips_paths_recorded_by_concurrent_peer_in_same_worktree() {
+        let tmp = tempfile::tempdir().unwrap();
+        let resident = tmp.path().join("resident");
+        let main = init_repo(tmp.path(), "main");
+        let wt_b = tmp.path().join("wt-b");
+        git(
+            &main,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "-b",
+                "feat-b",
+                wt_b.to_str().unwrap(),
+            ],
+        );
+        let wt_b = wt_b.canonicalize().unwrap();
+
+        // Peer A edits `earlier.rs` before the shell command starts, `concurrent.rs` during it
+        // (same worktree), and `other_wt.rs` during it in a different worktree.
+        let peer_early = ctx_with(&resident, Some("sess-peer"), 4_900, |_| {
+            OverlayLiveness::Live
+        });
+        let peer_during = ctx_with(&resident, Some("sess-peer"), 5_000, |_| {
+            OverlayLiveness::Live
+        });
+        let peer_other_wt = ctx_with(&resident, Some("sess-peer"), 5_005, |_| {
+            OverlayLiveness::Live
+        });
+        record_observed_edit(&main, "earlier.rs", "", "edit_file", &peer_early).unwrap();
+        record_observed_edit(&main, "concurrent.rs", "", "edit_file", &peer_during).unwrap();
+        record_observed_edit(&wt_b, "other_wt.rs", "", "edit_file", &peer_other_wt).unwrap();
+
+        // Shell session starts at 5_000 and finishes at 5_010.
+        let shell_ctx = ctx_with(&resident, Some("sess-shell"), 5_010, |_| {
+            OverlayLiveness::Live
+        });
+        record_observed_edits(
+            &main,
+            &[
+                "concurrent.rs".to_owned(),
+                "earlier.rs".to_owned(),
+                "other_wt.rs".to_owned(),
+                "mine.rs".to_owned(),
+            ],
+            "run_command",
+            Some(5_000),
+            &shell_ctx,
+        )
+        .unwrap();
+
+        let edits = active_edits_readonly(&main, &shell_ctx);
+        let mut shell_paths: Vec<String> = edits
+            .into_iter()
+            .filter(|e| e.session_id == "sess-shell")
+            .map(|e| e.rel_path)
+            .collect();
+        shell_paths.sort();
+        assert_eq!(
+            shell_paths,
+            vec![
+                "earlier.rs".to_owned(),
+                "mine.rs".to_owned(),
+                "other_wt.rs".to_owned(),
+            ]
+        );
+    }
+
+    #[test]
+    fn overlapping_run_commands_do_not_suppress_each_other_in_either_finish_order() {
+        for a_finishes_first in [true, false] {
+            let tmp = tempfile::tempdir().unwrap();
+            let resident = tmp.path().join("resident");
+            let main = init_repo(tmp.path(), "main");
+
+            // Direct tool edit (`create_file`) from a third session during the window MUST still
+            // suppress both shell sessions, while overlapping `run_command` sessions MUST NOT
+            // suppress each other regardless of which finishes first.
+            let direct_ctx = ctx_with(&resident, Some("sess-direct"), 6_002, |_| {
+                OverlayLiveness::Live
+            });
+            record_observed_edit(&main, "direct.rs", "", "create_file", &direct_ctx).unwrap();
+
+            let ctx_a = ctx_with(&resident, Some("sess-shell-a"), 6_005, |_| {
+                OverlayLiveness::Live
+            });
+            let ctx_b = ctx_with(&resident, Some("sess-shell-b"), 6_008, |_| {
+                OverlayLiveness::Live
+            });
+            let paths = ["shared.rs".to_owned(), "direct.rs".to_owned()];
+
+            if a_finishes_first {
+                record_observed_edits(&main, &paths, "run_command", Some(6_000), &ctx_a).unwrap();
+                record_observed_edits(&main, &paths, "run_command", Some(6_001), &ctx_b).unwrap();
+            } else {
+                record_observed_edits(&main, &paths, "run_command", Some(6_001), &ctx_b).unwrap();
+                record_observed_edits(&main, &paths, "run_command", Some(6_000), &ctx_a).unwrap();
+            }
+
+            let observer = ctx_with(&resident, Some("sess-obs"), 6_010, |_| {
+                OverlayLiveness::Live
+            });
+            let edits = active_edits_readonly(&main, &observer);
+            let mut got: Vec<(String, String, String)> = edits
+                .into_iter()
+                .map(|e| (e.session_id, e.rel_path, e.tool_name))
+                .collect();
+            got.sort();
+            assert_eq!(
+                got,
+                vec![
+                    (
+                        "sess-direct".to_owned(),
+                        "direct.rs".to_owned(),
+                        "create_file".to_owned(),
+                    ),
+                    (
+                        "sess-shell-a".to_owned(),
+                        "shared.rs".to_owned(),
+                        "run_command".to_owned(),
+                    ),
+                    (
+                        "sess-shell-b".to_owned(),
+                        "shared.rs".to_owned(),
+                        "run_command".to_owned(),
+                    ),
+                ],
+                "a_finishes_first={a_finishes_first}"
+            );
+        }
     }
 }
