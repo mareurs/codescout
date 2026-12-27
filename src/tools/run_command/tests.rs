@@ -236,7 +236,7 @@ fn build_workspace_instructions_claude_contains_parallel_dispatch() {
         ),
     ];
     let synthesis_path = ".codescout/tmp/onboarding-workspace-synthesis.md";
-    let instructions = build_workspace_instructions(&project_prompts, synthesis_path, true);
+    let instructions = build_workspace_instructions(&project_prompts, synthesis_path, true, false);
 
     // Must mention parallel dispatch
     assert!(instructions.contains("parallel") || instructions.contains("PARALLEL"));
@@ -257,7 +257,8 @@ fn build_workspace_instructions_claude_contains_parallel_dispatch() {
 fn build_workspace_instructions_ask_and_commit_before_the_first_memory() {
     let project_prompts = vec![("backend".to_string(), "PROJECT-PROMPT.md".to_string())];
     for subagent_capable in [true, false] {
-        let text = build_workspace_instructions(&project_prompts, "SYNTHESIS.md", subagent_capable);
+        let text =
+            build_workspace_instructions(&project_prompts, "SYNTHESIS.md", subagent_capable, false);
         let at = |needle: &str| {
             text.find(needle)
                 .unwrap_or_else(|| panic!("`{needle}` is missing: {text}"))
@@ -265,6 +266,38 @@ fn build_workspace_instructions_ask_and_commit_before_the_first_memory() {
         assert!(at("Ask the user") < at("`gitignore_commit`"), "{text}");
         assert!(at("`gitignore_commit`") < at("PROJECT-PROMPT.md"), "{text}");
         assert!(at("PROJECT-PROMPT.md") < at("SYNTHESIS.md"), "{text}");
+    }
+}
+
+/// The project prompts search the semantic index, so with none built the steps build it before
+/// they name the first project prompt; with one built, or not known to be missing, they do not.
+#[test]
+fn build_workspace_instructions_build_a_missing_index_before_the_first_project() {
+    let project_prompts = vec![("backend".to_string(), "PROJECT-PROMPT.md".to_string())];
+    for subagent_capable in [true, false] {
+        let steps = |index_missing: bool| {
+            build_workspace_instructions(
+                &project_prompts,
+                "SYNTHESIS.md",
+                subagent_capable,
+                index_missing,
+            )
+        };
+        let missing = steps(true);
+        let index = missing
+            .find("`codescout index`")
+            .unwrap_or_else(|| panic!("no index step: {missing}"));
+        assert!(missing.find("Ask the user").unwrap() < index, "{missing}");
+        assert!(
+            index < missing.find("PROJECT-PROMPT.md").unwrap(),
+            "{missing}"
+        );
+        assert!(missing.contains("`grep`"), "{missing}");
+        assert!(
+            !steps(false).contains("codescout index"),
+            "{}",
+            steps(false)
+        );
     }
 }
 
@@ -344,7 +377,7 @@ fn build_workspace_instructions_generic_is_sequential() {
         ".codescout/tmp/onboarding-project-backend.md".to_string(),
     )];
     let synthesis_path = ".codescout/tmp/onboarding-workspace-synthesis.md";
-    let instructions = build_workspace_instructions(&project_prompts, synthesis_path, false);
+    let instructions = build_workspace_instructions(&project_prompts, synthesis_path, false, false);
 
     assert!(!instructions.contains("subagent"));
     assert!(instructions.contains("onboarding-project-backend.md"));
@@ -1242,8 +1275,53 @@ fn gather_context_reads_readme_and_build_file() {
     .unwrap();
     let ctx = gather_project_context(dir.path(), vec![]);
     assert_eq!(ctx.readme_path.as_deref(), Some("README.md"));
-    assert_eq!(ctx.build_file_name.as_deref(), Some("Cargo.toml"));
+    assert_eq!(ctx.build_files, vec!["Cargo.toml"]);
     assert!(!ctx.claude_md_exists);
+}
+
+/// A `Makefile` beside a language manifest holds the commands `development-commands` records.
+#[test]
+fn gather_context_lists_every_build_file() {
+    let dir = tempdir().unwrap();
+    std::fs::write(dir.path().join("pyproject.toml"), "[project]\nname = \"w\"").unwrap();
+    std::fs::write(dir.path().join("Makefile"), "test:\n\tpytest\n").unwrap();
+    let ctx = gather_project_context(dir.path(), vec![]);
+    assert_eq!(ctx.build_files, vec!["pyproject.toml", "Makefile"]);
+}
+
+/// `[project.scripts]` names an entry point as `package.module:function`; the prompt lists the
+/// file that holds it, in either layout, and lists nothing for a module it cannot find.
+#[test]
+fn gather_context_finds_the_files_of_the_python_scripts() {
+    let dir = tempdir().unwrap();
+    let write = |path: &str, text: &str| {
+        let path = dir.path().join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    write(
+        "pyproject.toml",
+        "[project]\nname = \"w\"\n[project.scripts]\n\
+         a-flat = \"flat.cli:main\"\n\
+         b-same-file = \"flat.cli:other\"\n\
+         c-src = \"inner.app:run\"\n\
+         d-package = \"pkg:main\"\n\
+         e-absent = \"gone.cli:main\"\n\
+         f-outside = \"../outside:main\"\n",
+    );
+    write("flat/cli.py", "");
+    write("src/inner/app.py", "");
+    write("pkg/__init__.py", "");
+    let ctx = gather_project_context(dir.path(), vec![]);
+    assert_eq!(
+        ctx.entry_points,
+        vec!["flat/cli.py", "src/inner/app.py", "pkg/__init__.py"]
+    );
+
+    write("pyproject.toml", "not toml [");
+    assert!(gather_project_context(dir.path(), vec![])
+        .entry_points
+        .is_empty());
 }
 
 #[test]
@@ -1271,7 +1349,7 @@ fn gather_context_handles_empty_project() {
     let dir = tempdir().unwrap();
     let ctx = gather_project_context(dir.path(), vec![]);
     assert!(ctx.readme_path.is_none());
-    assert!(ctx.build_file_name.is_none());
+    assert!(ctx.build_files.is_empty());
     assert!(!ctx.claude_md_exists);
     assert!(ctx.ci_files.is_empty());
     assert!(ctx.entry_points.is_empty());
@@ -1302,7 +1380,7 @@ async fn onboarding_returns_gathered_context_fields() {
     let result = Onboarding.call(json!({}), &ctx).await.unwrap();
 
     assert_eq!(result["has_readme"], true);
-    assert_eq!(result["build_file"], "Cargo.toml");
+    assert_eq!(result["build_files"], json!(["Cargo.toml"]));
     assert!(result["test_dirs"]
         .as_array()
         .unwrap()

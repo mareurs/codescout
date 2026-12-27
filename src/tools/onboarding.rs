@@ -88,7 +88,7 @@ pub struct Onboarding;
 #[derive(Debug, Default)]
 pub(crate) struct GatheredContext {
     pub(crate) readme_path: Option<String>,
-    pub(crate) build_file_name: Option<String>,
+    pub(crate) build_files: Vec<String>,
     pub(crate) claude_md_exists: bool,
     pub(crate) ci_files: Vec<String>,
     pub(crate) entry_points: Vec<String>,
@@ -126,7 +126,8 @@ pub(crate) fn gather_project_context(
     // CLAUDE.md
     ctx.claude_md_exists = root.join("CLAUDE.md").exists();
 
-    // Build file (first match wins, ordered by popularity — name only)
+    // Build files (every one that exists, ordered by popularity — names only): a `Makefile`
+    // beside a language manifest often holds the test and lint commands.
     let build_files = [
         "Cargo.toml",
         "package.json",
@@ -143,8 +144,7 @@ pub(crate) fn gather_project_context(
     ];
     for name in &build_files {
         if root.join(name).exists() {
-            ctx.build_file_name = Some(name.to_string());
-            break;
+            ctx.build_files.push(name.to_string());
         }
     }
 
@@ -186,6 +186,11 @@ pub(crate) fn gather_project_context(
             ctx.entry_points.push(candidate.to_string());
         }
     }
+    for path in python_script_files(root) {
+        if !ctx.entry_points.contains(&path) {
+            ctx.entry_points.push(path);
+        }
+    }
 
     // Test directories
     for candidate in &[
@@ -214,6 +219,47 @@ pub(crate) fn gather_project_context(
     ctx.projects = projects;
 
     ctx
+}
+
+/// The files behind `[project.scripts]` of `pyproject.toml`, relative to `root`. A script names
+/// `package.module:function`; its file is looked for at the root and under `src/`. A module that
+/// has no file there (or a manifest that does not read) gives nothing.
+fn python_script_files(root: &std::path::Path) -> Vec<String> {
+    let Ok(text) = crate::util::fs::read_regular_config_text(&root.join("pyproject.toml")) else {
+        return Vec::new();
+    };
+    let Ok(manifest) = text.parse::<toml::Table>() else {
+        return Vec::new();
+    };
+    let Some(scripts) = manifest
+        .get("project")
+        .and_then(|p| p.get("scripts"))
+        .and_then(|s| s.as_table())
+    else {
+        return Vec::new();
+    };
+    scripts
+        .values()
+        .filter_map(|target| {
+            let module = target.as_str()?.split(':').next()?.trim();
+            let is_module = module.split('.').all(|part| {
+                !part.is_empty() && part.chars().all(|c| c.is_alphanumeric() || c == '_')
+            });
+            if !is_module {
+                return None;
+            }
+            let path = module.replace('.', "/");
+            ["", "src/"]
+                .iter()
+                .flat_map(|dir| {
+                    [
+                        format!("{dir}{path}.py"),
+                        format!("{dir}{path}/__init__.py"),
+                    ]
+                })
+                .find(|file| root.join(file).is_file())
+        })
+        .collect()
 }
 
 /// Gather staleness state for protected memory topics.
@@ -462,8 +508,13 @@ impl Onboarding {
                 std::fs::write(&synthesis_file, synthesis_prompt)?;
                 let synthesis_path = ".codescout/tmp/onboarding-workspace-synthesis.md".to_string();
 
-                let ws_instructions =
-                    build_workspace_instructions(&project_prompts, &synthesis_path, subagent);
+                let index_missing = index_is_missing(&val["index_status"]);
+                let ws_instructions = build_workspace_instructions(
+                    &project_prompts,
+                    &synthesis_path,
+                    subagent,
+                    index_missing,
+                );
 
                 let pp_json: Vec<Value> = project_prompts
                     .iter()
@@ -1067,9 +1118,7 @@ fn build_key_files(gathered: &GatheredContext) -> Vec<String> {
     if gathered.claude_md_exists {
         key_files.push("CLAUDE.md".to_string());
     }
-    if let Some(ref p) = gathered.build_file_name {
-        key_files.push(p.clone());
-    }
+    key_files.extend(gathered.build_files.iter().cloned());
     key_files
 }
 
@@ -1174,6 +1223,12 @@ async fn probe_index_status(ctx: &ToolContext) -> Value {
     }
 }
 
+/// True when the probe looked and found no index. A probe that could not look (`unchecked`) does
+/// not say that the index is missing.
+fn index_is_missing(status: &Value) -> bool {
+    status["ready"].as_bool() == Some(false) && status["unchecked"].is_null()
+}
+
 /// Write the `onboarding` memory for the root project and, in workspace mode, `language-patterns`
 /// beside it and both for each discovered sub-project.
 async fn write_onboarding_memories(
@@ -1185,11 +1240,15 @@ async fn write_onboarding_memories(
     ctx.agent
         .with_project_at(ctx.workspace_override.as_deref(), |p| {
             let summary = format!(
-                "Languages: {}\nHas README: {}\nHas CLAUDE.md: {}\nBuild file: {}\nEntry points: {}\nTest dirs: {}",
+                "Languages: {}\nHas README: {}\nHas CLAUDE.md: {}\nBuild files: {}\nEntry points: {}\nTest dirs: {}",
                 lang_list.join(", "),
                 gathered.readme_path.is_some(),
                 gathered.claude_md_exists,
-                gathered.build_file_name.as_deref().unwrap_or("none"),
+                if gathered.build_files.is_empty() {
+                    "none".to_string()
+                } else {
+                    gathered.build_files.join(", ")
+                },
                 if gathered.entry_points.is_empty() {
                     "none".to_string()
                 } else {
@@ -1676,7 +1735,7 @@ async fn perform_full_onboarding(
         "config_created": created_config,
         "has_readme": gathered.readme_path.is_some(),
         "has_claude_md": gathered.claude_md_exists,
-        "build_file": gathered.build_file_name,
+        "build_files": gathered.build_files,
         "entry_points": gathered.entry_points,
         "test_dirs": gathered.test_dirs,
         "ci_files": gathered.ci_files,
@@ -2366,6 +2425,7 @@ mod tests {
                     )],
                     ".codescout/tmp/onboarding-workspace-synthesis.md",
                     true,
+                    true,
                 ),
             ),
             (
@@ -2377,6 +2437,7 @@ mod tests {
                     )],
                     ".codescout/tmp/onboarding-workspace-synthesis.md",
                     false,
+                    true,
                 ),
             ),
         ];
@@ -2472,7 +2533,7 @@ mod tests {
         std::fs::write(root.join("worker/app.py"), "def run(): pass\n").unwrap();
 
         let ctx = project_ctx(&root).await;
-        let blocks = Onboarding.answer_blocks(json!({}), &ctx).await.unwrap().0;
+        let (blocks, val) = Onboarding.answer_blocks(json!({}), &ctx).await.unwrap();
         assert_eq!(blocks.len(), 1, "{blocks:?}");
         let text = blocks[0].as_text().map(|t| t.text.as_str()).unwrap_or("");
         let parsed: Value = serde_json::from_str(text).expect("one JSON block");
@@ -2494,6 +2555,13 @@ mod tests {
         let instructions = parsed["instructions"]
             .as_str()
             .expect("workspace instructions");
+        // The index step follows the probe, whatever this machine's retrieval store answers.
+        assert_eq!(
+            instructions.contains("codescout index"),
+            index_is_missing(&val["index_status"]),
+            "{}: {instructions}",
+            val["index_status"]
+        );
         let synthesis_rel = parsed["synthesis_prompt_path"]
             .as_str()
             .expect("synthesis_prompt_path");
@@ -2809,6 +2877,17 @@ mod tests {
         );
         assert!(matches!(out, RepoNameOutcome::Unreadable(m) if m.contains("repo.toml")));
     }
+
+    #[test]
+    fn only_a_probe_that_looked_calls_the_index_missing() {
+        assert!(index_is_missing(&json!({"ready": false, "files": 0})));
+        assert!(!index_is_missing(&json!({"ready": true, "files": 3})));
+        assert!(!index_is_missing(
+            &json!({"ready": false, "files": 0, "unchecked": "no client"})
+        ));
+        assert!(!index_is_missing(&Value::Null));
+    }
+
     /// With no project to look at, the probe did not look at any index: its answer is "unknown",
     /// which `ready: false` alone cannot say. The envelope carries `unchecked` with the reason.
     /// BUG docs/issues/archive/2026-11-11-onboarding-probe-failure-is-reported-as-index-not-built.md
@@ -4017,7 +4096,7 @@ mod no_clobber_create_tests {
     fn two_projects() -> GatheredContext {
         GatheredContext {
             readme_path: None,
-            build_file_name: None,
+            build_files: vec![],
             claude_md_exists: false,
             ci_files: vec![],
             entry_points: vec![],

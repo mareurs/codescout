@@ -693,7 +693,9 @@ impl Tool for SemanticSearch {
                  - `archived`: `exclude` (default), `only`, or `include` for Markdown under `archive/`.\n\
                    `only` searches archived Markdown. With `include_docs=true`, `include` searches live and archived documents.\n\
                    `include_archived=true` is an alias for `include` when `archived` is omitted.\n\
-                 - `project_id`: filter to a specific workspace sub-project. Result `file_path`s are\n\
+                 - `project_id`: filter to a specific workspace sub-project. One with no index of its\n\
+                   own is searched in the index of the workspace root (`scope_note` says so), as is a\n\
+                   session focused on it that passes no id. Result `file_path`s are\n\
                    relative to the root `read_file` resolves against, not the sub-project, so they feed\n\
                    `read_file` unchanged: workspace-root-relative from the workspace root, `../<member>/...`\n\
                    from a sibling member, and member-relative when the call is pinned to the member itself\n\
@@ -948,7 +950,158 @@ pub(super) async fn prepare(input: &Value, ctx: &ToolContext) -> anyhow::Result<
 }
 
 /// Run the search with the given client and shape the response.
+///
+/// A member with no index of its own is searched as the workspace root is by default, linked
+/// worktree included, narrowed to the member's directory.
 pub(super) async fn execute(
+    input: &Value,
+    ctx: &ToolContext,
+    client: &crate::retrieval::client::RetrievalClient,
+    mut prepared: Prepared,
+) -> anyhow::Result<Value> {
+    let Some(scope) = root_index_scope(input, ctx, client, &prepared).await else {
+        return search_index(input, ctx, client, prepared).await;
+    };
+    let focused_root = prepared.root.replace(scope.workspace_root.clone());
+    prepared.project_id = scope.root_id;
+    prepared.path = scope.path;
+    let mut as_the_root = input.clone();
+    if let Some(fields) = as_the_root.as_object_mut() {
+        fields.remove("project_id");
+    }
+    let mut out = search_index(&as_the_root, ctx, client, prepared).await?;
+
+    let focused_root = focused_root.map(|root| canonical(&root));
+    for result in out["results"].as_array_mut().into_iter().flatten() {
+        let Some(file) = result["file_path"].as_str() else {
+            continue;
+        };
+        let file = scope.workspace_root.join(file);
+        if let Some(path) = focused_root
+            .as_deref()
+            .and_then(|root| relative_path_between(root, &file))
+        {
+            result["file_path"] = json!(crate::util::fs::to_forward_slash(&path));
+        }
+    }
+    out["scope_note"] = json!(format!(
+        "`{}` has no index of its own: searched the index of the workspace root under `{}/`.",
+        scope.member, scope.member_dir
+    ));
+    Ok(out)
+}
+
+fn canonical(path: &std::path::Path) -> std::path::PathBuf {
+    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+/// Where a workspace member is searched when it has no index of its own: in the index of the
+/// workspace root, which `codescout index` builds over the files of every member.
+struct RootIndexScope {
+    member: String,
+    /// `.` for the root project listed under an id of its own.
+    member_dir: String,
+    workspace_root: std::path::PathBuf,
+    root_id: String,
+    /// The member's directory joined with the caller's `path`; `None` for the whole root.
+    path: Option<String>,
+}
+
+/// The scope of a search that names a member of this workspace by `project_id`, or names none
+/// while the session is focused on one, when the member holds no chunks and the root's index can
+/// answer. `None` keeps the search as the caller asked for it: a library, an id that names no
+/// member, a member with its own index, a workspace with no index, a lookup that failed.
+async fn root_index_scope(
+    input: &Value,
+    ctx: &ToolContext,
+    client: &crate::retrieval::client::RetrievalClient,
+    prepared: &Prepared,
+) -> Option<RootIndexScope> {
+    if prepared.library_id.is_some() {
+        return None;
+    }
+    let pin = ctx.workspace_override.as_deref();
+    let workspace_root = canonical(&match pin {
+        Some(pin) => pin.to_path_buf(),
+        None => ctx.agent.default_workspace_root().await?,
+    });
+    let explicit = has_explicit_project_id(input);
+    let focused_root = canonical(prepared.root.as_deref()?);
+    // A focused linked worktree is searched through its main checkout, member or not.
+    if !explicit
+        && (focused_root == workspace_root
+            || crate::util::path_security::worktree_main_root(&focused_root).is_some())
+    {
+        return None;
+    }
+    let mut named: Vec<_> = ctx
+        .agent
+        .discovered_projects_at(pin)
+        .await
+        .into_iter()
+        .filter(|p| {
+            if explicit {
+                p.id == prepared.project_id
+            } else {
+                canonical(&workspace_root.join(&p.relative_root)) == focused_root
+            }
+        })
+        .collect();
+    // The root can share its id with a member; `project_id` then names the member, as in
+    // `lift_explicit_member_hits`.
+    named.sort_by_key(|p| p.relative_root == std::path::Path::new("."));
+    let member = named.into_iter().next()?;
+    let member_dir = crate::util::fs::to_forward_slash(&member.relative_root);
+    let dir_parts = member_dir
+        .split('/')
+        .filter(|part| !matches!(*part, "" | "."));
+    let is_root = dir_parts.clone().next().is_none();
+    let root_id = crate::config::project::ProjectConfig::load_or_default(&workspace_root)
+        .ok()?
+        .project
+        .name;
+    let collection = client.config.collection("code_chunks");
+    // A member named like the root has no key of its own: the chunks under it are the root's.
+    if root_id == prepared.project_id {
+        if is_root {
+            return None;
+        }
+    } else if client
+        .project_has_chunks(&collection, &prepared.project_id)
+        .await
+        .ok()?
+    {
+        return None;
+    }
+    // The index of a linked worktree is main's plus a delta, under keys the default search
+    // derives; that search also says what is missing.
+    let is_worktree = crate::prompts::detect_worktree_info(&workspace_root)
+        .and_then(|info| info.main_repo)
+        .is_some();
+    if !is_worktree
+        && !client
+            .project_has_chunks(&collection, &root_id)
+            .await
+            .ok()?
+    {
+        return None;
+    }
+    let parts: Vec<&str> = dir_parts
+        .chain(prepared.path.as_deref().unwrap_or_default().split('/'))
+        .filter(|part| !part.is_empty())
+        .collect();
+    let path = (!parts.is_empty()).then(|| parts.join("/"));
+    Some(RootIndexScope {
+        member: member.id,
+        member_dir: if is_root { ".".into() } else { member_dir },
+        workspace_root,
+        root_id,
+        path,
+    })
+}
+
+/// Search one index (a linked worktree reads main's and its own delta as one).
+async fn search_index(
     input: &Value,
     ctx: &ToolContext,
     client: &crate::retrieval::client::RetrievalClient,
@@ -1577,6 +1730,7 @@ pub(crate) fn format_semantic_search(val: &Value) -> String {
         ("approximate_note", "Note"),
         ("include_archived_hint", "Note"),
         ("limit_note", "Note"),
+        ("scope_note", "Note"),
         ("score_note", "Note"),
         ("truncated_hint", "Note"),
     ] {
@@ -2791,6 +2945,7 @@ mod worktree_search_tests {
             "results": results,
             "total": 80,
             "index_degraded_note": "SKIP-MARKER-MUST-SURVIVE",
+            "scope_note": "SCOPE-MARKER-MUST-SURVIVE",
         });
 
         let formatted = format_semantic_search(&val);
@@ -2808,6 +2963,10 @@ mod worktree_search_tests {
             truncated.contains("SKIP-MARKER-MUST-SURVIVE"),
             "the note must survive the tail cut, or it vanishes on exactly the \
              searches big enough to need it: {truncated}"
+        );
+        assert!(
+            truncated.contains("SCOPE-MARKER-MUST-SURVIVE"),
+            "{truncated}"
         );
     }
 

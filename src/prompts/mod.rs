@@ -1113,7 +1113,12 @@ pub(crate) fn format_gathered_project_data(ctx: &OnboardingContext) -> String {
              before offering to build one, and offer it only if that reports no index.\n\n"
         ));
     } else {
-        out.push_str("**Semantic index:** not built\n\n");
+        // The synthesis step of a workspace reads this after the printed steps built the index.
+        out.push_str(
+            "**Semantic index:** not built when this was written. If it still is not, \
+             run `codescout index` (with `run_in_background=true` on a large repository): \
+             `search_by_description` finds nothing without it.\n\n",
+        );
     }
 
     if workspace_mode {
@@ -1386,6 +1391,7 @@ mod tests {
                 ".codescout/tmp/onboarding-project-api.md".to_string(),
             )],
             ".codescout/tmp/onboarding-workspace-synthesis.md",
+            true,
             true,
         );
         for (name, text) in [
@@ -2331,6 +2337,10 @@ mod tests {
             is_workspace: false,
         });
         assert!(result.contains("Semantic index:** not built"));
+        assert!(
+            result.contains("run `codescout index`"),
+            "the line names the command that builds it: {result}"
+        );
     }
     /// A probe that could not look (no retrieval client, a failed statistics call) knows nothing
     /// about the index, so the prompt must not say "not built": the agent then offers to build an
