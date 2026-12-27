@@ -111,7 +111,7 @@ const CODEX: LockHolder = LockHolder {
 };
 
 /// The sessions that the processes under `proc_root` hold a lock of ([`LockHolder`]), as owner id to
-/// process id. The file stays on disk after the session, so only an open descriptor counts. A
+/// process id. The file can stay on disk after the session, so only an open descriptor counts. A
 /// process that cannot be read, or that ends during the scan, is passed over. Two holders of one
 /// session give the lowest pid.
 #[cfg(any(target_os = "linux", test))]
@@ -289,8 +289,7 @@ mod tests {
         assert!(lock_live_sessions_in(&tmp.path().join("no-proc")).is_empty());
     }
 
-    // mutation: answer `Unknown` for every Codex owner, key the map by the bare thread id, or ask
-    // the Claude registry about a Codex owner.
+    // mutation: answer `Unknown` for every Codex owner, or key the map by the bare thread id.
     #[cfg(unix)]
     #[test]
     fn a_codex_session_whose_writer_lock_a_codex_process_holds_is_live() {
