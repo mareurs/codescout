@@ -157,6 +157,45 @@ async fn a_root_survives_the_parents_activate() {
     assert!(parent.contains("next-marker"), "{parent}");
 }
 
+/// The root is taken at the first call, so a main agent that moves while its subagent runs does
+/// not redirect the subagent's later calls, its writes among them.
+#[tokio::test]
+async fn a_subagent_that_never_activates_keeps_the_root_of_its_first_call() {
+    let (dir, _other, server, root) = rooted_server().await;
+    let home = std::fs::canonicalize(dir.path()).unwrap();
+    let first = read_marker(&server, Some(AGENT_A)).await;
+    assert!(first.contains("default-marker"), "{first}");
+
+    server.agent.activate(root).await.unwrap();
+
+    let kept = read_marker(&server, Some(AGENT_A)).await;
+    assert!(kept.contains("default-marker"), "{kept}");
+    assert_eq!(server.agent.principal_root(AGENT_A).await, Some(home));
+    // The main agent and a subagent that starts after the move are at the new default.
+    for principal in ["sess-1", "sess-1/agent-late"] {
+        let text = read_marker(&server, Some(principal)).await;
+        assert!(text.contains("root-marker"), "{principal}: {text}");
+    }
+    assert_eq!(server.agent.principal_root("sess-1").await, None);
+}
+
+/// In OpenCode the root of a child's first call is the one it inherits.
+#[tokio::test]
+async fn an_opencode_child_keeps_the_inherited_root_of_its_first_call() {
+    let (dir, _other, server, root) = rooted_server().await;
+    let third = tempdir().unwrap();
+    let next = marked_project(third.path(), "next-marker");
+    link(dir.path(), "ses_grandchild", "ses_child");
+    link(dir.path(), "ses_child", "ses_parent");
+    server.agent.set_principal_root("ses_child", root).await;
+    read_marker_in_opencode_session(&server, "ses_grandchild").await;
+
+    server.agent.set_principal_root("ses_child", next).await;
+
+    let text = read_marker_in_opencode_session(&server, "ses_grandchild").await;
+    assert!(text.contains("root-marker"), "{text}");
+}
+
 #[tokio::test]
 async fn a_deleted_root_is_refused_not_replaced() {
     let (dir, other, server, root) = rooted_server().await;
@@ -448,7 +487,9 @@ async fn a_subagent_activate_of_a_workspace_member_is_refused() {
         let text = activate_as(&server, AGENT_A, path).await;
         assert!(text.contains(REFUSAL), "{path}: {text}");
     }
-    assert_eq!(server.agent.principal_root(AGENT_A).await, None);
+    // Refused, so the caller stays where its first call found it.
+    let home = std::fs::canonicalize(dir.path()).unwrap();
+    assert_eq!(server.agent.principal_root(AGENT_A).await, Some(home));
 
     // A member of the workspace the caller is rooted at.
     server.agent.set_principal_root(AGENT_A, root.clone()).await;

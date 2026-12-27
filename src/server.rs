@@ -2149,6 +2149,9 @@ impl CodeScoutServer {
             }
             None => None,
         };
+        if let Some(agent) = agent.as_ref().filter(|a| a.is_subagent) {
+            self.keep_first_root(&agent.key, root.as_deref()).await;
+        }
         if let Some(agent) = &mut agent {
             agent.root = root.clone();
         }
@@ -2156,6 +2159,24 @@ impl CodeScoutServer {
             principal,
             agent,
             root,
+        }
+    }
+
+    /// Give a subagent that has no root of its own the one this call resolves to: `inherited`,
+    /// else the default. A main agent that moves later then does not redirect it.
+    ///
+    /// Only saved: this first call still runs without a root, so it earns the notice that the
+    /// default was moved (`Agent::displaced_default_notice`) like any unpinned call.
+    async fn keep_first_root(&self, key: &str, inherited: Option<&std::path::Path>) {
+        if self.agent.principal_root(key).await.is_some() {
+            return;
+        }
+        let root = match inherited {
+            Some(root) => Some(root.to_path_buf()),
+            None => self.agent.default_workspace_root().await,
+        };
+        if let Some(root) = root {
+            self.agent.set_principal_root(key, root).await;
         }
     }
 
@@ -4716,6 +4737,14 @@ pub async fn run_with_options(
                     "heartbeat"
                 );
             }
+        });
+    }
+
+    // Beside the start, not in it: the manifests are read while the server already answers.
+    if !security.read_only {
+        let agent = agent.clone();
+        tokio::spawn(async move {
+            crate::library::auto_register::register_start_project_deps(&agent).await;
         });
     }
 

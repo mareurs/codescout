@@ -1,5 +1,6 @@
 use std::path::{Path, PathBuf};
 
+use crate::agent::Agent;
 use crate::library::registry::DiscoveryMethod;
 use crate::tools::ToolContext;
 
@@ -17,6 +18,40 @@ pub struct RegisteredDep {
 /// Auto-register dependencies from all detected ecosystems.
 /// Best-effort: never fails, never blocks activation.
 pub async fn auto_register_deps(project_root: &Path, ctx: &ToolContext) -> Vec<RegisteredDep> {
+    register_deps(project_root, &ctx.agent, ctx.workspace_override.as_deref()).await
+}
+
+/// [`auto_register_deps`] for the project the server starts on, so a session that never calls
+/// `workspace(activate)` has its dependencies too.
+///
+/// A registry file that exists but loaded empty is left alone. It may be one that
+/// `LibraryRegistry::load` could not use, and a save would replace it although no caller asked
+/// for one; an explicit activation still does.
+pub(crate) async fn register_start_project_deps(agent: &Agent) {
+    let Some(root) = agent.project_root().await else {
+        return;
+    };
+    let writable = agent.security_config().await.file_write_enabled;
+    let loaded_empty = agent
+        .library_registry()
+        .await
+        .is_none_or(|registry| registry.all().is_empty());
+    let file_exists = registry_path(&root).symlink_metadata().is_ok();
+    if !writable || (loaded_empty && file_exists) {
+        return;
+    }
+    register_deps(&root, agent, None).await;
+}
+
+fn registry_path(root: &Path) -> PathBuf {
+    root.join(".codescout").join("libraries.json")
+}
+
+async fn register_deps(
+    project_root: &Path,
+    agent: &Agent,
+    workspace: Option<&Path>,
+) -> Vec<RegisteredDep> {
     let mut all_deps: Vec<(DiscoveredDep, String, Option<PathBuf>)> = vec![];
 
     // Rust
@@ -35,9 +70,9 @@ pub async fn auto_register_deps(project_root: &Path, ctx: &ToolContext) -> Vec<R
         return vec![];
     }
 
-    let result: anyhow::Result<Vec<RegisteredDep>> = ctx
-        .agent
-        .with_project_at_mut(ctx.workspace_override.as_deref(), |project| {
+    let result: anyhow::Result<Vec<RegisteredDep>> = agent
+        .with_project_at_mut(workspace, |project| {
+            let before = project.library_registry.all().to_vec();
             let mut newly_registered = vec![];
             for (dep, language, source_path) in &all_deps {
                 let already = project.library_registry.lookup(&dep.name).is_some();
@@ -61,8 +96,11 @@ pub async fn auto_register_deps(project_root: &Path, ctx: &ToolContext) -> Vec<R
                 }
             }
 
-            let registry_path = project.root.join(".codescout").join("libraries.json");
-            project.library_registry.save(&registry_path)?;
+            // Each server start runs this: a registry that did not change is not written again.
+            let path = registry_path(&project.root);
+            if project.library_registry.all() != before || !path.exists() {
+                project.library_registry.save(&path)?;
+            }
             Ok(newly_registered)
         })
         .await;
@@ -1003,6 +1041,71 @@ dependencies {
                 .any(|r| r.name == "guava" && !r.source_available),
             "guava should be registered without source"
         );
+    }
+
+    /// A project with one npm dependency, and the agent of a server started on it.
+    async fn started_on(libraries_json: Option<&str>) -> (tempfile::TempDir, Agent) {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join(".codescout")).unwrap();
+        std::fs::write(
+            dir.path().join("package.json"),
+            r#"{"dependencies":{"express":"^4.0"}}"#,
+        )
+        .unwrap();
+        if let Some(text) = libraries_json {
+            std::fs::write(registry_path(dir.path()), text).unwrap();
+        }
+        let agent = Agent::new(Some(dir.path().to_path_buf())).await.unwrap();
+        (dir, agent)
+    }
+
+    #[tokio::test]
+    async fn a_start_registers_dependencies_and_writes_them_once() {
+        let (dir, agent) = started_on(None).await;
+
+        register_start_project_deps(&agent).await;
+
+        let registry = agent.library_registry().await.unwrap();
+        assert!(registry.lookup("express").is_some());
+        let file = registry_path(dir.path());
+        let saved = std::fs::read_to_string(&file).unwrap();
+        assert!(saved.contains("express"), "{saved}");
+
+        // The next start finds the same dependencies: the file is not written again.
+        std::fs::write(&file, format!("{saved}\n")).unwrap();
+        let next = Agent::new(Some(dir.path().to_path_buf())).await.unwrap();
+        register_start_project_deps(&next).await;
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            format!("{saved}\n")
+        );
+    }
+
+    #[tokio::test]
+    async fn a_start_does_not_replace_a_registry_it_could_not_read() {
+        let (dir, agent) = started_on(Some("{ not json")).await;
+
+        register_start_project_deps(&agent).await;
+
+        assert_eq!(
+            std::fs::read_to_string(registry_path(dir.path())).unwrap(),
+            "{ not json"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_start_writes_no_registry_when_file_writes_are_off() {
+        let (dir, _) = started_on(None).await;
+        std::fs::write(
+            dir.path().join(".codescout/project.toml"),
+            "[project]\nname = \"p\"\nlanguages = []\n\n[security]\nfile_write_enabled = false\n",
+        )
+        .unwrap();
+        let agent = Agent::new(Some(dir.path().to_path_buf())).await.unwrap();
+
+        register_start_project_deps(&agent).await;
+
+        assert!(!registry_path(dir.path()).exists());
     }
 
     #[tokio::test]

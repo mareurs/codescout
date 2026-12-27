@@ -3,8 +3,8 @@
 
 ## Overview
 
-When `workspace(action: activate)` runs, codescout now automatically detects and registers dependencies
-from five ecosystems:
+When the server starts, and when `workspace(action: activate)` runs, codescout detects and registers
+dependencies from five ecosystems:
 
 | Ecosystem | Manifest | Source Location |
 |-----------|----------|-----------------|

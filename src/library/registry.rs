@@ -35,8 +35,8 @@ pub enum DiscoveryMethod {
     ManifestScan,
 }
 
-/// The most bytes `.codescout/libraries.json` may hold. It is rewritten on every activation, so a
-/// file refused here is replaced by an empty registry on the next save; the limit is therefore far
+/// The most bytes `.codescout/libraries.json` may hold. An activation saves it, so a file
+/// refused here is replaced by a new registry then; the limit is therefore far
 /// above anything real (one entry is ~250 bytes: 16 MiB is tens of thousands of libraries) rather
 /// than the 1 MiB used for configuration files.
 // cap-class: NOT_A_CAP — bounds how many bytes of an INPUT registry file are read; a file over it is treated as absent, no result is shortened and nothing is presented as complete
@@ -65,7 +65,8 @@ impl LibraryRegistry {
     /// error.
     ///
     /// **A registry that loads empty because it was refused is indistinguishable from a new one,
-    /// and the next `save` (activation's `auto_register_deps`) replaces the file.** That was
+    /// and the next `save` (activation's `auto_register_deps`) replaces the file.** The
+    /// registration at server start leaves such a file alone (`register_start_project_deps`). That was
     /// already so for invalid JSON (the callers `unwrap_or_default`); it is now so for a refused
     /// file too, the reason this limit is generous rather than the 1 MiB config one. Whether a
     /// refused load should instead block the save is an open decision, recorded in

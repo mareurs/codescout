@@ -90,6 +90,40 @@ async fn mcp_handshake(
     .await;
 }
 
+/// Start the binary's MCP server on `project`, with its per-user state in `state_dir`.
+///
+/// Without env overrides, the spawned binary's `ServerEnv::from_env()` sets
+/// `guide_hints_dir: None`, which falls back to the developer's REAL
+/// `per_user_state_dir()` — the guide-hint ledger's 35-day file-deleting GC
+/// would then run over `~/.local/state/codescout/guide_hints/`, and the
+/// child inherits `CLAUDE_CODE_SESSION_ID` too, so it could write into the
+/// developer's live session ledger. Redirect both into scratch. See
+/// docs/issues/archive/2026-08-18-spawned-binary-test-points-guide-gc-at-real-state-dir.md.
+///
+/// The librarian's workspace file and catalog are redirected for the same reason: with
+/// `from_env()` the child creates `~/.config/librarian/workspace.toml` when it is
+/// absent, so a contributor's first `cargo test --workspace` would write there.
+fn spawn_server(project: &std::path::Path, state_dir: &std::path::Path) -> tokio::process::Child {
+    let librarian_ws = state_dir.join("workspace.toml");
+    std::fs::write(&librarian_ws, "").unwrap();
+    Command::new(binary_path())
+        .args(["start", "--project", project.to_str().unwrap()])
+        .env("XDG_STATE_HOME", state_dir)
+        .env("LIBRARIAN_WORKSPACE", &librarian_ws)
+        .env("LIBRARIAN_DB", state_dir.join("catalog.db"))
+        .env_remove("CLAUDE_CODE_SESSION_ID")
+        .env_remove("CODEX_SESSION_ID")
+        .env_remove("CODEX_THREAD_ID")
+        .env_remove("ANTIGRAVITY_AGENT")
+        .env_remove("ANTIGRAVITY_CONVERSATION_ID")
+        .env_remove("ANTIGRAVITY_SOURCE_METADATA")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .expect("failed to spawn codescout")
+}
+
 /// Hold the project's OS-level flock from THIS process, spawn a codescout binary
 /// against the same project, ask it to `edit_file`, and return its raw JSON-RPC
 /// response to that call.
@@ -101,8 +135,6 @@ async fn mcp_handshake(
 /// reaches is decided by this argument and nothing else. `None` reaches the
 /// anonymous branch; a well-formed `<epoch_ms>\t<holder>` reaches the named one.
 async fn contended_edit_response(holder_record: Option<&str>) -> String {
-    let bin = binary_path();
-
     // Create a temp project.
     let dir = tempfile::tempdir().unwrap();
     let project = dir.path();
@@ -134,40 +166,10 @@ async fn contended_edit_response(holder_record: Option<&str>) -> String {
             .expect("failed to write holder record");
     }
 
-    // Spawn the binary against the same project directory.
-    //
-    // Without env overrides, the spawned binary's `ServerEnv::from_env()` sets
-    // `guide_hints_dir: None`, which falls back to the developer's REAL
-    // `per_user_state_dir()` — the guide-hint ledger's 35-day file-deleting GC
-    // would then run over `~/.local/state/codescout/guide_hints/`, and the
-    // child inherits `CLAUDE_CODE_SESSION_ID` too, so it could write into the
-    // developer's live session ledger. Redirect both into scratch. `state_dir`
-    // is bound to a named local (not a temporary) so the tempdir isn't deleted
-    // before the child process is done reading/writing it. See
-    // docs/issues/archive/2026-08-18-spawned-binary-test-points-guide-gc-at-real-state-dir.md.
-    //
-    // The librarian's workspace file and catalog are redirected for the same reason: with
-    // `from_env()` the child creates `~/.config/librarian/workspace.toml` when it is
-    // absent, so a contributor's first `cargo test --workspace` would write there.
+    // Spawn the binary against the same project directory. `state_dir` is a named local: a
+    // temporary would be deleted before the child is done with it.
     let state_dir = tempfile::tempdir().unwrap();
-    let librarian_ws = state_dir.path().join("workspace.toml");
-    std::fs::write(&librarian_ws, "").unwrap();
-    let mut child = Command::new(&bin)
-        .args(["start", "--project", project.to_str().unwrap()])
-        .env("XDG_STATE_HOME", state_dir.path())
-        .env("LIBRARIAN_WORKSPACE", &librarian_ws)
-        .env("LIBRARIAN_DB", state_dir.path().join("catalog.db"))
-        .env_remove("CLAUDE_CODE_SESSION_ID")
-        .env_remove("CODEX_SESSION_ID")
-        .env_remove("CODEX_THREAD_ID")
-        .env_remove("ANTIGRAVITY_AGENT")
-        .env_remove("ANTIGRAVITY_CONVERSATION_ID")
-        .env_remove("ANTIGRAVITY_SOURCE_METADATA")
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .expect("failed to spawn codescout");
+    let mut child = spawn_server(project, state_dir.path());
 
     let mut child_stdin = child.stdin.take().unwrap();
     let mut child_out = BufReader::new(child.stdout.take().unwrap());
@@ -206,6 +208,35 @@ async fn contended_edit_response(holder_record: Option<&str>) -> String {
     FileExt::unlock(&lock_file).expect("failed to release test lock");
 
     response
+}
+
+/// A server that no one asks to activate a project registers its dependencies by itself.
+#[tokio::test]
+async fn a_started_server_registers_the_dependencies_of_its_project() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("package.json"),
+        r#"{"dependencies":{"express":"^4.0"}}"#,
+    )
+    .unwrap();
+    let state_dir = tempfile::tempdir().unwrap();
+    let mut child = spawn_server(dir.path(), state_dir.path());
+    let mut child_stdin = child.stdin.take().unwrap();
+    let mut child_out = BufReader::new(child.stdout.take().unwrap());
+    mcp_handshake(&mut child_stdin, &mut child_out).await;
+
+    let registry = dir.path().join(".codescout/libraries.json");
+    let registered = tokio::time::timeout(Duration::from_secs(15), async {
+        loop {
+            match std::fs::read_to_string(&registry) {
+                Ok(text) if text.contains("express") => break,
+                _ => tokio::time::sleep(Duration::from_millis(50)).await,
+            }
+        }
+    })
+    .await;
+    child.kill().await.ok();
+    assert!(registered.is_ok(), "no express in {}", registry.display());
 }
 
 /// The ANONYMOUS branch: the flock is held and no holder record exists, so the
