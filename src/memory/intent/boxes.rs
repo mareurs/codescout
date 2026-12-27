@@ -985,41 +985,10 @@ pub(crate) struct SplitSections {
 }
 
 /// Strip trailing `**Promoted from:** ...` line(s) from the end of a section (outside fenced code
-/// blocks) so a split keeps provenance on the parent index entry instead of burying it inside the
-/// last child section.
-fn strip_trailing_promoted_from(text: &str) -> (String, Option<String>) {
-    let lines: Vec<&str> = text.lines().collect();
-    let mut outside_fence = Vec::with_capacity(lines.len());
-    let mut fence: Option<(u8, usize)> = None;
-    for line in &lines {
-        let trimmed_lead = line.trim_start_matches(' ');
-        let indent = line.len() - trimmed_lead.len();
-        if let Some((ch, len)) = fence {
-            outside_fence.push(false);
-            if indent <= 3 {
-                let run = trimmed_lead.bytes().take_while(|&b| b == ch).count();
-                if run >= len && trimmed_lead[run..].trim().is_empty() {
-                    fence = None;
-                }
-            }
-        } else if indent <= 3 {
-            let first = trimmed_lead.as_bytes().first().copied();
-            if matches!(first, Some(b'`' | b'~')) {
-                let ch = first.unwrap();
-                let run = trimmed_lead.bytes().take_while(|&b| b == ch).count();
-                let rest = &trimmed_lead[run..];
-                if run >= 3 && (ch == b'~' || !rest.contains('`')) {
-                    fence = Some((ch, run));
-                    outside_fence.push(false);
-                    continue;
-                }
-            }
-            outside_fence.push(true);
-        } else {
-            outside_fence.push(true);
-        }
-    }
-
+/// blocks, as judged by [`crate::util::markdown_fence::code_lines`] over the whole body, and
+/// excluding indented code lines) so a split keeps provenance on the parent index entry instead of
+/// burying it inside the last child section.
+fn strip_trailing_promoted_from(lines: &[&str], is_code: &[bool]) -> (String, Option<String>) {
     let mut cut = lines.len();
     let mut collected: Vec<&str> = Vec::new();
     let mut i = lines.len();
@@ -1029,7 +998,8 @@ fn strip_trailing_promoted_from(text: &str) -> (String, Option<String>) {
         if line.trim().is_empty() {
             continue;
         }
-        if outside_fence[i] && line.trim_start().starts_with("**Promoted from:**") {
+        let indented_code = line.starts_with("    ") || line.starts_with('\t');
+        if !is_code[i] && !indented_code && line.trim_start().starts_with("**Promoted from:**") {
             collected.push(line.trim_end());
             cut = i;
             continue;
@@ -1037,7 +1007,8 @@ fn strip_trailing_promoted_from(text: &str) -> (String, Option<String>) {
         break;
     }
     if collected.is_empty() {
-        return (text.to_string(), None);
+        let text = lines.join("\n");
+        return (format!("{}\n", text.trim()), None);
     }
     collected.reverse();
     let kept = lines[..cut].join("\n");
@@ -1054,6 +1025,7 @@ fn strip_trailing_promoted_from(text: &str) -> (String, Option<String>) {
 /// `None` when the body has fewer than two non-`Relations` `## ` headings.
 pub(crate) fn split_by_sections(body: &str) -> Option<SplitSections> {
     let lines: Vec<&str> = body.lines().collect();
+    let code = crate::util::markdown_fence::code_lines(lines.iter().copied());
     let cuts: Vec<HeadingInfo> = parse_all_headings(body)
         .into_iter()
         .filter(|h| h.level == 2)
@@ -1066,7 +1038,7 @@ pub(crate) fn split_by_sections(body: &str) -> Option<SplitSections> {
         format!("{}\n", text.trim())
     };
     let intro = text_of(0, cuts[0].line - 1);
-    let mut sections = Vec::new();
+    let mut section_ranges = Vec::new();
     let mut relations_blocks = Vec::new();
     for (i, cut) in cuts.iter().enumerate() {
         let end = cuts.get(i + 1).map_or(lines.len(), |next| next.line - 1);
@@ -1078,19 +1050,24 @@ pub(crate) fn split_by_sections(body: &str) -> Option<SplitSections> {
         {
             relations_blocks.push(text_of(cut.line - 1, end));
         } else {
-            sections.push((title, text_of(cut.line, end)));
+            section_ranges.push((title, cut.line, end));
         }
     }
-    if sections.len() < 2 {
+    if section_ranges.len() < 2 {
         return None;
     }
-    let provenance_tail = sections.last_mut().and_then(|(_, last_text)| {
-        let (kept, prov) = strip_trailing_promoted_from(last_text);
-        if prov.is_some() {
-            *last_text = kept;
+    let last_idx = section_ranges.len() - 1;
+    let mut sections = Vec::with_capacity(section_ranges.len());
+    let mut provenance_tail = None;
+    for (idx, (title, start, end)) in section_ranges.into_iter().enumerate() {
+        if idx == last_idx {
+            let (kept, prov) = strip_trailing_promoted_from(&lines[start..end], &code[start..end]);
+            provenance_tail = prov;
+            sections.push((title, kept));
+        } else {
+            sections.push((title, text_of(start, end)));
         }
-        prov
-    });
+    }
     let relations_tail = (!relations_blocks.is_empty()).then(|| relations_blocks.join("\n"));
     Some(SplitSections {
         intro,
@@ -7893,11 +7870,37 @@ mod tests {
         assert!(split.relations_tail.as_deref().unwrap().contains(prov));
         assert!(split.provenance_tail.is_none());
 
-        // `**Promoted from:**` inside a fenced code block at the end of a section is NOT stripped.
+        // `**Promoted from:**` inside a balanced fenced code block at the end of a section is NOT
+        // stripped.
         let fenced =
             "Intro.\n\n## Alpha\n\npart a\n\n## Beta\n\n```md\n**Promoted from:** example\n```\n";
         let split = split_by_sections(fenced).expect("2 sections");
         assert!(split.provenance_tail.is_none());
         assert!(split.sections[1].1.contains("**Promoted from:** example"));
+
+        // An unclosed fence in the last section matches `parse_all_headings` (`code_lines` treats
+        // unbalanced fences as plain text), so trailing `**Promoted from:**` still lands on the
+        // parent index entry instead of being trapped inside the last child.
+        let unclosed =
+            format!("Intro.\n\n## Alpha\n\npart a\n\n## Beta\n\n```md\nsnippet\n\n{prov}\n");
+        let split = split_by_sections(&unclosed).expect("2 sections");
+        assert_eq!(
+            split.provenance_tail.as_deref(),
+            Some(&*format!("{prov}\n"))
+        );
+        assert!(!split.sections[1].1.contains("**Promoted from:**"));
+
+        // Indented code lines (4 spaces or tab) are NOT stripped as provenance.
+        for indented in [
+            "Intro.\n\n## Alpha\n\npart a\n\n## Beta\n\n    **Promoted from:** example\n",
+            "Intro.\n\n## Alpha\n\npart a\n\n## Beta\n\n\t**Promoted from:** example\n",
+        ] {
+            let split = split_by_sections(indented).expect("2 sections");
+            assert!(split.provenance_tail.is_none(), "{indented:?}");
+            assert!(
+                split.sections[1].1.contains("**Promoted from:** example"),
+                "{indented:?}"
+            );
+        }
     }
 }

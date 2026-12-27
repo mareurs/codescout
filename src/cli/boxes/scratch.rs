@@ -2610,22 +2610,53 @@ fn parts_child_keys(body: &str) -> Vec<String> {
     keys
 }
 
-/// Whether `text` carries the `**Part of:** [[<index_key>]]` back-link written by `file_split`.
+/// Whether `text` carries the `**Part of:**` back-link pointing at `index_key` (either bare
+/// `[[<index_key>]]` or qualified `[[<box>/<coll>/<index_key>]]`).
 fn carries_part_of(text: &str, index_key: &str) -> bool {
-    let needle = format!("**Part of:** [[{index_key}]]");
-    text.lines().map(str::trim).any(|l| l == needle)
+    let bare = format!("[[{index_key}]]");
+    let qualified_suffix = format!("/{index_key}]]");
+    text.lines().map(str::trim).any(|line| {
+        let Some(rest) = line.strip_prefix("**Part of:**") else {
+            return false;
+        };
+        let rest = rest.trim();
+        rest == bare || (rest.starts_with("[[") && rest.ends_with(&qualified_suffix))
+    })
 }
 
-/// `rel` plus any split child entry paths belonging to it (listed in `## Parts` on `rel` and
-/// carrying `**Part of:** [[<index_key>]]` on disk).
-fn entry_and_split_children(root: &Path, target: &LoadedCollection, rel: &str) -> Vec<String> {
-    let mut out = vec![rel.to_string()];
+/// The files belonging to a filed entry and any split children listed in its `## Parts` section.
+struct SplitFiles {
+    /// The entry itself plus any listed `## Parts` child files present on disk.
+    existing: Vec<String>,
+    /// Listed `## Parts` child paths absent or unreadable on disk (populated for capped
+    /// collections where `## Parts` names `file_split` children).
+    missing_on_disk: Vec<String>,
+}
+
+/// Resolve `rel` plus any split child entry paths listed in `## Parts` on `rel`.
+///
+/// For a collection declaring `entry_cap`, every listed `## Parts` child is tracked: any file
+/// present on disk is included in `existing` (even if an interrupted `file_split` wrote the index
+/// before adding `**Part of:**` back-links), and any absent/non-file child is recorded in
+/// `missing_on_disk` so settlement cannot silently drop lost content or emit a failing `git add`.
+/// For a collection without `entry_cap`, only existing files carrying `**Part of:**` are included
+/// so hand-written `## Parts` links to other collections do not block settlement.
+fn entry_and_split_children(root: &Path, target: &LoadedCollection, rel: &str) -> SplitFiles {
+    let mut existing = vec![rel.to_string()];
+    let mut missing_on_disk = Vec::new();
     let Some(index_key) = Path::new(rel).file_stem().and_then(|s| s.to_str()) else {
-        return out;
+        return SplitFiles {
+            existing,
+            missing_on_disk,
+        };
     };
     let Ok(text) = std::fs::read_to_string(root.join(rel)) else {
-        return out;
+        return SplitFiles {
+            existing,
+            missing_on_disk,
+        };
     };
+    let capped = target.schema().entry_cap.is_some();
     let body = body_of(&text);
     for child_key in parts_child_keys(body) {
         let child_rel = target
@@ -2635,28 +2666,40 @@ fn entry_and_split_children(root: &Path, target: &LoadedCollection, rel: &str) -
             .find(|e| e.key.as_str() == child_key)
             .map(|e| e.rel_path.clone())
             .unwrap_or_else(|| format!("{}/{child_key}.md", target.node().dir));
-        if out.contains(&child_rel) {
+        if existing.contains(&child_rel) || missing_on_disk.contains(&child_rel) {
             continue;
         }
-        if std::fs::read_to_string(root.join(&child_rel))
+        let full = root.join(&child_rel);
+        if capped {
+            if std::fs::symlink_metadata(&full).is_ok_and(|m| m.is_file()) {
+                existing.push(child_rel);
+            } else {
+                missing_on_disk.push(child_rel);
+            }
+        } else if std::fs::read_to_string(&full)
             .is_ok_and(|child_text| carries_part_of(&child_text, index_key))
         {
-            out.push(child_rel);
+            existing.push(child_rel);
         }
     }
-    out
+    SplitFiles {
+        existing,
+        missing_on_disk,
+    }
 }
 
-/// Whether a pending batch record in `.codescout/box/state/batched/*.jsonl` covers `rel` and is
-/// eligible for flush (`batch::judge(...) == Verdict::Eligible`: valid chain from HEAD, working
-/// tree matches the last recorded `post`, and no publish hold).
-#[cfg_attr(not(test), allow(dead_code))]
+/// Whether a pending batch record in `.codescout/box/state/batched/*.jsonl` satisfies
+/// `batch::judge(...) == Verdict::Eligible` (valid chain from HEAD, working tree matches the last
+/// recorded `post`, and no publish hold; uncommitted readmes on batched targets are checked
+/// separately by `flush`).
+#[cfg(test)]
 fn covered_by_batch_record(root: &Path, rel: &str) -> bool {
     batch_uncovered(root, &[rel.to_string()]).is_empty()
 }
 
-/// The subset of `paths` that are NOT covered by an eligible pending batch record in
-/// `.codescout/box/state/batched/*.jsonl` (`batch::judge(...) == Verdict::Eligible`).
+/// The subset of `paths` that do NOT have a pending batch record in
+/// `.codescout/box/state/batched/*.jsonl` passing `batch::judge(...) == Verdict::Eligible`
+/// (uncommitted readmes on batched targets are checked separately by `flush`).
 fn batch_uncovered(root: &Path, paths: &[String]) -> Vec<String> {
     if paths.is_empty() {
         return Vec::new();
@@ -2687,44 +2730,62 @@ fn batch_uncovered(root: &Path, paths: &[String]) -> Vec<String> {
         .collect()
 }
 
-/// The files that a filed entry `rel` (and any split child entries under it) in `target` still
-/// waits for before its scratch source may be marked `promoted`. Empty means the entry is safely
-/// landed:
+/// Why a filed target entry is not yet settled enough to close its scratch source.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Unsettled {
+    /// Entry and any split children are safely landed.
+    Settled,
+    /// Existing working-tree files that still need to be committed.
+    NeedsCommit(Vec<String>),
+    /// Split child paths listed in `## Parts` that are missing from disk (do not emit `git add`).
+    SplitChildMissing(Vec<String>),
+}
+
+/// Whether a filed entry `rel` (and any split child entries under it) in `target` is safely landed
+/// or still unsettled before its scratch source may be marked `promoted`:
+/// - Any missing split child on disk returns [`Unsettled::SplitChildMissing`];
 /// - `CommitMode::Never`: the collection does not commit entries automatically;
 /// - `CommitMode::NewEntries`: `HEAD` holds the readmes, `rel`, and every split child (or
 ///   `codescout.boxCommit` is false);
 /// - `CommitMode::Batched`: every entry file (`rel` and its split children) is either held by
-///   `HEAD` (or `codescout.boxCommit` is false) or covered by an eligible pending batch record
-///   (`batch::judge(...) == Verdict::Eligible`).
+///   `HEAD` (or `codescout.boxCommit` is false) or covered by a pending batch record passing
+///   `batch::judge(...) == Verdict::Eligible`.
 ///
 /// `Err(NO_GIT_ANSWER)` when git cannot be asked.
 fn entry_unsettled(
     root: &Path,
     target: &LoadedCollection,
     rel: &str,
-) -> Result<Vec<String>, &'static str> {
+) -> Result<Unsettled, &'static str> {
     use crate::librarian::lifecycle::schema::CommitMode;
-    if target.schema().commit == CommitMode::Never {
-        return Ok(Vec::new());
+    let split = entry_and_split_children(root, target, rel);
+    if !split.missing_on_disk.is_empty() {
+        return Ok(Unsettled::SplitChildMissing(split.missing_on_disk));
     }
-    let files = entry_and_split_children(root, target, rel);
-    let file_refs: Vec<&str> = files.iter().map(String::as_str).collect();
+    if target.schema().commit == CommitMode::Never {
+        return Ok(Unsettled::Settled);
+    }
+    let file_refs: Vec<&str> = split.existing.iter().map(String::as_str).collect();
     let missing = commit::missing_from_head(root, &target.node().dir, &file_refs)
         .map_err(|_| NO_GIT_ANSWER)?;
     match target.schema().commit {
-        CommitMode::Never => Ok(Vec::new()),
-        CommitMode::NewEntries => Ok(missing),
+        CommitMode::Never => Ok(Unsettled::Settled),
+        CommitMode::NewEntries => Ok(if missing.is_empty() {
+            Unsettled::Settled
+        } else {
+            Unsettled::NeedsCommit(missing)
+        }),
         CommitMode::Batched => {
             let (missing_entries, missing_readmes): (Vec<String>, Vec<String>) = missing
                 .into_iter()
-                .partition(|p| files.iter().any(|f| f == p));
+                .partition(|p| split.existing.iter().any(|f| f == p));
             let uncovered = batch_uncovered(root, &missing_entries);
             if uncovered.is_empty() {
-                Ok(Vec::new())
+                Ok(Unsettled::Settled)
             } else {
                 let mut out = missing_readmes;
                 out.extend(uncovered);
-                Ok(out)
+                Ok(Unsettled::NeedsCommit(out))
             }
         }
     }
@@ -2735,15 +2796,26 @@ fn unsettled_for_entry(
     root: &Path,
     targets: &[LoadedCollection],
     rel: &str,
-) -> Result<Vec<String>, &'static str> {
+) -> Result<Unsettled, &'static str> {
     let mut files = Vec::new();
+    let mut missing_children = Vec::new();
     for target in targets {
         let dir = &target.node().dir;
         if rel.starts_with(&format!("{dir}/")) {
-            files.extend(entry_unsettled(root, target, rel)?);
+            match entry_unsettled(root, target, rel)? {
+                Unsettled::Settled => {}
+                Unsettled::NeedsCommit(paths) => files.extend(paths),
+                Unsettled::SplitChildMissing(children) => missing_children.extend(children),
+            }
         }
     }
-    Ok(files)
+    if !missing_children.is_empty() {
+        Ok(Unsettled::SplitChildMissing(missing_children))
+    } else if !files.is_empty() {
+        Ok(Unsettled::NeedsCommit(files))
+    } else {
+        Ok(Unsettled::Settled)
+    }
 }
 
 /// The line for a promote whose target answered with exit 1 and a key: the entry is filed, and a
@@ -2956,6 +3028,10 @@ const NOT_IN_GIT: &str = "target not in git";
 
 /// The cause of an entry left open because git did not say whether it holds the target.
 const NO_GIT_ANSWER: &str = "cannot ask git";
+
+/// The cause of an entry left open because a split child listed in its `## Parts` is missing on
+/// disk.
+const SPLIT_CHILD_MISSING: &str = "split child missing";
 
 /// What the promote step of the root view did with one scratch box.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -3232,20 +3308,34 @@ impl PromoteStep<'_> {
         };
         let kind = filed_kind(&targets, &found.kind);
         let filed = filed_before(root, &targets, &found, scratch.id);
-        let waits = match filed {
+        let unsettled = match filed {
             Some(entry) => unsettled_for_entry(root, &targets, &entry.rel_path),
             None => self
                 .waits
                 .entry((to.clone(), kind.to_string()))
                 .or_insert_with(|| not_in_git(self.place, &targets, kind))
-                .clone(),
+                .clone()
+                .map(|files| {
+                    if files.is_empty() {
+                        Unsettled::Settled
+                    } else {
+                        Unsettled::NeedsCommit(files)
+                    }
+                }),
         };
-        let waits = waits.map_err(str::to_string)?;
-        if !waits.is_empty() {
-            // The view asks for a commit only where the drift guard lets this checkout commit.
-            self.ask_branch(remaining).await?;
-            self.missing.extend(waits);
-            return Err(NOT_IN_GIT.to_string());
+        match unsettled.map_err(str::to_string)? {
+            Unsettled::Settled => {}
+            Unsettled::NeedsCommit(waits) => {
+                // The view asks for a commit only where the drift guard lets this checkout commit.
+                self.ask_branch(remaining).await?;
+                self.missing.extend(waits);
+                return Err(NOT_IN_GIT.to_string());
+            }
+            Unsettled::SplitChildMissing(children) => {
+                self.help
+                    .insert(format!("{SPLIT_CHILD_MISSING}: {}", children.join(", ")));
+                return Err(SPLIT_CHILD_MISSING.to_string());
+            }
         }
         if let Some(entry) = filed {
             return scratch
@@ -3302,6 +3392,7 @@ impl PromoteStep<'_> {
                     &to,
                     &filed,
                     &mut self.missing,
+                    &mut self.help,
                 );
                 let refused = refused_by(&to);
                 if done.as_ref() == Err(&refused) {
@@ -3352,18 +3443,24 @@ impl PromoteStep<'_> {
         if let Some(target) = landed {
             let rel = format!("{}/{file_name}", target.node().dir);
             return match entry_unsettled(self.place.root, target, &rel) {
-                Ok(missing) if missing.is_empty() => {
-                    // For `CommitMode::Never`, `entry_unsettled` is always empty, yet `write::add`
-                    // can still exit non-zero (for instance an attach failure). For `NewEntries`
-                    // and `Batched`, empty means HEAD holds it (including `CommitStands`),
-                    // `boxCommit` is vetoed, or a pending batch record covers it.
+                Ok(Unsettled::Settled) => {
+                    // For `CommitMode::Never`, `entry_unsettled` returns `Settled` when no split
+                    // child is missing, yet `write::add` can still exit non-zero (for instance an
+                    // attach failure). For `NewEntries` and `Batched`, `Settled` means HEAD holds
+                    // all files (including `CommitStands`), `boxCommit` is vetoed, or eligible
+                    // batch records cover them.
                     (target.schema().commit == CommitMode::Never && filed_code != 0)
                         .then(|| commit_refusal_cause(reason))
                 }
                 Ok(_) if filed_code != 0 => Some(commit_refusal_cause(reason)),
-                Ok(missing) => {
+                Ok(Unsettled::NeedsCommit(missing)) => {
                     self.missing.extend(missing);
                     Some(NOT_IN_GIT.to_string())
+                }
+                Ok(Unsettled::SplitChildMissing(children)) => {
+                    self.help
+                        .insert(format!("{SPLIT_CHILD_MISSING}: {}", children.join(", ")));
+                    Some(SPLIT_CHILD_MISSING.to_string())
                 }
                 Err(_) if filed_code != 0 && !reason.trim().is_empty() => {
                     Some(commit_refusal_cause(reason))
@@ -3414,6 +3511,7 @@ fn refused_by(to: &str) -> String {
 /// a refusal for a live entry with this title may be the twin another root view filed a moment ago
 /// (its `**Promoted from:**` line is this entry's), which marks the source only once
 /// [`unsettled_for_entry`] says it is safely landed.
+#[allow(clippy::too_many_arguments)]
 fn settled(
     root: &Path,
     scratch: &Scratch<'_>,
@@ -3422,20 +3520,27 @@ fn settled(
     to: &str,
     out: &Outcome,
     missing: &mut Vec<String>,
+    help: &mut BTreeSet<String>,
 ) -> Result<(), String> {
     if out.stdout.contains("a live entry already has this title") {
         let targets = target_collections(root, to).unwrap_or_default();
         match filed_before(root, &targets, found, scratch.id) {
             Some(entry) => {
-                let waits =
-                    unsettled_for_entry(root, &targets, &entry.rel_path).map_err(str::to_string)?;
-                if !waits.is_empty() {
-                    missing.extend(waits);
-                    return Err(NOT_IN_GIT.to_string());
+                match unsettled_for_entry(root, &targets, &entry.rel_path)
+                    .map_err(str::to_string)?
+                {
+                    Unsettled::Settled => scratch
+                        .mark_promoted(loaded, found, to, entry.key.as_str())
+                        .map_err(|_| "cannot mark the scratch entry".to_string()),
+                    Unsettled::NeedsCommit(waits) => {
+                        missing.extend(waits);
+                        Err(NOT_IN_GIT.to_string())
+                    }
+                    Unsettled::SplitChildMissing(children) => {
+                        help.insert(format!("{SPLIT_CHILD_MISSING}: {}", children.join(", ")));
+                        Err(SPLIT_CHILD_MISSING.to_string())
+                    }
                 }
-                scratch
-                    .mark_promoted(loaded, found, to, entry.key.as_str())
-                    .map_err(|_| "cannot mark the scratch entry".to_string())
             }
             None => Err(format!("{to} holds a live entry with this title")),
         }
@@ -9055,6 +9160,7 @@ mod promote_dead_tests {
         };
         let root = p.checkout.path();
         let mut missing = Vec::new();
+        let mut help = BTreeSet::new();
         assert_eq!(
             settled(
                 root,
@@ -9064,6 +9170,7 @@ mod promote_dead_tests {
                 "runtime/residuals",
                 &refused,
                 &mut missing,
+                &mut help,
             ),
             Err("runtime/residuals holds a live entry with this title".to_string()),
             "no twin of this entry yet"
@@ -9085,6 +9192,7 @@ mod promote_dead_tests {
                 "runtime/residuals",
                 &refused,
                 &mut missing,
+                &mut help,
             ),
             Ok(())
         );
@@ -9264,6 +9372,7 @@ mod promote_dead_tests {
         };
         let root = p.checkout.path();
         let mut missing = Vec::new();
+        let mut help = BTreeSet::new();
         assert_eq!(
             settled(
                 root,
@@ -9273,6 +9382,7 @@ mod promote_dead_tests {
                 "runtime/residuals",
                 &refused,
                 &mut missing,
+                &mut help,
             ),
             Err(NOT_IN_GIT.to_string())
         );
@@ -9292,6 +9402,7 @@ mod promote_dead_tests {
                 "runtime/residuals",
                 &refused,
                 &mut missing,
+                &mut help,
             ),
             Ok(())
         );
@@ -10278,8 +10389,9 @@ mod promote_dead_tests {
     }
 
     // mutation: check only `last.post == work` in `covered_by_batch_record` instead of
-    // `batch::judge` / `flush::verdict_of == Verdict::Eligible`, or ignore an unrecorded edit on a
-    // target entry (or split child) after a recorded batched write.
+    // `batch::judge(...) == Verdict::Eligible` (uncommitted readmes on batched targets are checked
+    // separately by `flush`), or ignore an unrecorded edit on a target entry (or split child) after
+    // a recorded batched write.
     #[tokio::test]
     async fn covered_by_batch_record_rejects_unrecorded_edits_broken_chains_and_holds() {
         let p = P::new();
@@ -10482,6 +10594,93 @@ mod promote_dead_tests {
         run_printed(&p, &lines);
         let lines2 = p.promote(Some("caller-1"), &dead, &caller).await;
         assert_eq!(lines2, ["scratch: gone-1: promoted 1, left open 0"]);
+        assert_eq!(p.status("gone-1", &key), "promoted");
+    }
+
+    // mutation: require `**Part of:**` on every split child in a capped collection so an
+    // interrupted split (child exists on disk without back-link) is silently skipped and settles
+    // prematurely; or silently skip a deleted/missing split child instead of keeping the source
+    // open with `split child missing` and no broken `git add` command.
+    #[tokio::test]
+    async fn an_interrupted_or_missing_split_child_never_settles_prematurely() {
+        let p = P::new();
+        p.collection(
+            "runtime/residuals",
+            "residual",
+            "commit: new-entries\nentry_cap: 350\n",
+        );
+        p.commit_all();
+        let key = p.add("gone-1", "residual", "Interrupted split").await;
+
+        let dir = "docs/boxes/runtime/residuals";
+        let index_rel = format!("{dir}/2026-12-27-interrupted-split.md");
+        let child_a_rel = format!("{dir}/2026-12-27-part-a.md");
+        let child_b_rel = format!("{dir}/2026-12-27-part-b.md");
+
+        // Simulate a split interrupted after writing the index (with `## Parts` and
+        // `**Promoted from:**`) and before rewriting the children with `**Part of:**`: child A
+        // exists on disk without `**Part of:**`, child B also exists without `**Part of:**`.
+        p.checkout.write(
+            &child_a_rel,
+            "---\nkind: entry\ntitle: Part A\nentry_kind: residual\nstatus: open\ncreated: 2026-12-27\nstatus_since: 2026-12-27\n---\nBody A.\n",
+        );
+        p.checkout.write(
+            &child_b_rel,
+            "---\nkind: entry\ntitle: Part B\nentry_kind: residual\nstatus: open\ncreated: 2026-12-27\nstatus_since: 2026-12-27\n---\nBody B.\n",
+        );
+        p.checkout.write(
+            &index_rel,
+            &format!(
+                "---\nkind: entry\ntitle: Interrupted split\nentry_kind: residual\nstatus: open\ncreated: 2026-12-27\nstatus_since: 2026-12-27\n---\nIntro.\n\n## Parts\n\n- [[2026-12-27-part-a]] Part A\n- [[2026-12-27-part-b]] Part B\n\n{}\n",
+                promoted_from("gone-1", &key)
+            ),
+        );
+        // Commit ONLY the index entry to HEAD; both unlinked children remain untracked.
+        p.git(&["add", "--", &index_rel]);
+        p.git(&["commit", "-q", "-m", "index only", "--", &index_rel]);
+
+        // Case 1: unlinked children exist on disk -> MUST NOT be skipped; commit command names both.
+        let lines = p.promote(None, &dead, &Recorder::none()).await;
+        assert_eq!(
+            lines,
+            not_in_git_lines(1, &format!("{child_a_rel} {child_b_rel}"))
+        );
+        assert_eq!(p.status("gone-1", &key), "open");
+
+        // Case 2: child B is deleted from disk -> MUST stay open with `split child missing` naming
+        // child B, and MUST NOT emit a broken `git add` command for the nonexistent path.
+        std::fs::remove_file(p.checkout.path().join(&child_b_rel)).unwrap();
+        let lines_missing = p.promote(None, &dead, &Recorder::none()).await;
+        assert_eq!(
+            lines_missing,
+            [
+                "scratch: gone-1: promoted 0, left open 1 (split child missing)",
+                &format!("scratch: split child missing: {child_b_rel}"),
+            ]
+        );
+        assert!(
+            !lines_missing.iter().any(|l| l.contains("git add")),
+            "must not emit a broken git add command: {lines_missing:?}"
+        );
+        assert_eq!(p.status("gone-1", &key), "open");
+
+        // Restore child B and commit both children -> now the entry settles cleanly.
+        p.checkout.write(
+            &child_b_rel,
+            "---\nkind: entry\ntitle: Part B\nentry_kind: residual\nstatus: open\ncreated: 2026-12-27\nstatus_since: 2026-12-27\n---\nBody B.\n",
+        );
+        p.git(&["add", "--", &child_a_rel, &child_b_rel]);
+        p.git(&[
+            "commit",
+            "-q",
+            "-m",
+            "commit children",
+            "--",
+            &child_a_rel,
+            &child_b_rel,
+        ]);
+        let lines_done = p.promote(None, &dead, &Recorder::none()).await;
+        assert_eq!(lines_done, ["scratch: gone-1: promoted 1, left open 0"]);
         assert_eq!(p.status("gone-1", &key), "promoted");
     }
 }
