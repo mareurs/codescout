@@ -8,7 +8,7 @@ anchors:
 - docs/conventions/error-handling-derivations.md sha256:b587228b078ff6854118e3eea8b1f7e50c488cef464dba1a2399dae210497855
 - docs/conventions/test-env-isolation.md sha256:5891367f5d8c1866cc9b9690da68363f6f9f72f95944f03783730b66416ae316
 - docs/RELEASE.md#The gate runs once per release sha256:c895f8e2b78ea6fd573769ee2fd2e82df095f0b44500c9bd4f534a50192e7222
-- src/prompts/README.md#Surfaces sha256:33cd5d9bbfd330f7b30e96d348ce754b41437830d966089a29d97a0c1564aa8e
+- src/prompts/README.md#Surfaces sha256:f3f3903b6b9f08ed6678aa0446a4312406c7112d3be447470b31a02d3c3f5882
 - src/prompts/mod.rs#redesign_invariants/STATIC_SLICE_CHAR_BUDGET sha256:0d6e1162eb12733b9616a87c6f93807e63e85aba58ebbef0a4d0b8f282879346
 - src/prompts/mod.rs#CLIENT_INSTRUCTIONS_CHAR_LIMIT sha256:c3b50b02933bcd1e4b7ec57307f93de1716dc22129d53a533ff4125ad11ab662
 - src/tools/core/types.rs#annotate_write_path sha256:3d07145a710bb4c5d6ea505b3e14258a2584559c5a29a00b723646d99373dd10
@@ -22,8 +22,9 @@ log:
 - '2026-12-24 in-force confirmed codescout:9bb52739-139c-415c-b94d-93334dcc2d2c'
 - '2026-12-25 in-force confirmed codescout:9bb52739-139c-415c-b94d-93334dcc2d2c'
 - '2026-12-26 in-force confirmed codescout:59df1e7e-f75a-4a41-b086-16e868a5d3b5'
+- '2026-12-27 in-force confirmed codescout:59df1e7e-f75a-4a41-b086-16e868a5d3b5'
 revisit_by: 2027-03-21
-status_since: 2026-12-26
+status_since: 2026-12-27
 ---
 
 ## Pre-Commit Requirements
