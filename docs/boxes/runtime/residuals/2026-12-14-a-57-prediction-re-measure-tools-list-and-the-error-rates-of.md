@@ -17,6 +17,8 @@ status_since: 2026-12-14
 - (c) Fewer than 1 call in 500 of a touched tool carries a removed key (`frontmatter`, `scope`, `interactive`, `box`, `kind`, `fields`, `new_title`, `status`, `name`, `language`). Count them with the query that the A-57 Gap paragraph used; a `memory` call that carries `box` gets no "not applied" note any more, so the notes alone undercount.
 - (d) Holds by construction: `references` no longer names `call_graph` in a refusal, so no session can follow it with `grep`.
 
+**Interim, 2026-12-27 (A-76 session):** (a) and most of (b) are inside the limits; `search_by_description` is not (its errors were all `include_memories`, fixed 2026-12-15) and `memory` errors are mostly reads of a missing topic. (c) is broken for `memory`: 3 of 351 calls carry `box`. The surface changed again in 41ea5c253, merged and not installed, so the live window of this check is clean if it runs before that install.
+
 **Rule:** a tool that breaks (b) or (c) has that one parameter restored, as A-57 says. `usage.db` keeps 30 days, so the baseline window ends 2026-12-30; the baseline rates above are the copy that survives.
 
 **Close:** `done` with the numbers in the A-57 entry's Outcome paragraph; `dropped` with a reason if the surface changed again before the date.
