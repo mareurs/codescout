@@ -1,13 +1,14 @@
 ---
 kind: entry
-status: open
+status: taken
 title: The onboarding prompt lists only the first build file as a key file, so a Makefile beside pyproject.toml is not named
 created: 2026-12-26
 entry_kind: bug
 log:
 - '2026-12-26 open created codescout:59df1e7e-f75a-4a41-b086-16e868a5d3b5'
+- '2026-12-27 open -> taken codescout:59df1e7e-f75a-4a41-b086-16e868a5d3b5'
 severity: low
-status_since: 2026-12-26
+status_since: 2026-12-27
 ---
 
 **Symptom:** a real first run on 2026-12-26 (sample repository with `pyproject.toml` and a `Makefile`): "Key files to read:" named `README.md` and `pyproject.toml`, not the `Makefile`, which holds the test and lint commands that `development-commands` must record. The agent found it by itself. In the same run `Entry points: none`, although `pyproject.toml` declares `[project.scripts] wordcount`.
