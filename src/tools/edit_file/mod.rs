@@ -922,34 +922,34 @@ impl Tool for EditFile {
                 "action": {
                     "type": "string",
                     "enum": ["replace", "insert_before", "insert_after", "remove", "edit"],
-                    "description": "Markdown only, with `heading` (not with edits[]); omit for old_string/new_string text edits. 'replace' OVERWRITES the body (heading kept); 'edit' = old_string/new_string inside it; 'insert_before'/'insert_after' add a sibling section; 'remove' deletes it."
+                    "description": "Markdown only, with `heading`, not with edits[]. 'replace' OVERWRITES the body (heading kept); 'edit' = old_string/new_string inside it; 'insert_*' add a sibling section."
                 },
-                "body": { "type": "string", "description": "Markdown only: the section's new body text for replace/insert actions (heading preserved on replace; insert_before's body must start with its own heading line)." },
+                "body": { "type": "string", "description": "Markdown only: the new body for replace/insert (insert_before's must start with its own heading line)." },
                 "at": {
                     "type": "string",
                     "enum": ["end-of-section", "after-heading-line"],
-                    "description": "Markdown only, for action='insert_after': where to insert. 'end-of-section' (default) or 'after-heading-line'."
+                    "description": "Markdown insert_after only. Default 'end-of-section'."
                 },
-                "include_subsections": { "type": "boolean", "default": false, "description": "Markdown only, for action='replace': opt in to consuming nested sub-headings." },
-                "force": { "type": "boolean", "default": false, "description": "Markdown only: bypass the body-shrink guard. Required when the write would cut the file by >50% in bytes or lines." },
+                "include_subsections": { "type": "boolean", "default": false, "description": "Markdown replace only: also replace nested sub-headings." },
+                "force": { "type": "boolean", "default": false, "description": "Markdown only: allow a write that cuts the file by >50%." },
                 "edits": {
                     "type": "array",
                     "items": {
                         "type": "object",
                         "properties": {
-                            "old_string": { "type": "string", "description": "Text grammar: exact text to find." },
-                            "new_string": { "type": "string", "description": "Text grammar: replacement text." },
+                            "old_string": { "type": "string" },
+                            "new_string": { "type": "string" },
                             "replace_all": { "type": "boolean" },
-                            "heading": { "type": "string", "description": "Markdown grammar: target section heading, or \"^\" for the PREAMBLE (action=\"edit\" only)." },
+                            "heading": { "type": "string" },
                             "occurrence": { "type": "integer", "minimum": 1 },
                             "action": { "type": "string", "enum": ["replace", "insert_before", "insert_after", "remove", "edit"] },
-                            "content": { "type": "string", "description": "Markdown grammar: this entry's new section body." },
+                            "content": { "type": "string", "description": "The new section body." },
                             "at": { "type": "string", "enum": ["end-of-section", "after-heading-line"] },
                             "include_subsections": { "type": "boolean" }
                         },
                         "description": "A text item (old_string+new_string) or a markdown item (heading+action)."
                     },
-                    "description": "Batch mode: array of edit operations applied atomically. Top-level new_string not used. Every item must use the same grammar (text or markdown)."
+                    "description": "Batch, applied atomically. Every item must use the same grammar (text or markdown)."
                 }
 
             }

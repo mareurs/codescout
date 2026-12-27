@@ -80,14 +80,14 @@ To read one definition, `symbols(name='validate', include_body=true)` returns th
 
 ## `tree`
 
-**Purpose:** List files and directories under a path. Pass `recursive=true` for a full tree.
+**Purpose:** List files and directories under a path. Pass `max_depth=N` to descend N levels.
 
 **Parameters:**
 
 | Name | Type | Required | Default | Description |
 |------|------|----------|---------|-------------|
 | `path` | string | yes | — | Directory path relative to project root |
-| `recursive` | boolean | no | `false` | Descend into subdirectories |
+| `max_depth` | integer | no | `1` | Levels to descend; 1 lists the direct children only. `recursive=true` is accepted too and stops at depth 3 unless `detail_level` is `"full"` |
 | `detail_level` | string | no | compact | `"full"` to show all entries without the exploring-mode cap |
 | `offset` | integer | no | `0` | Skip this many entries (focused-mode pagination) |
 | `limit` | integer | no | `50` | Max entries per page in focused mode |
@@ -114,12 +114,12 @@ To read one definition, `symbols(name='validate', include_body=true)` returns th
 
 Directories are suffixed with `/`. In exploring mode the output is capped at 200 entries; if the directory has more, an `overflow` field appears with guidance.
 
-**Example — full recursive tree:**
+**Example — a deeper tree:**
 
 ```json
 {
   "path": "src",
-  "recursive": true
+  "max_depth": 5
 }
 ```
 
@@ -128,7 +128,7 @@ Hidden files and paths matched by `.gitignore` are excluded automatically.
 **Tips:**
 
 - Start with a shallow listing to understand the top-level structure, then drill into subdirectories of interest.
-- Use `recursive=true` only when you need the full tree. On large repositories a recursive walk can produce many entries; narrow it with a more specific `path` if you hit the overflow cap.
+- Use a large `max_depth` only when you need the full tree. On large repositories a deep walk can produce many entries; narrow it with a more specific `path` if you hit the overflow cap.
 - To find files by name pattern use `tree` (with glob) instead — it supports glob patterns and is faster for targeted searches.
 
 ---

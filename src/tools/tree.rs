@@ -28,7 +28,7 @@ impl Tool for Tree {
     }
 
     fn description(&self) -> &str {
-        "Explore the filesystem. With `glob` set, returns matching files (e.g. '**/*.rs'). Without `glob`, lists directory entries (recursive optional). Respects .gitignore."
+        "Explore the filesystem. With `glob` set, returns matching files (e.g. '**/*.rs'). Without `glob`, lists directory entries down to `max_depth`. Respects .gitignore."
     }
 
     fn relevant_guide_topic(&self, _result: &Value) -> Option<&str> {
@@ -41,14 +41,18 @@ impl Tool for Tree {
             "properties": {
                 "path": { "type": "string", "description": "Subtree root (default: current dir)" },
                 "glob": { "type": "string", "description": "When set, return matching paths; otherwise list directory" },
-                "recursive": { "type": "boolean", "default": false, "description": "Descend into subdirectories (auto-capped at depth 3 in exploring mode). Ignored when `glob` is set." },
-                "max_depth": { "type": "integer", "minimum": 1, "description": "Max depth (1=children only, default). Overrides recursive. Ignored when `glob` is set." },
+                "max_depth": { "type": "integer", "minimum": 1, "description": "Max depth (1=children only, default). Ignored when `glob` is set." },
                 "include_hidden": { "type": "boolean", "default": false, "description": "Also include hidden files/dirs (dotfiles, .github/)" },
                 "detail_level": { "type": "string", "description": "'full' for all entries (default: compact)" },
                 "offset": { "type": "integer", "description": "Pagination offset" },
                 "limit": { "type": "integer", "description": "Max entries per page (default 50; for `glob`, max files default 100)" }
             }
         })
+    }
+
+    /// `max_depth` is the one method the schema names; `list_dir_impl` still reads `recursive`.
+    fn accepted_undeclared_params(&self) -> &'static [&'static str] {
+        &["recursive"]
     }
 
     async fn call(&self, input: Value, ctx: &ToolContext) -> Result<Value> {
@@ -222,7 +226,7 @@ async fn list_dir_impl(input: Value, ctx: &ToolContext) -> Result<Value> {
     let overflow_hint = if depth_auto_capped {
         "Depth auto-capped at 3 in exploring mode. Use max_depth=N for a specific depth, or detail_level='full' for unlimited depth.".to_string()
     } else {
-        "Use a more specific path or set recursive=false".to_string()
+        "Use a more specific path or a smaller max_depth".to_string()
     };
 
     let (entries, overflow) = if hit_early_cap {

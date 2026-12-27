@@ -373,9 +373,8 @@ impl Tool for SymbolAt {
     }
 
     fn description(&self) -> &str {
-        "Inspect a symbol at a position via LSP — returns definition location(s) and/or \
-         hover (type signature + docs). Pass `fields` to choose; defaults to both. \
-         Pass `col` (1-indexed) when known; fall back to `identifier` to locate by name on the line."
+        "Inspect a symbol at a position via LSP: definition location(s) and/or hover \
+         (type signature + docs)."
     }
 
     fn long_docs(&self) -> Option<&str> {
@@ -401,12 +400,12 @@ impl Tool for SymbolAt {
             "properties": {
                 "path": { "type": "string", "description": "File path (relative or absolute)" },
                 "line": { "type": "integer", "description": "1-indexed line number" },
-                "col": { "type": "integer", "description": "1-indexed column. Preferred — LSP-native, no identifier-mismatch risk. When known (e.g. from symbols), pass directly." },
-                "identifier": { "type": "string", "description": "Optional fallback when col not known. The substring is searched on the line; mismatch errors. Prefer col." },
+                "col": { "type": "integer", "description": "1-indexed column. Preferred when known." },
+                "identifier": { "type": "string", "description": "Without col: the name to find on the line." },
                 "fields": {
                     "type": "array",
                     "items": { "type": "string", "enum": ["def", "hover"] },
-                    "description": "Which LSP queries to run. Defaults to both [\"def\", \"hover\"]."
+                    "description": "Default: both."
                 }
             }
         })

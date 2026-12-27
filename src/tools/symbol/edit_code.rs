@@ -118,10 +118,9 @@ impl Tool for EditCode {
     }
 
     fn description(&self) -> &str {
-        "Mutate a symbol. action='replace' overwrites body. PRESERVES outer \
-         #[...] attributes (drop with attributes:[] / set with attributes:[...] — \
-         see schema). action='insert' adds `body` before/after `symbol`. action='remove' \
-         deletes. action='rename' renames across codebase via LSP."
+        "Mutate a symbol. 'replace' overwrites it and PRESERVES outer #[...] attributes \
+         unless `attributes` is set. 'insert' adds `body` before/after `symbol`. \
+         'remove' deletes it. 'rename' renames across the codebase via LSP."
     }
 
     fn input_schema(&self) -> Value {
@@ -152,22 +151,21 @@ impl Tool for EditCode {
                 "new_name": {
                     "type": "string",
                     "description": format!(
-                        "{} The symbol's new name — applied across the codebase via LSP.",
+                        "{} Applied across the codebase via LSP.",
                         required_for(NEW_NAME_REQUIRED_ACTIONS)
                     )
                 },
                 "body": {
                     "type": "string",
                     "description": format!(
-                        "{} 'replace': the new symbol body. 'insert': the code to insert. \
-             Not read by 'rename' or 'remove'.",
+                        "{} The new symbol, or the code to insert.",
                         required_for(BODY_REQUIRED_ACTIONS)
                     )
                 },
                 "attributes": {
                     "type": "array",
                     "items": { "type": "string" },
-                    "description": "replace only: the exact outer-attribute list (doc comments in the symbol's lead region included) that replaces every existing one; [] drops them all. Omit it to keep them, unless `body` starts with its own. Each entry is a full attribute line, indented to the symbol's column (e.g. \"    #[tokio::test]\")."
+                    "description": "replace only: the full outer-attribute and doc-comment lines, indented to the symbol's column, that replace every existing one; [] drops them all. Omit it to keep them, unless `body` starts with its own."
                 },
                 "position": {
                     "type": "string",
@@ -176,16 +174,16 @@ impl Tool for EditCode {
                 },
                 "reindent": {
                     "type": "boolean",
-                    "description": "replace and insert only, default true. false splices the body exactly as written, with no re-base onto the symbol's column, for a body that mixes levels (a method plus a top-level class)."
+                    "description": "replace and insert only, default true. false splices the body exactly as written, for a body that mixes indentation levels (a method plus a top-level class)."
                 },
                 "force": {
                     "type": "boolean",
                     "default": false,
-                    "description": "replace only: allow a >50% byte or line reduction of a symbol range of at least 200 bytes. Other corruption checks still apply."
+                    "description": "replace only: allow a >50% reduction of the symbol."
                 },
                 "at_line": {
                     "type": "integer",
-                    "description": "Tie-breaker when two symbols share a byte-identical name_path (two impl blocks for one type, two #[cfg] variants) and no more specific name exists: any 1-based line inside the one you mean, as symbols() prints it. The ambiguity error lists each candidate's span. Ignored when the name resolves to one symbol."
+                    "description": "Tie-breaker when two symbols share one name_path (two #[cfg] variants): a line inside the one you mean."
                 }
             }
         })

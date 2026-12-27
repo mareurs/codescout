@@ -405,6 +405,52 @@ async fn the_keys_search_by_description_reads_without_declaring_are_not_named() 
 }
 
 #[tokio::test]
+async fn the_second_spellings_that_left_the_schema_still_work_without_a_note() {
+    // `read_file(offset, limit)` is the native `Read` spelling and `tree(recursive)` the `ls -R`
+    // one: an agent guesses both, so the schema names one method and the call takes either.
+    let (dir, server) = make_server().await;
+    std::fs::write(
+        dir.path().join("lines.txt"),
+        "zqline1\nzqline2\nzqline3\nzqline4\n",
+    )
+    .unwrap();
+    std::fs::create_dir_all(dir.path().join("outer/inner")).unwrap();
+    std::fs::write(dir.path().join("outer/inner/deep.txt"), "x").unwrap();
+
+    let read = call_text(
+        &server,
+        "read_file",
+        serde_json::json!({ "path": "lines.txt", "offset": 2, "limit": 2 }),
+    )
+    .await;
+    assert!(
+        read.contains("zqline2") && read.contains("zqline3"),
+        "offset=2, limit=2 is lines 2..3: {read}"
+    );
+    assert!(
+        !read.contains("zqline1") && !read.contains("zqline4"),
+        "the range must hold lines 2..3 only: {read}"
+    );
+
+    let flat = call_text(&server, "tree", serde_json::json!({ "path": "." })).await;
+    assert!(
+        !flat.contains("deep.txt"),
+        "the default is one level, else the check below proves nothing: {flat}"
+    );
+    let deep = call_text(
+        &server,
+        "tree",
+        serde_json::json!({ "path": ".", "recursive": true }),
+    )
+    .await;
+    assert!(deep.contains("deep.txt"), "recursive must descend: {deep}");
+
+    for text in [read, deep] {
+        assert!(!text.contains("not applied"), "{text}");
+    }
+}
+
+#[tokio::test]
 async fn every_accepted_undeclared_key_is_read_and_is_not_declared() {
     // The list is an admission. An entry that the schema declares needs no entry; an entry that
     // no served code reads is a key `call_content` would stop naming for nothing.

@@ -87,12 +87,12 @@ impl Tool for CreateFile {
                 "overwrite": {
                     "type": "boolean",
                     "default": false,
-                    "description": "Allow replacing an existing file. Default false; large reductions also require force=true."
+                    "description": "Allow replacing an existing file."
                 },
                 "force": {
                     "type": "boolean",
                     "default": false,
-                    "description": "Allow a >50% byte or line reduction when the existing file is at least 200 bytes. Requires overwrite=true."
+                    "description": "With overwrite=true: allow a >50% reduction of the file."
                 }
             }
         })

@@ -70,7 +70,7 @@ impl Tool for Workspace {
                 "action": {
                     "type": "string",
                     "enum": ["activate", "status", "list_projects"],
-                    "description": "Operation to perform. Required unless post_compact=true, which implies status."
+                    "description": "Required unless post_compact=true."
                 },
                 "path": {
                     "type": "string",

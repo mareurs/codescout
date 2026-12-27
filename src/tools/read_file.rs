@@ -42,15 +42,19 @@ impl Tool for ReadFile {
                 "path": { "type": "string", "description": "File path relative to project root" },
                 "start_line": { "type": "integer", "description": "First line (1-indexed). Without end_line: a 50-line window." },
                 "end_line": { "type": "integer", "description": "Last line (1-indexed, inclusive). Alone: lines 1..end_line." },
-                "offset": { "type": "integer", "description": "Native-Read-style alias for the first line (1-indexed). A 50-line window when used alone." },
-                "limit": { "type": "integer", "description": "Native-Read-style alias: line count from offset (end_line = offset + limit - 1). offset defaults to line 1 if omitted." },
                 "heading": { "type": "string", "description": "Markdown only: return one section by heading (e.g. \"## Auth\")." },
                 "headings": { "type": "array", "items": { "type": "string" }, "description": "Markdown only: return several sections. Mutually exclusive with heading." },
                 "json_path": { "type": "string", "description": "JSON subtree by path (e.g. \"$.dependencies\")." },
                 "toml_key": { "type": "string", "description": "TOML table or YAML section by key (e.g. \"dependencies\")." },
-                "force": { "type": "boolean", "description": "Markdown only: read the raw line range instead of routing by heading. No effect on source. An oversized whole-file read is summarised either way." }
+                "force": { "type": "boolean", "description": "Markdown only: raw lines instead of routing by heading. A large whole-file read is still summarised." }
             }
         })
+    }
+
+    /// The native `Read` spelling of a line range. `start_line`/`end_line` is the one method
+    /// the schema names; `normalize_line_nav_aliases` still reads these two.
+    fn accepted_undeclared_params(&self) -> &'static [&'static str] {
+        &["offset", "limit"]
     }
 
     fn param_aliases(&self) -> crate::tools::param_alias::AliasMap {

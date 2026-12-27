@@ -749,7 +749,7 @@ impl Tool for SemanticSearch {
                 "path": { "type": "string", "description": "Search only this file or directory, relative to the selected index root (e.g. src/)." },
                 "limit": { "type": "integer", "default": 10, "description": "Max results to return (default 10)." },
                 "offset": { "type": "integer", "description": "Skip N results; offset+limit<=500" },
-                "archived": { "type": "string", "enum": ["exclude", "only", "include"], "default": "exclude", "description": "Filter Markdown under archive/. 'only' searches archived Markdown. 'include' includes archives when docs are enabled." },
+                "archived": { "type": "string", "enum": ["exclude", "only", "include"], "default": "exclude", "description": "Markdown under archive/: leave out, search only it, or include it." },
                 "project_id": { "type": "string", "description": "Filter to a workspace project ID." },
                 "include_docs": { "type": "boolean", "default": true, "description": "Include indexed Markdown, including docs and trackers." }
             }

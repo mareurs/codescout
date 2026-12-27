@@ -171,10 +171,9 @@ impl Tool for Symbols {
     fn input_schema(&self) -> Value {
         json!({
             "type": "object",
-            "description": "Path only \u{2192} file/dir overview. Name \u{2192} search. Both \u{2192} scoped search.",
             "properties": {
-                "name": { "type": "string", "description": "Symbol to find. Plain text is a substring match; a value containing '/' is an exact name-path ('MyStruct/my_method'). The MODE comes from this value, never from a second parameter — `exact` overrides it. Exact name matches lead the results." },
-                "exact": { "type": "boolean", "description": "Override what `name`'s shape implies: true = exact lookup on a bare name; false = substring search on a value that contains '/'. Omit to infer from the value." },
+                "name": { "type": "string", "description": "Symbol to find. Plain text is a substring match, exact names first; a value containing '/' is an exact name-path ('MyStruct/my_method')." },
+                "exact": { "type": "boolean", "description": "Override the match mode of `name`: true = exact on a bare name; false = substring on a value with '/'." },
                 "path": { "type": "string", "description": "File, directory, or glob. Without a name argument, returns an overview of that path. With a name, a search takes under 0.1 s on a file, under 1 s on a directory, 3 to 5 s with no path (medians); give the narrowest path you know." },
                 "kind": {
                     "type": "string",
@@ -182,13 +181,13 @@ impl Tool for Symbols {
                     "enum": ["function", "class", "struct", "interface", "type", "enum", "module", "constant"]
                 },
                 "include_body": { "type": "boolean", "default": false, "description": "Include full source body for each matched symbol." },
-                "depth": { "type": "integer", "description": "Children depth (a single-file overview and a name search default to 0, the top level only; a directory overview defaults to 1)." },
+                "depth": { "type": "integer", "description": "Children depth (default 0, the top level only; a directory overview 1)." },
                 "include_docs": { "type": "boolean", "default": false, "description": "Attach each symbol's own docstring (overview and search modes)." },
-                "with_uses": { "type": "boolean", "default": true, "description": "Single-file overview: add `uses` to each top-level symbol, the number of places the language server reports as using it (declaration excluded), counted within 2 s. `uses=?` means the count is unknown, including when a starting server returns only the declaration. false skips the count." },
+                "with_uses": { "type": "boolean", "default": true, "description": "Single-file overview: add `uses`, the number of places that use each top-level symbol (`uses=?`: unknown). false skips the count." },
                 "force_mode": {
                     "type": "string",
                     "enum": ["auto", "symbols"],
-                    "description": "Overview only: 'symbols' forces full symbol output regardless of directory size. Default: 'auto'."
+                    "description": "Overview only: 'symbols' forces full symbol output whatever the directory size."
                 },
                 "detail_level": { "type": "string", "description": "'full' for bodies (default: compact)" },
                 "offset": { "type": "integer", "description": "Pagination offset" },

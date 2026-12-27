@@ -14,7 +14,7 @@ Without guardrails, code intelligence tools can produce enormous output:
 | `symbols(path)` | Walks the entire project, dumps every symbol in every file |
 | `symbols(name)` | Project-wide search with thousands of matches |
 | `references` | Popular symbols referenced in hundreds of files |
-| `tree(recursive=true)` | Full directory tree of a large monorepo |
+| `tree(max_depth=10)` | Full directory tree of a large monorepo |
 | `run_command("git blame file")` (no line range) | Every line in a long file |
 
 Filling the context window with irrelevant symbols, boilerplate bodies, and
