@@ -54,7 +54,7 @@ ranked chunks with file path and line range.
 | `scope` | string | no | `"project"` | `"project"`, `"libraries"` for all libraries, `"lib:<name>"` for one, `"all"` for everything |
 | `archived` | string | no | `"exclude"` | Select `"exclude"`, `"only"`, or `"include"` for Markdown files under an `archive/` directory. |
 | `include_docs` | boolean | no | `true` | Include indexed Markdown, including docs and trackers. |
-| `project_id` | string | no | — | Filter to a workspace sub-project id. Result `file_path`s are relative to the root `read_file` resolves against, not the sub-project, so they feed `read_file` unchanged: workspace-root-relative from the workspace root, `../<member>/...` from a sibling member, and member-relative when the call is pinned to the member (`workspace=<member root>`) or the session is focused on it. |
+| `project_id` | string | no | — | Filter to a workspace sub-project id. A sub-project with no index of its own is searched in the index of the workspace root, under its directory, and `scope_note` says so. Result `file_path`s are relative to the root `read_file` resolves against, not the sub-project, so they feed `read_file` unchanged: workspace-root-relative from the workspace root, `../<member>/...` from a sibling member, and member-relative when the call is pinned to the member (`workspace=<member root>`) or the session is focused on it. |
 
 Use `archived="only"` to search just archived Markdown. With `include_docs=true`,
 use `archived="include"` to search live and archived documents together. Calls with

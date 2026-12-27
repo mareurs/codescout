@@ -693,7 +693,8 @@ impl Tool for SemanticSearch {
                  - `archived`: `exclude` (default), `only`, or `include` for Markdown under `archive/`.\n\
                    `only` searches archived Markdown. With `include_docs=true`, `include` searches live and archived documents.\n\
                    `include_archived=true` is an alias for `include` when `archived` is omitted.\n\
-                 - `project_id`: filter to a specific workspace sub-project. Result `file_path`s are\n\
+                 - `project_id`: filter to a specific workspace sub-project. One with no index of its\n\
+                   own is searched in the index of the workspace root (`scope_note` says so). Result `file_path`s are\n\
                    relative to the root `read_file` resolves against, not the sub-project, so they feed\n\
                    `read_file` unchanged: workspace-root-relative from the workspace root, `../<member>/...`\n\
                    from a sibling member, and member-relative when the call is pinned to the member itself\n\
@@ -967,6 +968,18 @@ pub(super) async fn execute(
         backend,
     } = prepared;
     let query = query.as_str();
+    let in_root_index = if library_id.is_none() && has_explicit_project_id(input) {
+        root_index_scope(ctx, client, &project_id, path.as_deref(), root.as_deref()).await
+    } else {
+        None
+    };
+    let scope_note = in_root_index.as_ref().map(|scope| scope.note(&project_id));
+    // The root's index stores paths relative to the root, as a library's are to the library.
+    let keep_paths = library_id.is_some() || in_root_index.is_some();
+    let (project_id, path) = match in_root_index {
+        Some(scope) => (scope.root_id, scope.path),
+        None => (project_id, path),
+    };
     let include_docs = input["include_docs"]
         .as_bool()
         .or_else(|| input["mode"].as_str().map(|mode| mode == "full"))
@@ -1236,7 +1249,7 @@ pub(super) async fn execute(
     let mut out = rooted_search_response(
         ctx,
         input,
-        library_id.is_some(),
+        keep_paths,
         &project_id,
         root.as_deref(),
         &mut hits,
@@ -1297,6 +1310,9 @@ pub(super) async fn execute(
     }
     if let Some(note) = &limit_note {
         out["limit_note"] = serde_json::json!(note);
+    }
+    if let Some(note) = &scope_note {
+        out["scope_note"] = serde_json::json!(note);
     }
     apply_archived_note(&mut out, archived, hidden_archived, more_unseen);
     apply_empty_path_hint(&mut out, path.as_deref(), offset);
@@ -1381,14 +1397,90 @@ fn has_explicit_project_id(input: &Value) -> bool {
     input.get("project_id").and_then(|v| v.as_str()).is_some()
 }
 
+/// Where a workspace member is searched when it has no index of its own: in the index of the
+/// workspace root, which `codescout index` builds over the files of every member.
+struct RootIndexScope {
+    root_id: String,
+    /// The member's directory, joined with the caller's `path`; `None` for the whole root.
+    path: Option<String>,
+}
+
+impl RootIndexScope {
+    fn note(&self, member: &str) -> String {
+        let under = match &self.path {
+            Some(path) => format!(" under `{path}`"),
+            None => String::new(),
+        };
+        format!(
+            "`{member}` has no index of its own: searched the index of `{}`{under}.",
+            self.root_id
+        )
+    }
+}
+
+/// The scope of an explicit `project_id` that names a member of this workspace and holds no
+/// chunks, when the root's index holds some. `None` keeps the search as the caller asked for it:
+/// a member with its own index, an id that names no member, a session that does not stand at the
+/// workspace root (the root's index is not the one it reads), and a lookup that failed.
+async fn root_index_scope(
+    ctx: &ToolContext,
+    client: &crate::retrieval::client::RetrievalClient,
+    project_id: &str,
+    path: Option<&str>,
+    focused_root: Option<&std::path::Path>,
+) -> Option<RootIndexScope> {
+    let pin = ctx.workspace_override.as_deref();
+    let member = ctx
+        .agent
+        .discovered_projects_at(pin)
+        .await
+        .into_iter()
+        .find(|p| p.id == project_id)?;
+    let workspace_root = match pin {
+        Some(pin) => pin.to_path_buf(),
+        None => ctx.agent.default_workspace_root().await?,
+    };
+    let canon = |p: &std::path::Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    if canon(focused_root?) != canon(&workspace_root) {
+        return None;
+    }
+    let root_id = ctx
+        .agent
+        .with_project_at(pin, |p| Ok(p.config.project.name.clone()))
+        .await
+        .ok()?;
+    if root_id == project_id {
+        return None;
+    }
+    let collection = client.config.collection("code_chunks");
+    let holds = |id: String| {
+        let collection = collection.clone();
+        async move { client.project_has_chunks(&collection, &id).await.ok() }
+    };
+    if holds(project_id.to_string()).await? || !holds(root_id.clone()).await? {
+        return None;
+    }
+    let member_dir = crate::util::fs::to_forward_slash(&member.relative_root);
+    let parts: Vec<&str> = member_dir
+        .split('/')
+        .chain(path.unwrap_or_default().split('/'))
+        .filter(|part| !matches!(*part, "" | "."))
+        .collect();
+    Some(RootIndexScope {
+        root_id,
+        path: (!parts.is_empty()).then(|| parts.join("/")),
+    })
+}
+
 /// The page `SemanticSearch::call` returns for the hits of one collection: re-rooted for the
 /// caller, then shaped by `search_response`.
 ///
 /// A member's chunks are stored relative to the member directory; every other tool resolves a path
 /// against the focused root, so an explicit member id gets its hits re-rooted. Only an explicit id:
-/// the default id is the focused project's own name, whose paths already resolve there. Not for a
-/// library: its chunks are stored relative to the library directory, which is not a workspace
-/// member.
+/// the default id is the focused project's own name, whose paths already resolve there. Not with
+/// `keep_paths`: a library's chunks are stored relative to the library directory, which is not a
+/// workspace member, and the hits a member gets from the root's index (`root_index_scope`) are
+/// relative to the root already.
 ///
 /// A function of its own so that a test reaches this decision with hits it supplies:
 /// `SemanticSearch::call` builds its retrieval client from the environment and has no seam for one.
@@ -1396,13 +1488,13 @@ fn has_explicit_project_id(input: &Value) -> bool {
 pub(crate) async fn rooted_search_response(
     ctx: &ToolContext,
     input: &Value,
-    is_library: bool,
+    keep_paths: bool,
     project_id: &str,
     root: Option<&std::path::Path>,
     hits: &mut [crate::retrieval::search::Hit],
     limit: usize,
 ) -> Value {
-    if has_explicit_project_id(input) && !is_library {
+    if has_explicit_project_id(input) && !keep_paths {
         lift_explicit_member_hits(ctx, project_id, root, hits).await;
     }
     search_response(hits, limit)
@@ -1577,6 +1669,7 @@ pub(crate) fn format_semantic_search(val: &Value) -> String {
         ("approximate_note", "Note"),
         ("include_archived_hint", "Note"),
         ("limit_note", "Note"),
+        ("scope_note", "Note"),
         ("score_note", "Note"),
         ("truncated_hint", "Note"),
     ] {

@@ -113,8 +113,18 @@ fn linked_worktree_with_main_index() -> Fixture {
 }
 
 async fn seed_with(store: &SqliteVecCodeStore, file: &str, language: &str, dense: Vec<f32>) {
+    seed_project(store, PROJECT, file, language, dense).await;
+}
+
+async fn seed_project(
+    store: &SqliteVecCodeStore,
+    project_id: &str,
+    file: &str,
+    language: &str,
+    dense: Vec<f32>,
+) {
     let payload = CodePayload {
-        project_id: PROJECT.into(),
+        project_id: project_id.into(),
         file_path: file.into(),
         language: language.into(),
         start_line: 1,
@@ -123,7 +133,7 @@ async fn seed_with(store: &SqliteVecCodeStore, file: &str, language: &str, dense
         content: format!("content of {file}"),
         content_hash: "h1".into(),
         last_indexed_commit: String::new(),
-        chunk_id: format!("{PROJECT}:{file}:h1"),
+        chunk_id: format!("{project_id}:{file}:h1"),
     };
     let embedding = EmbedOutput {
         dense,
@@ -467,4 +477,125 @@ async fn a_short_page_is_truncated_in_a_worktree_with_a_delta_index() {
     let out = search_with(&fx, json!({ "limit": 1 }), Index::Flood).await;
     assert!(out.get("approximate_note").is_none(), "{out}");
     assert_short_page_is_truncated(&out);
+}
+
+/// A workspace `proj` with the members `worker` and `worker-old`, whose root index holds one chunk
+/// of each member and one of its own. `worker_store` seeds an index of `worker` itself.
+async fn search_a_workspace(extra: Value, worker_store: bool) -> Value {
+    let dir = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(dir.path()).unwrap().join(PROJECT);
+    for (file, body) in [
+        (
+            ".codescout/project.toml",
+            format!("[project]\nname = \"{PROJECT}\"\nlanguages = [\"python\"]\n"),
+        ),
+        ("main.py", "def top(): pass\n".into()),
+        (
+            "worker/pyproject.toml",
+            "[project]\nname = \"worker\"\n".into(),
+        ),
+        ("worker/jobs/app.py", "def run(): pass\n".into()),
+        ("worker/util.py", "def util(): pass\n".into()),
+        (
+            "worker-old/pyproject.toml",
+            "[project]\nname = \"worker-old\"\n".into(),
+        ),
+        ("worker-old/app.py", "def old(): pass\n".into()),
+    ] {
+        let path = root.join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, body).unwrap();
+    }
+    let store = Arc::new(SqliteVecCodeStore::at(dir.path().join("store")));
+    for file in [
+        "main.py",
+        "worker/jobs/app.py",
+        "worker/util.py",
+        "worker-old/app.py",
+    ] {
+        seed(&store, file, "python").await;
+    }
+    if worker_store {
+        seed_project(&store, "worker", "own.py", "python", vec![1.0, 0.0, 0.0]).await;
+    }
+    let client = client_with_store_and_embedder(store, Arc::new(ConstEmbedder), Some(3));
+    let ctx = ctx_for(&root).await;
+    let mut input = json!({ "query": "anything" });
+    for (k, v) in extra.as_object().unwrap() {
+        input[k] = v.clone();
+    }
+    if input["project_id"] == "<the root project>" {
+        let projects = ctx.agent.discovered_projects_at(None).await;
+        let top = projects
+            .iter()
+            .find(|p| p.relative_root == Path::new("."))
+            .unwrap_or_else(|| panic!("the fixture lists its root: {projects:?}"));
+        assert_ne!(top.id, PROJECT, "the root is listed by another name");
+        input["project_id"] = json!(top.id);
+    }
+    let prepared = prepare(&input, &ctx).await.unwrap();
+    execute(&input, &ctx, &client, prepared).await.unwrap()
+}
+
+fn sorted_files(out: &Value) -> Vec<String> {
+    let mut files = files(out);
+    files.sort();
+    files
+}
+
+/// `codescout index` at the workspace root indexes the files of every member under the root's
+/// key. A search by the member's id reads them there, under the member's directory only.
+#[tokio::test]
+async fn a_member_with_no_index_of_its_own_is_searched_in_the_index_of_the_root() {
+    let out = search_a_workspace(json!({ "project_id": "worker" }), false).await;
+    assert_eq!(
+        sorted_files(&out),
+        vec!["worker/jobs/app.py", "worker/util.py"],
+        "{out}"
+    );
+    let note = out["scope_note"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{out}"));
+    assert!(note.contains("`worker`"), "{note}");
+    assert!(note.contains(&format!("`{PROJECT}`")), "{note}");
+    assert!(out.get("hint").is_none(), "{out}");
+
+    // The caller's `path` stays relative to the member.
+    let out = search_a_workspace(json!({ "project_id": "worker", "path": "jobs" }), false).await;
+    assert_eq!(files(&out), vec!["worker/jobs/app.py"], "{out}");
+}
+
+#[tokio::test]
+async fn a_member_with_an_index_of_its_own_is_searched_there() {
+    let out = search_a_workspace(json!({ "project_id": "worker" }), true).await;
+    assert_eq!(files(&out), vec!["worker/own.py"], "{out}");
+    assert!(out.get("scope_note").is_none(), "{out}");
+}
+
+/// A root with no manifest is listed as `root`, and its index is stored under the project name.
+#[tokio::test]
+async fn the_listed_id_of_the_root_project_searches_the_index_of_the_root() {
+    let out = search_a_workspace(json!({ "project_id": "<the root project>" }), false).await;
+    assert_eq!(
+        sorted_files(&out),
+        vec![
+            "main.py",
+            "worker-old/app.py",
+            "worker/jobs/app.py",
+            "worker/util.py"
+        ],
+        "{out}"
+    );
+}
+
+#[tokio::test]
+async fn an_id_that_names_no_member_still_finds_nothing_and_says_who_holds_chunks() {
+    let out = search_a_workspace(json!({ "project_id": "nobody" }), false).await;
+    assert!(files(&out).is_empty(), "{out}");
+    let hint = out["hint"].as_str().unwrap_or_else(|| panic!("{out}"));
+    assert!(
+        hint.contains("`nobody`") && hint.contains(&format!("`{PROJECT}`")),
+        "{hint}"
+    );
+    assert!(out.get("scope_note").is_none(), "{out}");
 }

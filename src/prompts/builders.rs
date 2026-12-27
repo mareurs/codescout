@@ -870,7 +870,16 @@ pub(crate) fn build_workspace_instructions(
     project_prompts: &[(String, String)],
     synthesis_path: &str,
     subagent_capable: bool,
+    index_missing: bool,
 ) -> String {
+    // The project prompts search the index, so it is built before the first of them is read.
+    let index_first = if index_missing {
+        "Run `codescout index` and wait for it (a background job on a large repository): the \
+         semantic\n  index is not built, and the project prompts search it. If it fails, go on: \
+         they use `grep`.\n  Then "
+    } else {
+        ""
+    };
     if subagent_capable {
         let mut instructions = format!(
             "\
@@ -880,8 +889,9 @@ Step 1: Ask the user, in one message, whether you may commit what onboarding wri
   `.gitignore` when it changed, `.codescout/`, and the memories box.
   With the yes, run the `gitignore_commit` of this response when present: the box needs it.
 
-Step 2: Spawn {} subagents IN PARALLEL — one per project:",
+Step 2: {index_first}{} {} subagents IN PARALLEL — one per project:",
             project_prompts.len(),
+            if index_missing { "spawn" } else { "Spawn" },
             project_prompts.len(),
         );
 
@@ -914,8 +924,9 @@ Step 1: Ask the user, in one message, whether you may commit what onboarding wri
   `.gitignore` when it changed, `.codescout/`, and the memories box.
   With the yes, run the `gitignore_commit` of this response when present: the box needs it.
 
-Step 2: Explore each project one at a time:",
+Step 2: {index_first}{} each project one at a time:",
             project_prompts.len(),
+            if index_missing { "explore" } else { "Explore" },
         );
 
         for (id, path) in project_prompts {
@@ -976,6 +987,7 @@ mod route_path_tests {
                 &project_prompts,
                 ".codescout/tmp/onboarding-workspace-synthesis.md",
                 subagent_capable,
+                true,
             );
             for (id, path) in &project_prompts {
                 let marker = format!("  - {id}: read_file(");
