@@ -1449,6 +1449,16 @@ impl Agent {
         workspace_override: Option<&Path>,
         project_id: Option<&str>,
     ) -> Result<crate::memory::checkout::CheckoutKeys> {
+        let keyed = self.checkout_keys_and_dir(workspace_override, project_id);
+        Ok(keyed.await?.0)
+    }
+
+    /// [`Self::checkout_keys`] with the directory of the project they are the keys of.
+    pub async fn checkout_keys_and_dir(
+        &self,
+        workspace_override: Option<&Path>,
+        project_id: Option<&str>,
+    ) -> Result<(crate::memory::checkout::CheckoutKeys, PathBuf)> {
         let (name, root) = match project_id {
             Some(id) => self.semantic_project_for(workspace_override, id).await?,
             None => {
@@ -1458,7 +1468,7 @@ impl Agent {
                 .await?
             }
         };
-        Ok(crate::memory::checkout::checkout_keys(&root, name))
+        Ok((crate::memory::checkout::checkout_keys(&root, name), root))
     }
 
     /// Pinned twin of `project_root`: focused root of the workspace named by

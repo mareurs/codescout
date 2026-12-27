@@ -525,10 +525,15 @@ async fn members(index_the_root: bool) -> Members {
 }
 
 impl Members {
-    async fn search(&self, ctx: &ToolContext, extra: Value) -> Value {
+    fn client(&self) -> crate::retrieval::client::RetrievalClient {
         let mut client =
             client_with_store_and_embedder(self.store.clone(), Arc::new(ConstEmbedder), Some(3));
         client.index_owner_dir = Some(self.owners());
+        client
+    }
+
+    async fn search(&self, ctx: &ToolContext, extra: Value) -> Value {
+        let client = self.client();
         let mut input = json!({ "query": "anything" });
         for (k, v) in extra.as_object().unwrap() {
             input[k] = v.clone();
@@ -855,4 +860,88 @@ async fn a_session_focused_on_a_member_that_is_a_linked_worktree_keeps_its_own_s
     let out = execute(&input, &ctx, &client, prepared).await.unwrap();
     assert_eq!(files(&out), vec![LIVE], "{out}");
     assert!(out.get("scope_note").is_none(), "{out}");
+}
+
+/// The answer of a topic write, and the semantic anchors that the memory was filed with.
+async fn write_topic(ws: &Members, extra: Value) -> (Value, Vec<String>) {
+    use crate::memory::semantic_store::test_support::InMemorySemanticMemoryStore;
+    use crate::memory::semantic_store::{MemoryFilter, SemanticMemoryStore};
+    use crate::retrieval::embedder::DenseEmbedder;
+    use crate::tools::Tool;
+
+    struct OneVector;
+    #[async_trait]
+    impl DenseEmbedder for OneVector {
+        async fn embed(&self, _text: &str) -> anyhow::Result<Vec<f32>> {
+            Ok(vec![1.0, 0.0, 0.0])
+        }
+        async fn embed_document(&self, text: &str) -> anyhow::Result<Vec<f32>> {
+            self.embed(text).await
+        }
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+    }
+
+    let ctx = ctx_for(&ws.root).await;
+    let store = Arc::new(InMemorySemanticMemoryStore::new());
+    ctx.agent.set_code_search_for_test(Arc::new(ws.client()));
+    ctx.agent
+        .set_memory_embedder_for_test(Arc::new(OneVector) as Arc<dyn DenseEmbedder>)
+        .map_err(|_| ())
+        .unwrap();
+    ctx.agent
+        .set_semantic_memory_store_for_test(store.clone() as Arc<dyn SemanticMemoryStore>)
+        .map_err(|_| ())
+        .unwrap();
+    let mut input = json!({ "action": "write", "topic": "jobs", "content": "How a job runs." });
+    for (k, v) in extra.as_object().unwrap() {
+        input[k] = v.clone();
+    }
+    let out = crate::tools::memory::Memory
+        .call(input, &ctx)
+        .await
+        .unwrap();
+    let key = extra["project_id"].as_str().unwrap_or(PROJECT);
+    let filed = store.list(key, MemoryFilter::default()).await.unwrap();
+    assert_eq!(filed.len(), 1, "the memory itself is always filed: {out}");
+    let anchors = filed[0].memory.anchors.iter().map(|a| a.path.clone());
+    (out, anchors.collect())
+}
+
+#[tokio::test]
+async fn a_memory_takes_no_anchors_from_the_index_of_another_repository() {
+    let ws = members(false).await;
+    let clone = ws.index_another_repository("clone", PROJECT).await;
+    let worker = ws
+        .index_another_repository("elsewhere/worker", "worker")
+        .await;
+    for (extra, owner) in [
+        (json!({}), clone),
+        (json!({ "project_id": "worker" }), worker),
+    ] {
+        let (out, anchors) = write_topic(&ws, extra).await;
+        assert!(anchors.is_empty(), "{anchors:?}");
+        let warning = out["warnings"][0]
+            .as_str()
+            .unwrap_or_else(|| panic!("{out}"));
+        assert!(warning.contains(&owner.display().to_string()), "{warning}");
+    }
+}
+
+/// The owner is compared with the directory of the project the call names, not with the root.
+#[tokio::test]
+async fn a_memory_takes_its_anchors_from_the_index_its_own_project_holds() {
+    let ws = members(true).await;
+    let claim = crate::retrieval::index_owner::claim;
+    claim(&ws.owners(), PROJECT, &ws.root).unwrap();
+    claim(&ws.owners(), "worker", &ws.root.join("worker")).unwrap();
+    let at_query = vec![1.0, 0.0, 0.0];
+    seed_project(&ws.store, "worker", "own.py", "python", at_query).await;
+
+    let (out, anchors) = write_topic(&ws, json!({ "project_id": "worker" })).await;
+    assert_eq!(anchors, vec!["own.py"], "{out}");
+    let (out, anchors) = write_topic(&ws, json!({})).await;
+    assert!(!anchors.is_empty(), "{out}");
+    assert!(!anchors.contains(&"own.py".to_string()), "{anchors:?}");
 }

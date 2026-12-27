@@ -384,6 +384,16 @@ pub fn merge_hits(a: Vec<Hit>, b: Vec<Hit>, limit: usize) -> Vec<Hit> {
 /// reach, were a function of the developer's environment rather than of the code.
 #[async_trait::async_trait]
 pub trait CodeChunkSearch: Send + Sync {
+    /// The other repository that holds the index `project_id`, when that is not the project at
+    /// `root`. Ask before [`Self::search_code`]: its hits do not say whose files they are.
+    fn other_index_owner(
+        &self,
+        _project_id: &str,
+        _root: &std::path::Path,
+    ) -> Option<std::path::PathBuf> {
+        None
+    }
+
     async fn search_code(
         &self,
         project_id: &str,
@@ -394,6 +404,14 @@ pub trait CodeChunkSearch: Send + Sync {
 
 #[async_trait::async_trait]
 impl CodeChunkSearch for RetrievalClient {
+    fn other_index_owner(
+        &self,
+        project_id: &str,
+        root: &std::path::Path,
+    ) -> Option<std::path::PathBuf> {
+        RetrievalClient::other_index_owner(self, project_id, root)
+    }
+
     async fn search_code(
         &self,
         project_id: &str,

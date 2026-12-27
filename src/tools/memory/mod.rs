@@ -350,18 +350,13 @@ async fn cross_embed_memory(
     // The key follows the call's `project_id`, not the focus: the file went to the named
     // project's directory, so its point must carry that project's key.
     // docs/issues/archive/2026-10-29-memory-write-with-a-project-id-cross-embeds-under-the-focused-project-not-the-named-one.md
-    let keys = semantic_keys_at(input, ctx, pin).await?;
+    let project_id = input.get("project_id").and_then(Value::as_str);
+    let (keys, project_dir) = ctx.agent.checkout_keys_and_dir(pin, project_id).await?;
     // The anchor search reads the CODE index, where a worktree's files are under main's name.
     let code_id = keys.main.clone().unwrap_or_else(|| keys.own.clone());
-    let (min_sim, top_n, root) = ctx
+    let (config, root) = ctx
         .agent
-        .with_project_at(pin, |p| {
-            Ok((
-                p.config.memory.semantic_anchor_min_similarity,
-                p.config.memory.semantic_anchor_top_n,
-                p.root.clone(),
-            ))
-        })
+        .with_project_at(pin, |p| Ok((p.config.memory.clone(), p.root.clone())))
         .await?;
 
     // `embed_document`, not `embed`: this is a document being stored. `embed` is
@@ -393,12 +388,12 @@ async fn cross_embed_memory(
         ctx,
         pin,
         &code_id,
+        &project_dir,
         // Bounded by the same budget the memory's own vector is segmented with; see the doc
         // comment of `find_semantic_anchors`.
         anchor_query_prefix(content, budget_chars),
         path_anchor_files,
-        min_sim,
-        top_n,
+        &config,
     )
     .await
     {
@@ -431,18 +426,9 @@ async fn semantic_keys(
     input: &Value,
     ctx: &ToolContext,
 ) -> anyhow::Result<crate::memory::checkout::CheckoutKeys> {
-    semantic_keys_at(input, ctx, ctx.workspace_override.as_deref()).await
-}
-
-/// [`semantic_keys`] resolved against an explicit pin, for a caller that has already
-/// pinned its call to one root (see [`call_pin`]).
-async fn semantic_keys_at(
-    input: &Value,
-    ctx: &ToolContext,
-    pin: Option<&Path>,
-) -> anyhow::Result<crate::memory::checkout::CheckoutKeys> {
+    let project_id = input.get("project_id").and_then(Value::as_str);
     ctx.agent
-        .checkout_keys(pin, input.get("project_id").and_then(Value::as_str))
+        .checkout_keys(ctx.workspace_override.as_deref(), project_id)
         .await
 }
 
@@ -517,15 +503,18 @@ fn anchor_query_prefix(content: &str, budget_chars: usize) -> &str {
 /// reranker errors, so such a failure costs ranking quality, not the search.
 /// docs/issues/archive/2026-11-06-long-memory-semantic-anchor-input-too-large.md
 ///
+/// `project_dir` is the directory of the project that `project_id` names: an index that another
+/// repository holds under that id is an error, because its paths are not this project's files.
+///
 /// Errors are returned to the caller, which files the memory without anchors and reports them.
 async fn find_semantic_anchors(
     ctx: &ToolContext,
     pin: Option<&Path>,
     project_id: &str,
+    project_dir: &Path,
     query: &str,
     path_anchor_files: &HashSet<String>,
-    min_sim: f32,
-    top_n: usize,
+    config: &crate::config::project::MemorySection,
 ) -> anyhow::Result<Vec<crate::retrieval::memory_payload::MemoryAnchor>> {
     // Code chunk search goes through its own seam. The embedder seam only covers the dense
     // vector path, so until 2026-08-30 this line built a real client from ambient config even
@@ -534,6 +523,14 @@ async fn find_semantic_anchors(
     // retrieval stack is offline, search_code errors and the memory is filed without anchors.
     let root = ctx.agent.require_project_root_for(pin).await?;
     let client = ctx.agent.code_search(Some(&root)).await?;
+    if let Some(owner) = client.other_index_owner(project_id, project_dir) {
+        anyhow::bail!(crate::retrieval::index_owner::owned_elsewhere(
+            project_id, &owner
+        ));
+    }
+
+    let min_sim = config.semantic_anchor_min_similarity;
+    let top_n = config.semantic_anchor_top_n;
 
     // Code chunk search via the retrieval stack. Overfetch so dedupe-by-file
     // has room to pick the best chunk per file.
