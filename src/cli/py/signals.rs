@@ -168,11 +168,46 @@ mod unix {
     /// Whether the runner leads its session (`getsid(0) == getpid()`), read when the handlers are
     /// installed: then a hangup's SIGHUP from the kernel reaches the runner alone.
     static LEADER: AtomicBool = AtomicBool::new(false);
-    /// Held by every [`Forwarding`] while it lives, in test builds. The handler state above is
-    /// process-wide and [`Forwarding::install`] resets it, so tests that install forwarding must
-    /// not overlap: one that did would zero another's [`MASK`] between its signal and its read.
+    /// Held by every [`Forwarding`] while it lives, and by tests that read or set signal
+    /// dispositions, in test builds. The handler state above is process-wide and
+    /// [`Forwarding::install`] resets it, so tests that install forwarding or inspect
+    /// dispositions must not overlap: one that did would zero another's [`MASK`] or overwrite its
+    /// handler between setup and assertion.
     #[cfg(test)]
     static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    #[cfg(test)]
+    thread_local! {
+        /// Nesting depth of [`SerialGuard`] on the current thread, so a test holding the lock
+        /// across setup and teardown can call [`Forwarding::install`] or [`Watch::start`] without
+        /// deadlocking.
+        static SERIAL_DEPTH: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    /// Re-entrant guard over [`SERIAL`] for the current thread.
+    #[cfg(test)]
+    struct SerialGuard {
+        _guard: Option<std::sync::MutexGuard<'static, ()>>,
+    }
+
+    #[cfg(test)]
+    impl SerialGuard {
+        fn acquire() -> Self {
+            SERIAL_DEPTH.with(|depth| {
+                let n = depth.get();
+                let guard = (n == 0).then(|| SERIAL.lock().unwrap_or_else(|e| e.into_inner()));
+                depth.set(n + 1);
+                Self { _guard: guard }
+            })
+        }
+    }
+
+    #[cfg(test)]
+    impl Drop for SerialGuard {
+        fn drop(&mut self) {
+            SERIAL_DEPTH.with(|depth| depth.set(depth.get() - 1));
+        }
+    }
 
     /// The handler: records the signal and sends it on to the child, or leaves it pending when
     /// there is no child yet. Async-signal-safe: atomics, a read of `info` and `kill` only.
@@ -244,7 +279,7 @@ mod unix {
         previous: Vec<(libc::c_int, libc::sigaction)>,
         /// Fields drop after [`Drop::drop`], so the lock is held until the dispositions are back.
         #[cfg(test)]
-        _serial: std::sync::MutexGuard<'static, ()>,
+        _serial: SerialGuard,
     }
 
     impl Forwarding {
@@ -255,7 +290,7 @@ mod unix {
         /// [`CHILD`], where the outer signal would be lost.
         pub(super) fn install() -> Self {
             #[cfg(test)]
-            let serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+            let serial = SerialGuard::acquire();
             CHILD.store(0, SeqCst);
             PENDING.store(0, SeqCst);
             MASK.store(0, SeqCst);
@@ -384,52 +419,149 @@ mod unix {
             info
         }
 
+        fn disposition(signal: libc::c_int) -> libc::sighandler_t {
+            // SAFETY: `sigaction` is plain C data; a null new action only reads the current one.
+            unsafe {
+                let mut current: libc::sigaction = std::mem::zeroed();
+                assert_eq!(libc::sigaction(signal, std::ptr::null(), &mut current), 0);
+                current.sa_sigaction
+            }
+        }
+
+        /// Serializes access to process-wide signal dispositions and restores every [`FORWARDED`]
+        /// signal to its saved `sigaction` on drop (including on panic).
+        struct SignalScope {
+            saved: [(libc::c_int, libc::sigaction); FORWARDED.len()],
+            /// Dropped after [`Drop::drop`], so [`SERIAL`] stays held until dispositions are back.
+            _serial: SerialGuard,
+        }
+
+        impl SignalScope {
+            fn enter() -> Self {
+                let serial = SerialGuard::acquire();
+                let saved = FORWARDED.map(|signal| {
+                    // SAFETY: `sigaction` is plain C data; a null new action only reads the current one.
+                    let current = unsafe {
+                        let mut current: libc::sigaction = std::mem::zeroed();
+                        assert_eq!(libc::sigaction(signal, std::ptr::null(), &mut current), 0);
+                        current
+                    };
+                    (signal, current)
+                });
+                Self {
+                    saved,
+                    _serial: serial,
+                }
+            }
+
+            fn set_disposition(&self, signal: libc::c_int, handler: libc::sighandler_t) {
+                // SAFETY: `action` is plain C data zeroed then filled with a valid disposition
+                // (`SIG_DFL` or `SIG_IGN`) and an empty signal mask.
+                unsafe {
+                    let mut action: libc::sigaction = std::mem::zeroed();
+                    action.sa_sigaction = handler;
+                    libc::sigemptyset(&mut action.sa_mask);
+                    assert_eq!(libc::sigaction(signal, &action, std::ptr::null_mut()), 0);
+                }
+            }
+        }
+
+        impl Drop for SignalScope {
+            fn drop(&mut self) {
+                for (signal, action) in &self.saved {
+                    // SAFETY: `action` is the disposition `sigaction` returned for `signal`.
+                    unsafe {
+                        libc::sigaction(*signal, action, std::ptr::null_mut());
+                    }
+                }
+            }
+        }
+
+        fn spawn_sleep(secs: &str) -> std::process::Child {
+            use std::os::unix::process::CommandExt;
+            let mut cmd = std::process::Command::new("sleep");
+            cmd.arg(secs);
+            // Reset forwarded signals to defaults in the child so `SIGTERM` kills `sleep` even
+            // when the test runner inherited `SIGTERM` ignored.
+            // SAFETY: `signal` is async-signal-safe and changes only the child's dispositions.
+            unsafe {
+                cmd.pre_exec(|| {
+                    for sig in FORWARDED {
+                        libc::signal(sig, libc::SIG_DFL);
+                    }
+                    Ok(())
+                });
+            }
+            cmd.spawn().unwrap()
+        }
+
         // A run that no signal reached puts the previous disposition back; one that a signal reached keeps
         // the handler, so a late copy of that signal is recorded and does not kill the runner.
         // mutation: always put the dispositions back; never put them back.
         #[test]
         fn the_handler_stays_after_a_run_that_a_signal_reached_and_goes_after_one_that_none_reached(
         ) {
-            fn disposition() -> usize {
-                // SAFETY: a null new action only reads the current one.
-                unsafe {
-                    let mut current: libc::sigaction = std::mem::zeroed();
-                    libc::sigaction(libc::SIGINT, std::ptr::null(), &mut current);
-                    current.sa_sigaction
-                }
-            }
-            let before = disposition();
+            let scope = SignalScope::enter();
+            // A backgrounded test runner starts with SIGINT ignored, which `Forwarding::install`
+            // intentionally leaves alone; install `SIG_DFL` for this test and let `scope` restore
+            // the original disposition on drop.
+            scope.set_disposition(libc::SIGINT, libc::SIG_DFL);
             let handler = forward
                 as extern "C" fn(libc::c_int, *mut libc::siginfo_t, *mut libc::c_void)
-                as usize;
+                as libc::sighandler_t;
 
-            drop(Forwarding::install());
-            assert_eq!(disposition(), before, "no signal came: put back");
+            let quiet = Forwarding::install();
+            assert_eq!(disposition(libc::SIGINT), handler, "installed (quiet run)");
+            drop(quiet);
+            assert_eq!(
+                disposition(libc::SIGINT),
+                libc::SIG_DFL,
+                "no signal came: put back"
+            );
 
             let mut info = from_kernel();
             let reached = Forwarding::install();
-            assert_eq!(disposition(), handler, "installed");
+            assert_eq!(disposition(libc::SIGINT), handler, "installed");
             forward(libc::SIGINT, &mut info, std::ptr::null_mut());
             drop(reached);
-            assert_eq!(disposition(), handler, "a signal came: the handler stays");
+            assert_eq!(
+                disposition(libc::SIGINT),
+                handler,
+                "a signal came: the handler stays"
+            );
+        }
 
-            // SAFETY: puts back what this test found, for the tests that run after it.
-            unsafe {
-                libc::signal(libc::SIGINT, before);
-            }
+        // A signal the process was started ignoring (a background job's SIGINT, `nohup`'s SIGHUP)
+        // stays ignored across `Forwarding::install` and drop.
+        // mutation: install `forward` even when the current disposition is `SIG_IGN`.
+        #[test]
+        fn an_ignored_signal_stays_ignored_across_install_and_drop() {
+            let scope = SignalScope::enter();
+            scope.set_disposition(libc::SIGINT, libc::SIG_IGN);
+
+            let forwarding = Forwarding::install();
+            assert_eq!(
+                disposition(libc::SIGINT),
+                libc::SIG_IGN,
+                "install must leave an ignored signal ignored"
+            );
+            drop(forwarding);
+            assert_eq!(
+                disposition(libc::SIGINT),
+                libc::SIG_IGN,
+                "drop must leave an ignored signal ignored"
+            );
         }
 
         #[test]
         fn a_kernel_signal_before_the_child_is_sent_on_and_one_after_is_not() {
+            let _scope = SignalScope::enter();
             let mut info = from_kernel();
 
             let early = Forwarding::install();
             forward(libc::SIGTERM, &mut info, std::ptr::null_mut());
             assert_eq!(PENDING.load(SeqCst), libc::SIGTERM, "kept pending");
-            let mut child = std::process::Command::new("sleep")
-                .arg("5")
-                .spawn()
-                .unwrap();
+            let mut child = spawn_sleep("5");
             early.watch(child.id());
             let received = early.wait(&mut child).unwrap();
             drop(early);
@@ -437,10 +569,7 @@ mod unix {
             assert!(received.contains(libc::SIGTERM));
 
             let late = Forwarding::install();
-            let mut child = std::process::Command::new("sleep")
-                .arg("1")
-                .spawn()
-                .unwrap();
+            let mut child = spawn_sleep("1");
             late.watch(child.id());
             forward(libc::SIGTERM, &mut info, std::ptr::null_mut());
             assert_eq!(PENDING.load(SeqCst), 0);
@@ -462,11 +591,10 @@ mod unix {
         // mutation: have `Watch::spawn` leave the registration to the caller.
         #[test]
         fn a_kernel_signal_right_after_watch_spawn_is_not_kept_for_a_second_send() {
+            let _scope = SignalScope::enter();
             let mut info = from_kernel();
             let watch = super::super::Watch::start();
-            let mut child = watch
-                .spawn(|| std::process::Command::new("sleep").arg("1").spawn())
-                .unwrap();
+            let mut child = watch.spawn(|| Ok(spawn_sleep("1"))).unwrap();
             assert_eq!(CHILD.load(SeqCst), child.id() as i32, "registered");
             forward(libc::SIGTERM, &mut info, std::ptr::null_mut());
             assert_eq!(PENDING.load(SeqCst), 0, "not kept pending");
@@ -496,10 +624,22 @@ mod tests {
     }
 
     fn status(shell: &str) -> ExitStatus {
-        std::process::Command::new("sh")
-            .args(["-c", shell])
-            .status()
-            .unwrap()
+        use std::os::unix::process::CommandExt;
+        let mut cmd = std::process::Command::new("sh");
+        cmd.args(["-c", shell]);
+        // A test runner started in the background (or under `nohup`) can inherit SIGINT, SIGTERM
+        // or SIGHUP ignored, which `sh` preserves so `kill -INT $$` would exit 0 instead of
+        // terminating by signal. Reset them to defaults in the child only.
+        // SAFETY: `signal` is async-signal-safe and changes only the child's dispositions.
+        unsafe {
+            cmd.pre_exec(|| {
+                for sig in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
+                    libc::signal(sig, libc::SIG_DFL);
+                }
+                Ok(())
+            });
+        }
+        cmd.status().unwrap()
     }
 
     // A script ended by a signal the runner forwarded stops the run; a script that handled it and
@@ -508,6 +648,7 @@ mod tests {
     #[test]
     fn a_script_stops_the_run_only_when_a_forwarded_signal_ended_it() {
         let killed = status("kill -TERM $$");
+        assert_eq!(terminating_signal(killed), Some(libc::SIGTERM));
         let exited = status("exit 3");
         assert_eq!(
             script_stopped(killed, received(&[15])),
@@ -524,9 +665,14 @@ mod tests {
     #[test]
     fn a_setup_step_stops_the_setup_whenever_a_signal_came() {
         let killed = status("kill -INT $$");
+        assert_eq!(terminating_signal(killed), Some(libc::SIGINT));
         let exited = status("exit 0");
         assert_eq!(
             step_stopped(killed, received(&[15, 2])),
+            Some(StoppedBySignal(2))
+        );
+        assert_eq!(
+            step_stopped(killed, received(&[2, 15])),
             Some(StoppedBySignal(2))
         );
         assert_eq!(
