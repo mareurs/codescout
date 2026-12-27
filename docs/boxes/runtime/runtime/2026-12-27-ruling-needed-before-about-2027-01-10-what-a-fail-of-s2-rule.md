@@ -1,12 +1,14 @@
 ---
 kind: entry
-status: open
+status: done
 title: 'Ruling needed before about 2027-01-10: what a FAIL of S2 rule (e) means for the delivery of anchored entries at the edit'
+closed: 2026-12-27
 created: 2026-12-27
 entry_kind: question
 log:
 - '2026-12-27 open created codescout:097928bc-cddd-4b86-94ea-4b1edcde9ae7'
 - '2026-12-27 edited:topics codescout:097928bc-cddd-4b86-94ea-4b1edcde9ae7'
+- '2026-12-27 open -> done codescout:097928bc-cddd-4b86-94ea-4b1edcde9ae7'
 status_since: 2026-12-27
 topics:
 - measurement
@@ -30,3 +32,7 @@ topics:
 **Recommendation:** B.
 
 **What a yes to B starts:** an amendment of the ADR with this meaning of FAIL, committed before the ruling is read, and a pre-registration of the test with its cost. Nothing changes in the engine.
+
+## Closed
+
+Option B, answered 2026-12-27 for the operator by their delegate: a FAIL of (e) keeps the engine as it is and lets one test of behaviour decide. Written into the ADR 2026-12-21-s2-experiment-anchored-box-entries-arrive-at-the-edit before (e) ruled; the test is pre-registered in quality/probes 2026-12-27-does-an-edit-follow-an-anchored-rule-more-often-when-the.
