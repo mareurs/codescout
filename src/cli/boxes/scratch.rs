@@ -8066,7 +8066,7 @@ mod promote_dead_tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn the_entries_handed_off_to_a_live_agy_session_are_not_promoted() {
-        use super::super::liveness::{agy_live_sessions_in, liveness_with};
+        use super::super::liveness::{liveness_with, lock_live_sessions_in};
 
         let p = P::new();
         p.collection("runtime/residuals", "residual", "commit: new-entries\n");
@@ -8099,18 +8099,54 @@ mod promote_dead_tests {
         )
         .unwrap();
         let proc_root = fake.path().to_path_buf();
-        let liveness = liveness_with(None, move || agy_live_sessions_in(&proc_root));
+        let liveness = liveness_with(None, move || lock_live_sessions_in(&proc_root));
         assert!(p.promote(None, &*liveness, &rec).await.is_empty());
         assert!(p.filed("runtime/residuals").is_empty());
 
         // The same box once the process is gone.
         std::fs::remove_dir_all(&process).unwrap();
         let proc_root = fake.path().to_path_buf();
-        let liveness = liveness_with(None, move || agy_live_sessions_in(&proc_root));
+        let liveness = liveness_with(None, move || lock_live_sessions_in(&proc_root));
         assert_eq!(
             p.promote(None, &*liveness, &rec).await,
             ["scratch: parent-1: promoted 1, left open 0"]
         );
+    }
+
+    /// The open entries of a live Codex session stay in its box, however old; once no process holds
+    /// the writer lock of its thread they are promoted.
+    // mutation: answer `Unknown` for every Codex owner.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn the_entries_of_a_live_codex_session_are_not_promoted() {
+        use super::super::liveness::{liveness_with, lock_live_sessions_in};
+
+        let p = P::new();
+        p.collection("runtime/residuals", "residual", "commit: new-entries\n");
+        p.commit_all();
+        let key = p.add("_codex-thread-1", "residual", "Left over").await;
+
+        let fake = tempfile::tempdir().unwrap();
+        let process = fake.path().join("41");
+        std::fs::create_dir_all(process.join("fd")).unwrap();
+        std::fs::write(process.join("cmdline"), "/opt/codex/codex\0app-server\0").unwrap();
+        std::os::unix::fs::symlink(
+            fake.path().join("thread-writer-locks/thread-1.lock"),
+            process.join("fd/7"),
+        )
+        .unwrap();
+        let rec = Recorder::none();
+        let proc_root = fake.path().to_path_buf();
+        let liveness = liveness_with(None, move || lock_live_sessions_in(&proc_root));
+        assert!(p.promote(None, &*liveness, &rec).await.is_empty());
+        assert_eq!(p.status("_codex-thread-1", &key), "open");
+        assert!(p.filed("runtime/residuals").is_empty());
+
+        std::fs::remove_dir_all(&process).unwrap();
+        let proc_root = fake.path().to_path_buf();
+        let liveness = liveness_with(None, move || lock_live_sessions_in(&proc_root));
+        p.promote(None, &*liveness, &rec).await;
+        assert_eq!(p.status("_codex-thread-1", &key), "promoted");
     }
 
     // mutation: leave `question` out of the kinds the root view promotes, or aim it at a
