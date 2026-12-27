@@ -3113,26 +3113,29 @@ fn reaffirm_subject(root: &Path, key: &str, entry: &str) -> Result<String, Refus
     }
     let all = rows(&loaded);
     match resolve(&all, entry, key) {
-        Ok(row) if row.node.archived => Err(Refusal {
-            reason: format!(
-                "the entry {} is archived (its frontmatter has `archived:`), and a write skips an \
-                 archived entry",
-                row.node.key
-            ),
-            hint: Some(if row.node.meta.entry_kind == "decision" {
-                format!(
-                    "an archived decision is replaced, not reaffirmed: codescout box {key} \
-                         supersede {} --title <title> --text body -",
+        Ok(row) if row.node.archived => {
+            let kind = row.node.meta.entry_kind.as_str();
+            let replaced = loaded.schema().superseded_kinds().contains(&kind);
+            Err(Refusal {
+                reason: format!(
+                    "the entry {} is archived (its frontmatter has `archived:`), and a write skips \
+                     an archived entry",
                     row.node.key
-                )
-            } else {
-                format!(
-                    "an archived {kind} is replaced, not reaffirmed: file it again with \
-                         codescout box {key} add --kind {kind} --title <title> --text body -",
-                    kind = row.node.meta.entry_kind
-                )
-            }),
-        }),
+                ),
+                hint: Some(if replaced {
+                    format!(
+                        "an archived {kind} is replaced, not reaffirmed: codescout box {key} \
+                         supersede {} --title <title> --text body -",
+                        row.node.key
+                    )
+                } else {
+                    format!(
+                        "an archived {kind} is replaced, not reaffirmed: file it again with \
+                         codescout box {key} add --kind {kind} --title <title> --text body -"
+                    )
+                }),
+            })
+        }
         Ok(row) => Ok(row.node.key.to_string()),
         Err(why) => {
             let wanted = entry.trim().to_lowercase();
@@ -9993,7 +9996,33 @@ mod tests {
         assert_eq!(files_of_box_k(&r), vec!["2026-09-01-gone.md", "readme.md"]);
     }
 
-    // mutation: name `supersede` for an archived entry of every kind (it refuses a law).
+    // mutation: name `supersede` for an archived entry of a decision alone.
+    #[tokio::test]
+    async fn reaffirm_of_an_archived_memory_names_supersede() {
+        let r = decision_box();
+        r.write(
+            "docs/boxes/k/k/readme.md",
+            "---\ntitle: K\nlifetime: ledger\nentry_kinds: [memory]\nanchored_kinds: [memory]\njudged_kinds: [memory]\nstatuses: {open: open, superseded: terminal}\ninitial_status: open\n---\nThe readme body.\n",
+        );
+        r.write(
+            "docs/boxes/k/k/old-fact.md",
+            "---\nentry_kind: memory\ntitle: Old fact\nstatus: open\nstatus_since: 2026-09-01\ncreated: 2026-09-01\narchived: 2026-09-02\n---\nIt held.\n",
+        );
+        committed(&r);
+        let door = FakeDoor::new(&r);
+
+        let out = reaffirm_with(&door, "k", "old-fact", &[], None, false).await;
+
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(
+            out.stdout
+                .contains("codescout box k supersede old-fact --title"),
+            "{out:?}"
+        );
+    }
+
+    // mutation: name `supersede` for an archived entry of every kind (this box judges decisions
+    // alone, so `supersede` refuses its laws).
     #[tokio::test]
     async fn reaffirm_of_an_archived_law_names_add_of_its_kind_and_not_supersede() {
         let r = decision_box();

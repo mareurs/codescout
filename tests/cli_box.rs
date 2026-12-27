@@ -9125,11 +9125,18 @@ fn a_held_anchor_of_a_memory_or_a_law_offers_supersede_and_binds_it() {
         let offer = format!("codescout box {key} supersede {old} ");
         assert!(shown.contains(&offer), "{template}: {shown}");
 
-        if template == "laws" {
-            let args = [key, "supersede", &old, "--title", "N", "--anchor", "two.rs"];
+        // The anchor of the replaced entry passes to the new one; that of another entry does not.
+        for (anchor, code) in [("two.rs", 2), ("one.rs", 0)] {
+            let args = [key, "supersede", &old, "--title", "N", "--anchor", anchor];
             let out = boxed(&fx, &args);
             let shown = format!("{}{}", text(&out.stdout), text(&out.stderr));
-            assert_eq!(out.status.code(), Some(2), "{shown}");
+            assert_eq!(
+                out.status.code(),
+                Some(code),
+                "{template} {anchor}: {shown}"
+            );
+            let remedy = format!("supersede {old} --distinct-from window-repaints");
+            assert_eq!(shown.contains(&remedy), code == 2, "{template}: {shown}");
         }
     }
 }

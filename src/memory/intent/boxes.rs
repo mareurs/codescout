@@ -504,7 +504,7 @@ pub(crate) async fn file_entry_in(
         ctx.anchors,
         entry.body,
         ctx.distinct_from,
-        &[],
+        ctx.replaces,
         Some(&overlay_ctx),
     ) {
         if !clashes.iter().any(|m| m.key == c.key) {
@@ -527,8 +527,12 @@ pub(crate) async fn file_entry_in(
         let has_proposed = bx.statuses.contains_key("proposed");
         return Err(NearDuplicate {
             box_key: box_key.to_owned(),
-            verb: NearVerb::Add,
-            subject: None,
+            verb: if ctx.replaces.is_empty() {
+                NearVerb::Add
+            } else {
+                NearVerb::Supersede
+            },
+            subject: (!ctx.replaces.is_empty()).then(|| ctx.replaces.join(" ")),
             target_status: None,
             can_supersede_in_box,
             has_proposed,
@@ -718,6 +722,9 @@ pub(crate) struct AddContext<'a> {
     /// The keys of live entries the caller declares different from the new one: an anchor that one of
     /// them holds is not a duplicate.
     pub(crate) distinct_from: &'a [String],
+    /// The keys of the entries that the new one replaces (`supersede`): the anchor that one of them
+    /// holds passes to the new entry.
+    pub(crate) replaces: &'a [&'a str],
     /// The files the add puts in the entry's folder that the entry does not hold yet (the command
     /// line's `--attach`; `promote`, the files it moves to the target). The file contract counts them.
     pub(crate) planned: &'a [PlannedFile],
@@ -873,6 +880,9 @@ fn near_entries(
     let mut by_words: Vec<(usize, Value)> = Vec::new();
     for e in bx.entries.iter().filter(|e| e.live) {
         let key = entry_key_of(&e.path);
+        if ctx.replaces.contains(&key.as_str()) {
+            continue;
+        }
         let mut shared: Vec<String> = e
             .anchor_targets
             .iter()
