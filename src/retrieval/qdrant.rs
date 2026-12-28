@@ -1,3 +1,4 @@
+use crate::retrieval::archived::is_document_path;
 use crate::retrieval::code_store::{ChunkKind, DOCUMENT_LANGUAGE};
 use anyhow::{Context, Result};
 use qdrant_client::qdrant::{
@@ -576,17 +577,32 @@ impl QdrantWrap {
         exclude_paths: &[String],
         path: Option<&str>,
     ) -> Result<Vec<crate::retrieval::search::Hit>> {
-        let mut filter = build_query_filter(project_id, overlay_project_id, kind, exclude_paths);
-
-        if let Some(path) = path {
-            let paths = self
-                .matching_indexed_paths(collection, project_id, overlay_project_id, path)
-                .await?;
-            if paths.is_empty() {
-                return Ok(Vec::new());
+        let filter = match path {
+            None => build_query_filter(project_id, overlay_project_id, kind, exclude_paths),
+            Some(path) => {
+                let mut paths = self
+                    .matching_indexed_paths(collection, project_id, overlay_project_id, path)
+                    .await?;
+                // The names of the files say their kind, so the query needs no condition on
+                // `language`. That field has no payload index: with it, a query for the few
+                // documents of a directory took 137 ms instead of 6 (2026-12-29, 152k chunks).
+                paths.retain(|file| {
+                    kind.wants_document()
+                        .is_none_or(|wanted| wanted == is_document_path(file))
+                });
+                if paths.is_empty() {
+                    return Ok(Vec::new());
+                }
+                let mut filter = build_query_filter(
+                    project_id,
+                    overlay_project_id,
+                    ChunkKind::Any,
+                    exclude_paths,
+                );
+                filter.must.push(Condition::matches("file_path", paths));
+                filter
             }
-            filter.must.push(Condition::matches("file_path", paths));
-        }
+        };
 
         let resp = if disable_sparse {
             // Pure dense ANN — no fusion, no sparse leg.
@@ -1539,7 +1555,48 @@ mod tests {
                 .await,
             );
         }
+        // The kind narrows the same scope. It comes from the file name: `make` stores every
+        // chunk with the language `rust`.
+        let note = "buddy/note.md";
+        wrap.upsert_chunks(&coll, &[make("main", note, vec![1.0, 0.0], 5.0)])
+            .await
+            .unwrap();
+        let mut kinds = Vec::new();
+        for (kind, scope) in [
+            (ChunkKind::Documents, "buddy"),
+            (ChunkKind::Code, "buddy"),
+            (ChunkKind::Documents, "other"),
+        ] {
+            let hits = wrap
+                .query_overlay(
+                    &coll,
+                    "main",
+                    "delta",
+                    &[1.0, 0.0],
+                    &sparse,
+                    8,
+                    1.0,
+                    false,
+                    kind,
+                    &[changed.to_string()],
+                    Some(scope),
+                )
+                .await;
+            kinds.push(hits);
+        }
         wrap.client.delete_collection(&coll).await.unwrap();
+        let kinds: Vec<Vec<String>> = kinds
+            .into_iter()
+            .map(|hits| hits.unwrap().into_iter().map(|h| h.chunk_id).collect())
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                vec![format!("main:{note}")],
+                vec![format!("delta:{changed}")],
+                vec![]
+            ]
+        );
         for run in runs {
             let hits = run.unwrap();
             assert_eq!(

@@ -130,7 +130,8 @@ fn document_places(limit: usize) -> usize {
 /// score, because a rank-fusion score says nothing across two queries.
 ///
 /// The first `n` places do not depend on `n`, so pages cut from the sequence neither repeat a hit
-/// nor lose one, whatever their sizes.
+/// nor lose one while the two rankings stay the same. A rank-fusion ranking can change with the
+/// number of hits asked for: a hit that only one leg returned gains when the other reaches it.
 fn alternate(code: Vec<Hit>, documents: Vec<Hit>) -> Vec<Hit> {
     let mut out = Vec::with_capacity(code.len() + documents.len());
     let (mut code, mut documents) = (code.into_iter(), documents.into_iter());

@@ -55,7 +55,7 @@ pub(super) fn resolve_offset(input: &Value, limit: usize) -> anyhow::Result<usiz
 /// end leaves none), then put code before documents. The order inside each group is kept.
 ///
 /// The cut comes first. The ranking alternates code and documents, so a page cut from it holds
-/// both, and no page repeats a hit of another one.
+/// both.
 pub(super) fn turn_to_page(hits: &mut Vec<Hit>, offset: usize) {
     let skipped = offset.min(hits.len());
     hits.drain(..skipped);
