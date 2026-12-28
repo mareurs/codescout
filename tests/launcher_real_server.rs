@@ -560,7 +560,8 @@ fn after_a_crash_in_a_workspace_member_recovery_gates_bare_id_subagent_and_resou
 
     run.crash();
 
-    // Gap 4: `resources/read` is refused while default is lost.
+    // Gap 4: `resources/read` (project-dependent) and `resources/list` are refused while default
+    // is lost, while static `doc://` guides remain readable.
     run.client.id += 1;
     let res_id = run.client.id;
     run.client.send(&json!({
@@ -577,23 +578,46 @@ fn after_a_crash_in_a_workspace_member_recovery_gates_bare_id_subagent_and_resou
         "{res_msg}"
     );
 
-    // Gap 1: bare-id activate ("api") is refused and does not open start's `api`.
-    let bare = run.call("workspace", json!({"action": "activate", "path": "api"}));
-    let bare_body: Value = serde_json::from_str(&bare[0]).unwrap();
-    assert!(
-        bare_body["error"]
-            .as_str()
-            .unwrap()
-            .contains("activating by bare id \"api\" was refused"),
-        "{bare_body}"
-    );
-    assert!(
-        bare_body["hint"]
-            .as_str()
-            .unwrap()
-            .contains(&other_api.display().to_string()),
-        "{bare_body}"
-    );
+    run.client.id += 1;
+    let list_id = run.client.id;
+    run.client.send(&json!({
+        "jsonrpc": "2.0",
+        "id": list_id,
+        "method": "resources/list",
+    }));
+    let list_reply = run.client.answer(list_id);
+    assert_eq!(list_reply["error"]["code"], -32000, "{list_reply}");
+
+    run.client.id += 1;
+    let doc_id = run.client.id;
+    run.client.send(&json!({
+        "jsonrpc": "2.0",
+        "id": doc_id,
+        "method": "resources/read",
+        "params": {"uri": "doc://progressive-disclosure"},
+    }));
+    let doc_reply = run.client.answer(doc_id);
+    assert!(doc_reply.get("error").is_none(), "{doc_reply}");
+
+    // Gap 1: bare-id ("api") and relative ("./api") activates are refused and do not open start's `api`.
+    for non_abs in ["api", "./api"] {
+        let bare = run.call("workspace", json!({"action": "activate", "path": non_abs}));
+        let bare_body: Value = serde_json::from_str(&bare[0]).unwrap();
+        assert!(
+            bare_body["error"]
+                .as_str()
+                .unwrap()
+                .contains(&format!("activating \"{non_abs}\" was refused")),
+            "{non_abs}: {bare_body}"
+        );
+        assert!(
+            bare_body["hint"]
+                .as_str()
+                .unwrap()
+                .contains(&other_api.display().to_string()),
+            "{non_abs}: {bare_body}"
+        );
+    }
 
     // Gap 3 + Missing test #2: subagent without a root gets a `workspace=` hint, not activate.
     let subagent = "launcher-real-server/sub-no-root";

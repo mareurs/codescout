@@ -241,18 +241,42 @@ impl Tool for ActivateProject {
 
         // A subagent moves only itself: it never reaches the server-wide activation below.
         if let Some(caller) = crate::session_key::current_agent_caller().filter(|c| c.is_subagent) {
+            // While the default project is lost, an unrooted, unpinned subagent passing any
+            // non-absolute path (bare id, ".", "./api", "api/") would otherwise resolve against
+            // the start workspace and pin itself to the wrong root.
+            if !std::path::Path::new(path).is_absolute()
+                && ctx.workspace_override.is_none()
+                && caller.root.is_none()
+            {
+                if let Some(refusal) = ctx.agent.lost_default_non_absolute(path, true).await {
+                    return Err(refusal.into());
+                }
+            }
             return activate_for_subagent(path, caller, ctx).await;
         }
 
-        // While the default project is lost after a server death, a bare id would resolve
-        // against the start workspace instead of the workspace the agent worked in (or against
-        // cwd on the full-activation fallback). Refuse it and name the full path.
-        let by_id = !path.contains('/') && !path.contains('\\');
-        if by_id {
-            if let Some(refusal) = ctx.agent.lost_default_bare_id(path).await {
+        // While the default project is lost after a server death, any bare id or relative path
+        // ("api", ".", "./api", "api/", ".\\api") would resolve against the start workspace or cwd
+        // instead of the workspace the agent worked in. Refuse every non-absolute path and name
+        // the full path.
+        if !std::path::Path::new(path).is_absolute() {
+            if let Some(refusal) = ctx.agent.lost_default_non_absolute(path, false).await {
                 return Err(refusal.into());
             }
         }
+        let by_id = !path.contains('/') && !path.contains('\\');
+
+        // Check `lost_member_workspace` BEFORE `focus_target`: if a lost workspace B was nested
+        // inside start workspace A (e.g. `/A/B/api`), `focus_target` would otherwise match it as a
+        // member of A instead of restoring workspace B. When the lost workspace IS the current
+        // default workspace (e.g. `/A/sub` inside `/A`), `focus_target` stays the right path.
+        let lost_restore_ws = if by_id {
+            None
+        } else {
+            std::fs::canonicalize(path)
+                .ok()
+                .and_then(|canon| ctx.agent.lost_member_workspace(&canon))
+        };
 
         // Focus-switch path: a member of the CURRENT workspace, named either by bare
         // project id or by a path that resolves to that project's root. Returns
@@ -281,25 +305,34 @@ impl Tool for ActivateProject {
         // docs/issues/archive/2026-08-27-activate-by-path-bypasses-workspace-memory-resolution.md
         let focus_target: Option<String> = {
             let inner = ctx.agent.inner.read().await;
-            inner.default_workspace().and_then(|ws| {
-                let target = if by_id {
-                    None
-                } else {
-                    Some(std::fs::canonicalize(path).ok()?)
-                };
-                ws.projects
-                    .iter()
-                    .filter(|p| by_id || p.discovered.relative_root != std::path::Path::new("."))
-                    .find(|p| match &target {
-                        None => p.discovered.id == path,
-                        Some(target) => {
-                            std::fs::canonicalize(ws.root.join(&p.discovered.relative_root))
-                                .map(|abs| abs == *target)
-                                .unwrap_or(false)
-                        }
-                    })
-                    .map(|p| p.discovered.id.clone())
-            })
+            let skip_for_foreign_lost_ws = lost_restore_ws
+                .as_deref()
+                .is_some_and(|ws_root| inner.default_workspace_root.as_deref() != Some(ws_root));
+            if skip_for_foreign_lost_ws {
+                None
+            } else {
+                inner.default_workspace().and_then(|ws| {
+                    let target = if by_id {
+                        None
+                    } else {
+                        Some(std::fs::canonicalize(path).ok()?)
+                    };
+                    ws.projects
+                        .iter()
+                        .filter(|p| {
+                            by_id || p.discovered.relative_root != std::path::Path::new(".")
+                        })
+                        .find(|p| match &target {
+                            None => p.discovered.id == path,
+                            Some(target) => {
+                                std::fs::canonicalize(ws.root.join(&p.discovered.relative_root))
+                                    .map(|abs| abs == *target)
+                                    .unwrap_or(false)
+                            }
+                        })
+                        .map(|p| p.discovered.id.clone())
+                })
+            }
         };
         if let Some(project_id) = focus_target {
             ctx.agent.activate_within_workspace(&project_id).await?;
@@ -399,13 +432,27 @@ impl Tool for ActivateProject {
 
         // When recovering a lost non-root workspace member by its full path, restore the parent
         // workspace with focus on that member so workspace-scoped memories stay intact.
-        let restore_ws = ctx.agent.lost_member_workspace(&root);
-        let restored_member = match restore_ws {
-            Some(ws_root) => ctx
-                .agent
-                .activate_member_in_workspace(ws_root, &root)
-                .await
-                .unwrap_or(false),
+        // Errors (e.g. corrupt parent project.toml or lock failure) propagate and keep the
+        // default project lost; only `Ok(false)` (the parent loaded cleanly and no longer lists
+        // this directory as a member) falls back to standalone activation with an explicit note.
+        let restore_ws = lost_restore_ws.or_else(|| ctx.agent.lost_member_workspace(&root));
+        let mut standalone_fallback_note: Option<String> = None;
+        let restored_member = match &restore_ws {
+            Some(ws_root) => {
+                let restored = ctx
+                    .agent
+                    .activate_member_in_workspace(ws_root.clone(), &root)
+                    .await?;
+                if !restored {
+                    standalone_fallback_note = Some(format!(
+                        "Previous parent workspace '{}' no longer lists '{}' as a member; \
+                         opened as a standalone project.",
+                        to_forward_slash(ws_root),
+                        to_forward_slash(&root),
+                    ));
+                }
+                restored
+            }
             None => false,
         };
         if !restored_member {
@@ -447,6 +494,11 @@ impl Tool for ActivateProject {
         if let Some(w) = concurrent_warning {
             if let Some(obj) = resp.as_object_mut() {
                 obj.insert("concurrent_activation_warning".to_string(), json!(w));
+            }
+        }
+        if let Some(note) = standalone_fallback_note {
+            if let Some(obj) = resp.as_object_mut() {
+                obj.insert("workspace_restore_note".to_string(), json!(note));
             }
         }
         timer.finish();

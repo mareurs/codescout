@@ -94,11 +94,16 @@ impl Agent {
         Some(RecoverableError::with_hint(error, way))
     }
 
-    /// Why activating by bare project id `id` is refused while the default project is lost.
-    pub(crate) async fn lost_default_bare_id(&self, id: &str) -> Option<RecoverableError> {
+    /// Why activating a non-absolute path (bare id or relative path) is refused while the default
+    /// project is lost.
+    pub(crate) async fn lost_default_non_absolute(
+        &self,
+        path: &str,
+        is_subagent: bool,
+    ) -> Option<RecoverableError> {
         let word = self.lost().clone()?;
         let now = self.project_root().await;
-        let (error, way) = word.bare_id_refusal(id, now.as_deref())?;
+        let (error, way) = word.non_absolute_path_refusal(path, now.as_deref(), is_subagent)?;
         Some(RecoverableError::with_hint(error, way))
     }
 

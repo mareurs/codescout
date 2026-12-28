@@ -137,30 +137,59 @@ impl TookOver {
         ))
     }
 
-    /// Why activating by a bare project id is refused while the default project is lost: the id
-    /// would resolve against the start workspace instead of the one the agent worked in.
-    pub(crate) fn bare_id_refusal(&self, id: &str, now: Option<&Path>) -> Option<(String, String)> {
+    /// Why activating a non-absolute path (bare id or relative path) is refused while the default
+    /// project is lost: it would resolve against the start workspace or cwd instead of the
+    /// workspace the agent worked in.
+    pub(crate) fn non_absolute_path_refusal(
+        &self,
+        path: &str,
+        now: Option<&Path>,
+        is_subagent: bool,
+    ) -> Option<(String, String)> {
         let (moved, now, projects) = self.projects_phrase(now)?;
-        let shown = crate::agent::bounded_for_message(id);
-        let way = match (moved, now) {
-            (Moved::To(was), Some(now)) => {
-                format!("path=\"{was}\") to go on there, or path=\"{now}\" to stay.")
+        let shown = crate::agent::bounded_for_message(path);
+        let hint = if is_subagent {
+            match (moved, now) {
+                (Moved::To(was), Some(now)) => format!(
+                    "Pass an absolute path, or repeat your tool calls with workspace=\"{was}\" to \
+                     go on there or workspace=\"{now}\" for the start project."
+                ),
+                (Moved::To(was), None) => format!(
+                    "Pass an absolute path, or repeat your tool calls with workspace=\"{was}\" to \
+                     go on there."
+                ),
+                (Moved::NotKnown, Some(now)) => format!(
+                    "Pass an absolute path, or repeat your tool calls with workspace=\"{now}\" or \
+                     workspace=\"<the project you worked in>\"."
+                ),
+                (Moved::NotKnown, None) => {
+                    "Pass an absolute path, or repeat your tool calls with workspace=\"<the \
+                     project you worked in>\"."
+                        .to_string()
+                }
             }
-            (Moved::To(was), None) => format!("path=\"{was}\") to go on there."),
-            (Moved::NotKnown, Some(now)) => format!(
-                "path=\"{now}\") to stay, or pass the full path of the project you worked in."
-            ),
-            (Moved::NotKnown, None) => {
-                "path=\"<the full path of the project you worked in>\").".to_string()
-            }
+        } else {
+            let way = match (moved, now) {
+                (Moved::To(was), Some(now)) => {
+                    format!("path=\"{was}\") to go on there, or path=\"{now}\" to stay.")
+                }
+                (Moved::To(was), None) => format!("path=\"{was}\") to go on there."),
+                (Moved::NotKnown, Some(now)) => format!(
+                    "path=\"{now}\") to stay, or pass the full path of the project you worked in."
+                ),
+                (Moved::NotKnown, None) => {
+                    "path=\"<the full path of the project you worked in>\").".to_string()
+                }
+            };
+            format!("Call workspace(action=\"activate\", {way}")
         };
         Some((
             format!(
-                "{}. The active project {projects}, so activating by bare id \"{shown}\" was \
-                 refused.",
+                "{}. The active project {projects}, so activating \"{shown}\" was refused (only \
+                 an absolute path is accepted while the project is lost).",
                 self.what_happened()
             ),
-            format!("Call workspace(action=\"activate\", {way}"),
+            hint,
         ))
     }
 }
@@ -297,13 +326,13 @@ mod tests {
     }
 
     #[test]
-    fn a_bare_id_refusal_names_the_id_and_the_full_path() {
+    fn a_non_absolute_path_refusal_names_the_path_and_the_full_path() {
         let was = Some(Moved::To("/b/api".into()));
         let (error, hint) = after(false, was.clone())
-            .bare_id_refusal("api", Some(Path::new("/a")))
+            .non_absolute_path_refusal("./api", Some(Path::new("/a")), false)
             .unwrap();
         assert!(
-            error.contains("activating by bare id \"api\" was refused."),
+            error.contains("activating \"./api\" was refused"),
             "{error}"
         );
         assert_eq!(
@@ -311,8 +340,17 @@ mod tests {
             "Call workspace(action=\"activate\", path=\"/b/api\") to go on there, or \
              path=\"/a\" to stay."
         );
+        let (sub_err, sub_hint) = after(false, was)
+            .non_absolute_path_refusal(".", Some(Path::new("/a")), true)
+            .unwrap();
+        assert!(
+            sub_err.contains("activating \".\" was refused"),
+            "{sub_err}"
+        );
+        assert!(sub_hint.contains("workspace=\"/b/api\""), "{sub_hint}");
+        assert!(!sub_hint.contains("action=\"activate\""), "{sub_hint}");
         let (_, not_known_hint) = after(false, Some(Moved::NotKnown))
-            .bare_id_refusal("api", Some(Path::new("/a")))
+            .non_absolute_path_refusal("api", Some(Path::new("/a")), false)
             .unwrap();
         assert!(
             not_known_hint.contains("path=\"/a\") to stay"),
@@ -320,7 +358,7 @@ mod tests {
         );
         assert!(not_known_hint.contains("full path"), "{not_known_hint}");
         assert_eq!(
-            after(false, None).bare_id_refusal("api", Some(Path::new("/a"))),
+            after(false, None).non_absolute_path_refusal("api", Some(Path::new("/a")), false),
             None
         );
     }

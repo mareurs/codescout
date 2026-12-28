@@ -2937,20 +2937,49 @@ impl CodeScoutServer {
         Exit::Recorded(call_result)
     }
 
-    /// Reads an MCP resource by URI, refusing while the server's default project is lost after a
-    /// crash so callers never silently read the start project's summary or memories.
+    /// Lists MCP resources, refusing while the server's default project is lost after a crash so
+    /// callers never read the start project's memory inventory as if it were the active project's.
+    pub(crate) async fn list_resources_inner(
+        &self,
+    ) -> std::result::Result<rmcp::model::ListResourcesResult, McpError> {
+        use rmcp::model::{AnnotateAble as _, RawResource};
+        if let Some(refusal) = self.agent.lost_default().await {
+            return Err(lost_default_mcp_error(refusal));
+        }
+        let rr = self.resources.read().await.clone();
+        let resources = rr
+            .list()
+            .into_iter()
+            .map(|d| {
+                let mut raw = RawResource::new(d.uri, d.name);
+                if let Some(desc) = d.description {
+                    raw = raw.with_description(desc);
+                }
+                raw = raw.with_mime_type(d.mime_type);
+                raw.no_annotation()
+            })
+            .collect();
+        Ok(rmcp::model::ListResourcesResult {
+            meta: None,
+            resources,
+            next_cursor: None,
+        })
+    }
+
+    /// Reads an MCP resource by URI, refusing project-dependent URIs while the server's default
+    /// project is lost after a crash so callers never silently read the start project's summary
+    /// or memories. Static `doc://` guides are embedded and project-independent, so they stay
+    /// readable.
     pub(crate) async fn read_resource_inner(
         &self,
         uri: &str,
     ) -> std::result::Result<rmcp::model::ReadResourceResult, McpError> {
         use crate::mcp_resources::{ResourceBytes, ResourceError};
         use rmcp::model::{ReadResourceResult, ResourceContents};
-        if let Some(refusal) = self.agent.lost_default().await {
-            let text = match &refusal.guidance {
-                Some(guidance) => format!("{} {}", refusal.message, guidance.text()),
-                None => refusal.message,
-            };
-            return Err(McpError::new(rmcp::model::ErrorCode(-32000), text, None));
+        if !uri.starts_with("doc://") {
+            if let Some(refusal) = self.agent.lost_default().await {
+                return Err(lost_default_mcp_error(refusal));
+            }
         }
         let rr = self.resources.read().await.clone();
         match rr.read(uri).await {
@@ -2972,6 +3001,14 @@ impl CodeScoutServer {
             Err(e) => Err(McpError::internal_error(e.to_string(), None)),
         }
     }
+}
+
+fn lost_default_mcp_error(refusal: crate::error::RecoverableError) -> McpError {
+    let text = match &refusal.guidance {
+        Some(guidance) => format!("{} {}", refusal.message, guidance.text()),
+        None => refusal.message,
+    };
+    McpError::new(rmcp::model::ErrorCode(-32000), text, None)
 }
 
 /// Returns true for tools that manage their own timeout internally and must not
@@ -3460,25 +3497,7 @@ impl ServerHandler for CodeScoutServer {
         _req: Option<PaginatedRequestParams>,
         _ctx: RequestContext<RoleServer>,
     ) -> std::result::Result<rmcp::model::ListResourcesResult, McpError> {
-        use rmcp::model::{AnnotateAble as _, RawResource};
-        let rr = self.resources.read().await.clone();
-        let resources = rr
-            .list()
-            .into_iter()
-            .map(|d| {
-                let mut raw = RawResource::new(d.uri, d.name);
-                if let Some(desc) = d.description {
-                    raw = raw.with_description(desc);
-                }
-                raw = raw.with_mime_type(d.mime_type);
-                raw.no_annotation()
-            })
-            .collect();
-        Ok(rmcp::model::ListResourcesResult {
-            meta: None,
-            resources,
-            next_cursor: None,
-        })
+        self.list_resources_inner().await
     }
 
     async fn read_resource(

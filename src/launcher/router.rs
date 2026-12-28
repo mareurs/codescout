@@ -189,15 +189,20 @@ impl Router {
         self.word_taken
     }
 
-    /// A line of the client whose tool calls and resource reads are not run: each gets an error
-    /// with this text. The rest goes to the current child.
+    /// A line of the client whose tool calls, resource lists, and project-dependent resource reads
+    /// are not run: each gets an error with this text. Static `doc://` resource reads and all
+    /// other messages go to the current child.
     pub fn refuse_calls(&mut self, line: Vec<u8>, text: &str) -> Vec<Out> {
         let mut out = Vec::new();
         let line = relay(line, |message| {
-            if matches!(
-                message["method"].as_str(),
-                Some("tools/call" | "resources/read")
-            ) {
+            let should_refuse = match message["method"].as_str() {
+                Some("tools/call" | "resources/list") => true,
+                Some("resources/read") => !message["params"]["uri"]
+                    .as_str()
+                    .is_some_and(|uri| uri.starts_with("doc://")),
+                _ => false,
+            };
+            if should_refuse {
                 if let Some(id) = id_of(message) {
                     out.push(error(id, text));
                     return Verdict::Dropped;
@@ -1212,9 +1217,13 @@ mod tests {
         };
         let ping = r#"{"jsonrpc":"2.0","id":2,"method":"ping"}"#;
         let read_res = r#"{"jsonrpc":"2.0","id":5,"method":"resources/read","params":{"uri":"project://summary"}}"#;
+        let read_doc = r#"{"jsonrpc":"2.0","id":6,"method":"resources/read","params":{"uri":"doc://progressive-disclosure"}}"#;
+        let list_res = r#"{"jsonrpc":"2.0","id":7,"method":"resources/list"}"#;
         let lines = [
             (call("1"), vec![refused("1")]),
             (read_res.to_string(), vec![refused("5")]),
+            (read_doc.to_string(), vec![out(To::Current, read_doc)]),
+            (list_res.to_string(), vec![refused("7")]),
             (ping.to_string(), vec![out(To::Current, ping)]),
             (
                 format!("[{},{ping},{}]", call("3"), call("4")),
@@ -1228,7 +1237,7 @@ mod tests {
         for (line, expected) in lines {
             assert_eq!(router.refuse_calls(bytes(&line), "not now"), expected);
         }
-        assert_eq!(router.in_flight(), 2, "the two pings");
+        assert_eq!(router.in_flight(), 3, "the two pings and the doc:// read");
     }
 
     #[test]
