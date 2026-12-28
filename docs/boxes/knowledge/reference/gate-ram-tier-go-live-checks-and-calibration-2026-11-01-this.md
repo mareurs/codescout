@@ -38,3 +38,9 @@ Rollout done with the user's approval at each sudo step (see docs/conventions/ga
 - MEM_FLOOR_MB: 12288 is far below observed MemAvailable; only matters under a real spike.
 
 Raw data (scratchpad, session d7c41d8c): ram-rollout/samples-final.csv, growth-build-{1,2,3}.log, gate-run2.log.
+
+## Resized on 2026-12-28 (operator approved)
+zram1 is 96 GiB logical with a 42 GiB RAM cap; gate-pool.env has `CODESCOUT_GATE_RAM_SLOTS=6` and `CODESCOUT_GATE_RAM_INCR_SLOTS=4` (code: ddb72921d). Why: from 2026-11-21 to 12-28 the pool log has 3154 RAM skips, 58 for "all slots held" and nearly all others for the pool budget; logical space reached 44024 of 44040 MiB while RAM use peaked at 14241 MiB.
+- `cargo test --lib --no-run` after a one-function edit, 3 runs each: 132 to 136 s in a plain RAM slot, 37 to 38 s in an incremental RAM slot, 32 to 33 s in the incremental disk slot. Cold: 166, 190 and 202 s (one run each).
+- One incremental `--lib` slot: 6.3 GB logical, compression ratio 2.29, below the 2.99 to 3.04 above and the 2.33 the cap was sized on. A full pool of such slots would reach the RAM cap at about the same time as the logical size.
+- `jobs = 64` instead of 24 in `~/.cargo/config.toml` brought nothing: 177.6 against 171.5 s for a cold `cargo test --workspace --no-run` without sccache (one run each, about 5 cores busy on average). Kept at 24.

@@ -22,6 +22,8 @@ Disk slot 1 is incremental since 91cca1e6d (2026-12-26). Design and numbers befo
 
 **Since 2e6d6cece (2026-12-26, about 09:00) one build runs at a time** (CODESCOUT_GATE_ONE_BUILD=1 on this laptop), and runs that overlapped took about twice as long. The medians above come from before it, with overlap. Compare slot 1 with `--lib` runs in slot 0 after that time, or with earlier runs that did not overlap another lease; a pass against 467 s alone does not show that the incremental state is the cause.
 
-**If one of the first two fails:** make `off` the default of `CODESCOUT_GATE_INCR_SLOT` (`scripts/slot-pool.sh`) and show the operator the numbers.
+**The desktop is a separate case (2026-12-28).** Since ddb72921d the RAM tier has incremental slots too, and there the rebuild after a one-function edit took 37 to 38 s against 132 to 136 s. `CODESCOUT_GATE_INCR_SLOT=off` turns off both, so a failure on the laptop must not make `off` the default for a machine with the RAM tier.
+
+**If one of the first two fails on the laptop:** make `off` the default of `CODESCOUT_GATE_INCR_SLOT` (`scripts/slot-pool.sh`) and show the operator the numbers.
 
 **Not verified at the merge:** no real cargo build ran through the new code, because the operator wants no build made only for a test. `tests/gate-slot.sh` (case AN) covers slot choice, settings, fallback, switch and limit with a stub cargo. The first real `cargo test --lib` empties the old slot 1 and builds cold.
