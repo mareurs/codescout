@@ -31,11 +31,16 @@ pub fn is_archived_path(file_path: &str) -> bool {
     let Some((dirs, file)) = file_path.rsplit_once('/') else {
         return false;
     };
-    let is_markdown = file
+    is_document_path(file) && dirs.split('/').any(|seg| seg == "archive")
+}
+
+/// True when the indexer stores the file as Markdown. It takes the payload `language` from
+/// the extension with the same table, so this agrees with `ChunkKind::Documents`.
+pub fn is_document_path(file_path: &str) -> bool {
+    file_path
         .rsplit_once('.')
         .and_then(|(_, ext)| crate::embed::lang_for_ext(ext))
-        == Some("markdown");
-    is_markdown && dirs.split('/').any(|seg| seg == "archive")
+        == Some(crate::retrieval::code_store::DOCUMENT_LANGUAGE)
 }
 
 #[cfg(test)]

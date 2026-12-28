@@ -10,6 +10,7 @@
 //! for 4000.
 //! Finding: `docs/issues/archive/2026-11-18-semantic-search-declares-offset-in-its-schema-and-never-reads-it.md`.
 
+use crate::retrieval::archived::is_document_path;
 use crate::retrieval::search::Hit;
 use crate::tools::optional_u64_param;
 use serde_json::Value;
@@ -50,10 +51,15 @@ pub(super) fn resolve_offset(input: &Value, limit: usize) -> anyhow::Result<usiz
     Ok(offset)
 }
 
-/// Drop the first `offset` hits. An offset past the end leaves no hits.
-pub(super) fn skip_offset(hits: &mut Vec<Hit>, offset: usize) {
+/// Turn the ranking into the page that is shown: drop the first `offset` hits (an offset past the
+/// end leaves none), then put code before documents. The order inside each group is kept.
+///
+/// The cut comes first. The ranking alternates code and documents, so a page cut from it holds
+/// both, and no page repeats a hit of another one.
+pub(super) fn turn_to_page(hits: &mut Vec<Hit>, offset: usize) {
     let skipped = offset.min(hits.len());
     hits.drain(..skipped);
+    hits.sort_by_key(|h| is_document_path(&h.file_path));
 }
 
 #[cfg(test)]
@@ -139,28 +145,28 @@ mod tests {
     #[test]
     fn skipping_drops_the_first_hits_and_keeps_the_order_of_the_rest() {
         let mut hits = vec![hit("a"), hit("b"), hit("c"), hit("d")];
-        skip_offset(&mut hits, 2);
+        turn_to_page(&mut hits, 2);
         assert_eq!(ids(&hits), vec!["c", "d"]);
     }
 
     #[test]
     fn skipping_zero_changes_nothing() {
         let mut hits = vec![hit("a"), hit("b")];
-        skip_offset(&mut hits, 0);
+        turn_to_page(&mut hits, 0);
         assert_eq!(ids(&hits), vec!["a", "b"]);
     }
 
     #[test]
     fn an_offset_past_the_end_leaves_no_hits() {
         let mut hits = vec![hit("a"), hit("b")];
-        skip_offset(&mut hits, 5);
+        turn_to_page(&mut hits, 5);
         assert!(hits.is_empty());
     }
 
     #[test]
     fn an_offset_equal_to_the_length_leaves_no_hits() {
         let mut hits = vec![hit("a"), hit("b")];
-        skip_offset(&mut hits, 2);
+        turn_to_page(&mut hits, 2);
         assert!(hits.is_empty());
     }
 }

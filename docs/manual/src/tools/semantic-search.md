@@ -40,7 +40,7 @@ re-embedded. The build runs to completion and prints its report;
 ## `search_by_description`
 
 **Purpose:** Find code, docs, and trackers by description or code snippet. Returns
-ranked chunks with file path and line range.
+ranked chunks with file path and line range, code before documents.
 
 **Parameters** — mirrors `SemanticSearch::input_schema` in
 `src/tools/semantic/semantic_search.rs`:
@@ -53,7 +53,7 @@ ranked chunks with file path and line range.
 | `offset` | integer | no | `0` | Skip this many results (for pagination) |
 | `scope` | string | no | `"project"` | `"project"`, `"libraries"` for all libraries, `"lib:<name>"` for one, `"all"` for everything |
 | `archived` | string | no | `"exclude"` | Select `"exclude"`, `"only"`, or `"include"` for Markdown files under an `archive/` directory. |
-| `include_docs` | boolean | no | `true` | Include indexed Markdown, including docs and trackers. |
+| `include_docs` | boolean | no | `true` | Include indexed Markdown, including docs and trackers. Code and documents then share `limit`: see below. |
 | `project_id` | string | no | — | Filter to a workspace sub-project id. A sub-project with no index of its own is searched in the index of the workspace root, under its directory, and `scope_note` says so; the same holds without `project_id` for a session focused on that sub-project. Result `file_path`s are relative to the root `read_file` resolves against, not the sub-project, so they feed `read_file` unchanged: workspace-root-relative from the workspace root, `../<member>/...` from a sibling member, and member-relative when the call is pinned to the member (`workspace=<member root>`) or the session is focused on it. |
 
 Use `archived="only"` to search just archived Markdown. With `include_docs=true`,
@@ -63,6 +63,9 @@ use `archived="include"` to search live and archived documents together. Calls w
 Two parameter details are easy to get wrong:
 
 - **`include_docs` defaults to `true`.** Pass `include_docs=false` to focus on code.
+  With documents included, code and documents are ranked apart and share the places of
+  `limit`: code gets half and any odd place, documents the rest (5 and 5 of 10). A kind
+  with too few hits leaves its places to the other. `offset` turns the pages of both.
 - **The project filter is `project_id`, not `project`.** There is no `project`
   parameter on this tool, and an unknown key is ignored rather than rejected, so
   passing `project` silently searches unfiltered. (`memory` *does* accept
@@ -96,17 +99,27 @@ Two parameter details are easy to get wrong:
 }
 ```
 
+`results` is one flat list: code first, then documents (Markdown), each group by its own
+relevance. So the first document is not a weaker match than the code above it. The text
+rendering puts `Code:` and `Documents:` above the groups when a page holds both.
+
+Hits with an equal rank score are ordered by file path and start line, so the same query on
+the same index gives the same list. A tie at the edge of the candidates that the store
+returns can still vary; it lies far behind the page.
+
 Field order is identity → location → metadata → content, so the bulk payload
 comes last.
 
 **There is no `language` field, and `score` is present only when it measures
 relevance** (a cross-encoder with `CODESCOUT_RERANK=1`, or a dense-only stack);
-otherwise `score_note` says why there is none. The default hybrid stack omits it
+otherwise `score_note` says why there is none. With `CODESCOUT_RERANK=1` and a reranker
+that does not answer, `score_note` says that the rerank did not run, and the results keep
+the order of the store. The default hybrid stack omits it
 deliberately rather than by oversight: fused ranks come from Reciprocal Rank Fusion,
 which sums `1/(k + rank)` across legs. Those values are **rank-derived, not
 similarity-derived** — they are not comparable across queries and carry no
 absolute meaning, so a threshold like "above 0.85 is a strong match" would be
-actively misleading. Judge relevance by rank order and by reading the chunk.
+actively misleading. Judge relevance by rank order within a group and by reading the chunk.
 
 `source` is omitted when it would be `"project"`, and is `"stack"` for ordinary
 hits from the retrieval stack.
@@ -149,8 +162,8 @@ any response large enough to overflow.
   is the JWT decoded", "rate limiting logic", "connection pool initialization".
 - Paste a code snippet as the `query` to find similar code elsewhere. Useful for
   spotting duplication or locating the canonical version of a pattern.
-- Getting nothing for a concept you know is documented? Check `mode` — the default
-  excludes markdown.
+- Getting nothing for a concept you know is documented? Check that the call does not pass
+  `include_docs=false`.
 - If results look stale, `codescout index --status` reports whether the index is
   behind HEAD via its `git_sync` block.
 - For finding a symbol by name, `symbols` is faster and more precise. Semantic

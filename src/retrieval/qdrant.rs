@@ -1,3 +1,4 @@
+use crate::retrieval::code_store::{ChunkKind, DOCUMENT_LANGUAGE};
 use anyhow::{Context, Result};
 use qdrant_client::qdrant::{
     Condition, DeletePointsBuilder, Distance, Filter, Fusion, Modifier, PointStruct, PointsIdsList,
@@ -108,8 +109,9 @@ fn missing_code_payload_indexes(existing: &[String]) -> Vec<CodePayloadIndex> {
 /// the path exclusion is *nested* so it binds only to `project_id`:
 ///
 /// ```text
-/// must:     [ project_id MatchAny [primary, overlay] ]
-/// must_not: [ language MatchAny [...],                       // both projects
+/// must:     [ project_id MatchAny [primary, overlay],
+///             language = markdown ]                          // kind = Documents
+/// must_not: [ language = markdown,                           // kind = Code
 ///             Filter { must: [ project_id = primary,
 ///                              file_path MatchAny [...] ] } ] // primary only
 /// ```
@@ -133,10 +135,10 @@ fn missing_code_payload_indexes(existing: &[String]) -> Vec<CodePayloadIndex> {
 fn build_query_filter(
     project_id: &str,
     overlay_project_id: Option<&str>,
-    exclude_languages: &[String],
+    kind: ChunkKind,
     exclude_paths: &[String],
 ) -> Filter {
-    let must = match overlay_project_id {
+    let mut must = match overlay_project_id {
         Some(overlay) => vec![Condition::matches(
             "project_id",
             vec![project_id.to_string(), overlay.to_string()],
@@ -145,14 +147,18 @@ fn build_query_filter(
     };
 
     let mut must_not: Vec<Condition> = Vec::new();
+    // Deliberately NOT nested: the kind applies to both projects of an overlay.
+    if let Some(wanted) = kind.wants_document() {
+        let is_document = Condition::matches("language", DOCUMENT_LANGUAGE.to_string());
+        if wanted {
+            must.push(is_document);
+        } else {
+            must_not.push(is_document);
+        }
+    }
     // Guarded on non-empty: `Condition::matches(field, vec![])` would emit a
     // `MatchAny` over an empty keyword set, which is a real condition Qdrant
     // still has to evaluate rather than the no-op an empty list means here.
-    if !exclude_languages.is_empty() {
-        // Deliberately NOT nested: a language exclusion is the caller's
-        // `mode="code"` preference and applies to everything on the page.
-        must_not.push(Condition::matches("language", exclude_languages.to_vec()));
-    }
     if !exclude_paths.is_empty() {
         must_not.push(match overlay_project_id {
             Some(_) => Condition::from(Filter {
@@ -545,12 +551,10 @@ impl QdrantWrap {
     /// `bm25_boost` multiplies the sparse candidate pool relative to dense.
     /// 1.0 = equal weight; 2.0 = sparse fetches 2× more candidates before RRF.
     /// `disable_sparse` skips the sparse leg entirely → pure dense ANN ranking.
-    /// `exclude_languages` adds a `must_not` clause on the payload `language`
-    /// field (empty = no filter). `exclude_paths` adds a `must_not` clause on the
-    /// payload `file_path` field (empty = no filter). Used for
-    /// `semantic_search(mode="code")` and worktree search respectively. Each is
-    /// exactly ONE `MatchAny` condition however long the list — see
-    /// [`build_query_filter`], which owns the shape and carries the measurements.
+    /// `kind` filters on the payload `language` field. `exclude_paths` adds a
+    /// `must_not` clause on the payload `file_path` field (empty = no filter), used
+    /// by worktree search: exactly ONE `MatchAny` condition however long the list —
+    /// see [`build_query_filter`], which owns the shape and carries the measurements.
     ///
     /// `overlay_project_id` unions a second project into the **same** RRF
     /// ranking, with `exclude_paths` nested so it binds only to `project_id`.
@@ -568,16 +572,11 @@ impl QdrantWrap {
         limit: usize,
         bm25_boost: f32,
         disable_sparse: bool,
-        exclude_languages: &[String],
+        kind: ChunkKind,
         exclude_paths: &[String],
         path: Option<&str>,
     ) -> Result<Vec<crate::retrieval::search::Hit>> {
-        let mut filter = build_query_filter(
-            project_id,
-            overlay_project_id,
-            exclude_languages,
-            exclude_paths,
-        );
+        let mut filter = build_query_filter(project_id, overlay_project_id, kind, exclude_paths);
 
         if let Some(path) = path {
             let paths = self
@@ -666,7 +665,7 @@ impl QdrantWrap {
 
         // The keyword index supports exact values. Resolve the directory to the
         // file paths actually present in the searched index, including the delta.
-        let scope = build_query_filter(project_id, overlay_project_id, &[], &[]);
+        let scope = build_query_filter(project_id, overlay_project_id, ChunkKind::Any, &[]);
         let (_, facets) = match self.indexed_file_facets(collection, scope).await {
             Ok(inventory) => inventory,
             Err(err) => {
@@ -808,15 +807,14 @@ mod tests {
         use qdrant_client::qdrant::{condition::ConditionOneOf, r#match::MatchValue};
 
         let paths: Vec<String> = (0..8000).map(|i| format!("src/f{i}.rs")).collect();
-        let langs = vec!["markdown".to_string(), "json".to_string()];
-        let filter = build_query_filter("proj", None, &langs, &paths);
+        let filter = build_query_filter("proj", None, ChunkKind::Code, &paths);
 
         assert_eq!(filter.must.len(), 1, "exactly one project_id condition");
         assert_eq!(
             filter.must_not.len(),
             2,
-            "8000 paths + 2 languages must collapse to ONE condition each, not \
-             8002 conditions — got {}",
+            "8000 paths must collapse to ONE condition beside the kind, not \
+             8000 conditions — got {}",
             filter.must_not.len()
         );
 
@@ -831,14 +829,15 @@ mod tests {
                     .expect("match value set")
                 {
                     MatchValue::Keywords(k) => (f.key.clone(), k.strings.clone()),
-                    other => panic!("expected MatchAny/Keywords, got {other:?}"),
+                    MatchValue::Keyword(s) => (f.key.clone(), vec![s.clone()]),
+                    other => panic!("expected a keyword match, got {other:?}"),
                 },
                 other => panic!("expected a field condition, got {other:?}"),
             }
         };
         let (lang_key, lang_vals) = keywords(&filter.must_not[0]);
         assert_eq!(lang_key, "language");
-        assert_eq!(lang_vals, langs);
+        assert_eq!(lang_vals, ["markdown"]);
         let (path_key, path_vals) = keywords(&filter.must_not[1]);
         assert_eq!(path_key, "file_path");
         assert_eq!(path_vals.len(), 8000);
@@ -851,7 +850,7 @@ mod tests {
     /// accident. Pinned so the non-empty guard cannot be dropped as redundant.
     #[test]
     fn build_query_filter_emits_no_condition_for_an_empty_exclusion_list() {
-        let filter = build_query_filter("proj", None, &[], &[]);
+        let filter = build_query_filter("proj", None, ChunkKind::Any, &[]);
         assert_eq!(filter.must.len(), 1);
         assert!(
             filter.must_not.is_empty(),
@@ -859,11 +858,11 @@ mod tests {
             filter.must_not.len()
         );
 
-        let only_paths = build_query_filter("proj", None, &[], &["a.rs".to_string()]);
+        let only_paths = build_query_filter("proj", None, ChunkKind::Any, &["a.rs".to_string()]);
         assert_eq!(
             only_paths.must_not.len(),
             1,
-            "an empty language list must not leave a stray condition behind"
+            "a query for any kind must not leave a stray condition behind"
         );
     }
 
@@ -903,7 +902,7 @@ mod tests {
         };
 
         let paths = vec!["src/a.rs".to_string(), "src/b.rs".to_string()];
-        let filter = build_query_filter("main", Some("main@wt"), &["markdown".into()], &paths);
+        let filter = build_query_filter("main", Some("main@wt"), ChunkKind::Code, &paths);
 
         // Both projects are in scope for the ranking.
         assert_eq!(filter.must.len(), 1);
@@ -913,8 +912,7 @@ mod tests {
 
         assert_eq!(filter.must_not.len(), 2);
 
-        // The language exclusion stays flat: it is the caller's mode="code"
-        // preference and applies to everything on the page.
+        // The kind stays flat: it applies to both projects.
         let (lang_key, lang_vals) = keywords(&filter.must_not[0]);
         assert_eq!(lang_key, "language");
         assert_eq!(lang_vals, vec!["markdown".to_string()]);
@@ -949,6 +947,21 @@ mod tests {
         );
     }
 
+    /// The document group requires the language in `must`, beside BOTH projects of an
+    /// overlay, and leaves `must_not` to the path exclusion.
+    #[test]
+    fn build_query_filter_requires_markdown_for_the_document_group() {
+        let filter = build_query_filter("main", Some("main@wt"), ChunkKind::Documents, &[]);
+        let expected = Condition::matches("language", "markdown".to_string());
+        assert_eq!(filter.must.len(), 2);
+        assert_eq!(filter.must[1], expected);
+        assert!(filter.must_not.is_empty());
+
+        let code = build_query_filter("main", Some("main@wt"), ChunkKind::Code, &[]);
+        assert_eq!(code.must.len(), 1);
+        assert_eq!(code.must_not, [expected]);
+    }
+
     /// The no-overlay shape must stay flat. An overlay-less query has one
     /// project, so nesting there would be pure overhead — and, more usefully,
     /// this pins that the `Some`/`None` arms did not get collapsed into one.
@@ -956,7 +969,7 @@ mod tests {
     fn build_query_filter_without_an_overlay_stays_a_flat_single_project_filter() {
         use qdrant_client::qdrant::{condition::ConditionOneOf, r#match::MatchValue};
 
-        let filter = build_query_filter("main", None, &[], &["src/a.rs".to_string()]);
+        let filter = build_query_filter("main", None, ChunkKind::Any, &["src/a.rs".to_string()]);
         assert_eq!(filter.must.len(), 1);
         assert_eq!(filter.must_not.len(), 1);
         match filter.must_not[0]
@@ -1094,7 +1107,7 @@ mod tests {
                 10,
                 3.0,
                 true,
-                &[],
+                ChunkKind::Any,
                 &["src/drop.rs".to_string()],
                 None,
             )
@@ -1434,7 +1447,7 @@ mod tests {
                 3.0,
                 // The whole point of this test: the hybrid/RRF arm.
                 false,
-                &[],
+                ChunkKind::Any,
                 &["src/drop.rs".to_string()],
                 None,
             )
@@ -1519,7 +1532,7 @@ mod tests {
                     limit,
                     1.0,
                     dense_only,
-                    &[],
+                    ChunkKind::Any,
                     &[changed.to_string()],
                     Some("buddy"),
                 )
@@ -1652,7 +1665,7 @@ mod tests {
                 LIMIT,
                 3.0,
                 false,
-                &[],
+                ChunkKind::Any,
                 &excl,
                 None,
             )
@@ -1668,7 +1681,7 @@ mod tests {
                 LIMIT,
                 3.0,
                 false,
-                &[],
+                ChunkKind::Any,
                 &[],
                 None,
             )
@@ -1722,7 +1735,7 @@ mod tests {
                 LIMIT,
                 3.0,
                 false,
-                &[],
+                ChunkKind::Any,
                 &excl,
                 None,
             )

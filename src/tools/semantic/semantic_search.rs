@@ -2,7 +2,9 @@
 
 use super::super::format::overflow_head;
 use super::super::{parse_bool_param, Tool, ToolContext};
-use crate::retrieval::archived::ArchiveMode;
+use crate::retrieval::archived::{is_document_path, ArchiveMode};
+use crate::retrieval::code_store::ChunkKind;
+use crate::retrieval::search::Chunks;
 use serde_json::{json, Value};
 
 /// Map a `RetrievalClient::from_env` error into what `SemanticSearch::call`
@@ -664,7 +666,7 @@ impl Tool for SemanticSearch {
 
     fn description(&self) -> &str {
         "Find code, docs, and trackers by description or code snippet. \
-             Returns ranked chunks with file path and line range."
+             Returns ranked chunks with file path and line range, code before documents."
     }
 
     fn relevant_guide_topic(&self, _result: &Value) -> Option<&str> {
@@ -701,13 +703,17 @@ impl Tool for SemanticSearch {
                    from a sibling member, and member-relative when the call is pinned to the member itself\n\
                    with `workspace=<member root>` or the session is focused on it.\n\
                  - `include_docs`: include indexed Markdown, including docs and trackers (default true).\n\
+                   Code and documents are then ranked apart: code takes half of `limit` and any odd\n\
+                   place, documents the rest. A kind with too few hits leaves its places to the other.\n\
                  \n\
                  ## Output\n\
                  \n\
+                 `results` is one list, code first, then documents, each by relevance.\n\
                  Each result has `file_path`, `start_line`, `end_line`, and `content`. `source` is\n\
                  present only when it is not `\"project\"`. `score` is present only\n\
                  when it measures relevance (a cross-encoder, `CODESCOUT_RERANK=1`, or a dense-only\n\
-                 stack); otherwise `score_note` says why there is none. Use `symbols` or\n\
+                 stack); otherwise `score_note` says why there is none. The note also says when\n\
+                 a rerank was asked for and did not run. Use `symbols` or\n\
                  `read_file(start_line=N, end_line=M)` for more context\n\
                  around the chunk.\n\
                  \n\
@@ -736,7 +742,7 @@ impl Tool for SemanticSearch {
                  ## Tips\n\
                  \n\
                  - Short, specific queries beat long prose.\n\
-                 - Results are ranked by relevance; re-query with a different angle if the top\n\
+                 - Each group is ranked by relevance; re-query with a different angle if the top\n\
                    hits miss.",
                 )
     }
@@ -751,7 +757,7 @@ impl Tool for SemanticSearch {
                 "offset": { "type": "integer", "description": "Skip N results; offset+limit<=500" },
                 "archived": { "type": "string", "enum": ["exclude", "only", "include"], "default": "exclude", "description": "Markdown under archive/: leave out, search only it, or include it." },
                 "project_id": { "type": "string", "description": "Filter to a workspace project ID." },
-                "include_docs": { "type": "boolean", "default": true, "description": "Include indexed Markdown, including docs and trackers." }
+                "include_docs": { "type": "boolean", "default": true, "description": "Include indexed Markdown, including docs and trackers: up to half of `limit`, after the code." }
             }
         })
     }
@@ -1309,10 +1315,11 @@ async fn search_index(
         limit: limit + offset,
         overfetch: (limit + offset) * 2,
         rerank: true,
-        exclude_languages: if include_docs || archived == ArchiveMode::Only {
-            Vec::new()
-        } else {
-            vec!["markdown".to_string()]
+        chunks: match (archived, include_docs) {
+            // Archived chunks are documents, whatever `include_docs` says.
+            (ArchiveMode::Only, _) => Chunks::One(ChunkKind::Any),
+            (_, true) => Chunks::CodeAndDocuments,
+            (_, false) => Chunks::One(ChunkKind::Code),
         },
         exclude_paths: Vec::new(),
         path: path.clone(),
@@ -1427,8 +1434,9 @@ async fn search_index(
                         })?;
                     let hidden_archived = page.hidden_archived;
                     let more_unseen = page.more_unseen;
+                    let rerank_failed = page.rerank_failed;
                     let mut hits = page.hits;
-                    super::offset::skip_offset(&mut hits, offset);
+                    super::offset::turn_to_page(&mut hits, offset);
                     let mut out = search_response(&hits, limit);
                     super::score::stamp_scores(
                         &mut out,
@@ -1437,6 +1445,7 @@ async fn search_index(
                             &client.config,
                             client.lite,
                         ),
+                        rerank_failed,
                     );
                     if let Some(note) = &limit_note {
                         out["limit_note"] = serde_json::json!(note);
@@ -1531,14 +1540,16 @@ async fn search_index(
             };
             let hidden_archived = page.hidden_archived;
             let more_unseen = page.more_unseen;
+            let rerank_failed = page.rerank_failed;
             let mut hits = page.hits;
 
-            super::offset::skip_offset(&mut hits, offset);
+            super::offset::turn_to_page(&mut hits, offset);
             let mut out = search_response(&hits, limit);
             super::score::stamp_scores(
                 &mut out,
                 &hits,
                 crate::retrieval::client::RetrievalClient::dense_only(&client.config, client.lite),
+                rerank_failed,
             );
             if let Some(note) = &limit_note {
                 out["limit_note"] = serde_json::json!(note);
@@ -1565,8 +1576,9 @@ async fn search_index(
         })?;
     let hidden_archived = page.hidden_archived;
     let more_unseen = page.more_unseen;
+    let rerank_failed = page.rerank_failed;
     let mut hits = page.hits;
-    super::offset::skip_offset(&mut hits, offset);
+    super::offset::turn_to_page(&mut hits, offset);
     let mut out = rooted_search_response(
         ctx,
         input,
@@ -1581,6 +1593,7 @@ async fn search_index(
         &mut out,
         &hits,
         crate::retrieval::client::RetrievalClient::dense_only(&client.config, client.lite),
+        rerank_failed,
     );
     if hits.is_empty() && library_id.is_none() {
         // Fail-soft: a failed lookup leaves the empty page as it was, never an error.
@@ -1689,7 +1702,7 @@ fn search_response(hits: &[crate::retrieval::search::Hit], limit: usize) -> Valu
         serde_json::json!({ "results": result_items, "total": count, "truncated": truncated });
     if truncated {
         out["truncated_hint"] = serde_json::json!(
-            "results capped at `limit`; raise `limit` or pass `offset` for more (ranked by relevance, so later results matter less)"
+            "results capped at `limit`; raise `limit` or pass `offset` for more (ranked by relevance, so later pages matter less)"
         );
     }
     out
@@ -1983,7 +1996,16 @@ pub(crate) fn format_semantic_search(val: &Value) -> String {
 
     let max_loc_len = rows.iter().map(|(l, _)| l.len()).max().unwrap_or(0);
 
-    for (location, preview) in &rows {
+    // Code comes before documents (`turn_to_page`). A page of one kind needs no heading.
+    let is_document = |r: &Value| r["file_path"].as_str().is_some_and(is_document_path);
+    let first_document = results.iter().position(is_document).filter(|at| *at > 0);
+
+    for (at, (location, preview)) in rows.iter().enumerate() {
+        if first_document.is_some() && at == 0 {
+            out.push_str("\n  Code:");
+        } else if first_document == Some(at) {
+            out.push_str("\n  Documents:");
+        }
         out.push('\n');
         out.push_str("  ");
         out.push_str(location);
@@ -2595,7 +2617,7 @@ mod classify_search_error_tests {
                 10,
                 0.0,
                 true,
-                &[],
+                Default::default(),
                 &[],
                 None,
             )
@@ -2775,7 +2797,7 @@ mod worktree_search_tests {
             limit: 7,
             overfetch: 14,
             rerank: false,
-            exclude_languages: vec!["markdown".to_string()],
+            chunks: Chunks::One(ChunkKind::Code),
             exclude_paths: Vec::new(),
             path: None,
             archived: ArchiveMode::Exclude,
@@ -2790,7 +2812,7 @@ mod worktree_search_tests {
             "the exclusions reach the query"
         );
         assert_eq!(opts.limit, 7);
-        assert_eq!(opts.exclude_languages, vec!["markdown".to_string()]);
+        assert_eq!(opts.chunks, Chunks::One(ChunkKind::Code));
     }
 
     #[test]

@@ -1298,7 +1298,7 @@ impl crate::retrieval::client::RetrievalClient {
 mod tests {
     use super::*;
     use crate::retrieval::client::RetrievalClient;
-    use crate::retrieval::code_store::CodeVectorStore;
+    use crate::retrieval::code_store::{ChunkKind, CodeVectorStore};
     use crate::retrieval::config::RetrievalConfig;
     use crate::retrieval::drift::ChunkRef;
     use crate::retrieval::embedder::{BatchEmbedder, CodeEmbedder, EmbedOutput, SparseVector};
@@ -1672,7 +1672,7 @@ mod tests {
             _limit: usize,
             _bm25: f32,
             _disable_sparse: bool,
-            _excl: &[String],
+            _kind: ChunkKind,
             _paths: &[String],
             _path: Option<&str>,
         ) -> Result<Vec<Hit>> {
@@ -3236,7 +3236,7 @@ mod tests {
             _limit: usize,
             _bm25: f32,
             _disable_sparse: bool,
-            _excl: &[String],
+            _kind: ChunkKind,
             _paths: &[String],
             _path: Option<&str>,
         ) -> Result<Vec<Hit>> {
@@ -3363,7 +3363,7 @@ mod tests {
             _limit: usize,
             _bm25: f32,
             _disable_sparse: bool,
-            _excl: &[String],
+            _kind: ChunkKind,
             _paths: &[String],
             _path: Option<&str>,
         ) -> Result<Vec<Hit>> {
@@ -3990,7 +3990,7 @@ mod tests {
             limit: 5,
             overfetch: 10,
             rerank: false,
-            exclude_languages: Vec::new(),
+            chunks: Default::default(),
             exclude_paths: Vec::new(),
             path: None,
             archived: Default::default(),

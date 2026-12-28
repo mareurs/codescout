@@ -22,7 +22,7 @@
 //! native dim is adopted automatically). A dimension change requires a reindex —
 //! same caveat as switching Qdrant embedders (WIN-22).
 
-use crate::retrieval::code_store::CodeVectorStore;
+use crate::retrieval::code_store::{ChunkKind, CodeVectorStore, DOCUMENT_LANGUAGE};
 use crate::retrieval::drift::ChunkRef;
 use crate::retrieval::embedder::{EmbedOutput, SparseVector};
 use crate::retrieval::payload::CodePayload;
@@ -75,7 +75,7 @@ fn query_within_path_point_lookup(
     project_id: &str,
     dense: &[f32],
     limit: usize,
-    exclude_languages: &[String],
+    kind: ChunkKind,
     exclude_paths: &[String],
     path: &str,
     descendant_start: &str,
@@ -91,9 +91,9 @@ fn query_within_path_point_lookup(
          SELECT vec_distance_L2(v.embedding, vec_f32(?1)) AS distance,
                 c.chunk_id, c.file_path, c.start_line, c.end_line, c.content
          FROM scoped c CROSS JOIN code_vec v ON v.chunk_id = c.chunk_id
-         WHERE c.language NOT IN (SELECT value FROM json_each(?6))
-           AND c.file_path NOT IN (SELECT value FROM json_each(?7))
-         ORDER BY distance, c.chunk_id LIMIT ?8",
+         WHERE (?6 IS NULL OR (c.language = ?7) = ?6)
+           AND c.file_path NOT IN (SELECT value FROM json_each(?8))
+         ORDER BY distance, c.chunk_id LIMIT ?9",
     )?;
     let rows = stmt.query_map(
         rusqlite::params![
@@ -102,7 +102,8 @@ fn query_within_path_point_lookup(
             path,
             descendant_start,
             descendant_end,
-            serde_json::to_string(exclude_languages)?,
+            kind.wants_document(),
+            DOCUMENT_LANGUAGE,
             serde_json::to_string(exclude_paths)?,
             limit as i64,
         ],
@@ -130,7 +131,7 @@ fn query_within_path_sequential_scan(
     project_id: &str,
     dense: &[f32],
     limit: usize,
-    exclude_languages: &[String],
+    kind: ChunkKind,
     exclude_paths: &[String],
     path: &str,
     descendant_start: &str,
@@ -156,7 +157,7 @@ fn query_within_path_sequential_scan(
     )?;
     for row in id_rows {
         let (chunk_id, lang, file_path) = row?;
-        if !exclude_languages.contains(&lang) && !exclude_paths.contains(&file_path) {
+        if kind.allows(&lang) && !exclude_paths.contains(&file_path) {
             eligible.insert(chunk_id);
         }
     }
@@ -216,7 +217,7 @@ fn query_within_path(
     project_id: &str,
     dense: &[f32],
     limit: usize,
-    exclude_languages: &[String],
+    kind: ChunkKind,
     exclude_paths: &[String],
     path: &str,
 ) -> Result<Vec<Hit>> {
@@ -243,7 +244,7 @@ fn query_within_path(
             project_id,
             dense,
             limit,
-            exclude_languages,
+            kind,
             exclude_paths,
             path,
             &descendant_start,
@@ -257,7 +258,7 @@ fn query_within_path(
         |r| r.get::<_, i64>(0),
     )? as usize;
     let ratio = total_count.saturating_add(scoped_count - 1) / scoped_count;
-    let headroom = if exclude_languages.is_empty() && exclude_paths.is_empty() && ratio == 1 {
+    let headroom = if kind == ChunkKind::Any && exclude_paths.is_empty() && ratio == 1 {
         1
     } else {
         4
@@ -273,7 +274,7 @@ fn query_within_path(
         dense,
         limit,
         initial_k,
-        exclude_languages,
+        kind,
         exclude_paths,
         Some(path),
     )? {
@@ -285,7 +286,7 @@ fn query_within_path(
         project_id,
         dense,
         limit,
-        exclude_languages,
+        kind,
         exclude_paths,
         path,
         &descendant_start,
@@ -305,7 +306,7 @@ fn knn_query(
     dense: &[f32],
     limit: usize,
     initial_k: usize,
-    exclude_languages: &[String],
+    kind: ChunkKind,
     exclude_paths: &[String],
     path: Option<&str>,
 ) -> Result<Option<Vec<Hit>>> {
@@ -343,7 +344,7 @@ fn knn_query(
             .into_iter()
             .filter(|(_, hit, lang)| {
                 path.is_none_or(|p| path_matches(&hit.file_path, p))
-                    && !exclude_languages.contains(lang)
+                    && kind.allows(lang)
                     && !exclude_paths.contains(&hit.file_path)
             })
             .map(|(_, hit, _)| hit)
@@ -578,7 +579,7 @@ impl CodeVectorStore for SqliteVecCodeStore {
         limit: usize,
         _bm25_boost: f32,
         _disable_sparse: bool,
-        exclude_languages: &[String],
+        kind: ChunkKind,
         exclude_paths: &[String],
         path: Option<&str>,
     ) -> Result<Vec<Hit>> {
@@ -596,15 +597,7 @@ impl CodeVectorStore for SqliteVecCodeStore {
             return Ok(Vec::new());
         }
         if let Some(path) = path {
-            return query_within_path(
-                &conn,
-                project_id,
-                dense,
-                limit,
-                exclude_languages,
-                exclude_paths,
-                path,
-            );
+            return query_within_path(&conn, project_id, dense, limit, kind, exclude_paths, path);
         }
         // KNN on the dense leg, then hydrate payload + filter language/path in Rust.
         // `language` and `file_path` live in the JOINed code_chunk, not the vec0
@@ -616,7 +609,7 @@ impl CodeVectorStore for SqliteVecCodeStore {
             return Ok(Vec::new());
         }
         // Exclusions usually need headroom: start at 4x, as the fixed version did.
-        let initial_k = if exclude_languages.is_empty() && exclude_paths.is_empty() {
+        let initial_k = if kind == ChunkKind::Any && exclude_paths.is_empty() {
             limit
         } else {
             limit.saturating_mul(4)
@@ -628,7 +621,7 @@ impl CodeVectorStore for SqliteVecCodeStore {
             dense,
             limit,
             initial_k,
-            exclude_languages,
+            kind,
             exclude_paths,
             None,
         )?
@@ -840,7 +833,7 @@ mod tests {
                 10,
                 3.0,
                 true,
-                &[],
+                ChunkKind::Any,
                 &[],
                 None,
             )
@@ -957,7 +950,7 @@ mod tests {
                 10,
                 0.0,
                 true,
-                &[],
+                ChunkKind::Any,
                 &[],
                 None,
             )
@@ -1013,7 +1006,7 @@ mod tests {
                 10,
                 3.0,
                 true,
-                &["markdown".to_string()],
+                ChunkKind::Code,
                 &[],
                 None,
             )
@@ -1030,6 +1023,52 @@ mod tests {
             store.project_index_stats("c", "proj").await.unwrap(),
             (1, 1)
         );
+    }
+
+    /// Each kind is asked for alone and with a path, so the KNN filter and the SQL of the
+    /// scoped point lookup both answer.
+    #[tokio::test]
+    async fn each_kind_of_chunk_is_found_past_nearer_chunks_of_the_other() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = SqliteVecCodeStore::at(tmp.path().to_path_buf());
+        let mut chunks = Vec::new();
+        for i in 0..40 {
+            let (doc, code) = (format!("in/d{i}.md"), format!("in/c{i}.rs"));
+            let near = embed(vec![1.0, 0.001 * i as f32]);
+            let far = embed(vec![0.0, 1.0 + i as f32]);
+            // Documents are nearer for the first store query, code for the mirrored one.
+            chunks.push((payload(&doc, "p", &doc, "markdown", "h"), near));
+            chunks.push((payload(&code, "p", &code, "rust", "h"), far));
+        }
+        store.upsert_chunks("c", &chunks).await.unwrap();
+        for path in [None, Some("in")] {
+            for (kind, query, want) in [
+                (ChunkKind::Code, [1.0, 0.0], ["in/c0.rs", "in/c1.rs"]),
+                (
+                    ChunkKind::Documents,
+                    [0.0, 60.0],
+                    ["in/d39.md", "in/d38.md"],
+                ),
+            ] {
+                let hits = store
+                    .query(
+                        "c",
+                        "p",
+                        &query,
+                        &empty_sparse(),
+                        2,
+                        3.0,
+                        true,
+                        kind,
+                        &[],
+                        path,
+                    )
+                    .await
+                    .unwrap();
+                let files: Vec<_> = hits.iter().map(|h| h.file_path.as_str()).collect();
+                assert_eq!(files, want, "{kind:?} under {path:?}");
+            }
+        }
     }
 
     #[tokio::test]
@@ -1065,7 +1104,7 @@ mod tests {
                 10,
                 3.0,
                 true,
-                &[],
+                ChunkKind::Any,
                 &["b.rs".to_string()],
                 None,
             )
@@ -1128,7 +1167,7 @@ mod tests {
                 4,
                 3.0,
                 true,
-                &[],
+                ChunkKind::Any,
                 &["near.rs".to_string()],
                 None,
             )
@@ -1184,7 +1223,7 @@ mod tests {
                 2,
                 3.0,
                 true,
-                &[],
+                ChunkKind::Any,
                 &excluded,
                 None,
             )
@@ -1229,7 +1268,7 @@ mod tests {
                 2,
                 3.0,
                 true,
-                &[],
+                ChunkKind::Any,
                 &excluded,
                 None,
             )
@@ -1266,7 +1305,7 @@ mod tests {
                 1,
                 3.0,
                 true,
-                &[],
+                ChunkKind::Any,
                 &[],
                 Some("buddy"),
             )
@@ -1316,7 +1355,7 @@ mod tests {
                 2,
                 3.0,
                 true,
-                &[],
+                ChunkKind::Any,
                 &["target/0.rs".to_string()],
                 Some("target"),
             )
@@ -1357,7 +1396,7 @@ mod tests {
             "proj",
             &query_vec,
             5,
-            &[],
+            ChunkKind::Any,
             &[],
             "src",
             "src/",
@@ -1369,16 +1408,25 @@ mod tests {
             "proj",
             &query_vec,
             5,
-            &[],
+            ChunkKind::Any,
             &[],
             "src",
             "src/",
             "src0",
         )
         .unwrap();
-        let knn = knn_query(&conn, "proj", &query_vec, 5, 20, &[], &[], Some("src"))
-            .unwrap()
-            .expect("KNN should satisfy limit=5 on src/");
+        let knn = knn_query(
+            &conn,
+            "proj",
+            &query_vec,
+            5,
+            20,
+            ChunkKind::Any,
+            &[],
+            Some("src"),
+        )
+        .unwrap()
+        .expect("KNN should satisfy limit=5 on src/");
 
         assert_eq!(pt.len(), 5);
         for (a, b) in pt.iter().zip(seq.iter()) {
@@ -1462,7 +1510,7 @@ mod tests {
                 10,
                 3.0,
                 true,
-                &[],
+                ChunkKind::Any,
                 &[],
                 None,
             )

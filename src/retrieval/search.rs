@@ -1,7 +1,9 @@
 use anyhow::Result;
 
-use crate::retrieval::archived::ArchiveMode;
+use crate::retrieval::archived::{is_document_path, ArchiveMode};
 use crate::retrieval::client::RetrievalClient;
+use crate::retrieval::code_store::ChunkKind;
+use crate::retrieval::embedder::EmbedOutput;
 
 /// Should `search_in` run the cross-encoder rerank step?
 ///
@@ -28,6 +30,21 @@ pub(crate) fn should_rerank(
     caller_wants && operator_enabled && !lite && n_candidates > 0
 }
 
+/// Which chunks a search returns, and in how many ranked lists.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Chunks {
+    /// One ranked list.
+    One(ChunkKind),
+    /// Code and documents, each ranked on its own; [`alternate`] shares out the places.
+    CodeAndDocuments,
+}
+
+impl Default for Chunks {
+    fn default() -> Self {
+        Self::One(ChunkKind::Any)
+    }
+}
+
 /// Options controlling search behaviour.
 #[derive(Debug, Clone)]
 pub struct SearchOpts {
@@ -43,9 +60,8 @@ pub struct SearchOpts {
     /// bound, so a caller can suppress reranking but cannot enable it against the
     /// operator's configuration. See `should_rerank`.
     pub rerank: bool,
-    /// Payload `language` values to exclude (Qdrant `must_not` clause). Used by
-    /// `semantic_search(mode="code")` to drop markdown noise. Empty = no filter.
-    pub exclude_languages: Vec<String>,
+    /// Code, documents, or both.
+    pub chunks: Chunks,
     /// Payload `file_path` values to exclude (Qdrant `must_not`; post-filtered in
     /// the lite store). Set by worktree search to paths the worktree changed;
     /// empty = no filter.
@@ -62,7 +78,7 @@ impl SearchOpts {
             limit,
             overfetch: limit * 2,
             rerank: true,
-            exclude_languages: Vec::new(),
+            chunks: Chunks::default(),
             exclude_paths: Vec::new(),
             path: None,
             archived: ArchiveMode::Exclude,
@@ -76,7 +92,7 @@ impl Default for SearchOpts {
             limit: 10,
             overfetch: 20,
             rerank: true,
-            exclude_languages: Vec::new(),
+            chunks: Chunks::default(),
             exclude_paths: Vec::new(),
             path: None,
             archived: ArchiveMode::Exclude,
@@ -92,12 +108,41 @@ pub struct SearchPage {
     pub hidden_archived: usize,
     /// The page is short and the bounded refetch did not reach all eligible hits.
     pub more_unseen: bool,
+    /// The rerank was asked for and did not run: the hits stand in the store's order.
+    pub rerank_failed: bool,
 }
 
 /// Upper bound on the extra fetches `search_in` makes when dropping archived hits
 /// leaves a page short. Each round doubles the candidate count.
 // cap-class: NOT_A_CAP — bounds refetch rounds, not results; after the last round a page can still end short, and `SearchPage::hidden_archived` then says archived chunks were left out
 const ARCHIVED_REFETCH_ROUNDS: usize = 3;
+
+/// How many places code takes before a document takes one.
+const CODE_PER_DOCUMENT: usize = 1;
+
+/// The places documents get in a page of `limit` when both groups can fill theirs.
+fn document_places(limit: usize) -> usize {
+    limit / (CODE_PER_DOCUMENT + 1)
+}
+
+/// One sequence out of two ranked groups: [`CODE_PER_DOCUMENT`] code hits, then a document, and
+/// so on. A group that runs out leaves its places to the other. The groups are not merged by
+/// score, because a rank-fusion score says nothing across two queries.
+///
+/// The first `n` places do not depend on `n`, so pages cut from the sequence neither repeat a hit
+/// nor lose one, whatever their sizes.
+fn alternate(code: Vec<Hit>, documents: Vec<Hit>) -> Vec<Hit> {
+    let mut out = Vec::with_capacity(code.len() + documents.len());
+    let (mut code, mut documents) = (code.into_iter(), documents.into_iter());
+    loop {
+        let before = out.len();
+        out.extend(code.by_ref().take(CODE_PER_DOCUMENT));
+        out.extend(documents.next());
+        if out.len() == before {
+            return out;
+        }
+    }
+}
 
 /// The candidates handed to the reranker: at most `overfetch` (never fewer than `limit`),
 /// so a refetch for archived hits does not widen the cross-encoder's batch.
@@ -130,14 +175,14 @@ impl RetrievalClient {
     /// `[retrieval].rerank = true` still arrives here. It returns the
     /// vector-query order, which is exactly what the `Err` arm of the
     /// remote-embed version does when the reranker is unreachable at runtime.
+    /// Returns every candidate, and whether the rerank ran.
     #[cfg(feature = "remote-embed")]
     async fn rerank_or_passthrough(
         &self,
         query: &str,
         candidates: Vec<Hit>,
-        limit: usize,
         mut timer: crate::perf::PhaseTimer,
-    ) -> Result<Vec<Hit>> {
+    ) -> (Vec<Hit>, bool) {
         let texts: Vec<String> = candidates.iter().map(|h| h.content.clone()).collect();
         match self.reranker.rerank(query, &texts).await {
             Ok(scores) => {
@@ -145,20 +190,20 @@ impl RetrievalClient {
                 timer.finish();
                 let mut zipped: Vec<(Hit, f32)> = candidates.into_iter().zip(scores).collect();
                 zipped.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
-                Ok(zipped
+                let ranked = zipped
                     .into_iter()
-                    .take(limit)
                     .map(|(mut h, s)| {
                         h.rerank_score = Some(s);
                         h
                     })
-                    .collect())
+                    .collect();
+                (ranked, true)
             }
             Err(e) => {
                 timer.lap("rerank_degraded");
                 timer.finish();
                 tracing::warn!("reranker degraded: {e}");
-                Ok(candidates.into_iter().take(limit).collect())
+                (candidates, false)
             }
         }
     }
@@ -168,11 +213,10 @@ impl RetrievalClient {
         &self,
         _query: &str,
         candidates: Vec<Hit>,
-        limit: usize,
         timer: crate::perf::PhaseTimer,
-    ) -> Result<Vec<Hit>> {
+    ) -> (Vec<Hit>, bool) {
         timer.finish();
-        Ok(candidates.into_iter().take(limit).collect())
+        (candidates, false)
     }
 
     /// Core helper: embed → query (hybrid or dense-only) → optional rerank.
@@ -195,94 +239,62 @@ impl RetrievalClient {
         let mut timer = crate::perf::PhaseTimer::start("semantic_search");
         let q = self.embedder.embed_one(query).await?;
         timer.lap("embed");
-        // Apply the path filter before paging. If filtering leaves a short page, widen
-        // the search window while the store may have more candidates.
-        let mut fetch = opts.overfetch;
-        let mut round = 0;
-        let (candidates, hidden_archived, more_unseen) = loop {
-            let fetched = match overlay_project_id {
-                Some(overlay) => {
-                    self.code_store
-                        .query_overlay(
-                            collection,
-                            project_id,
-                            overlay,
-                            &q.dense,
-                            &q.sparse,
-                            fetch,
-                            self.config.bm25_boost,
-                            self.config.disable_sparse,
-                            &opts.exclude_languages,
-                            &opts.exclude_paths,
-                            opts.path.as_deref(),
-                        )
-                        .await?
-                }
-                None => {
-                    self.code_store
-                        .query(
-                            collection,
-                            project_id,
-                            &q.dense,
-                            &q.sparse,
-                            fetch,
-                            self.config.bm25_boost,
-                            self.config.disable_sparse,
-                            &opts.exclude_languages,
-                            &opts.exclude_paths,
-                            opts.path.as_deref(),
-                        )
-                        .await?
-                }
-            };
-            if opts.archived == ArchiveMode::Include {
-                break (fetched, 0, false);
-            }
-            let exhausted = fetched.len() < fetch;
-            let mut kept = Vec::new();
-            let mut hidden = 0;
-            for hit in fetched {
-                if opts.archived.allows(&hit.file_path) {
-                    kept.push(hit);
-                } else if kept.len() < opts.limit {
-                    // Only skipped hits ahead of the page cutoff could change this page.
-                    hidden += 1;
-                }
-            }
-            let more_unseen = kept.len() < opts.limit && !exhausted && hidden > 0;
-            if !more_unseen || round >= ARCHIVED_REFETCH_ROUNDS {
-                let hidden_archived = if opts.archived == ArchiveMode::Exclude {
-                    hidden
-                } else {
-                    0
-                };
-                break (
-                    rerank_pool(kept, opts.overfetch, opts.limit),
-                    hidden_archived,
-                    more_unseen,
-                );
-            }
-            round += 1;
-            fetch = fetch.saturating_mul(2).max(1);
+        let source = Source {
+            client: self,
+            collection,
+            project_id,
+            overlay_project_id,
+            query: &q,
+            opts: &opts,
         };
+        let (candidates, hidden_archived, more_unseen) = match opts.chunks {
+            Chunks::One(kind) => {
+                let first = source.fetch(kind, opts.overfetch).await?;
+                let group = source.fill(kind, first, opts.limit).await?;
+                (group.hits, group.hidden_archived, group.more_unseen)
+            }
+            Chunks::CodeAndDocuments => {
+                let (code, documents) = tokio::try_join!(
+                    source.fetch(ChunkKind::Code, opts.overfetch),
+                    source.fetch(ChunkKind::Documents, opts.overfetch),
+                )?;
+                let code = source.fill(ChunkKind::Code, code, opts.limit).await?;
+                // Documents need their own places and those that code cannot fill.
+                let code_places = opts.limit - document_places(opts.limit);
+                let places = opts.limit - code.hits.len().min(code_places);
+                let documents = source.fill(ChunkKind::Documents, documents, places).await?;
+                (
+                    alternate(code.hits, documents.hits),
+                    code.hidden_archived + documents.hidden_archived,
+                    code.more_unseen || documents.more_unseen,
+                )
+            }
+        };
+        let mut hits = rerank_pool(candidates, opts.overfetch, opts.limit);
         timer.lap("vector_query");
 
-        if !should_rerank(opts.rerank, self.config.rerank, self.lite, candidates.len()) {
+        let mut rerank_failed = false;
+        if should_rerank(opts.rerank, self.config.rerank, self.lite, hits.len()) {
+            let (ranked, ran) = self.rerank_or_passthrough(query, hits, timer).await;
+            rerank_failed = !ran;
+            hits = match opts.chunks {
+                Chunks::One(_) => ranked,
+                Chunks::CodeAndDocuments => {
+                    let (documents, code) = ranked
+                        .into_iter()
+                        .partition(|h| is_document_path(&h.file_path));
+                    alternate(code, documents)
+                }
+            };
+        } else {
             timer.finish();
-            return Ok(SearchPage {
-                hits: candidates.into_iter().take(opts.limit).collect(),
-                hidden_archived,
-                more_unseen,
-            });
         }
-
-        let hits = self
-            .rerank_or_passthrough(query, candidates, opts.limit, timer)
-            .await?;
+        hits.truncate(opts.limit);
         Ok(SearchPage {
             hits,
             hidden_archived,
             more_unseen,
+            rerank_failed,
         })
     }
 
@@ -325,6 +337,123 @@ impl RetrievalClient {
             opts,
         )
         .await
+    }
+}
+
+/// One search as the store sees it, whatever the kind of chunk.
+struct Source<'a> {
+    client: &'a RetrievalClient,
+    collection: &'a str,
+    project_id: &'a str,
+    overlay_project_id: Option<&'a str>,
+    query: &'a EmbedOutput,
+    opts: &'a SearchOpts,
+}
+
+/// The ranked hits of one kind that the archived rule lets through.
+struct Group {
+    hits: Vec<Hit>,
+    hidden_archived: usize,
+    more_unseen: bool,
+}
+
+impl Source<'_> {
+    /// One ranked store query for `count` hits. An overlay stays one query per kind: see
+    /// [`crate::retrieval::code_store::CodeVectorStore::query_overlay`].
+    ///
+    /// Equal scores are ordered by place in the project, because Qdrant returns them in an order
+    /// that varies from call to call. A tie at the store's own cut can still vary.
+    async fn fetch(&self, kind: ChunkKind, count: usize) -> Result<Vec<Hit>> {
+        let store = &self.client.code_store;
+        let config = &self.client.config;
+        let (dense, sparse) = (&self.query.dense, &self.query.sparse);
+        let path = self.opts.path.as_deref();
+        let mut hits = match self.overlay_project_id {
+            Some(overlay) => {
+                store
+                    .query_overlay(
+                        self.collection,
+                        self.project_id,
+                        overlay,
+                        dense,
+                        sparse,
+                        count,
+                        config.bm25_boost,
+                        config.disable_sparse,
+                        kind,
+                        &self.opts.exclude_paths,
+                        path,
+                    )
+                    .await?
+            }
+            None => {
+                store
+                    .query(
+                        self.collection,
+                        self.project_id,
+                        dense,
+                        sparse,
+                        count,
+                        config.bm25_boost,
+                        config.disable_sparse,
+                        kind,
+                        &self.opts.exclude_paths,
+                        path,
+                    )
+                    .await?
+            }
+        };
+        hits.sort_by(|a, b| {
+            let place = |h: &Hit| (h.file_path.clone(), h.start_line, h.chunk_id.clone());
+            b.score
+                .total_cmp(&a.score)
+                .then_with(|| place(a).cmp(&place(b)))
+        });
+        Ok(hits)
+    }
+
+    /// Apply the archived rule before paging. If it leaves fewer than `places` hits, widen the
+    /// search window while the store may have more candidates. `fetched` is the answer to a
+    /// [`Self::fetch`] of `overfetch` hits.
+    async fn fill(&self, kind: ChunkKind, mut fetched: Vec<Hit>, places: usize) -> Result<Group> {
+        let archived = self.opts.archived;
+        if archived == ArchiveMode::Include {
+            return Ok(Group {
+                hits: fetched,
+                hidden_archived: 0,
+                more_unseen: false,
+            });
+        }
+        let mut fetch = self.opts.overfetch;
+        let mut round = 0;
+        loop {
+            let exhausted = fetched.len() < fetch;
+            let mut hits = Vec::new();
+            let mut hidden = 0;
+            for hit in fetched {
+                if archived.allows(&hit.file_path) {
+                    hits.push(hit);
+                } else if hits.len() < places {
+                    // Only skipped hits ahead of the last place could change this page.
+                    hidden += 1;
+                }
+            }
+            let more_unseen = hits.len() < places && !exhausted && hidden > 0;
+            if !more_unseen || round >= ARCHIVED_REFETCH_ROUNDS {
+                return Ok(Group {
+                    hits,
+                    hidden_archived: if archived == ArchiveMode::Exclude {
+                        hidden
+                    } else {
+                        0
+                    },
+                    more_unseen,
+                });
+            }
+            round += 1;
+            fetch = fetch.saturating_mul(2).max(1);
+            fetched = self.fetch(kind, fetch).await?;
+        }
     }
 }
 
@@ -591,7 +720,7 @@ pub(crate) mod dim_guard_tests {
             _limit: usize,
             _bm25: f32,
             _disable_sparse: bool,
-            _excl: &[String],
+            _kind: ChunkKind,
             _paths: &[String],
             _path: Option<&str>,
         ) -> Result<Vec<Hit>> {
@@ -904,7 +1033,16 @@ mod archived_filter_tests {
     }
 
     impl CannedStore {
-        fn new(hits: Vec<Hit>) -> Arc<Self> {
+        /// `hits` in the order given: each scores below the one before it.
+        fn new(mut hits: Vec<Hit>) -> Arc<Self> {
+            for (i, hit) in hits.iter_mut().enumerate() {
+                hit.score = 1.0 / (1.0 + i as f32);
+            }
+            Self::answering(hits)
+        }
+
+        /// `hits` with the scores they carry.
+        fn answering(hits: Vec<Hit>) -> Arc<Self> {
             Arc::new(Self {
                 hits,
                 endless: false,
@@ -920,7 +1058,7 @@ mod archived_filter_tests {
             })
         }
 
-        fn answer(&self, limit: usize) -> Vec<Hit> {
+        fn answer(&self, kind: ChunkKind, limit: usize) -> Vec<Hit> {
             let asked = {
                 let mut r = self.requests.lock().unwrap();
                 r.push(limit);
@@ -937,7 +1075,17 @@ mod archived_filter_tests {
                     .map(|i| hit(&format!("endless{i}"), "docs/archive/e.md"))
                     .collect();
             }
-            self.hits.iter().take(limit).cloned().collect()
+            let of_kind = |h: &&Hit| match kind {
+                ChunkKind::Any => true,
+                ChunkKind::Code => h.file_path.ends_with(".rs"),
+                ChunkKind::Documents => h.file_path.ends_with(".md"),
+            };
+            self.hits
+                .iter()
+                .filter(of_kind)
+                .take(limit)
+                .cloned()
+                .collect()
         }
 
         fn requests(&self) -> Vec<usize> {
@@ -973,11 +1121,11 @@ mod archived_filter_tests {
             limit: usize,
             _bm25: f32,
             _disable_sparse: bool,
-            _excl: &[String],
+            kind: ChunkKind,
             _paths: &[String],
             _path: Option<&str>,
         ) -> Result<Vec<Hit>> {
-            Ok(self.answer(limit))
+            Ok(self.answer(kind, limit))
         }
         #[allow(clippy::too_many_arguments)]
         async fn query_overlay(
@@ -990,11 +1138,11 @@ mod archived_filter_tests {
             limit: usize,
             _bm25: f32,
             _disable_sparse: bool,
-            _excl: &[String],
+            kind: ChunkKind,
             _paths: &[String],
             _path: Option<&str>,
         ) -> Result<Vec<Hit>> {
-            Ok(self.answer(limit))
+            Ok(self.answer(kind, limit))
         }
         async fn project_index_stats(&self, _c: &str, _p: &str) -> Result<(usize, usize)> {
             Ok((0, 0))
@@ -1178,6 +1326,108 @@ mod archived_filter_tests {
             [5],
             "no hit was archived, so a refetch cannot change the page"
         );
+    }
+
+    fn two_groups(limit: usize) -> SearchOpts {
+        SearchOpts {
+            chunks: Chunks::CodeAndDocuments,
+            ..SearchOpts::new(limit)
+        }
+    }
+
+    fn many(prefix: &str, file: &str, n: usize) -> Vec<Hit> {
+        (0..n).map(|i| hit(&format!("{prefix}{i}"), file)).collect()
+    }
+
+    #[tokio::test]
+    async fn only_the_document_group_is_refetched_past_archived_documents() {
+        let hits = [
+            many("arch", "docs/archive/x.md", 9),
+            many("doc", "docs/x.md", 9),
+            many("code", "src/x.rs", 9),
+        ]
+        .concat();
+        let store = CannedStore::new(hits);
+        let c = client(store.clone());
+        let page = c.search_code("p", "q", two_groups(4)).await.unwrap();
+        assert_eq!(ids(&page), ["code0", "doc0", "code1", "doc1"]);
+        assert_eq!(page.hidden_archived, 9);
+        assert!(!page.more_unseen);
+        // Overfetch is 8: one request for code, then 8 and 16 for documents.
+        assert_eq!(store.requests(), [8, 8, 16]);
+    }
+
+    #[tokio::test]
+    async fn archived_documents_behind_the_places_of_documents_are_not_reported() {
+        let hits = [
+            many("code", "src/x.rs", 9),
+            many("doc", "docs/x.md", 2),
+            many("arch", "docs/archive/x.md", 9),
+        ]
+        .concat();
+        let store = CannedStore::new(hits);
+        let page = client(store.clone())
+            .search_code("p", "q", two_groups(4))
+            .await
+            .unwrap();
+        assert_eq!(ids(&page), ["code0", "doc0", "code1", "doc1"]);
+        assert_eq!(page.hidden_archived, 0, "documents had two places");
+        assert_eq!(store.requests(), [8, 8], "both places were filled");
+    }
+
+    /// The cross-encoder prefers every document here: it may order each group, not empty one.
+    #[cfg(feature = "remote-embed")]
+    #[tokio::test]
+    async fn a_rerank_orders_each_group_and_keeps_the_places() {
+        let mut server = mockito::Server::new_async().await;
+        // The pool alternates: code0, doc0, code1, doc1, code2, doc2, code3, doc3.
+        let scores: Vec<_> = (0..8)
+            .map(|i| serde_json::json!({ "index": i, "score": i as f32 / 10.0 + (i % 2) as f32 }))
+            .collect();
+        server
+            .mock("POST", "/rerank")
+            .with_status(200)
+            .with_header("content-type", "application/json")
+            .with_body(serde_json::Value::from(scores).to_string())
+            .create_async()
+            .await;
+        let hits = [many("code", "src/x.rs", 9), many("doc", "docs/x.md", 9)].concat();
+        let mut c = client(CannedStore::new(hits));
+        c.config.rerank = true;
+        c.reranker = crate::retrieval::reranker::RerankerHttp::with_protocol(
+            server.url(),
+            crate::retrieval::reranker::Protocol::Tei,
+            None,
+        );
+        let page = c.search_code("p", "q", two_groups(4)).await.unwrap();
+        assert_eq!(ids(&page), ["code3", "doc3", "code2", "doc2"]);
+        assert!(!page.rerank_failed);
+        assert!(page.hits.iter().all(|h| h.rerank_score.is_some()));
+    }
+
+    #[tokio::test]
+    async fn tied_hits_come_back_in_one_order_whatever_order_the_store_gives() {
+        // What Qdrant does with three points of one RRF score: the order changes per call.
+        let tied = |id: &str, file: &str, start_line: i64, score: f32| Hit {
+            start_line,
+            score,
+            ..hit(id, file)
+        };
+        let mut hits = vec![
+            tied("top", "src/z.rs", 1, 0.8),
+            tied("b9", "src/b.rs", 9, 0.5),
+            tied("a", "src/a.rs", 40, 0.5),
+            tied("b30", "src/b.rs", 30, 0.5),
+            tied("low", "src/a.rs", 1, 0.3),
+        ];
+        for _ in 0..3 {
+            let page = client(CannedStore::answering(hits.clone()))
+                .search_code("p", "q", SearchOpts::new(5))
+                .await
+                .unwrap();
+            assert_eq!(ids(&page), ["top", "a", "b9", "b30", "low"]);
+            hits[1..4].rotate_left(1);
+        }
     }
 
     #[test]

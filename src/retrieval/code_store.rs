@@ -28,6 +28,36 @@ pub(crate) fn matches_path(scope: &str, file_path: &str) -> bool {
             .is_some_and(|suffix| suffix.starts_with('/'))
 }
 
+/// Which chunks a store query may return.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ChunkKind {
+    #[default]
+    Any,
+    /// Every chunk that is not a document.
+    Code,
+    /// Markdown: payload `language` = [`DOCUMENT_LANGUAGE`].
+    Documents,
+}
+
+/// The payload `language` of a document.
+pub const DOCUMENT_LANGUAGE: &str = "markdown";
+
+impl ChunkKind {
+    /// Whether the kind requires (`Some(true)`) or refuses (`Some(false)`) a document.
+    pub(crate) fn wants_document(self) -> Option<bool> {
+        match self {
+            Self::Any => None,
+            Self::Code => Some(false),
+            Self::Documents => Some(true),
+        }
+    }
+
+    pub(crate) fn allows(self, language: &str) -> bool {
+        self.wants_document()
+            .is_none_or(|wanted| wanted == (language == DOCUMENT_LANGUAGE))
+    }
+}
+
 /// Operations the code-search index + query paths perform against a vector store.
 ///
 /// `collection` names the logical index (e.g. `code_chunks`); the Qdrant impl maps
@@ -55,7 +85,8 @@ pub trait CodeVectorStore: Send + Sync {
         -> Result<()>;
 
     /// Query: hybrid dense+sparse RRF, or pure-dense ANN when `disable_sparse`.
-    /// `exclude_languages` drops hits whose payload `language` is in the list.
+    /// `kind` keeps the chunks of one kind. The store must apply it before `limit`, so that a
+    /// query for the rarer kind is not starved by the other.
     /// `exclude_paths` drops hits whose payload `file_path` is in the list. Used by
     /// worktree search to suppress main's chunks for files the worktree changed;
     /// the worktree's delta project supplies those paths instead. Matching is exact
@@ -72,7 +103,7 @@ pub trait CodeVectorStore: Send + Sync {
         limit: usize,
         bm25_boost: f32,
         disable_sparse: bool,
-        exclude_languages: &[String],
+        kind: ChunkKind,
         exclude_paths: &[String],
         path: Option<&str>,
     ) -> Result<Vec<Hit>>;
@@ -127,7 +158,7 @@ pub trait CodeVectorStore: Send + Sync {
         limit: usize,
         bm25_boost: f32,
         disable_sparse: bool,
-        exclude_languages: &[String],
+        kind: ChunkKind,
         exclude_paths: &[String],
         path: Option<&str>,
     ) -> Result<Vec<Hit>> {
@@ -140,7 +171,7 @@ pub trait CodeVectorStore: Send + Sync {
                 limit,
                 bm25_boost,
                 disable_sparse,
-                exclude_languages,
+                kind,
                 exclude_paths,
                 path,
             )
@@ -156,7 +187,7 @@ pub trait CodeVectorStore: Send + Sync {
                 limit,
                 bm25_boost,
                 disable_sparse,
-                exclude_languages,
+                kind,
                 &[],
                 path,
             )
@@ -351,7 +382,7 @@ impl CodeVectorStore for crate::retrieval::qdrant::QdrantWrap {
         limit: usize,
         bm25_boost: f32,
         disable_sparse: bool,
-        exclude_languages: &[String],
+        kind: ChunkKind,
         exclude_paths: &[String],
         path: Option<&str>,
     ) -> Result<Vec<Hit>> {
@@ -364,7 +395,7 @@ impl CodeVectorStore for crate::retrieval::qdrant::QdrantWrap {
             limit,
             bm25_boost,
             disable_sparse,
-            exclude_languages,
+            kind,
             exclude_paths,
             path,
         )
@@ -392,7 +423,7 @@ impl CodeVectorStore for crate::retrieval::qdrant::QdrantWrap {
         limit: usize,
         bm25_boost: f32,
         disable_sparse: bool,
-        exclude_languages: &[String],
+        kind: ChunkKind,
         exclude_paths: &[String],
         path: Option<&str>,
     ) -> Result<Vec<Hit>> {
@@ -405,7 +436,7 @@ impl CodeVectorStore for crate::retrieval::qdrant::QdrantWrap {
             limit,
             bm25_boost,
             disable_sparse,
-            exclude_languages,
+            kind,
             exclude_paths,
             path,
         )
@@ -605,7 +636,7 @@ mod tests {
             limit: usize,
             _bm25_boost: f32,
             _disable_sparse: bool,
-            exclude_languages: &[String],
+            kind: ChunkKind,
             exclude_paths: &[String],
             path: Option<&str>,
         ) -> Result<Vec<Hit>> {
@@ -614,7 +645,7 @@ mod tests {
                 .lock()
                 .iter()
                 .filter(|(p, _)| p.project_id == project_id)
-                .filter(|(p, _)| !exclude_languages.contains(&p.language))
+                .filter(|(p, _)| kind.allows(&p.language))
                 .filter(|(p, _)| !exclude_paths.contains(&p.file_path))
                 .filter(|(p, _)| path.is_none_or(|scope| matches_path(scope, &p.file_path)))
                 .map(|(p, v)| (cosine(dense, v), p.clone()))
@@ -737,7 +768,7 @@ mod tests {
                 10,
                 3.0,
                 true,
-                &[],
+                ChunkKind::Any,
                 &[],
                 None,
             )
@@ -893,7 +924,7 @@ mod tests {
                 10,
                 3.0,
                 true,
-                &["markdown".to_string()],
+                ChunkKind::Code,
                 &[],
                 None,
             )
@@ -939,7 +970,7 @@ mod tests {
                 10,
                 3.0,
                 true,
-                &[],
+                ChunkKind::Any,
                 &["src/drop.rs".to_string()],
                 None,
             )
@@ -1014,7 +1045,7 @@ mod tests {
                 10,
                 3.0,
                 true,
-                &[],
+                ChunkKind::Any,
                 &["src/dirty.rs".to_string()],
                 None,
             )

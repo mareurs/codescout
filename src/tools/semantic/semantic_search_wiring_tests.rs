@@ -175,8 +175,8 @@ enum Index {
     Normal,
     /// No chunk at all.
     Empty,
-    /// `FLOOD` archived chunks at the query vector and one live chunk away from it:
-    /// every window of a `limit=1` query holds archived chunks only.
+    /// `FLOOD` archived chunks at the query vector and one live document away from it:
+    /// every window of a `limit=1` query for documents holds archived chunks only.
     Flood,
     /// Higher-ranked live chunks before one archived match.
     LiveBeforeArchive(usize),
@@ -196,7 +196,7 @@ async fn run(fx: &Fixture, root: &Path, extra: Value, index: Index) -> Value {
             for i in 0..FLOOD {
                 seed(&store, &format!("docs/archive/a{i}.md"), "markdown").await;
             }
-            seed_with(&store, LIVE, "rust", vec![0.0, 1.0, 0.0]).await;
+            seed_with(&store, "docs/live.md", "markdown", vec![0.0, 1.0, 0.0]).await;
         }
         Index::LiveBeforeArchive(count) => {
             for i in 0..count {
@@ -477,6 +477,177 @@ async fn a_short_page_is_truncated_in_a_worktree_with_a_delta_index() {
     let out = search_with(&fx, json!({ "limit": 1 }), Index::Flood).await;
     assert!(out.get("approximate_note").is_none(), "{out}");
     assert_short_page_is_truncated(&out);
+}
+
+/// Documents that all rank above every code file: `d0` is at the query vector, each later chunk is
+/// farther away, and the first code file comes after the last document.
+async fn seed_documents_above_code(fx: &Fixture, project_id: &str, documents: usize, code: usize) {
+    let store = SqliteVecCodeStore::at(fx.store_dir.clone());
+    let step = |i: usize| vec![1.0, 0.01 * i as f32, 0.0];
+    for i in 0..documents {
+        let file = format!("docs/d{i:02}.md");
+        seed_project(&store, project_id, &file, "markdown", step(i)).await;
+    }
+    for i in 0..code {
+        let file = format!("src/c{i:02}.rs");
+        seed_project(&store, project_id, &file, "rust", step(documents + i)).await;
+    }
+}
+
+fn numbered(prefix: &str, suffix: &str, n: usize) -> Vec<String> {
+    (0..n).map(|i| format!("{prefix}{i:02}{suffix}")).collect()
+}
+
+async fn main_search(fx: &Fixture, extra: Value) -> Value {
+    run(fx, &fx.main, extra, Index::Empty).await
+}
+
+#[tokio::test]
+async fn documents_that_rank_higher_do_not_push_code_off_the_page() {
+    let fx = linked_worktree_with_main_index();
+    seed_documents_above_code(&fx, PROJECT, 12, 12).await;
+
+    let out = main_search(&fx, json!({})).await;
+    let want = [numbered("src/c", ".rs", 5), numbered("docs/d", ".md", 5)].concat();
+    assert_eq!(files(&out), want, "{out}");
+    assert_eq!(out["total"], 10, "`limit` stays the total: {out}");
+
+    // An odd limit gives the spare place to code, so a page of one is a code page.
+    let odd = main_search(&fx, json!({ "limit": 3 })).await;
+    assert_eq!(
+        files(&odd),
+        ["src/c00.rs", "src/c01.rs", "docs/d00.md"],
+        "{odd}"
+    );
+}
+
+#[tokio::test]
+async fn a_group_with_too_few_hits_leaves_its_places_to_the_other() {
+    let few_code = linked_worktree_with_main_index();
+    seed_documents_above_code(&few_code, PROJECT, 12, 2).await;
+    let out = main_search(&few_code, json!({})).await;
+    let want = [numbered("src/c", ".rs", 2), numbered("docs/d", ".md", 8)].concat();
+    assert_eq!(files(&out), want, "{out}");
+
+    let few_documents = linked_worktree_with_main_index();
+    seed_documents_above_code(&few_documents, PROJECT, 2, 12).await;
+    let out = main_search(&few_documents, json!({})).await;
+    let want = [numbered("src/c", ".rs", 8), numbered("docs/d", ".md", 2)].concat();
+    assert_eq!(files(&out), want, "{out}");
+}
+
+#[tokio::test]
+async fn pages_of_two_groups_repeat_no_hit_and_lose_none() {
+    let fx = linked_worktree_with_main_index();
+    seed_documents_above_code(&fx, PROJECT, 11, 4).await;
+    let mut all = Vec::new();
+    // Page sizes differ on purpose: a caller may change `limit` between two pages.
+    for limit in [3, 1, 4, 2, 5, 3] {
+        let page = main_search(&fx, json!({ "limit": limit, "offset": all.len() })).await;
+        let page = files(&page);
+        assert!(
+            page.is_sorted_by_key(|f| f.ends_with(".md")),
+            "code comes first on every page: {page:?}"
+        );
+        all.extend(page);
+    }
+    all.sort();
+    let want = [numbered("docs/d", ".md", 11), numbered("src/c", ".rs", 4)].concat();
+    assert_eq!(all, want);
+}
+
+#[tokio::test]
+async fn a_path_scope_with_one_kind_fills_the_page_with_it() {
+    let fx = linked_worktree_with_main_index();
+    seed_documents_above_code(&fx, PROJECT, 12, 12).await;
+    let docs = main_search(&fx, json!({ "path": "docs", "limit": 6 })).await;
+    assert_eq!(files(&docs), numbered("docs/d", ".md", 6), "{docs}");
+    let code = main_search(&fx, json!({ "path": "src", "limit": 6 })).await;
+    assert_eq!(files(&code), numbered("src/c", ".rs", 6), "{code}");
+}
+
+#[tokio::test]
+async fn both_groups_of_a_worktree_read_main_and_its_delta() {
+    const CHANGED_DOC: &str = "docs/d00.md";
+    let fx = linked_worktree_with_main_index();
+    crate::retrieval::index_state::write_index_state_with_dirty(
+        &fx.wt,
+        &["src/c00.rs".to_string(), CHANGED_DOC.to_string()],
+        crate::retrieval::index_state::ModelStamp::Preserve,
+        &[],
+    )
+    .unwrap();
+    seed_documents_above_code(&fx, PROJECT, 12, 12).await;
+    // The delta holds the changed files, now the farthest of their kind that still fit the page.
+    let store = SqliteVecCodeStore::at(fx.store_dir.clone());
+    let (_, delta) = crate::retrieval::sync::worktree_ids(&fx.main, &fx.wt);
+    seed_project(&store, &delta, "src/c00.rs", "rust", vec![1.0, 0.135, 0.0]).await;
+    seed_project(
+        &store,
+        &delta,
+        CHANGED_DOC,
+        "markdown",
+        vec![1.0, 0.015, 0.0],
+    )
+    .await;
+
+    let out = search_with(&fx, json!({ "limit": 6 }), Index::Empty).await;
+    assert_eq!(
+        files(&out),
+        [
+            "src/c01.rs",
+            "src/c00.rs",
+            "src/c02.rs",
+            "docs/d01.md",
+            CHANGED_DOC,
+            "docs/d02.md"
+        ],
+        "each group ranks main and the delta as one list: {out}"
+    );
+}
+
+#[tokio::test]
+async fn the_text_answer_names_the_two_groups() {
+    use super::semantic_search::format_semantic_search;
+    let fx = linked_worktree_with_main_index();
+    seed_documents_above_code(&fx, PROJECT, 2, 2).await;
+    let text = format_semantic_search(&main_search(&fx, json!({})).await);
+    let at = |needle: &str| {
+        text.find(needle)
+            .unwrap_or_else(|| panic!("{needle}: {text}"))
+    };
+    assert!(at("\n  Code:") < at("src/c00.rs"), "{text}");
+    assert!(at("src/c01.rs") < at("\n  Documents:"), "{text}");
+    assert!(at("\n  Documents:") < at("docs/d00.md"), "{text}");
+
+    let one = format_semantic_search(&main_search(&fx, json!({ "include_docs": false })).await);
+    assert!(!one.contains("Code:"), "one kind needs no heading: {one}");
+}
+
+#[tokio::test]
+async fn a_failed_rerank_is_named_and_the_switch_is_not_advised() {
+    let fx = linked_worktree_with_main_index();
+    seed_documents_above_code(&fx, PROJECT, 2, 2).await;
+    let store = Arc::new(SqliteVecCodeStore::at(fx.store_dir.clone()));
+    let mut client = client_with_store_and_embedder(store, Arc::new(ConstEmbedder), Some(3));
+    client.config.rerank = true;
+    #[cfg(feature = "remote-embed")]
+    {
+        // Port 1 refuses the connection at once.
+        client.reranker = crate::retrieval::reranker::RerankerHttp::new("http://127.0.0.1:1");
+    }
+    let ctx = ctx_for(&fx.main).await;
+    let input = json!({ "query": "anything" });
+    for dense_only in [false, true] {
+        client.config.disable_sparse = dense_only;
+        let prepared = prepare(&input, &ctx).await.unwrap();
+        let out = execute(&input, &ctx, &client, prepared).await.unwrap();
+        assert_eq!(files(&out).len(), 4, "the search still answers: {out}");
+        assert_eq!(out["results"][0]["score"].is_number(), dense_only, "{out}");
+        let note = out["score_note"].as_str().expect("score_note");
+        assert!(note.contains("rerank did not run"), "{note}");
+        assert!(!note.contains("Set CODESCOUT_RERANK=1"), "{note}");
+    }
 }
 
 /// A workspace `proj` with the members `worker`, `worker-old` and `proj` (named like the root),

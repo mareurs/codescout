@@ -10,7 +10,8 @@
 //!   depends on rank position only, so it is `1 / (1 + rank)` for an index of three chunks
 //!   and for one of half a million. It cannot tell a match from filler, so it is not shown.
 //!
-//! When no result carries a score, the response says why in `score_note`.
+//! When no result carries a score, or a rerank that was asked for did not run, the response says
+//! why in `score_note`.
 //! Finding A-014 (`docs/issues/archive/2026-11-17-semantic-search-limit-has-no-clamp-or-refusal-and-results-carry-no-score.md`).
 
 use crate::retrieval::search::Hit;
@@ -19,11 +20,24 @@ use serde_json::{json, Value};
 /// Why a response has no `score` on its results.
 pub(super) const NO_SCORE_NOTE: &str = "results carry no score: this stack ranks by rank fusion (RRF), where a score depends only on rank position and cannot tell a match from filler. Set CODESCOUT_RERANK=1 to rank with a cross-encoder, which gives each result a relevance score at the cost of extra latency per query.";
 
+/// Why a rerank that the operator asked for left no trace on the page.
+const RERANK_FAILED: &str = "the rerank did not run: CODESCOUT_RERANK is on, but the reranker at CODESCOUT_RERANKER_URL gave no answer";
+
 /// Add `score` to each item of `out["results"]` when the hits carry a relevance score, else
 /// add `score_note`. `hits` must be the hits `out` was built from, in the same order.
-pub(super) fn stamp_scores(out: &mut Value, hits: &[Hit], dense_only: bool) {
+/// `rerank_failed` ([`crate::retrieval::search::SearchPage::rerank_failed`]) replaces the advice
+/// to switch the reranker on, and is said on a scored page too: its scores are similarities.
+pub(super) fn stamp_scores(out: &mut Value, hits: &[Hit], dense_only: bool, rerank_failed: bool) {
     if hits.is_empty() {
         return;
+    }
+    if rerank_failed {
+        let kept = if dense_only {
+            "Results keep the similarity order, and `score` is that similarity."
+        } else {
+            "Results keep the rank-fusion (RRF) order and carry no score."
+        };
+        out["score_note"] = json!(format!("{RERANK_FAILED}. {kept}"));
     }
     // One scale per page: a page that mixes cross-encoder and similarity scores would put two
     // meanings in one column, so a page where only some hits were reranked shows none.
@@ -35,7 +49,9 @@ pub(super) fn stamp_scores(out: &mut Value, hits: &[Hit], dense_only: bool) {
         None
     };
     let Some(values) = values else {
-        out["score_note"] = json!(NO_SCORE_NOTE);
+        if !rerank_failed {
+            out["score_note"] = json!(NO_SCORE_NOTE);
+        }
         return;
     };
     let Some(items) = out["results"].as_array_mut() else {
@@ -103,7 +119,7 @@ mod tests {
     fn a_dense_only_stack_scores_each_result_with_its_similarity() {
         let hits = [hit(0.9231, None), hit(0.5, None)];
         let mut out = response(&hits);
-        stamp_scores(&mut out, &hits, true);
+        stamp_scores(&mut out, &hits, true, false);
         assert_eq!(scores(&out), vec![Some(0.9231), Some(0.5)]);
         assert!(
             out.get("score_note").is_none(),
@@ -115,7 +131,7 @@ mod tests {
     fn the_score_sits_before_content_so_content_stays_the_last_field() {
         let hits = [hit(0.75, None)];
         let mut out = response(&hits);
-        stamp_scores(&mut out, &hits, true);
+        stamp_scores(&mut out, &hits, true, false);
         let keys: Vec<&str> = out["results"][0]
             .as_object()
             .unwrap()
@@ -130,7 +146,7 @@ mod tests {
     fn a_score_is_rounded_to_four_decimals() {
         let hits = [hit(0.123_456_79, None)];
         let mut out = response(&hits);
-        stamp_scores(&mut out, &hits, true);
+        stamp_scores(&mut out, &hits, true, false);
         assert_eq!(scores(&out), vec![Some(0.1235)]);
     }
 
@@ -138,7 +154,7 @@ mod tests {
     fn the_hybrid_stack_shows_no_score_and_says_why() {
         let hits = [hit(0.5, None), hit(0.333, None)];
         let mut out = response(&hits);
-        stamp_scores(&mut out, &hits, false);
+        stamp_scores(&mut out, &hits, false, false);
         assert_eq!(scores(&out), vec![None, None]);
         let note = out["score_note"].as_str().expect("score_note");
         assert!(note.contains("CODESCOUT_RERANK"), "note: {note}");
@@ -148,7 +164,7 @@ mod tests {
     fn a_reranked_hybrid_stack_shows_the_cross_encoder_score() {
         let hits = [hit(0.5, Some(0.91)), hit(0.333, Some(0.12))];
         let mut out = response(&hits);
-        stamp_scores(&mut out, &hits, false);
+        stamp_scores(&mut out, &hits, false, false);
         assert_eq!(scores(&out), vec![Some(0.91), Some(0.12)]);
         assert!(out.get("score_note").is_none());
     }
@@ -157,7 +173,7 @@ mod tests {
     fn the_cross_encoder_score_wins_over_the_similarity_on_a_dense_only_stack() {
         let hits = [hit(0.4, Some(0.88))];
         let mut out = response(&hits);
-        stamp_scores(&mut out, &hits, true);
+        stamp_scores(&mut out, &hits, true, false);
         assert_eq!(scores(&out), vec![Some(0.88)]);
     }
 
@@ -166,7 +182,7 @@ mod tests {
         // Two scales in one page would make the numbers compare across meanings.
         let hits = [hit(0.5, Some(0.9)), hit(0.333, None)];
         let mut out = response(&hits);
-        stamp_scores(&mut out, &hits, false);
+        stamp_scores(&mut out, &hits, false, false);
         assert_eq!(scores(&out), vec![None, None]);
         assert!(out.get("score_note").is_some());
     }
@@ -174,7 +190,7 @@ mod tests {
     #[test]
     fn an_empty_page_gets_neither_a_score_nor_a_note() {
         let mut out = response(&[]);
-        stamp_scores(&mut out, &[], false);
+        stamp_scores(&mut out, &[], false, false);
         assert!(out.get("score_note").is_none());
     }
 }

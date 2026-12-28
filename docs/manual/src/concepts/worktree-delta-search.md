@@ -102,6 +102,10 @@ by score depends on the backend:
 So the tool layer asks for "these two projects, with these exclusions on the
 first" and stays backend-agnostic; each store decides how to satisfy it.
 
+With documents included (the default), this union is asked for twice: once for
+code and once for documents. Each group is one ranking over both projects, and
+the two groups are never merged by score.
+
 ## Response fields
 
 The response can carry up to three extra, purely informational string

@@ -32,8 +32,8 @@ The model is selected by `onboarding` based on your hardware (Ollama availabilit
 The vectors are stored in `.codescout/embeddings.db`.
 
 **3. Search** — Your query is embedded with the same model and compared to every
-stored chunk using cosine similarity. The closest chunks are returned, ranked by
-score.
+stored chunk using cosine similarity. The closest chunks are returned: code first,
+then documents, each group ranked by score.
 
 The index is incremental. On subsequent `codescout index` calls, only files that
 changed since the last run are re-embedded — detected via git diff, then file

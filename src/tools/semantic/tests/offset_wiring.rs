@@ -1,6 +1,6 @@
 //! `semantic_search` applies the `offset` rules of `super::super::offset` itself.
 //!
-//! The unit tests in `offset.rs` prove `resolve_offset` and `skip_offset` right. They cannot
+//! The unit tests in `offset.rs` prove `resolve_offset` and `turn_to_page` right. They cannot
 //! see whether `SemanticSearch::call` still calls them: removing the call leaves every one of
 //! them green. These go through the tool.
 //!

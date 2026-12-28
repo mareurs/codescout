@@ -602,7 +602,9 @@ async fn find_semantic_anchors(
         // raw RRF. Falls back to RRF score automatically if the reranker is
         // unavailable.
         rerank: true,
-        exclude_languages: vec!["markdown".to_string()],
+        chunks: crate::retrieval::search::Chunks::One(
+            crate::retrieval::code_store::ChunkKind::Code,
+        ),
         exclude_paths: Vec::new(),
         path: member_prefix.clone(),
         archived: Default::default(),
