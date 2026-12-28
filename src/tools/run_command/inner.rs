@@ -174,7 +174,12 @@ pub(super) fn outside_project_hint(dir: &Path) -> String {
     }
 }
 
-fn resolve_work_dir(root: &Path, cwd_param: Option<&str>) -> anyhow::Result<std::path::PathBuf> {
+/// Resolve `cwd_param` against `root` and enforce containment (project root or platform temp dir).
+/// Shared by both the non-interactive (`inner.rs`) and interactive (`interactive.rs`) paths.
+pub(super) fn resolve_work_dir(
+    root: &Path,
+    cwd_param: Option<&str>,
+) -> anyhow::Result<std::path::PathBuf> {
     let Some(rel) = cwd_param else {
         return Ok(root.to_path_buf());
     };

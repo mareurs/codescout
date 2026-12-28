@@ -75,18 +75,9 @@ pub(crate) async fn run_command_interactive(
         .into());
     }
 
-    // Resolve working directory.
-    let work_dir = if let Some(rel) = cwd_param {
-        let candidate = root.join(rel);
-        candidate.canonicalize().map_err(|e| {
-            RecoverableError::with_hint(
-                format!("cwd '{rel}' is not a valid directory: {e}"),
-                "Provide a relative path to an existing subdirectory of the project.",
-            )
-        })?
-    } else {
-        root.to_path_buf()
-    };
+    // Resolve working directory through the shared containment helper used by the
+    // non-interactive path so both modes enforce the exact same boundaries.
+    let work_dir = super::inner::resolve_work_dir(root, cwd_param)?;
 
     // Shell preflight — same contract as the non-interactive path: after the
     // policy gates, before the spawn. See WIN-36.

@@ -6687,6 +6687,357 @@ async fn child_exit_waits_once_both_pipes_are_closed_and_only_that_long() {
     let _ = lingering.kill().await;
 }
 
+/// Minimal MCP server handler used solely to obtain a live `Peer<RoleServer>` in tests so
+/// `run_command` with `interactive: true` passes its elicitation-peer gate and exercises the
+/// real `run_command_interactive` path.
+#[cfg(unix)]
+#[derive(Clone, Default)]
+struct TestInteractivePeerServer;
+
+#[cfg(unix)]
+impl rmcp::ServerHandler for TestInteractivePeerServer {}
+
+/// Keeps the in-process duplex transport, client responder task, and running rmcp service alive
+/// while a test runs.
+#[cfg(unix)]
+struct TestPeerGuard {
+    _running: rmcp::service::RunningService<rmcp::service::RoleServer, TestInteractivePeerServer>,
+    client_task: tokio::task::JoinHandle<()>,
+}
+
+#[cfg(unix)]
+impl Drop for TestPeerGuard {
+    fn drop(&mut self) {
+        self.client_task.abort();
+    }
+}
+
+#[cfg(unix)]
+async fn attach_test_peer(ctx: &mut ToolContext) -> TestPeerGuard {
+    use rmcp::ServiceExt;
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+    let (near, far) = tokio::io::duplex(16 * 1024);
+    let serving = tokio::spawn(async move {
+        TestInteractivePeerServer
+            .serve(tokio::io::split(far))
+            .await
+            .unwrap()
+    });
+    let (read, mut write) = tokio::io::split(near);
+    let hello = json!({
+        "jsonrpc": "2.0",
+        "id": 0,
+        "method": "initialize",
+        "params": {
+            "protocolVersion": "2025-06-18",
+            "capabilities": {"elicitation": {"form": {}}},
+            "clientInfo": {"name": "test-client", "version": "1"}
+        }
+    });
+    write
+        .write_all(format!("{hello}\n").as_bytes())
+        .await
+        .unwrap();
+    write.flush().await.unwrap();
+    let mut reader = BufReader::new(read);
+    let mut answer = String::new();
+    reader.read_line(&mut answer).await.unwrap();
+    let done = json!({"jsonrpc": "2.0", "method": "notifications/initialized"});
+    write
+        .write_all(format!("{done}\n").as_bytes())
+        .await
+        .unwrap();
+    write.flush().await.unwrap();
+    let running = serving.await.unwrap();
+    ctx.peer = Some(running.peer().clone());
+
+    // Answer any `elicitation/create` requests so interactive tests cannot hang if a short
+    // command pauses past the 150 ms settle window under load. Sending `"\n"` (non-empty) keeps
+    // a slow-starting `pwd` alive into the next drain round instead of cancelling it.
+    let client_task = tokio::spawn(async move {
+        let mut line = String::new();
+        loop {
+            line.clear();
+            match reader.read_line(&mut line).await {
+                Ok(0) | Err(_) => break,
+                Ok(_) => {
+                    let Ok(msg) = serde_json::from_str::<Value>(&line) else {
+                        continue;
+                    };
+                    if msg.get("method").and_then(Value::as_str) == Some("elicitation/create") {
+                        let reply = json!({
+                            "jsonrpc": "2.0",
+                            "id": msg["id"],
+                            "result": {
+                                "action": "accept",
+                                "content": { "input": "\n" }
+                            }
+                        });
+                        if write
+                            .write_all(format!("{reply}\n").as_bytes())
+                            .await
+                            .is_err()
+                            || write.flush().await.is_err()
+                        {
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+    });
+
+    TestPeerGuard {
+        _running: running,
+        client_task,
+    }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn interactive_run_command_rejects_cwd_escaping_project_root() {
+    use std::time::Duration;
+    let (dir, mut ctx) = project_ctx().await;
+    let _peer = attach_test_peer(&mut ctx).await;
+    let outside = std::fs::canonicalize("/var").unwrap();
+
+    // 1. Absolute path outside the project root (and outside platform temp dir).
+    let err = tokio::time::timeout(
+        Duration::from_secs(10),
+        RunCommand.call(
+            json!({ "command": "pwd", "cwd": "/var", "interactive": true }),
+            &ctx,
+        ),
+    )
+    .await
+    .expect("interactive call timed out")
+    .expect_err("interactive mode must refuse absolute cwd outside project root");
+    let rec = err
+        .downcast_ref::<crate::error::RecoverableError>()
+        .expect("should be RecoverableError");
+    assert!(
+        rec.message.contains("escapes project root"),
+        "expected escapes project root, got: {}",
+        rec.message
+    );
+    let hint = rec.hint().unwrap_or_default();
+    let expected_cd = format!("`cd {} &&`", outside.display());
+    assert!(
+        hint.contains(&expected_cd) && !hint.contains("workspace="),
+        "interactive hint should match normal path (expected {expected_cd}), got: {hint}"
+    );
+
+    // 2. Relative traversal (`../../...var`) escaping the project root.
+    let depth = dir.path().canonicalize().unwrap().components().count();
+    let rel_to_var = format!("{}var", "../".repeat(depth));
+    let err = tokio::time::timeout(
+        Duration::from_secs(10),
+        RunCommand.call(
+            json!({ "command": "pwd", "cwd": rel_to_var, "interactive": true }),
+            &ctx,
+        ),
+    )
+    .await
+    .expect("interactive call timed out")
+    .expect_err("interactive mode must refuse relative traversal escaping project root");
+    let rec = err
+        .downcast_ref::<crate::error::RecoverableError>()
+        .expect("should be RecoverableError");
+    assert!(
+        rec.message.contains("escapes project root"),
+        "expected escapes project root for traversal, got: {}",
+        rec.message
+    );
+
+    // 3. Symlink inside the project root pointing outside the root.
+    std::os::unix::fs::symlink("/var", dir.path().join("escape_link")).unwrap();
+    let err = tokio::time::timeout(
+        Duration::from_secs(10),
+        RunCommand.call(
+            json!({ "command": "pwd", "cwd": "escape_link", "interactive": true }),
+            &ctx,
+        ),
+    )
+    .await
+    .expect("interactive call timed out")
+    .expect_err("interactive mode must refuse symlink escaping project root");
+    let rec = err
+        .downcast_ref::<crate::error::RecoverableError>()
+        .expect("should be RecoverableError");
+    assert!(
+        rec.message.contains("escapes project root"),
+        "expected escapes project root for symlink, got: {}",
+        rec.message
+    );
+
+    // 4. Nonexistent subdirectory returns the same RecoverableError.
+    let err = tokio::time::timeout(
+        Duration::from_secs(10),
+        RunCommand.call(
+            json!({ "command": "pwd", "cwd": "does-not-exist", "interactive": true }),
+            &ctx,
+        ),
+    )
+    .await
+    .expect("interactive call timed out")
+    .expect_err("interactive mode must refuse nonexistent cwd");
+    let rec = err
+        .downcast_ref::<crate::error::RecoverableError>()
+        .expect("should be RecoverableError");
+    assert!(
+        rec.message.contains("is not a valid directory"),
+        "expected not a valid directory, got: {}",
+        rec.message
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn interactive_run_command_allows_root_and_contained_subdirectory() {
+    use std::time::Duration;
+    let (dir, mut ctx) = project_ctx().await;
+    let _peer = attach_test_peer(&mut ctx).await;
+    let canon_root = dir.path().canonicalize().unwrap();
+    let sub = dir.path().join("sub");
+    std::fs::create_dir_all(&sub).unwrap();
+    let canon_sub = sub.canonicalize().unwrap();
+
+    // Omitted cwd -> project root.
+    let res = tokio::time::timeout(
+        Duration::from_secs(10),
+        RunCommand.call(json!({ "command": "pwd", "interactive": true }), &ctx),
+    )
+    .await
+    .expect("interactive call timed out")
+    .unwrap();
+    assert_eq!(res["exit_code"], 0, "{res}");
+    assert_eq!(
+        std::path::Path::new(res["stdout"].as_str().unwrap().trim())
+            .canonicalize()
+            .unwrap(),
+        canon_root
+    );
+
+    // Explicit "." -> project root.
+    let res = tokio::time::timeout(
+        Duration::from_secs(10),
+        RunCommand.call(
+            json!({ "command": "pwd", "cwd": ".", "interactive": true }),
+            &ctx,
+        ),
+    )
+    .await
+    .expect("interactive call timed out")
+    .unwrap();
+    assert_eq!(res["exit_code"], 0, "{res}");
+    assert_eq!(
+        std::path::Path::new(res["stdout"].as_str().unwrap().trim())
+            .canonicalize()
+            .unwrap(),
+        canon_root
+    );
+
+    // Valid subdirectory "sub" -> passes containment and runs inside sub.
+    let res = tokio::time::timeout(
+        Duration::from_secs(10),
+        RunCommand.call(
+            json!({ "command": "pwd", "cwd": "sub", "interactive": true }),
+            &ctx,
+        ),
+    )
+    .await
+    .expect("interactive call timed out")
+    .unwrap();
+    assert_eq!(res["exit_code"], 0, "{res}");
+    assert_eq!(
+        std::path::Path::new(res["stdout"].as_str().unwrap().trim())
+            .canonicalize()
+            .unwrap(),
+        canon_sub
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn interactive_run_command_cwd_containment_honors_locked_project_and_workspace_override() {
+    use std::time::Duration;
+    let (dir_default, mut ctx) = project_ctx().await;
+    let _peer = attach_test_peer(&mut ctx).await;
+    let outside = std::fs::canonicalize("/var").unwrap();
+
+    // Under --locked-project, an escaping cwd is refused with the locked hint (no workspace pin,
+    // no leading `cd`), identical to the non-interactive path.
+    let err = tokio::time::timeout(
+        Duration::from_secs(10),
+        crate::tools::invocation_context::scope_locked_project(
+            Some(dir_default.path().to_path_buf()),
+            RunCommand.call(
+                json!({ "command": "pwd", "cwd": "/var", "interactive": true }),
+                &ctx,
+            ),
+        ),
+    )
+    .await
+    .expect("interactive call timed out")
+    .expect_err("locked interactive mode must refuse escaping cwd");
+    let rec = err
+        .downcast_ref::<crate::error::RecoverableError>()
+        .expect("should be RecoverableError");
+    let hint = rec.hint().unwrap_or_default();
+    assert!(rec.message.contains("escapes project root"), "{rec:?}");
+    assert!(
+        hint.contains("subdirectory within the project")
+            && !hint.contains("workspace")
+            && !hint.contains(&format!("cd {}", outside.display()))
+            && !hint.contains("cd /var"),
+        "locked interactive hint must not offer workspace or cd escape, got: {hint}"
+    );
+
+    // With workspace_override pinned to another workspace, interactive cwd resolves and enforces
+    // containment against the pinned root rather than the session default.
+    let dir_pinned = tempdir().unwrap();
+    std::fs::create_dir_all(dir_pinned.path().join(".codescout")).unwrap();
+    let pinned_sub = dir_pinned.path().join("pinned_sub");
+    std::fs::create_dir_all(&pinned_sub).unwrap();
+    let canon_pinned = dir_pinned.path().canonicalize().unwrap();
+    let canon_pinned_sub = pinned_sub.canonicalize().unwrap();
+    ctx.workspace_override = Some(canon_pinned);
+
+    let res = tokio::time::timeout(
+        Duration::from_secs(10),
+        RunCommand.call(
+            json!({ "command": "pwd", "cwd": "pinned_sub", "interactive": true }),
+            &ctx,
+        ),
+    )
+    .await
+    .expect("interactive call timed out")
+    .unwrap();
+    assert_eq!(res["exit_code"], 0, "{res}");
+    assert_eq!(
+        std::path::Path::new(res["stdout"].as_str().unwrap().trim())
+            .canonicalize()
+            .unwrap(),
+        canon_pinned_sub
+    );
+
+    let err = tokio::time::timeout(
+        Duration::from_secs(10),
+        RunCommand.call(
+            json!({ "command": "pwd", "cwd": "/var", "interactive": true }),
+            &ctx,
+        ),
+    )
+    .await
+    .expect("interactive call timed out")
+    .expect_err("pinned interactive mode must still refuse escaping cwd");
+    let rec = err
+        .downcast_ref::<crate::error::RecoverableError>()
+        .expect("should be RecoverableError");
+    assert!(rec.message.contains("escapes project root"), "{rec:?}");
+}
+
 #[test]
 fn the_compact_summary_names_a_redaction_and_stays_silent_without_one() {
     use super::output::format_run_command;
