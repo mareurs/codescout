@@ -18,6 +18,8 @@ status_since: 2026-12-27
 
 **Seen:** 2026-12-28, probed in bash 5.3 with `codescout` replaced by a printing function, on the JavaScript twin of the gate (the companion plugin's pre-tool guard). The Rust scan (`strip_heredoc_bodies`, `heredoc_opener`, `door_shell_hazard` in `src/util/path_security.rs`) has the same pattern and toggle by reading; it was not run.
 
+**More shapes, reported by the review and the build of the twin on 2026-12-28 (not run again here):** `echo $'don\'t'` or `"$(echo "it's")"` before the door call; an apostrophe in a `<<\A` body; `# <<EOF` directly above a real `<<EOF`; a door call inside `"$(…)"`; `--body` + backslash-newline + `"…"`; a JSON word glued from single-quoted and double-quoted parts; a quoted opener whose line leaves a quote open, then a live JSON word; `<<` + backslash-newline + `EOF`; a quoted word that holds `cat <<EOF` with an indented `EOF`, which hides a later door call.
+
 **Field:** no case known. Each needs a rare shape together with a forgotten quote.
 
 **Wanted:** the scan skips quoted text and comments when it looks for an opener, and takes any delimiter word. Fix both guards together.
