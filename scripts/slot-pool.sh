@@ -302,7 +302,7 @@ checkout_target_tend() {
 #
 # THE CONFIG FILE IS PARSED, NEVER SOURCED. It lives in the operator's home and holds paths, so
 # sourcing it would run whatever a line says (`CODESCOUT_GATE_RAM_SLOTS=$(...)`). Each line is
-# matched against a fixed shape and only the eleven CODESCOUT_GATE_RAM_* keys are read; any other
+# matched against a fixed shape and only the ten CODESCOUT_GATE_RAM_* keys are read; any other
 # line is ignored. An environment value of the same name wins over the file's.
 #
 # TEST SEAMS (the suite sets them; CI has no zram device): `findmnt` is resolved through PATH;
@@ -311,7 +311,7 @@ checkout_target_tend() {
 # ---------------------------------------------------------------------------------------
 
 # ram_tier_load_config <who> — read the config. Returns 0, and sets RAM_POOL RAM_SLOTS
-# RAM_GROWTH_MB RAM_COLD_MB RAM_MEM_FLOOR_MB RAM_IDLE_MIN RAM_CARGO_ENV RAM_CEILING_MB RAM_INCR_SLOTS RAM_WAIT_S RAM_SWAP_MB, when a pool is named
+# RAM_GROWTH_MB RAM_COLD_MB RAM_MEM_FLOOR_MB RAM_IDLE_MIN RAM_CARGO_ENV RAM_CEILING_MB RAM_INCR_SLOTS RAM_WAIT_S, when a pool is named
 # and every value is valid. Returns 1 otherwise: with RAM_SKIP set when something is wrong
 # (a line that is not KEY=VALUE, a value that is not a whole number, a relative pool path),
 # and RAM_SKIP empty when the tier is simply not configured. A numeric value is read as
@@ -321,7 +321,7 @@ ram_tier_load_config() {
     local who="$1" cfgdir="${XDG_CONFIG_HOME:-${HOME:+$HOME/.config}}" file=""
     local shape='^CODESCOUT_GATE_RAM_[A-Z_]+=[^[:space:]]*$'
     local -A fromfile=() value=() default=([POOL]="" [SLOTS]=2 [GROWTH_MB]=4096 [COLD_MB]=10240
-        [MEM_FLOOR_MB]=12288 [IDLE_MIN]=60 [CARGO_ENV]=1 [CEILING_MB]=20480 [INCR_SLOTS]=1 [WAIT_S]=300 [SWAP_MB]=256)
+        [MEM_FLOOR_MB]=12288 [IDLE_MIN]=60 [CARGO_ENV]=1 [CEILING_MB]=20480 [INCR_SLOTS]=1 [WAIT_S]=300)
     local line key name var n=0
     RAM_SKIP=""
     # No XDG_CONFIG_HOME and no HOME (an `env -i` run) leaves no directory, so no file: the
@@ -344,7 +344,7 @@ ram_tier_load_config() {
             fi
         done < "$file"
     fi
-    for name in POOL SLOTS GROWTH_MB COLD_MB MEM_FLOOR_MB IDLE_MIN CARGO_ENV CEILING_MB INCR_SLOTS WAIT_S SWAP_MB; do
+    for name in POOL SLOTS GROWTH_MB COLD_MB MEM_FLOOR_MB IDLE_MIN CARGO_ENV CEILING_MB INCR_SLOTS WAIT_S; do
         var="CODESCOUT_GATE_RAM_$name"
         value[$name]="${default[$name]}"
         [ -z "${fromfile[$var]+set}" ] || value[$name]="${fromfile[$var]}"
@@ -356,7 +356,7 @@ ram_tier_load_config() {
         *) RAM_SKIP="$who: RAM tier skipped: CODESCOUT_GATE_RAM_POOL must be an absolute path, got '${value[POOL]}'"
            return 1 ;;
     esac
-    for name in SLOTS GROWTH_MB COLD_MB MEM_FLOOR_MB IDLE_MIN CARGO_ENV CEILING_MB INCR_SLOTS WAIT_S SWAP_MB; do
+    for name in SLOTS GROWTH_MB COLD_MB MEM_FLOOR_MB IDLE_MIN CARGO_ENV CEILING_MB INCR_SLOTS WAIT_S; do
         if ! [[ "${value[$name]}" =~ ^[0-9]{1,12}$ ]]; then
             RAM_SKIP="$who: RAM tier skipped: CODESCOUT_GATE_RAM_$name must be a whole number (1 to 12 digits), got '${value[$name]}'"
             return 1
@@ -374,7 +374,7 @@ ram_tier_load_config() {
     RAM_COLD_MB=$((10#${value[COLD_MB]})); RAM_MEM_FLOOR_MB=$((10#${value[MEM_FLOOR_MB]}))
     RAM_IDLE_MIN=$((10#${value[IDLE_MIN]})); RAM_CARGO_ENV=$((10#${value[CARGO_ENV]}))
     RAM_CEILING_MB=$((10#${value[CEILING_MB]})); RAM_INCR_SLOTS=$((10#${value[INCR_SLOTS]}))
-    RAM_WAIT_S=$((10#${value[WAIT_S]})); RAM_SWAP_MB=$((10#${value[SWAP_MB]}))
+    RAM_WAIT_S=$((10#${value[WAIT_S]}))
 }
 
 # ram_mmstat_field <n> — print field <n> (1-based) of the first line of $RAM_MMSTAT.
@@ -422,24 +422,6 @@ ram_tier_check_floor() {
         RAM_SKIP="$who: RAM tier skipped: MemAvailable ${avail}M is below the ${RAM_MEM_FLOOR_MB}M floor (CODESCOUT_GATE_RAM_MEM_FLOOR_MB)"
         return 1
     fi
-}
-
-# PRESSURE THAT MemAvailable DOES NOT SHOW. On 2026-12-29 swap grew from 0.2 to 30 GiB, 15 GiB of it on the SSD, while
-# MemAvailable stayed at 59 GiB or more. So the evictor also compares the swap in use on devices other than zram with
-# its last run, and leaves the mark $RAM_POOL/.disk-swap-growing while it grows; a lease reads the mark.
-
-# ram_disk_swap_mb — print the MiB of swap in use on devices other than zram; nothing when unreadable.
-ram_disk_swap_mb() {
-    awk 'NR > 1 && $1 !~ /\/zram[0-9]+$/ { s += $4 } END { if (NR) print int(s / 1024) }' \
-        "${CODESCOUT_GATE_RAM_SWAPS:-/proc/swaps}" 2>/dev/null
-}
-
-# ram_disk_swap_growing — true when the evictor's mark is less than 2 minutes old: an evictor that stopped leaves no
-# mark that blocks the tier for good.
-ram_disk_swap_growing() {
-    local m
-    m="$(stat -c %Y -- "$RAM_POOL/.disk-swap-growing" 2>/dev/null)" || return 1
-    [ $(($(date +%s) - m)) -lt 120 ]
 }
 
 # ram_slots_by_age [skip] — print "<mtime of the lessee stamp, 0 for none> <n>" for each RAM slot that has a lock file
@@ -1389,10 +1371,6 @@ ram_lease_unnamed() {
     local who="$1" disk_pool="$GATE_POOL" rc=0
     RAM_SKIP=""; RAM_BUSY=0
     ram_tier_check_mount "$who" || return 1
-    if ram_disk_swap_growing; then
-        RAM_SKIP="$who: RAM tier skipped: the swap in use on disk is growing (CODESCOUT_GATE_RAM_SWAP_MB)"
-        RAM_BUSY=1; return 1
-    fi
     lease_ram_target "$who" "" "$(ram_slot_order)" || return 1
     ram_slot_ceiling "$who"
     lease_evict_lessee "$who"

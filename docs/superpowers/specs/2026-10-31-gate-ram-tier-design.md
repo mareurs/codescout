@@ -106,7 +106,7 @@ Other ideas considered and dropped: (1) a bigger sccache cap, because the measur
 - An unnamed lease reserves the growth of every held slot against `MemAvailable`, not only against the zram budgets.
 - When memory is short, idle slots are emptied one at a time, the one leased longest ago first, until it is enough.
 - When the tier is still busy, the lease waits up to `CODESCOUT_GATE_RAM_WAIT_S` (300 s), then uses the disk pool.
-- The evictor runs every 30 s, and growth of the swap in use on disk counts as pressure too.
+- The evictor runs every 30 s. Growth of the swap in use on disk was tried as a second sign of pressure and removed the same day: it grew by 1 to 3 GiB in 30 s with 48 GiB or more of memory free, and the rule emptied five slots in 13 minutes for nothing.
 
 tmpfs was measured against zram on the same day. A `--lib` incremental rebuild took 32.1 s on tmpfs, 37.2 s on zram and 32.7 s on disk (mean of 4). A workspace rebuild took 158.2, 156.4 and 159.8 s (mean of 3, with peer builds running). zram held its data in 2.57 times less RAM, so tmpfs was not taken. Current rules: `docs/conventions/gate-ram-tier.md`.
 

@@ -101,7 +101,6 @@ CODESCOUT_GATE_RAM_CARGO_ENV=1
 CODESCOUT_GATE_RAM_CEILING_MB=20480
 CODESCOUT_GATE_RAM_INCR_SLOTS=1
 CODESCOUT_GATE_RAM_WAIT_S=300
-CODESCOUT_GATE_RAM_SWAP_MB=256
 ```
 
 Every `_MB` value is in MiB.
@@ -113,8 +112,7 @@ Every `_MB` value is in MiB.
 | `CODESCOUT_GATE_RAM_GROWTH_MB` | Growth that the pool rule assumes for a run in a warm slot. |
 | `CODESCOUT_GATE_RAM_COLD_MB` | Logical size of a cold slot. The pool rule assumes a small slot still needs `COLD` minus its size. |
 | `CODESCOUT_GATE_RAM_MEM_FLOOR_MB` | `MemAvailable` that must remain after the growth of every held RAM slot. An unnamed lease that would go below it empties idle slots, the oldest first, then waits (`CODESCOUT_GATE_RAM_WAIT_S`). The evictor uses the same value as its pressure limit. |
-| `CODESCOUT_GATE_RAM_WAIT_S` | Seconds that an unnamed lease waits for a busy RAM tier before it uses the disk pool. Busy means: every slot is held, a budget is short after every idle slot was emptied, or the swap on disk grows. The run holds no slot while it waits. `0` uses the disk pool at once. A tier that is broken (no mount, no RAM cap) is not waited for. |
-| `CODESCOUT_GATE_RAM_SWAP_MB` | Growth of the swap in use on disk, in MiB between two evictor runs, that counts as memory pressure. Swap on zram does not count. `0` turns the rule off. The reason: on 2026-12-29 swap grew by 30 GiB, 15 GiB of it on the SSD, while `MemAvailable` stayed at 59 GiB or more. |
+| `CODESCOUT_GATE_RAM_WAIT_S` | Seconds that an unnamed lease waits for a busy RAM tier before it uses the disk pool. Busy means: every slot is held, or a budget is short after every idle slot was emptied. The run holds no slot while it waits. `0` uses the disk pool at once. A tier that is broken (no mount, no RAM cap) is not waited for. |
 | `CODESCOUT_GATE_RAM_IDLE_MIN` | Idle minutes after which the evictor empties a slot. |
 | `CODESCOUT_GATE_RAM_CARGO_ENV` | `1` exports `CARGO_PROFILE_DEV_DEBUG=line-tables-only` and `CARGO_INCREMENTAL=0` in a RAM lease. An incremental slot (`CODESCOUT_GATE_RAM_INCR_SLOTS`) leaves `CARGO_INCREMENTAL` unset. A variable that the caller already set is left alone. `0` turns this off. Any other whole number also counts as off, and the tier does not warn about it. |
 | `CODESCOUT_GATE_RAM_INCR_SLOTS` | Number of incremental slots: slots 1 to this number. `with-slot.sh cargo test --lib` tries them first, the one that its own checkout leased last before the others; every other run tries the plain slots first. Incremental state serves only the checkout that wrote it, so a machine with many worktrees gains from more than one. `0` means none, and so does `CODESCOUT_GATE_INCR_SLOT=off`. |
@@ -226,7 +224,6 @@ The evictor checks each slot from `slot-0` to `slot-<SLOTS-1>`. It empties a slo
   - The `.codescout-lessee` stamp is `CODESCOUT_GATE_RAM_IDLE_MIN` minutes old or older.
   - The slot has no stamp. A slot with no stamp counts as the oldest.
   - `MemAvailable` is below `CODESCOUT_GATE_RAM_MEM_FLOOR_MB`. Then the unheld slots go one at a time, the one leased longest ago first, until `MemAvailable` is at the floor or no unheld slot is left.
-  - The swap in use on disk grew by `CODESCOUT_GATE_RAM_SWAP_MB` or more since the last run, and that run was at most 5 minutes ago. Then one unheld slot goes, the one leased longest ago. The evictor also leaves the mark `<pool>/.disk-swap-growing`. While the mark is less than 2 minutes old, an unnamed lease counts the tier as busy.
 
 The evictor removes the slot directory under the lock. It leaves the lock file. It skips a slot that has no lock file. It prints one line to stdout for each emptied slot.
 
