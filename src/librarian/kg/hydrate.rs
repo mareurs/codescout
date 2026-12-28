@@ -1860,7 +1860,8 @@ pub fn validate_entry_body_on_add(
 }
 
 /// Validate a raw body rewrite (`--old`/`--new`, `--text body`, or MCP `memory(action="edit")`) on
-/// an existing live entry before writing to disk.
+/// an existing live entry before writing to disk. `updated_fields` are the declared fields the same
+/// write sets.
 #[allow(clippy::too_many_arguments)]
 pub fn validate_body_rewrite_on_edit(
     root: &Path,
@@ -1871,6 +1872,7 @@ pub fn validate_body_rewrite_on_edit(
     status: &str,
     old_body: &str,
     new_body: &str,
+    updated_fields: Option<&serde_json::Map<String, serde_json::Value>>,
     overlay_ctx: Option<&super::overlay::OverlayContext>,
 ) -> Result<(), Box<FailureWitness>> {
     let custom_relations: BTreeSet<String> = schema.relations.keys().cloned().collect();
@@ -1903,7 +1905,7 @@ pub fn validate_body_rewrite_on_edit(
         status,
         new_body,
         &[],
-        None,
+        updated_fields,
         Some(&baseline),
         overlay_ctx,
     )
@@ -1943,7 +1945,8 @@ pub fn validate_close_into_in_force(
 }
 
 /// Validate and prepare structural relation mutations (plus status and field updates) on `box edit`
-/// before writing any bytes.
+/// before writing any bytes. `body` is the body the write leaves before those relation edits, when
+/// the same write changes it; without one the body on disk is judged.
 #[allow(clippy::too_many_arguments)]
 pub fn validate_and_prepare_relations_on_edit(
     root: &Path,
@@ -1958,6 +1961,7 @@ pub fn validate_and_prepare_relations_on_edit(
     rel_adds: &[(String, String)],
     rel_removes: &[(String, String)],
     overlay_ctx: Option<&super::overlay::OverlayContext>,
+    body: Option<&str>,
 ) -> Result<PreparedRelationEdits, Box<FailureWitness>> {
     let custom_relations: BTreeSet<String> = schema.relations.keys().cloned().collect();
     let has_field_updates = updated_fields.is_some_and(|m| !m.is_empty());
@@ -2061,12 +2065,17 @@ pub fn validate_and_prepare_relations_on_edit(
         added_pairs.push((resolved.target_rel, resolved.canonical_rel, bare));
     }
 
-    let existing_raw = read_door::for_project(root)
-        .text(&root.join(entry_rel_path))
-        .unwrap_or_default();
-    let existing_body = frontmatter::parse(&existing_raw)
-        .map(|(_, b)| b)
-        .unwrap_or(existing_raw.as_str());
+    let existing_raw = match body {
+        Some(_) => String::new(),
+        None => read_door::for_project(root)
+            .text(&root.join(entry_rel_path))
+            .unwrap_or_default(),
+    };
+    let existing_body = body.unwrap_or_else(|| {
+        frontmatter::parse(&existing_raw)
+            .map(|(_, b)| b)
+            .unwrap_or(existing_raw.as_str())
+    });
     let new_body = apply_relation_edits_to_body(existing_body, &prepared).map_err(|e| {
         Box::new(FailureWitness::new(
             "ontology.unreadable_relation_splice",

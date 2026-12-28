@@ -689,10 +689,10 @@ class _Box:
     def edit(self, entry, old=None, new=None, *, title=None, fields=None, status=None, collection=None):
         """Change `entry`; return its key.
 
-        Either `old` and `new`: replace the one occurrence of `old` in the body with `new` (`""`
-        deletes it). Or any of `title`, `fields` (a dict; a `None` value deletes the field) and
-        `status` (a status of the box that is not terminal; `close` takes a terminal one). The two
-        forms do not mix.
+        `old` and `new` replace the one occurrence of `old` in the body with `new` (`""` deletes
+        it). `title`, `fields` (a dict; a `None` value deletes the field) and `status` (a status of
+        the box that is not terminal; `close` takes a terminal one) set the frontmatter. Given
+        together, they are one write.
         """
         sets = {}
         if title is not None:
@@ -701,14 +701,9 @@ class _Box:
             sets["fields"] = fields
         if status is not None:
             sets["status"] = status
-        if sets and (old is not None or new is not None):
-            raise CodescoutError(
-                "edit: `old` and `new` change the body, `title`, `fields` and `status` change the frontmatter; give one kind of change per call",
-                exit_code=2,
-            )
-        if sets:
-            return self._write("edit", entry, sets, collection)
-        return self._write("edit", entry, {"old": old, "new": new}, collection)
+        if old is not None or new is not None or not sets:
+            sets.update(old=old, new=new)
+        return self._write("edit", entry, sets, collection)
 
     def close(self, entry, status, text=None, *, collection=None):
         """Move `entry` to the terminal status `status`, with `text` as its reason; return its key."""

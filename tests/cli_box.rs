@@ -1213,7 +1213,7 @@ fn doc_create_records_the_created_file() {
 }
 
 #[test]
-fn a_verb_edits_the_status_of_an_entry_and_the_two_forms_of_edit_do_not_mix() {
+fn a_verb_edits_the_status_of_an_entry_alone_and_with_a_body_change() {
     let fx = fixture();
     opt_in(&fx);
     box_with_verb(
@@ -1227,10 +1227,7 @@ fn a_verb_edits_the_status_of_an_entry_and_the_two_forms_of_edit_do_not_mix() {
          except codescout.CodescoutError as e:\n\
          \x20   print('refused', e.exit_code, e.error)\n\
          print(box.edit(key, status='open') == key)\n\
-         try:\n\
-         \x20   box.edit(key, 'Alpha', 'Gamma', status='open')\n\
-         except codescout.CodescoutError as e:\n\
-         \x20   print('mixed', e.exit_code, e.error)\n",
+         print(box.edit(key, 'Alpha', 'Gamma', status='open') == key)\n",
     );
     let out = boxed(&fx, &["l", "st"]);
     let stdout = text(&out.stdout);
@@ -1247,15 +1244,12 @@ fn a_verb_edits_the_status_of_an_entry_and_the_two_forms_of_edit_do_not_mix() {
         "{stdout}"
     );
     assert_eq!(lines[1], "True", "{stdout}");
-    assert!(
-        lines[2].starts_with("mixed 2 ") && lines[2].contains("one kind of change per call"),
-        "{stdout}"
-    );
+    assert_eq!(lines[2], "True", "{stdout}");
     let stderr = text(&out.stderr);
     assert_eq!(
         stderr.matches("git add -- ").count(),
-        1,
-        "the refusals and the pre-call error ran no write: {stderr}"
+        2,
+        "the refusal ran no write: {stderr}"
     );
 }
 
@@ -19988,4 +19982,203 @@ fn box_check_open_and_root_agree_when_a_duplicate_cited_file_is_deleted_from_dis
             .contains("rests on [[2026-11-02-twin]], which names 2 documents"),
         "{check_trio}"
     );
+}
+
+/// The ledger `l` with `open` and `working` live, its entries `titles`, each with the body
+/// `Alpha beta.`.
+fn flow_box(titles: &[&str]) -> Fixture {
+    let fx = fixture();
+    opt_in(&fx);
+    box_with_verb_in(
+        &fx,
+        "---\ntitle: L\nlifetime: ledger\nentry_kinds: [f]\nstatuses: {open: open, working: open, fixed: terminal}\ninitial_status: open\n---\nReadme.\n",
+        "none",
+        "",
+    );
+    for title in titles {
+        let out = boxed_stdin(
+            &fx,
+            &[
+                "l", "add", "--kind", "f", "--title", title, "--text", "body", "-",
+            ],
+            "Alpha beta.\n",
+        );
+        assert!(out.status.success(), "{}", text(&out.stdout));
+    }
+    fx
+}
+
+/// The files of the entries of the ledger `l`, joined.
+fn flow_entries(fx: &Fixture) -> String {
+    entry_files(fx, "l/l")
+        .iter()
+        .map(|rel| std::fs::read_to_string(fx.root.join(rel)).unwrap())
+        .collect()
+}
+
+const NOT_READ: &str = "stdin was not read";
+
+// The four calls in which a flag stood next to JSON on stdin. With `-` both are written; without it
+// the flags are, and a note says that stdin was not read.
+// mutation: `-` is ignored next to a flag, stdin is read without it, or no note says that it was not.
+#[test]
+fn box_edit_merges_the_json_on_stdin_with_a_flag_only_when_a_dash_asks() {
+    for (flags, stdin, by_flags, by_stdin) in [
+        (
+            &["--tag", "slow"][..],
+            "{\"title\": \"Third\", \"body\": \"whole\\n\"}",
+            "slow",
+            &["title: Third", "whole"][..],
+        ),
+        (
+            &["--title", "Second"],
+            "{\"body\": \"whole\\n\"}",
+            "title: Second",
+            &["whole"],
+        ),
+        (
+            &["--status", "working"],
+            "{\"old\": \"Alpha\", \"new\": \"Gamma\"}",
+            "status: working",
+            &["Gamma beta"],
+        ),
+        (
+            &["--old", "Alpha", "--new", "Gamma"],
+            "{\"title\": \"Third\"}",
+            "Gamma beta",
+            &["title: Third"],
+        ),
+    ] {
+        for dash in [true, false] {
+            let fx = flow_box(&["First"]);
+            let mut args = vec!["l", "edit", "First"];
+            args.extend_from_slice(flags);
+            if dash {
+                args.push("-");
+            }
+            let out = boxed_stdin(&fx, &args, stdin);
+            let said = format!("{}{}", text(&out.stdout), text(&out.stderr));
+            assert_eq!(out.status.code(), Some(0), "{args:?}: {said}");
+            let file = flow_entries(&fx);
+            assert!(file.contains(by_flags), "{args:?}: {file}");
+            for part in by_stdin {
+                assert_eq!(file.contains(part), dash, "{args:?} {part}: {file}");
+            }
+            assert_eq!(said.matches("git add -- ").count(), 1, "{args:?}: {said}");
+            assert_eq!(
+                said.matches(NOT_READ).count(),
+                usize::from(!dash),
+                "{args:?}: {said}"
+            );
+        }
+    }
+}
+
+// A `-` whose stdin cannot be merged writes nothing.
+#[test]
+fn box_edit_with_a_dash_refuses_a_key_given_twice_and_an_empty_stdin() {
+    let fx = flow_box(&["First"]);
+    let before = flow_entries(&fx);
+    for stdin in ["{\"title\": \"Other\"}", ""] {
+        let out = boxed_stdin(
+            &fx,
+            &["l", "edit", "First", "--title", "Second", "-"],
+            stdin,
+        );
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "{stdin:?}: {}",
+            text(&out.stdout)
+        );
+        assert_eq!(flow_entries(&fx), before, "{stdin:?}");
+    }
+}
+
+// A loop that reads its rows from a file runs `edit` with stdin on that file.
+// mutation: `edit` reads stdin when its flags give the change, and the loop loses rows.
+#[cfg(unix)]
+#[test]
+fn box_edit_leaves_the_rows_of_the_loop_that_runs_it() {
+    let fx = flow_box(&["Row one", "Row two", "Row three"]);
+    let rows = fx.state.path().join("rows");
+    std::fs::write(&rows, "Row one\nRow two\nRow three\n").unwrap();
+    let mut sh = Command::new("sh");
+    sh.arg("-c")
+        .arg("while read -r row; do echo \"row $row\"; \"$0\" box l edit \"$row\" --status working || exit 1; done < \"$1\"")
+        .arg(env!("CARGO_BIN_EXE_codescout"))
+        .arg(&rows)
+        .current_dir(&fx.root);
+    for (name, value) in box_command(&fx, &fx.root, None, &[]).get_envs() {
+        match value {
+            Some(value) => sh.env(name, value),
+            None => sh.env_remove(name),
+        };
+    }
+    let out = sh.output().unwrap();
+    let said = format!("{}{}", text(&out.stdout), text(&out.stderr));
+    assert!(out.status.success(), "{said}");
+    assert_eq!(said.matches("row Row ").count(), 3, "{said}");
+    assert_eq!(
+        flow_entries(&fx).matches("status: working").count(),
+        3,
+        "{said}"
+    );
+    // Rows wait after the first and the second call, and none after the third.
+    assert_eq!(said.matches(NOT_READ).count(), 2, "{said}");
+}
+
+// What stdin is decides the note: only bytes that wait on it, and a stdin that stays open and idle
+// neither blocks nor fails the call.
+#[cfg(unix)]
+#[test]
+fn box_edit_notes_only_a_stdin_that_holds_unread_bytes() {
+    use std::io::{Seek, SeekFrom};
+    use std::process::Stdio;
+    let fx = flow_box(&["First"]);
+    let edit = |tag: &str, stdin: Stdio| {
+        let mut cmd = box_command(&fx, &fx.root, None, &["l", "edit", "First", "--tag", tag]);
+        cmd.stdin(stdin)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        cmd.spawn().unwrap()
+    };
+    let said = |child: std::process::Child| {
+        let out = child.wait_with_output().unwrap();
+        let said = format!("{}{}", text(&out.stdout), text(&out.stderr));
+        assert_eq!(out.status.code(), Some(0), "{said}");
+        said
+    };
+
+    // The pipe stays open and nothing is written to it until the call has ended.
+    let mut idle = edit("idle", Stdio::piped());
+    let held = idle.stdin.take().unwrap();
+    let started = std::time::Instant::now();
+    while idle.try_wait().unwrap().is_none() {
+        assert!(
+            started.elapsed().as_secs() < 15,
+            "an idle stdin blocks the call"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    drop(held);
+    assert!(!said(idle).contains(NOT_READ));
+
+    assert!(!said(edit("null", Stdio::null())).contains(NOT_READ));
+
+    let out = boxed_stdin(&fx, &["l", "edit", "First", "--tag", "closed"], "");
+    assert!(
+        !text(&out.stdout).contains(NOT_READ),
+        "{}",
+        text(&out.stdout)
+    );
+
+    let path = fx.state.path().join("held");
+    std::fs::write(&path, "{}\n").unwrap();
+    let mut file = std::fs::File::open(&path).unwrap();
+    file.seek(SeekFrom::End(0)).unwrap();
+    assert!(!said(edit("end", Stdio::from(file))).contains(NOT_READ));
+
+    let file = std::fs::File::open(&path).unwrap();
+    assert!(said(edit("unread", Stdio::from(file))).contains(NOT_READ));
 }

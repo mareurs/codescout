@@ -2565,6 +2565,173 @@ async fn run_command_cwd_rejects_path_escaping_root() {
         "got: {}",
         rec.message
     );
+    // `/var` is in no repository: the hint is a leading `cd`, and no `workspace` pin, which would
+    // make a project of the folder.
+    let hint = rec.hint().unwrap_or_default().to_string();
+    assert!(
+        hint.contains("`cd /var &&`") && !hint.contains("workspace="),
+        "got: {hint}"
+    );
+}
+
+// What the hint of a `cwd` in no repository says to do is allowed.
+#[cfg(unix)]
+#[tokio::test]
+async fn run_command_cwd_hint_of_a_leading_cd_runs() {
+    let (_dir, ctx) = project_ctx().await;
+    let out = RunCommand
+        .call(json!({"command": "cd /var && pwd"}), &ctx)
+        .await
+        .unwrap();
+    assert_eq!(out["exit_code"], 0, "{out}");
+    assert!(out["stdout"].as_str().unwrap().contains("var"), "{out}");
+}
+
+// A locked server takes no `workspace`, and a `cd` would step round the lock.
+#[cfg(unix)]
+#[tokio::test]
+async fn run_command_cwd_refusal_of_a_locked_server_names_no_way_out() {
+    let (dir, ctx) = project_ctx().await;
+    let err = crate::tools::invocation_context::scope_locked_project(
+        Some(dir.path().to_path_buf()),
+        RunCommand.call(json!({"command": "ls", "cwd": "/var"}), &ctx),
+    )
+    .await
+    .unwrap_err();
+    let rec = err
+        .downcast_ref::<crate::error::RecoverableError>()
+        .expect("should be RecoverableError");
+    let hint = rec.hint().unwrap_or_default().to_string();
+    assert!(rec.message.contains("escapes project root"), "{rec:?}");
+    assert!(
+        hint.contains("subdirectory within the project")
+            && !hint.contains("workspace")
+            && !hint.contains("cd /var"),
+        "got: {hint}"
+    );
+}
+
+/// The call that the hint for `dir` names: its `workspace`, and its `cwd` when it gives one.
+fn hinted_call(dir: &std::path::Path) -> (String, Option<String>) {
+    use crate::util::text::json_string_after;
+    let hint = super::inner::outside_project_hint(dir);
+    let (workspace, _) = json_string_after(&hint, "workspace=");
+    let cwd = hint
+        .contains("cwd=")
+        .then(|| json_string_after(&hint, "cwd=").0);
+    (workspace, cwd)
+}
+
+// The hint of a `cwd` outside the project names the call that runs there. mutation: the folder
+// itself is named as the workspace, or a linked worktree is read as its main checkout.
+#[test]
+fn run_command_cwd_hint_names_the_repository_top_and_the_folder_below_it() {
+    let (_tmp, main, wt, _) =
+        crate::librarian::derived::testkit::linked_worktree(&[("sub/dir/a.txt", "a\n")]);
+    for top in [&main, &wt] {
+        let top = top.canonicalize().unwrap();
+        let shown = crate::util::fs::to_forward_slash(&top);
+        assert_eq!(hinted_call(&top), (shown.clone(), None));
+        assert_eq!(
+            hinted_call(&top.join("sub/dir")),
+            (shown, Some("sub/dir".to_string()))
+        );
+    }
+}
+
+// mutation: a folder in no repository is offered as a `workspace`, which would make a project of it.
+#[test]
+fn run_command_cwd_hint_of_a_folder_in_no_repository_is_a_leading_cd() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().canonicalize().unwrap().join("with space");
+    std::fs::create_dir(&dir).unwrap();
+    assert!(
+        git2::Repository::discover(&dir).is_err(),
+        "the temp folder of this run lies in a repository"
+    );
+    let hint = super::inner::outside_project_hint(&dir);
+    let quoted = crate::util::text::shell_quote(&crate::util::fs::to_forward_slash(&dir)).unwrap();
+    assert!(
+        hint.contains(&format!("`cd {quoted} &&`")) && !hint.contains("workspace="),
+        "got: {hint}"
+    );
+    // A file is no folder to run in. mutation: it is offered as one.
+    let file = dir.join("a.txt");
+    std::fs::write(&file, "a").unwrap();
+    let hint = super::inner::outside_project_hint(&file);
+    assert!(
+        hint.contains("subdirectory within the project") && !hint.contains("cd "),
+        "got: {hint}"
+    );
+}
+
+/// The hint of a folder that is no `workspace`: a leading `cd` to it.
+fn assert_hint_is_a_cd(dir: &std::path::Path) {
+    let hint = super::inner::outside_project_hint(dir);
+    let quoted = crate::util::text::shell_quote(&crate::util::fs::to_forward_slash(dir)).unwrap();
+    assert!(
+        hint.contains(&format!("`cd {quoted} &&`")) && !hint.contains("workspace="),
+        "{}: {hint}",
+        dir.display()
+    );
+}
+
+// A repository at the home folder is no `workspace`: a pin would make a project of the home folder.
+// The child has a `$HOME` of its own, a symlink, so this also pins that the two are compared as
+// canonical paths. mutation: the home folder or a folder below it gets the pin, or a repository
+// below the home folder loses it.
+#[cfg(unix)]
+#[test]
+fn run_command_cwd_hint_never_names_the_home_folder_as_a_workspace() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().canonicalize().unwrap().join("home");
+    std::fs::create_dir(&home).unwrap();
+    let link = tmp.path().join("home-link");
+    std::os::unix::fs::symlink(&home, &link).unwrap();
+    crate::platform::test_child::run(
+        module_path!(),
+        "run_command_cwd_hint_never_names_the_home_folder_as_a_workspace",
+        &[("HOME", link.to_str())],
+        || {
+            let home = crate::platform::resolved_home_dir()
+                .unwrap()
+                .canonicalize()
+                .unwrap();
+            git2::Repository::init(&home).unwrap();
+            assert_hint_is_a_cd(&home);
+            let plain = home.join("plain");
+            std::fs::create_dir(&plain).unwrap();
+            assert_hint_is_a_cd(&plain);
+            let nested = home.join("work/repo");
+            git2::Repository::init(&nested).unwrap();
+            assert_eq!(
+                hinted_call(&nested),
+                (crate::util::fs::to_forward_slash(&nested), None)
+            );
+        },
+    );
+}
+
+// mutation: only the home folder itself is kept from being a `workspace`, not a repository above it.
+#[cfg(unix)]
+#[test]
+fn run_command_cwd_hint_never_names_a_folder_above_home_as_a_workspace() {
+    let tmp = tempfile::tempdir().unwrap();
+    let above = tmp.path().canonicalize().unwrap();
+    let home = above.join("home");
+    std::fs::create_dir(&home).unwrap();
+    crate::platform::test_child::run(
+        module_path!(),
+        "run_command_cwd_hint_never_names_a_folder_above_home_as_a_workspace",
+        &[("HOME", home.to_str())],
+        || {
+            let home = crate::platform::resolved_home_dir().unwrap();
+            let above = home.parent().unwrap();
+            git2::Repository::init(above).unwrap();
+            assert_hint_is_a_cd(above);
+            assert_hint_is_a_cd(&home);
+        },
+    );
 }
 
 #[tokio::test]

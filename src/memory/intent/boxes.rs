@@ -1929,22 +1929,65 @@ pub(crate) async fn box_edit_all_with_distinct(
     distinct_from: &[String],
 ) -> Result<Value> {
     box_rewrite_with_distinct(door, box_key, subject, distinct_from, |body| {
-        let mut text = body.to_string();
-        for (at, (old, new)) in edits.iter().enumerate() {
-            text = edit_in_entry(&text, old, new).map_err(|e| {
-                if edits.len() == 1 {
-                    e
-                } else {
-                    refuse(
-                        format!("pair {} of {}: {e}", at + 1, edits.len()),
-                        "nothing was written; fix that pair and repeat the call",
-                    )
-                }
-            })?;
-        }
-        Ok(text)
+        apply_pairs(body, edits)
     })
     .await
+}
+
+/// A change of an entry's body, as `edit` takes it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum BodyChange {
+    /// Each `(old, new)` in this order ([`apply_pairs`]).
+    Pairs(Vec<(String, String)>),
+    /// The whole body.
+    Whole(String),
+}
+
+impl BodyChange {
+    fn apply(&self, body: &str) -> Result<String> {
+        match self {
+            BodyChange::Pairs(edits) => apply_pairs(body, edits),
+            BodyChange::Whole(next) => Ok(next.clone()),
+        }
+    }
+}
+
+/// `body` after each `(old, new)` of `edits`: each `old` must occur exactly once in the body as the
+/// earlier pairs left it, and the refusal names the pair when there are several.
+fn apply_pairs(body: &str, edits: &[(String, String)]) -> Result<String> {
+    let mut text = body.to_string();
+    for (at, (old, new)) in edits.iter().enumerate() {
+        text = edit_in_entry(&text, old, new).map_err(|e| {
+            if edits.len() == 1 {
+                e
+            } else {
+                refuse(
+                    format!("pair {} of {}: {e}", at + 1, edits.len()),
+                    "nothing was written; fix that pair and repeat the call",
+                )
+            }
+        })?;
+    }
+    Ok(text)
+}
+
+/// `body` with the `**Relates to:**` lines of `distinct_from`, or `None` when they would take it past
+/// the cap: next to a body change the edge is left out, and the change is not refused for it.
+fn distinct_within_cap(
+    root: &Path,
+    body: &str,
+    distinct_from: &[String],
+    cap: Option<u32>,
+    overlay_ctx: &crate::librarian::kg::overlay::OverlayContext,
+) -> Option<String> {
+    let spliced = crate::librarian::kg::hydrate::splice_distinct_from_relations(
+        root,
+        body,
+        distinct_from,
+        Some(overlay_ctx),
+    );
+    cap.is_none_or(|cap| spliced.trim().len() <= cap as usize)
+        .then_some(spliced)
 }
 
 /// Writes `change` of the whole body of the live entry titled `subject` (its frontmatter is not
@@ -1995,16 +2038,13 @@ pub(crate) async fn box_rewrite_with_distinct(
     let bytes = rewrite(door, &bx, &entry, None, |body| {
         let mut next = change(body)?;
         if !distinct_for_closure.is_empty() {
-            let spliced = crate::librarian::kg::hydrate::splice_distinct_from_relations(
+            if let Some(spliced) = distinct_within_cap(
                 &root,
                 &next,
                 &distinct_for_closure,
-                Some(&overlay_for_closure),
-            );
-            if bx
-                .entry_cap
-                .is_none_or(|cap| spliced.trim().len() <= cap as usize)
-            {
+                bx.entry_cap,
+                &overlay_for_closure,
+            ) {
                 next = spliced;
             }
         }
@@ -2053,6 +2093,7 @@ pub(crate) async fn box_rewrite_with_distinct(
                 &entry_status,
                 body,
                 &next,
+                None,
                 Some(&overlay_for_closure),
             ) {
                 let (reason, hint) = witness.to_reason_and_hint();
@@ -2162,6 +2203,7 @@ pub(crate) async fn box_set_with_force(
         &[],
         planned,
         force,
+        None,
     )
     .await
 }
@@ -2179,10 +2221,16 @@ pub(crate) async fn box_set_with_tags_relations_distinct_and_force(
     distinct_from: &[String],
     planned: &[PlannedFile],
     force: bool,
+    body: Option<&BodyChange>,
 ) -> Result<Value> {
     let has_relations = relations.is_some_and(|r| !r.adds.is_empty() || !r.removes.is_empty())
         || !distinct_from.is_empty();
-    if title.is_none() && fields.is_empty() && status.is_none() && tags.is_none() && !has_relations
+    if title.is_none()
+        && fields.is_empty()
+        && status.is_none()
+        && tags.is_none()
+        && !has_relations
+        && body.is_none()
     {
         return Err(refuse(
             "nothing to change: neither a title, a field, a status, a tag nor a relation was given",
@@ -2257,36 +2305,23 @@ pub(crate) async fn box_set_with_tags_relations_distinct_and_force(
     }
 
     let overlay_ctx = door_overlay_ctx(door);
-    let mut new_body_opt: Option<String> = None;
-    let mut new_bytes: Option<usize> = None;
+    // The body as it was and as this write leaves it, when the call touches the body.
+    let mut rewritten: Option<(String, String)> = None;
     let wants_rel_edit = relations.is_some_and(|r| !r.adds.is_empty() || !r.removes.is_empty())
         || !distinct_from.is_empty();
-    if wants_rel_edit {
+    if wants_rel_edit || body.is_some() {
         let old_body = match door
             .call(json!({ "action": "get", "id": entry.id, "full": true }))
             .await
         {
-            Ok(got) => {
-                if got.get("overflow").is_some_and(|o| !o.is_null()) {
-                    return Err(refuse(
-                        format!(
-                            "the entry {} is longer than `doc` returns in one read, so it cannot be rewritten here",
-                            entry.path
-                        ),
-                        "split the entry before editing its relations",
-                    ));
-                }
-                got["body"]
-                    .as_str()
-                    .ok_or_else(|| {
-                        anyhow::anyhow!(
-                            "doc(get) returned no body for {}: {}",
-                            entry.path,
-                            got["body_error"]
-                        )
-                    })?
-                    .to_owned()
-            }
+            Ok(got) => match body {
+                Some(_) => whole_body(&got, &entry.path, cut_body_hint(&entry.id))?,
+                None => whole_body(
+                    &got,
+                    &entry.path,
+                    "split the entry before editing its relations",
+                )?,
+            },
             Err(_err) if gitignored => {
                 let raw = std::fs::read_to_string(&entry.path)?;
                 let (_, body) = crate::markdown::frontmatter::parse(&raw)?;
@@ -2294,37 +2329,33 @@ pub(crate) async fn box_set_with_tags_relations_distinct_and_force(
             }
             Err(err) => return Err(err),
         };
-        let mut spliced = match relations.filter(|r| !r.adds.is_empty() || !r.removes.is_empty()) {
-            Some(rel_edits) => {
-                crate::librarian::kg::hydrate::apply_relation_edits_to_body(&old_body, rel_edits)?
-            }
+        let mut spliced = match body {
+            Some(change) => change
+                .apply(&old_body)
+                .map_err(|e| in_scope(&body_scope(&entry.path, box_key, &old_body), e))?,
             None => old_body.clone(),
         };
-        if !distinct_from.is_empty() {
-            spliced = crate::librarian::kg::hydrate::splice_distinct_from_relations(
-                door.root(),
-                &spliced,
-                distinct_from,
-                Some(&overlay_ctx),
-            );
+        if let Some(rel_edits) = relations.filter(|r| !r.adds.is_empty() || !r.removes.is_empty()) {
+            spliced =
+                crate::librarian::kg::hydrate::apply_relation_edits_to_body(&spliced, rel_edits)?;
         }
-        let len = spliced.trim().len();
-        if let Some(cap) = bx.entry_cap {
-            if len > cap as usize && len > old_body.trim().len() {
-                return Err(refuse(
-                    format!(
-                        "the change would make the entry `{}` {len} B, and box `{box_key}` caps an entry at {cap} B",
-                        entry.path
-                    ),
-                    "move a section to a new entry with add, and link it from this one",
-                ));
+        if !distinct_from.is_empty() {
+            // Next to a body change as `edit` of the body alone does it: left out past the cap.
+            let cap = bx.entry_cap.filter(|_| body.is_some());
+            if let Some(with) =
+                distinct_within_cap(door.root(), &spliced, distinct_from, cap, &overlay_ctx)
+            {
+                spliced = with;
             }
         }
-        new_bytes = Some(len);
-        if spliced != old_body {
-            new_body_opt = Some(spliced);
-        }
+        refuse_growth_past_cap(&entry.path, box_key, bx.entry_cap, &old_body, &spliced)?;
+        rewritten = Some((old_body, spliced));
     }
+    let new_bytes = rewritten.as_ref().map(|(_, new)| new.trim().len());
+    let new_body_opt = rewritten
+        .as_ref()
+        .filter(|(old, new)| old != new)
+        .map(|(_, new)| new.clone());
 
     let box_addr = bx
         .collection_dir
@@ -2347,7 +2378,10 @@ pub(crate) async fn box_set_with_tags_relations_distinct_and_force(
             })
             .unwrap_or_default()
     };
-    let effective_body_for_checks = new_body_opt.clone().unwrap_or_else(disk_body);
+    let effective_body_for_checks = rewritten
+        .as_ref()
+        .map(|(_, new)| new.clone())
+        .unwrap_or_else(disk_body);
     if next_is_live && !entry.anchor_targets.is_empty() {
         let clashes = crate::librarian::kg::hydrate::check_judged_anchor_clashes_with_overlay(
             door.root(),
@@ -2386,6 +2420,47 @@ pub(crate) async fn box_set_with_tags_relations_distinct_and_force(
             }
             .into());
         }
+    }
+
+    // The relation checks of both halves of a call that changes the body and the frontmatter, on the
+    // result: the new body with the new status and fields. Without a body change the command line
+    // asks them of the body on disk.
+    if let (Some(_), Some((old_body, new_body))) = (body, &rewritten) {
+        let refused = |witness: Box<crate::librarian::kg::witness::FailureWitness>| {
+            let (reason, hint) = witness.to_reason_and_hint();
+            refuse(reason, hint)
+        };
+        if next_is_live {
+            crate::librarian::kg::hydrate::validate_body_rewrite_on_edit(
+                door.root(),
+                box_addr,
+                &bx.schema,
+                &entry_key,
+                &entry.kind,
+                next_status,
+                old_body,
+                new_body,
+                Some(fields),
+                Some(&overlay_ctx),
+            )
+            .map_err(refused)?;
+        }
+        crate::librarian::kg::hydrate::validate_and_prepare_relations_on_edit(
+            door.root(),
+            box_addr,
+            &bx.schema,
+            &entry_key,
+            &entry.path,
+            &entry.kind,
+            &entry.status,
+            next_status,
+            Some(fields),
+            &[],
+            &[],
+            Some(&overlay_ctx),
+            Some(new_body),
+        )
+        .map_err(refused)?;
     }
 
     let mut patch = json!({});
@@ -3341,24 +3416,11 @@ fn rewrite_gitignored_entry(
 ) -> Result<usize> {
     let raw = std::fs::read_to_string(path)?;
     let (fm_opt, body) = crate::markdown::frontmatter::parse(&raw)?;
-    let mut scope = format!("entry `{}` of box `{box_key}`", path.display());
-    if let Some(line) = body_start_line(&path.display().to_string(), body) {
-        scope.push_str(&format!(" (line 1 of its body is line {line} of the file)"));
-    }
-    let new_body = change(body).map_err(|e| in_scope(&scope, e))?;
+    let shown = path.display().to_string();
+    let new_body = change(body).map_err(|e| in_scope(&body_scope(&shown, box_key, body), e))?;
     let new_len = new_body.trim().len();
-    if let Some(cap) = cap.filter(|_| status.is_none()) {
-        if new_len > cap as usize && new_len > body.trim().len() {
-            return Err(refuse(
-                format!(
-                    "the change would make the entry `{}` {new_len} B, and box `{box_key}` caps an \
-                           entry at {cap} B",
-                    path.display()
-                ),
-                "move a section to a new entry with add, and link it from this one",
-            ));
-        }
-    }
+    let cap = cap.filter(|_| status.is_none());
+    refuse_growth_past_cap(&shown, box_key, cap, body, &new_body)?;
     let with_body = crate::markdown::frontmatter::replace_body(&raw, &new_body).unwrap_or(new_body);
     let rendered = match status {
         Some(next_status) => {
@@ -3411,6 +3473,69 @@ fn rewrite_gitignored_entry(
     Ok(new_len)
 }
 
+/// The body of a `doc(get, full)` answer `got` for the entry at `path`, whole: one `doc` cut short
+/// must never be written back, or the rest of it would be lost. `hint` says what to do then.
+fn whole_body(got: &Value, path: &str, hint: impl Into<String>) -> Result<String> {
+    if got.get("overflow").is_some_and(|o| !o.is_null()) {
+        return Err(refuse(
+            format!(
+                "the entry {path} is longer than `doc` returns in one read, so it cannot be \
+                 rewritten here",
+            ),
+            hint.into(),
+        ));
+    }
+    got["body"].as_str().map(str::to_owned).ok_or_else(|| {
+        anyhow::anyhow!(
+            "doc(get) returned no body for {path}: {}",
+            got["body_error"]
+        )
+    })
+}
+
+/// The hint of [`whole_body`] for a change of the body of the entry `id`.
+fn cut_body_hint(id: &str) -> String {
+    format!(
+        "change one section of it with codescout call doc '{{\"action\":\"update\",\"id\":\"{id}\",\
+         \"patch\":{{\"body_edits\":[{{\"heading\":\"Now\",\"action\":\"edit\",\
+         \"old_string\":\"…\",\"new_string\":\"…\"}}]}}}}' (any heading of the entry), \
+         or split the entry",
+    )
+}
+
+/// How a refusal of a body change names the entry: a refusal names lines of the body, and the file
+/// holds its frontmatter before them.
+fn body_scope(path: &str, box_key: &str, body: &str) -> String {
+    let mut scope = format!("entry `{path}` of box `{box_key}`");
+    if let Some(line) = body_start_line(path, body) {
+        scope.push_str(&format!(" (line 1 of its body is line {line} of the file)"));
+    }
+    scope
+}
+
+/// A change that grows an entry past the cap of its box is refused; one that does not grow the body
+/// passes, so an entry over the cap stays editable, shorter. The cap counts the text of the body, as
+/// `add` does: the line break the stored body ends with, which `doc(get)` keeps, is not counted.
+fn refuse_growth_past_cap(
+    path: &str,
+    box_key: &str,
+    cap: Option<u32>,
+    before: &str,
+    after: &str,
+) -> Result<()> {
+    let len = after.trim().len();
+    match cap {
+        Some(cap) if len > cap as usize && len > before.trim().len() => Err(refuse(
+            format!(
+                "the change would make the entry `{path}` {len} B, and box `{box_key}` caps an \
+                 entry at {cap} B",
+            ),
+            "move a section to a new entry with add, and link it from this one",
+        )),
+        _ => Ok(()),
+    }
+}
+
 pub(super) async fn rewrite_entry(
     door: &dyn DocDoor,
     box_key: &str,
@@ -3433,49 +3558,17 @@ pub(super) async fn rewrite_entry(
             return Err(err);
         }
     };
-    // A body `doc(get)` cut short must never be written back: the rest of it would be lost.
-    if got.get("overflow").is_some_and(|o| !o.is_null()) {
-        return Err(refuse(
-            format!(
-                "the entry {path} is longer than `doc` returns in one read, so it cannot be \
-                 rewritten here",
-            ),
-            format!(
-                "change one section of it with codescout call doc '{{\"action\":\"update\",\"id\":\"{id}\",\
-                 \"patch\":{{\"body_edits\":[{{\"heading\":\"Now\",\"action\":\"edit\",\
-                 \"old_string\":\"…\",\"new_string\":\"…\"}}]}}}}' (any heading of the entry), \
-                 or split the entry",
-            ),
-        ));
-    }
-    let Some(body) = got["body"].as_str() else {
-        return Err(anyhow::anyhow!(
-            "doc(get) returned no body for {path}: {}",
-            got["body_error"]
-        ));
-    };
-    let mut scope = format!("entry `{path}` of box `{box_key}`");
-    // A refusal names lines of the body; the file holds its frontmatter before them.
-    if let Some(line) = body_start_line(path, body) {
-        scope.push_str(&format!(" (line 1 of its body is line {line} of the file)"));
-    }
-    let new_body = change(body).map_err(|e| in_scope(&scope, e))?;
-    // A change that grows an entry past the cap of its box is refused. A close (`status` given) and a
-    // change that does not grow the body pass: an entry over the cap must stay editable, shorter.
-    // The cap counts the text of the body, as `add` does: the line break the stored body ends
-    // with, which `doc(get)` keeps, is not counted.
+    let body = whole_body(&got, path, cut_body_hint(id))?;
+    let new_body = change(&body).map_err(|e| in_scope(&body_scope(path, box_key, &body), e))?;
+    // A close (`status` given) passes the cap: its reason is written whatever the size.
     let new_len = new_body.trim().len();
-    if let Some(cap) = cap.filter(|_| status.is_none()) {
-        if new_len > cap as usize && new_len > body.trim().len() {
-            return Err(refuse(
-                format!(
-                    "the change would make the entry `{path}` {new_len} B, and box `{box_key}` caps an \
-                           entry at {cap} B",
-                ),
-                "move a section to a new entry with add, and link it from this one",
-            ));
-        }
-    }
+    refuse_growth_past_cap(
+        path,
+        box_key,
+        cap.filter(|_| status.is_none()),
+        &body,
+        &new_body,
+    )?;
     let mut patch = json!({ "body": new_body });
     if let Some(status) = status {
         patch["status"] = json!(status);

@@ -22,10 +22,10 @@
 //! entry has its title; an archived entry, which no box function reaches, is refused first
 //! ([`lands_elsewhere`]). `now` takes `--text body -` (raw) or `{"text": …}`; `edit` takes
 //! `--old T --new T`, `--text body SOURCE`, `{"old": …, "new": …}`, or `{"body": …}` for the body,
-//! or `{"title": …, "fields": {…}, "status": …}` (or `--status S`) for the frontmatter (a `null`
-//! field is deleted; `status` is one
-//! that is not terminal, `close` takes a terminal one; the box's readme decides which fields and values are
-//! accepted, and one call makes one kind of change); `close` takes the status after the entry and
+//! and `{"title": …, "fields": {…}, "status": …}` (or `--status S`) for the frontmatter, the two in
+//! one write when both are given (a `null` field is deleted; `status` is one that is not terminal,
+//! `close` takes a terminal one; the box's readme decides which fields and values are accepted);
+//! `close` takes the status after the entry and
 //! `--text reason -` or `{"status": …, "text": …}`, the reason being optional and an entry that is
 //! closed already being refused. All take `--text FIELD SOURCE` and `--encoded` as `add` does. None
 //! commits: the answer is the key and the one `git add -- <path> && git commit -m … -- <path>` line
@@ -712,10 +712,7 @@ fn add_args(
             }
             "-" => {
                 if a.json_from_stdin || a.json.is_some() {
-                    return Err(
-                        "duplicate JSON input: give one JSON object, `@file`, or `-` on stdin"
-                            .into(),
-                    );
+                    return Err(DUPLICATE_JSON.into());
                 }
                 a.json_from_stdin = true;
                 i += 1;
@@ -795,9 +792,7 @@ fn add_args(
     }
     if rest.first().is_some_and(|r| is_json_arg(r)) {
         if a.json_from_stdin {
-            return Err(
-                "duplicate JSON input: give one JSON object, `@file`, or `-` on stdin".into(),
-            );
+            return Err(DUPLICATE_JSON.into());
         }
         a.json = Some(rest.remove(0).to_string());
     }
@@ -818,6 +813,9 @@ fn add_args(
     }
     Ok(a)
 }
+
+/// The refusal of a second JSON input of `add` or `edit`.
+const DUPLICATE_JSON: &str = "duplicate JSON input: give one JSON object, `@file`, or `-` on stdin";
 
 /// One JSON object from `raw`, which came from `origin` (`"stdin"` or the first argument).
 fn parse_object(raw: &str, origin: &str) -> Result<Map<String, Value>, Refusal> {
