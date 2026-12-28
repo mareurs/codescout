@@ -279,6 +279,8 @@ pub fn repair_symbol_range(sym: &mut SymbolInfo) -> Option<RangeRepair> {
 
 /// Validate that the LSP symbol position matches the actual file content.
 ///
+/// A JS/TS `… callback` symbol has no identifier; it is checked by
+/// `validate_callback_position` (`src/symbol/callback.rs`) instead. For every other symbol,
 /// LSP `start_line` (selectionRange.start) should point at the line containing
 /// the symbol's identifier. Two acceptable cases:
 ///
@@ -314,6 +316,10 @@ pub fn validate_symbol_position(sym: &SymbolInfo, lines: &[&str]) -> anyhow::Res
              Call symbols(path) to refresh, then retry.",
         )
         .into());
+    }
+    // A name the server made up is in no source line: it is rebuilt from a parse instead.
+    if crate::symbol::callback::is_callback_symbol(sym) {
+        return crate::symbol::callback::validate_callback_position(sym, lines);
     }
     let start_text = lines[sl];
     if start_text.contains(&*sym.name) {

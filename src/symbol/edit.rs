@@ -272,6 +272,13 @@ fn ast_confirmed_end_line(sym: &crate::symbol_model::SymbolInfo) -> Option<u32> 
             return None;
         }
     };
+    // The extractor lists no callback; the check of its position is what finds its end.
+    if crate::symbol::callback::is_callback_symbol(sym) {
+        let lines: Vec<&str> = source.lines().collect();
+        return crate::symbol::callback::validate_callback_position(sym, &lines)
+            .ok()
+            .map(|()| sym.end_line);
+    }
     let lang = crate::ast::detect_language(&sym.file);
     let ast_syms = match crate::ast::parser::extract_symbols_from_source(&source, lang, &sym.file) {
         Ok(syms) => syms,

@@ -14170,3 +14170,287 @@ async fn edit_code_on_a_path_missing_under_the_root_says_file_not_found_and_name
         );
     }
 }
+
+/// A symbol as `typescript-language-server` reports a function passed to a call: the range is
+/// the function node alone. `start` and `end` are 0-indexed.
+fn callback_symbol(name_path: &str, name: &str, start: u32, end: u32) -> SymbolInfo {
+    SymbolInfo {
+        name: name.to_string(),
+        name_path: name_path.to_string(),
+        kind: crate::symbol_model::SymbolKind::Function,
+        file: PathBuf::from("a.test.ts"),
+        start_line: start,
+        end_line: end,
+        start_col: 0,
+        children: vec![],
+        range_start_line: Some(start),
+        detail: None,
+    }
+}
+
+fn check_callback(source: &str, name_path: &str, start: u32, end: u32) -> anyhow::Result<()> {
+    let name = name_path
+        .rsplit_once(" callback/")
+        .map_or(name_path, |(_, own)| own);
+    let lines: Vec<&str> = source.lines().collect();
+    validate_symbol_position(&callback_symbol(name_path, name, start, end), &lines)
+}
+
+/// The names and ranges below are what typescript-language-server answers for these sources.
+#[test]
+fn validate_symbol_position_callback_accepts_a_whole_call_statement() {
+    let cases: &[(&str, &str, u32)] = &[
+        (
+            "test(\"adds two numbers\", () => {\n  const a = 1;\n});\n",
+            "test(\"adds two numbers\") callback",
+            2,
+        ),
+        (
+            "test.only(\"only one\", () => {\n  const a = 1;\n});\n",
+            "test.only(\"only one\") callback",
+            2,
+        ),
+        (
+            "test(\"with options\", { timeout: 1 }, () => {\n  const a = 1;\n});\n",
+            "test(\"with options\") callback",
+            2,
+        ),
+        (
+            "test(\"timeout last\", async function () {\n  const a = 1;\n}, 5000); // slow\n",
+            "test(\"timeout last\") callback",
+            2,
+        ),
+        (
+            "await t.test(`tmpl ${1 + 1}`, async (\n  t,\n) => {\n  const a = 1;\n});\n",
+            "t.test(`tmpl ${1 + 1}`) callback",
+            4,
+        ),
+        (
+            "foo().bar(\"tail only\", () => {\n  const a = 1;\n});\n",
+            "bar(\"tail only\") callback",
+            2,
+        ),
+        ("beforeEach(function* () {});\n", "beforeEach() callback", 0),
+    ];
+    for (source, name, end) in cases {
+        let got = check_callback(source, name, 0, *end);
+        assert!(got.is_ok(), "{name}: {got:?}");
+    }
+}
+
+/// The server cuts the arguments at 150 UTF-16 units, so the closing quote is gone.
+#[test]
+fn validate_symbol_position_callback_accepts_a_name_the_server_cut() {
+    for letter in ["x", "ș"] {
+        let source = format!("test(\"{}\", () => {{\n}});\n", letter.repeat(200));
+        let name = format!("test(\"{}...) callback", letter.repeat(149));
+        let got = check_callback(&source, &name, 0, 1);
+        assert!(got.is_ok(), "{letter}: {got:?}");
+    }
+    let callee = "c".repeat(200);
+    let source = format!("{callee}(\"x\", () => {{\n}});\n");
+    let name = format!("{}... callback", "c".repeat(150));
+    let got = check_callback(&source, &name, 0, 1);
+    assert!(got.is_ok(), "long callee: {got:?}");
+}
+
+#[test]
+fn validate_symbol_position_callback_refuses_a_stale_position() {
+    let source = "test(\"other\", () => {\n  const a = 1;\n});\ntest(\"mine\", () => {\n});\n";
+    // The old lines of `mine` now hold `other`; `mine` with an end that is not its own.
+    for (start, end) in [(0, 2), (3, 3), (2, 4), (40, 41)] {
+        let err = check_callback(source, "test(\"mine\") callback", start, end)
+            .expect_err("stale position must be refused");
+        let msg = err.to_string();
+        assert!(
+            msg.contains("stale") || msg.contains("beyond file end"),
+            "({start}, {end}): {msg}"
+        );
+    }
+    check_callback(source, "test(\"mine\") callback", 3, 4).expect("the current position");
+}
+
+/// The same test name under two `describe`s is two symbols; the name path tells them apart,
+/// and a position that drifted onto the other one is refused.
+#[test]
+fn validate_symbol_position_callback_checks_the_enclosing_callbacks() {
+    let source = "describe(\"a\", () => {\n  it(\"works\", () => {});\n});\n\
+                  describe(\"b\", () => {\n  it(\"works\", () => {});\n});\n";
+    let in_a = "describe(\"a\") callback/it(\"works\") callback";
+    let in_b = "describe(\"b\") callback/it(\"works\") callback";
+    check_callback(source, in_a, 1, 1).expect("it under a");
+    check_callback(source, in_b, 4, 4).expect("it under b");
+    check_callback(source, in_a, 4, 4).expect_err("a's path on b's lines");
+    check_callback(source, "it(\"works\") callback", 4, 4).expect_err("a top-level path");
+
+    // A class or a method in the name path is not a callback and does not have to be matched.
+    let in_method = "class C {\n  m() {\n    this.on(\"e\", () => {\n    });\n  }\n}\n";
+    let lines: Vec<&str> = in_method.lines().collect();
+    let sym = callback_symbol("C/m/on(\"e\") callback", "on(\"e\") callback", 2, 3);
+    validate_symbol_position(&sym, &lines).expect("callback in a method");
+}
+
+#[test]
+fn validate_symbol_position_callback_refuses_names_it_cannot_tell_apart() {
+    let source = "useEffect(() => {\n  a();\n}, []);\nuseEffect(() => {\n  b();\n}, []);\n";
+    let err = check_callback(source, "useEffect() callback", 0, 2)
+        .expect_err("two callbacks answer to this name");
+    assert!(err.to_string().contains("2 callbacks"), "{err}");
+}
+
+/// A line edit replaces whole lines. Where the symbol's lines are not exactly one call
+/// statement, it would cut the code around them, so the refusal says that and not "stale".
+#[test]
+fn validate_symbol_position_callback_refuses_lines_that_cut_a_statement() {
+    let cases: &[(&str, &str, u32, u32)] = &[
+        // The arrow starts below `test(`: the server's range begins at the arrow.
+        (
+            "test(\n  \"multi line call\",\n  async () => {\n    a();\n  },\n);\n",
+            "test(\"multi line call\") callback",
+            2,
+            4,
+        ),
+        (
+            "test(\"arrow below\",\n  () => {\n    a();\n  });\n",
+            "test(\"arrow below\") callback",
+            1,
+            3,
+        ),
+        // Two statements on one line.
+        (
+            "test(\"a\", () => {}); test(\"b\", () => {\n});\n",
+            "test(\"a\") callback",
+            0,
+            0,
+        ),
+        // The statement goes on after the callback's last line.
+        (
+            "useEffect(() => {\n  a();\n}, [\n  b,\n]);\n",
+            "useEffect() callback",
+            0,
+            2,
+        ),
+        // Not a call statement: the enclosing `const` is the symbol to edit.
+        (
+            "const r = items.map((i) => {\n  return i;\n});\n",
+            "items.map() callback",
+            0,
+            2,
+        ),
+        // Inside another function on the same lines.
+        (
+            "describe(\"x\", () => it(\"y\", () => {}));\n",
+            "describe(\"x\") callback/it(\"y\") callback",
+            0,
+            0,
+        ),
+    ];
+    for (source, name, start, end) in cases {
+        let err = check_callback(source, name, *start, *end)
+            .expect_err("lines that are not one statement");
+        let msg = err.to_string();
+        assert!(
+            msg.contains("not one whole call statement"),
+            "{name}: {msg}"
+        );
+    }
+}
+
+/// Kotlin's server drops the backticks of a test name, so a real name can end in `callback`.
+#[test]
+fn validate_symbol_position_callback_rule_is_for_javascript_and_typescript_only() {
+    let mut sym = callback_symbol("runs the callback", "runs the callback", 0, 1);
+    sym.file = PathBuf::from("ATest.kt");
+    validate_symbol_position(&sym, &["fun `runs the callback`() {", "}"])
+        .expect("a Kotlin name is read from the line");
+}
+
+const CALLBACK_FILE: &str = "describe(\"sum\", () => {\n  test(\"adds two numbers\", () => {\n    const sum = 1 + 1;\n  });\n});\n";
+
+/// Run `edit_code` on the inner test of [`CALLBACK_FILE`], with the symbols the server gives
+/// for it and `source` on disk.
+async fn edit_callback(mut args: Value, source: &str) -> (anyhow::Result<Value>, String) {
+    use crate::lsp::{mock::MockLspClient, mock::MockLspProvider};
+
+    let dir = tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join(".codescout")).unwrap();
+    let root = std::fs::canonicalize(dir.path()).unwrap();
+    let file = root.join("a.test.ts");
+    std::fs::write(&file, source).unwrap();
+
+    let outer = "describe(\"sum\") callback";
+    let inner = "test(\"adds two numbers\") callback";
+    let name_path = format!("{outer}/{inner}");
+    let mut child = callback_symbol(&name_path, inner, 1, 3);
+    child.file = file.clone();
+    let mut parent = callback_symbol(outer, outer, 0, 4);
+    parent.file = file.clone();
+    parent.children = vec![child];
+    let mut ctx = test_ctx_with_agent(Agent::new(Some(root.clone())).await.unwrap());
+    ctx.lsp = MockLspProvider::with_client(MockLspClient::new().with_symbols(&file, vec![parent]));
+
+    args["path"] = json!("a.test.ts");
+    args["symbol"] = json!(name_path);
+    let out = EditCode.call(args, &ctx).await;
+    (out, std::fs::read_to_string(&file).unwrap())
+}
+
+#[tokio::test]
+async fn edit_code_replaces_a_test_callback() {
+    let body = "test(\"adds two numbers\", () => {\n  const sum = 2 + 2;\n});";
+    let args = json!({"action": "replace", "body": body});
+    let (out, after) = edit_callback(args, CALLBACK_FILE).await;
+    out.expect("replace");
+    assert_eq!(after, CALLBACK_FILE.replace("1 + 1", "2 + 2"));
+}
+
+#[tokio::test]
+async fn edit_code_inserts_before_and_after_a_test_callback() {
+    let at = |text: &str, needle: &str| text.find(needle).unwrap_or_else(|| panic!("{text}"));
+    let added = "test(\"added\", () => {});";
+
+    let args = json!({"action": "insert", "position": "before", "body": added});
+    let (out, after) = edit_callback(args, CALLBACK_FILE).await;
+    out.expect("insert before");
+    assert!(at(&after, "\"added\"") > at(&after, "describe("), "{after}");
+    assert!(
+        at(&after, "\"added\"") < at(&after, "\"adds two numbers\""),
+        "{after}"
+    );
+
+    let args = json!({"action": "insert", "position": "after", "body": added});
+    let (out, after) = edit_callback(args, CALLBACK_FILE).await;
+    out.expect("insert after");
+    assert!(
+        after.contains("    const sum = 1 + 1;\n  });\n"),
+        "the test itself is untouched: {after}"
+    );
+    assert!(at(&after, "\"added\"") > at(&after, "const sum"), "{after}");
+    assert!(after.ends_with(&format!("  {added}\n}});\n")), "{after}");
+}
+
+#[tokio::test]
+async fn edit_code_removes_a_test_callback() {
+    let (out, after) = edit_callback(json!({"action": "remove"}), CALLBACK_FILE).await;
+    out.expect("remove");
+    assert!(!after.contains("adds two numbers"), "{after}");
+    assert!(!after.contains("const sum"), "{after}");
+    assert!(after.starts_with("describe(\"sum\", () => {\n"), "{after}");
+    assert!(after.ends_with("});\n"), "{after}");
+}
+
+#[tokio::test]
+async fn edit_code_refuses_a_callback_whose_lines_hold_another_test() {
+    let stale = CALLBACK_FILE.replace("adds two numbers", "other");
+    for args in [
+        json!({"action": "replace", "body": "test(\"adds two numbers\", () => {});"}),
+        json!({"action": "insert", "position": "before", "body": "a();"}),
+        json!({"action": "insert", "position": "after", "body": "a();"}),
+        json!({"action": "remove"}),
+    ] {
+        let (out, after) = edit_callback(args.clone(), &stale).await;
+        let err = out.expect_err("a different test sits on these lines");
+        assert!(err.to_string().contains("stale"), "{args}: {err}");
+        assert_eq!(after, stale, "{args}: the file must not change");
+    }
+}
