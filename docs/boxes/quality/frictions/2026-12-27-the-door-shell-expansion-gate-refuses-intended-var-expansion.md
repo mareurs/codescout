@@ -1,15 +1,16 @@
 ---
 kind: entry
-status: inbox
+status: fixing
 title: 'the door shell-expansion gate refuses intended $VAR expansion and heredocs of other commands: 0 of 109 refusals in 30 days held a live backtick'
 created: 2026-12-27
 entry_kind: friction
 friction_kind: other
 log:
 - '2026-12-27 inbox created codescout:24a8005d-a346-457a-8ebf-225b8e3f05c0'
+- '2026-12-28 inbox -> fixing codescout:24a8005d-a346-457a-8ebf-225b8e3f05c0'
 session: 24a8005d-a346-457a-8ebf-225b8e3f05c0
 severity: med
-status_since: 2026-12-27
+status_since: 2026-12-28
 tool: run_command
 ---
 
@@ -23,4 +24,10 @@ tool: run_command
 
 **Decision that covers it:** `docs/superpowers/specs/2026-11-21-door-text-fields-raw-design.md` (G4, D5) and D4 of `docs/superpowers/specs/2026-11-21-door-verbs-short-form-design.md` refuse every unquoted heredoc on purpose. A fix amends them, so the operator decides first.
 
-**Proposed:** judge the text. Pass a `$NAME` that the same command sets before it; refuse a live backtick, `$(`, any other name and the special parameters.
+**Fix, merged into `experiments` on 2026-12-28 (`0c6215ec1`, `c7f9fdc49`), not installed yet:** the old gate stays as it is. A command that it refuses is exempt when, from the first unquoted heredoc, `"{` or `--body "` to the end of the command, the shell expands nothing but `$NAME` or `${NAME}` of a name that the command sets before that point (`door_tail_live_text` in `src/util/path_security.rs`). The refusal now shows the live text and says how to expand on purpose. The two designs are amended. The twin guard of the companion plugin has the same rule (claude-plugins `285ede1b`, `805b3538`).
+
+**Effect:** 68 of the 109 refused commands pass. The other 41 stay refused; 14 of them hold a real `$(`, a positional parameter or a name from outside, and 27 are fine but have a later `$(…)`, a later backtick, or a name set too late.
+
+**Why not wider:** a first rule judged each heredoc body and would pass 95, but it had to read heredocs as bash does. Two implementers and a review found more than ten commands in which it passed a live backtick.
+
+**Close when:** a replay on the installed binary passes an unquoted heredoc with a set name and refuses one with a backtick.
