@@ -2168,6 +2168,161 @@ pub fn door_shell_hazard(command: &str) -> Option<DoorShellHazard> {
     None
 }
 
+/// The door gate of `run_command`: the refusal of [`door_shell_hazard`] and the live text that
+/// keeps the command from the exemption, or `None` when the command may run.
+pub fn door_shell_refusal(command: &str) -> Option<(DoorShellHazard, String)> {
+    let hazard = door_shell_hazard(command)?;
+    Some((hazard, door_tail_live_text(command)?))
+}
+
+/// The exemption from [`door_shell_hazard`]: `None` when the shell expands nothing in `command`
+/// but names that the command itself sets, else the text from the first live character on, cut
+/// at the first line break and at 40 characters.
+///
+/// It reads the raw text and never asks where a heredoc or a word ends, so it stays safe when
+/// it is wrong about that. The **tail** starts at the first of these, quoted or not, and runs to
+/// the end of the command: a `<<` opener that is not visibly quoted (`<<'EOF'`, `<<"EOF"` and
+/// `<<\EOF` are not starts; the last two characters of `<<<` are one), an opener split by a
+/// backslash-newline, `"{`, or `--body "`. Every place the gate judges lies in it.
+///
+/// In the tail a backslash protects the next character, and live is: a backtick; a `$` before
+/// `( { [ 0-9 @ * # ? $ ! - \`; and `$NAME`, unless the command sets `NAME` before the tail,
+/// at command position. `${NAME}` of such a name passes too; a backslash-newline right after a
+/// name does not.
+///
+/// **Not protected:** an assignment that did not run or ran in a subshell (`false && K=1`,
+/// `(K=1)`), or that is text in an earlier quoted string or quoted heredoc; `K=v cmd <<EOF`
+/// with `$K`; a name set but empty; text that only looks like an assignment (an argument on a
+/// continued line, `echo export K=1`) or a prefix of an earlier command (`K=1 cmd; … $K`);
+/// `\\` and backslash-newline in a body are still changed by the shell. What
+/// [`door_shell_hazard`] passes alone still passes, for example `<<`, a backslash-newline and
+/// `EOF` as the only opener.
+///
+/// **Refused although fine, on purpose:** a later `$(…)`, a backtick in a later quoted
+/// heredoc, a name set after the tail starts.
+fn door_tail_live_text(command: &str) -> Option<String> {
+    let start = door_tail_start(command);
+    let known = names_set_in(&command[..start]);
+    let tail = &command[start..];
+    let live = |at: usize| {
+        tail[at..]
+            .chars()
+            .take_while(|&c| c != '\n')
+            .take(40)
+            .collect::<String>()
+    };
+    let mut i = 0;
+    while let Some(c) = tail[i..].chars().next() {
+        let next = i + c.len_utf8();
+        let after = &tail[next..];
+        i = next;
+        match c {
+            '\\' => i += after.chars().next().map_or(0, char::len_utf8),
+            '`' => return Some(live(next - 1)),
+            '$' => {
+                let braced = after.strip_prefix('{');
+                let name = leading_name(braced.unwrap_or(after));
+                // The bytes of `NAME` or `{NAME}`; `None` when this is neither.
+                let len = match braced {
+                    Some(inner) => inner[name.len()..]
+                        .starts_with('}')
+                        .then_some(name.len() + 2),
+                    None => Some(name.len()),
+                };
+                match len.filter(|_| !name.is_empty()) {
+                    Some(len) if known.contains(name) && !after[len..].starts_with("\\\n") => {
+                        i += len;
+                    }
+                    Some(_) => return Some(live(next - 1)),
+                    None if after.starts_with(|c: char| {
+                        c.is_ascii_digit() || "({[@*#?$!-\\".contains(c)
+                    }) =>
+                    {
+                        return Some(live(next - 1));
+                    }
+                    None => {}
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// The byte where the tail of [`door_tail_live_text`] starts, or 0 when nothing starts one.
+fn door_tail_start(command: &str) -> usize {
+    static BODY_WORD: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
+    let body_word = BODY_WORD
+        .get_or_init(|| Regex::new(r#"--body[=\s]\s*""#).expect("BODY_WORD regex compiles"));
+    // Every position, overlapping: in `\<<<EOF` bash reads `\<` and then `<<EOF`.
+    let pairs = command.as_bytes().windows(2).enumerate();
+    let opener = pairs
+        .filter(|(_, pair)| pair == b"<<")
+        .map(|(at, _)| at)
+        .find(|&at| {
+            let after = &command[at + 2..];
+            // Neither followed by a third `<` nor a delimiter the reader sees quoted.
+            if after.starts_with('<') {
+                return false;
+            }
+            let word = after
+                .strip_prefix('-')
+                .unwrap_or(after)
+                .trim_start_matches([' ', '\t']);
+            let escaped = word
+                .strip_prefix('\\')
+                .is_some_and(|rest| !rest.is_empty() && !rest.starts_with('\n'));
+            !(word.starts_with(['\'', '"']) || escaped)
+        });
+    [
+        opener,
+        command.find("<\\\n"),
+        command.find("\"{"),
+        body_word.find(command).map(|found| found.start()),
+    ]
+    .into_iter()
+    .flatten()
+    .min()
+    .unwrap_or(0)
+}
+
+/// The names that `code` sets at command position: `NAME=`, `NAME+=`, `for NAME in` and
+/// `[while] [IFS=…] read [-flags] NAME…`.
+fn names_set_in(code: &str) -> std::collections::HashSet<&str> {
+    static SETS: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
+    let sets = SETS.get_or_init(|| {
+        // `read` comes first, or `IFS=` would be taken as the assignment.
+        Regex::new(
+            r"(?:^|[;&|({\n]|\b(?:do|then|else|export|local)[ \t])[ \t]*(?:(?:while[ \t]+)?(?:IFS=\S*[ \t]+)?read[ \t]+((?:-[A-Za-z0-9_]+[ \t]+)*[A-Za-z_][A-Za-z0-9_ \t]*)|for[ \t]+([A-Za-z_][A-Za-z0-9_]*)[ \t]+in\b|([A-Za-z_][A-Za-z0-9_]*)\+?=)",
+        )
+        .expect("SETS regex compiles")
+    });
+    let mut names = std::collections::HashSet::new();
+    for cap in sets.captures_iter(code) {
+        let Some(found) = cap.get(1).or_else(|| cap.get(2)).or_else(|| cap.get(3)) else {
+            continue;
+        };
+        names.extend(
+            found
+                .as_str()
+                .split_whitespace()
+                .filter(|word| !word.starts_with('-')),
+        );
+    }
+    names
+}
+
+/// The ASCII shell name that `text` starts with, or `""`.
+fn leading_name(text: &str) -> &str {
+    if !text.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') {
+        return "";
+    }
+    let end = text
+        .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .unwrap_or(text.len());
+    &text[..end]
+}
+
 /// The `pgrep -f` clause of a wait loop that can never end, or `None`.
 ///
 /// `run_command` hands its input to `sh -c`, so the shell's own command line carries the whole
@@ -9910,16 +10065,16 @@ EOF"#;
             ),
             (
                 "codescout call doc '{\"action\":\"update\",\"id\":\"x\"}' --text body - <<EOF\nbody\nEOF",
-                heredoc("EOF"),
+                None,
             ),
             (
                 "codescout call doc '{\"action\":\"update\",\"id\":\"x\"}' --text body - <<-END\nbody\nEND",
-                heredoc("END"),
+                None,
             ),
-            ("cat <<EOF | codescout call doc -\n{}\nEOF", heredoc("EOF")),
+            ("cat <<EOF | codescout call doc -\n{}\nEOF", None),
             (
                 "cat > d.md <<EOF\nx\nEOF\ncodescout call doc '{\"action\":\"update\",\"id\":\"x\"}' --text body d.md",
-                heredoc("EOF"),
+                None,
             ),
             (
                 "codescout call doc \"{\\\"action\\\":\\\"create\\\",\\\"body\\\":\\\"run `ls`\\\"}\"",
@@ -9936,12 +10091,9 @@ EOF"#;
             ("codescout call doc '{\"action\":\"find\"}' --project \"$PWD\"", None),
             (
                 "codescout box horizon add '{\"title\":\"x\"}' --text body - <<EOF\nb\nEOF",
-                heredoc("EOF"),
+                None,
             ),
-            (
-                "./target/debug/codescout call doc - <<EOF\n{}\nEOF",
-                heredoc("EOF"),
-            ),
+            ("./target/debug/codescout call doc - <<EOF\n{}\nEOF", None),
             ("codescout call doc '{\"body\":\"write <<EOF here\"}'", None),
             (
                 "git commit -F - <<EOF\nmentions codescout call doc\nEOF",
@@ -9964,10 +10116,7 @@ EOF"#;
                 "codescout doc create --kind spec --title t --rel-path docs/x.md --body - <<EOF\nb `x` $y\nEOF",
                 heredoc("EOF"),
             ),
-            (
-                "./target/debug/codescout doc update ID --body - <<EOF\nb\nEOF",
-                heredoc("EOF"),
-            ),
+            ("./target/debug/codescout doc update ID --body - <<EOF\nb\nEOF", None),
             (
                 "codescout doc update ID --body \"run `ls`\"",
                 Some(DoubleQuotedBody {
@@ -10007,7 +10156,7 @@ EOF"#;
             ];
         let mut wrong = Vec::new();
         for (cmd, want) in rows {
-            let got = door_shell_hazard(cmd);
+            let got = door_shell_refusal(cmd).map(|(hazard, _)| hazard);
             // The excerpt text is pinned separately; the table pins the variant.
             let same = match (&got, &want) {
                 (Some(DoubleQuotedJson { .. }), Some(DoubleQuotedJson { .. })) => true,
@@ -10019,6 +10168,215 @@ EOF"#;
             }
         }
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    /// The door gate with its exemption, over the rows past `door_shell_hazard_table` that the
+    /// companion guard (`hooks/door-shell-guard.test.sh`) carries too: the same commands and the
+    /// same verdicts.
+    #[test]
+    fn door_shell_refusal_rows_shared_with_the_companion_guard() {
+        let rows: &[(&str, Option<&str>)] = &[
+            // a body line that ends in a backslash before the terminator
+            ("codescout call doc - <<EOF\nfoo \\\nEOF\n`date`\nEOF", Some("UnquotedHeredoc")),
+            // the same with <<-
+            ("codescout call doc - <<-EOF\nfoo \\\nEOF\n`date`\nEOF", Some("UnquotedHeredoc")),
+            // $, backslash-newline, then ( in a body
+            ("codescout call doc - <<EOF\n$\\\n(date)\nEOF", Some("UnquotedHeredoc")),
+            // the same in a JSON word
+            ("codescout call doc \"{$\\\n(date)}\"", Some("DoubleQuotedJson")),
+            // a known name followed by backslash-newline
+            ("K=1; codescout call doc - <<EOF\n$K\\\nB\nEOF", Some("UnquotedHeredoc")),
+            // an opener line left open by $(
+            ("codescout box b add --text body - <<EOF --title $(echo a\nEOF\n)\n`date`\nEOF", Some("UnquotedHeredoc")),
+            // <<=A is an opener
+            ("cat <<=A - <<EOF | codescout call doc -\nEOF\n=A\n`date`\nEOF", Some("UnquotedHeredoc")),
+            // a quoted opener continued, then a bare one
+            ("cat <<\\A \\\n - <<EOF | codescout call doc -\nx\nA\n`date`\nEOF", Some("UnquotedHeredoc")),
+            // an indented EOF does not end the body
+            ("codescout call doc - <<EOF\n    EOF\n`date`\nEOF", Some("UnquotedHeredoc")),
+            // EOF with a trailing space does not end the body
+            ("codescout call doc - <<EOF\nEOF \n$(date)\nEOF", Some("UnquotedHeredoc")),
+            // a delimiter with a dash
+            ("codescout call doc - <<EOF-1\nEOF\n$(date)\nEOF-1", Some("UnquotedHeredoc")),
+            // quotes nested in ${K:+} in a JSON word
+            ("K=1; codescout call doc \"{\\\"a\\\":\\\"${K:+\" `date` \"}\\\"}\"", Some("DoubleQuotedJson")),
+            // an opener line that leaves a quote open
+            ("codescout box b add --text body - <<EOF --title \"a\nEOF\nb\"\n$(date)\nEOF", Some("UnquotedHeredoc")),
+            // a carriage return in the delimiter
+            ("codescout call doc - <<EOF\r\nEOF\n$(date)\nEOF\r\n", Some("UnquotedHeredoc")),
+            // $[ ] arithmetic
+            ("codescout call doc - <<EOF\n$[1+1]\nEOF", Some("UnquotedHeredoc")),
+            // a delimiter that is a digit
+            ("cat <<1 | codescout call doc -\n`date`\n1\ncat <<EOF\nx\nEOF", Some("UnquotedHeredoc")),
+            // << and backslash-newline: the old gate sees no heredoc, as before this change
+            ("codescout call doc - <<\\\nEOF\n`date`\nEOF", None),
+            // a name set only in a comment
+            ("# K=1\ncodescout call doc - <<EOF\n$K\nEOF", Some("UnquotedHeredoc")),
+            // a name set only as an argument
+            ("echo K=1; codescout call doc - <<EOF\n$K\nEOF", Some("UnquotedHeredoc")),
+            // a name set only as an option value
+            ("awk -v K=3 x; codescout call doc - <<EOF\n$K\nEOF", Some("UnquotedHeredoc")),
+            // read only as an argument
+            ("echo read K; codescout call doc - <<EOF\n$K\nEOF", Some("UnquotedHeredoc")),
+            // a name set only in the body
+            ("codescout call doc - <<EOF\nK=1\necho $K\nEOF", Some("UnquotedHeredoc")),
+            // a body with nothing to expand
+            ("codescout call doc - <<EOF\nbody\nEOF", None),
+            // a known name and escaped backticks
+            ("K=x; codescout box b close $K done --text reason - <<EOF\n$K \\`a\\`\nEOF", None),
+            // a name set by $(…) before the heredoc, and a lone $
+            ("S=$(git rev-parse HEAD)\ncodescout box b edit --text body - <<EOF\nat $S, 5 $ each\nEOF", None),
+            // a known name in a JSON word
+            ("ID=x; codescout call doc \"{\\\"id\\\":\\\"$ID\\\"}\"", None),
+            // the name of a for loop, after do
+            ("for f in a b; do codescout call doc \"{\\\"id\\\":\\\"$f\\\"}\"; done", None),
+            // known name and a raw backtick
+            ("K=x; codescout box b close $K done --text reason - <<EOF\n$K `q`\nEOF", Some("UnquotedHeredoc")),
+            // a name set only after the heredoc
+            ("codescout call doc - <<EOF\n$K\nEOF\nK=x", Some("UnquotedHeredoc")),
+            // a name set only inside a quoted echo
+            ("echo \"set K=1\"; codescout call doc - <<EOF\n$K\nEOF", Some("UnquotedHeredoc")),
+            // command substitution in the body
+            ("codescout call doc - <<EOF\n$(git rev-parse HEAD)\nEOF", Some("UnquotedHeredoc")),
+            // a positional parameter in the body
+            ("codescout call doc - <<EOF\ncost $5\nEOF", Some("UnquotedHeredoc")),
+            // a lone $ in the body
+            ("codescout call doc - <<EOF\n5 $ each\nEOF", None),
+            // a literal $ does not skip the backtick after it
+            ("codescout call doc - <<EOF\na $`date`\nEOF", Some("UnquotedHeredoc")),
+            // $@ in the body
+            ("codescout call doc - <<EOF\na $@\nEOF", Some("UnquotedHeredoc")),
+            // $* in the body
+            ("codescout call doc - <<EOF\na $*\nEOF", Some("UnquotedHeredoc")),
+            // $# in the body
+            ("codescout call doc - <<EOF\na $#\nEOF", Some("UnquotedHeredoc")),
+            // $? in the body
+            ("codescout call doc - <<EOF\na $?\nEOF", Some("UnquotedHeredoc")),
+            // $$ in the body
+            ("codescout call doc - <<EOF\na $$\nEOF", Some("UnquotedHeredoc")),
+            // $! in the body
+            ("codescout call doc - <<EOF\na $!\nEOF", Some("UnquotedHeredoc")),
+            // $- in the body
+            ("codescout call doc - <<EOF\na $-\nEOF", Some("UnquotedHeredoc")),
+            // ${K} with K set
+            ("K=1; codescout call doc - <<EOF\n${K}\nEOF", None),
+            // ${K:-$(date)} with K set
+            ("K=1; codescout call doc - <<EOF\n${K:-$(date)}\nEOF", Some("UnquotedHeredoc")),
+            // ${K:-x} with K set
+            ("K=1; codescout call doc - <<EOF\n${K:-x}\nEOF", Some("UnquotedHeredoc")),
+            // ${K} followed by backslash-newline
+            ("K=1; codescout call doc - <<EOF\n${K}\\\nB\nEOF", Some("UnquotedHeredoc")),
+            // arithmetic in the body
+            ("codescout call doc - <<EOF\n$((1+1))\nEOF", Some("UnquotedHeredoc")),
+            // names set after then, else, export and local
+            ("if true; then A=1; else B=2; fi; export C=3; f() { local D=4; codescout call doc \"{$A $B $C $D}\"; }", None),
+            // read and += set a name
+            ("read -r g h; i+=1; codescout call doc - <<EOF\n$g $h $i\nEOF", None),
+            // a literal $ before one backtick
+            ("codescout call doc - <<EOF\n5 $`\nEOF", Some("UnquotedHeredoc")),
+            // a name set after quoted heredocs
+            ("cat <<'A'\nx\nA\ncat <<\"B\"\ny\nB\ncat <<\\C\nz\nC\nK=1; codescout call doc - <<EOF\n$K\nEOF", None),
+            // an opener split by backslash-newline, before a JSON word with a known name
+            ("K=1\ncodescout call doc - <\\\n<EOF\n`date`\nEOF\ncodescout call doc \"{$K}\"", Some("DoubleQuotedJson")),
+            // IFS= read at the start sets a name
+            ("IFS= read -r line <f; codescout call doc \"{$line}\"", None),
+            // while IFS= read sets a name
+            ("while IFS= read -r line; do codescout call doc \"{$line}\"; done <f", None),
+            // read takes names from its own line only
+            ("read a\nK b; codescout call doc - <<EOF\n$K\nEOF", Some("UnquotedHeredoc")),
+            // a name set after a quoted mention of an opener
+            ("codescout box b add --title 'about <<X'; K=1; codescout call doc - <<EOF\n$K\nEOF", Some("UnquotedHeredoc")),
+            // a later $(…) keeps the refusal
+            ("codescout call doc - <<-EOF\n\tb\n\tEOF\necho `date`", Some("UnquotedHeredoc")),
+            // a tab-indented EOF does not end a << body
+            ("codescout call doc - <<EOF\n\tEOF\n$(date)\nEOF", Some("UnquotedHeredoc")),
+            // a space-indented EOF does not end a <<- body
+            ("codescout call doc - <<-EOF\n  EOF\n$(date)\nEOF", Some("UnquotedHeredoc")),
+            // a live heredoc of another command, then a box verb
+            ("git commit -F - <<EOF\nrun `date`\nEOF\ncodescout box list", Some("UnquotedHeredoc")),
+            // <<\A and a bare opener on one line
+            ("cat <<\\A <<EOF | codescout call doc -\na\nA\n$(date)\nEOF", Some("UnquotedHeredoc")),
+            // a pipe at the end of the opener line
+            ("cat <<EOF |\n$(date)\nEOF\ncodescout call doc -", Some("UnquotedHeredoc")),
+            // a second opener whose delimiter is a digit
+            ("cat <<1 - <<EOF | codescout call doc -\nEOF\n1\n$(date)\nEOF", Some("UnquotedHeredoc")),
+            // no terminator and nothing to expand
+            ("codescout call doc - <<EOF\nbody", None),
+            // a continued opener line and nothing to expand
+            ("codescout call doc - <<EOF \\\n--json\nbody\nEOF", None),
+            // two bare openers and nothing to expand
+            ("cat <<A - <<B | codescout call doc -\na\nA\nb\nB", None),
+            // a here-string beside the opener, nothing to expand
+            ("codescout call doc - <<EOF <<< x\nbody\nEOF", None),
+            // a two-line --title before the opener
+            ("codescout box b add --title \"a\nb\" --text body - <<EOF\nplain\nEOF", None),
+            // a known name in a JSON word, set on an earlier line
+            ("ID=x\ncodescout call doc \"{\\\"id\\\":\\\"${ID}\\\"}\"", None),
+            // a name set only in a comment, JSON word
+            ("# K=1\ncodescout call doc \"{$K}\"", Some("DoubleQuotedJson")),
+            // a name set only as an argument, JSON word
+            ("echo K=1; codescout call doc \"{$K}\"", Some("DoubleQuotedJson")),
+            // a known name followed by backslash-newline, JSON word
+            ("K=1; codescout call doc \"{$K\\\nB}\"", Some("DoubleQuotedJson")),
+            // $[ ] arithmetic, JSON word
+            ("codescout call doc \"{$[1+1]}\"", Some("DoubleQuotedJson")),
+            // an escaped < before <<EOF
+            ("K=1; codescout call doc - \\<<<EOF\n`date`\nEOF\ncodescout call doc \"{$K}\"", Some("UnquotedHeredoc")),
+            // echo undo sets nothing: do is a whole word
+            ("echo undo K=1; codescout call doc - <<EOF\n$K\nEOF", Some("UnquotedHeredoc")),
+            // a <<- quoted heredoc before the name is set
+            ("cat <<-'A'\nx\nA\nK=1; codescout call doc - <<EOF\n$K\nEOF", None),
+            // --body quotes a heredoc example, then a backtick
+            ("codescout doc update ID --body \"Example:\n    cat <<EOF > f\n    x\n    EOF\nthen `date`\n\"", Some("DoubleQuotedBody")),
+            // the same with a quoted delimiter
+            ("codescout doc update ID --body \"Example:\n    cat <<'EOF' > f\n    x\n    EOF\nthen `date`\n\"", Some("DoubleQuotedBody")),
+            // doc update, a known name in a double-quoted --body
+            ("B=x; codescout doc update ID --body \"$B\"", None),
+            // doc update, $, backslash-newline, then ( in --body
+            ("codescout doc update ID --body \"$\\\n(date)\"", Some("DoubleQuotedBody")),
+            // doc update, a known name followed by backslash-newline in --body
+            ("K=1; codescout doc update ID --body \"$K\\\nB\"", Some("DoubleQuotedBody")),
+            // doc update, a name set only in a comment
+            ("# K=1\ncodescout doc update ID --body \"$K\"", Some("DoubleQuotedBody")),
+            // doc update, a name set only as an argument
+            ("echo K=1; codescout doc update ID --body=\"$K\"", Some("DoubleQuotedBody")),
+            // doc update, $[ ] arithmetic in --body
+            ("codescout doc update ID --body \"$[1+1]\"", Some("DoubleQuotedBody")),
+            // doc update, a live --body= before a JSON word with a known name
+            ("K=1; codescout doc update I --body=\"`date`\"\ncodescout call doc \"{$K}\"", Some("DoubleQuotedBody")),
+        ];
+        let mut wrong = Vec::new();
+        for (cmd, want) in rows {
+            let got = door_shell_refusal(cmd).map(|(hazard, _)| format!("{hazard:?}"));
+            let kind = got.as_deref().map(|d| d.split(' ').next().unwrap_or(d));
+            if kind != *want {
+                wrong.push(format!("command {cmd:?}: expected {want:?}, got {got:?}"));
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    /// The hint names the live text: from the hazard on, cut at the first line break and at 40
+    /// characters.
+    #[test]
+    fn door_shell_refusal_names_the_live_text() {
+        let long =
+            "codescout doc update ID --body \"a long markdown body with `code` in it, and a tail that runs past forty characters\"";
+        let from = long.find('`').expect("the fixture holds a backtick");
+        for (cmd, live) in [
+            (long, &long[from..from + 40]),
+            (
+                "codescout call doc - <<EOF\nrun $(date)\nnext line\nEOF",
+                "$(date)",
+            ),
+        ] {
+            let (_, got) = door_shell_refusal(cmd).expect("a refusal");
+            assert_eq!(got, live, "command {cmd:?}");
+        }
+        // The old gate passes an opener split right after `<<`; the exemption alone would not.
+        let split = "codescout call doc - <<\\\nEOF\n`date`\nEOF";
+        assert_eq!(door_shell_refusal(split), None);
+        assert!(door_tail_live_text(split).is_some());
     }
 
     /// The excerpt names the start of the JSON argument, capped at 40 characters, so the

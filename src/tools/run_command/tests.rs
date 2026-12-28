@@ -1755,6 +1755,28 @@ async fn run_command_refuses_a_door_call_with_an_unquoted_heredoc() {
         hint.contains("\"rel_path\":\"docs/…\""),
         "the taught create form carries the `rel_path` the tool requires: {hint}"
     );
+    assert!(
+        hint.ends_with(
+            " To expand on purpose, set every value at the start of the command (`V=$(…)`), \
+             before the first heredoc, JSON or --body, and use only `$V` after it; move other \
+             commands to their own call. Found: `ls` and $HOME"
+        ),
+        "the hint says how to expand on purpose, and names the live text: {hint}"
+    );
+}
+
+/// An unquoted heredoc whose only expansion is a name the command sets runs past the gate. The
+/// binary path does not exist, so it fails at the executor.
+#[tokio::test]
+async fn run_command_runs_a_door_call_whose_heredoc_expands_only_a_set_name() {
+    let (_dir, ctx) = project_ctx().await;
+    let cmd = "K=x; ./no-such-dir/codescout call doc - <<EOF\n{\"id\":\"$K\"}\nEOF";
+    let outcome = RunCommand.call(json!({"command": cmd}), &ctx).await;
+    let text = match outcome {
+        Ok(v) => v.to_string(),
+        Err(e) => e.to_string(),
+    };
+    assert!(!text.contains("is unquoted"), "got: {text}");
 }
 
 /// Paired control: the same door call with a quoted delimiter is not refused by this gate.

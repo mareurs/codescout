@@ -899,7 +899,9 @@ pub(crate) async fn run_command_inner(
     // same condition as step 2.6, for the same reason. (Numbered 2.6b because step 2.7
     // below is the pgrep wait-loop gate.)
     if !buffer_only && !acknowledge_risk {
-        if let Some(hazard) = crate::util::path_security::door_shell_hazard(resolved_command) {
+        if let Some((hazard, live)) =
+            crate::util::path_security::door_shell_refusal(resolved_command)
+        {
             use crate::util::path_security::DoorShellHazard;
             let invoked = crate::util::path_security::door_invocations(resolved_command);
             let doc_only = invoked.doc_verb && !invoked.call_or_box;
@@ -947,6 +949,11 @@ pub(crate) async fn run_command_inner(
             } else {
                 format!("{call_hint}Pass acknowledge_risk=true if the expansion is intended.")
             };
+            let hint = format!(
+                "{hint} To expand on purpose, set every value at the start of the command \
+                 (`V=$(…)`), before the first heredoc, JSON or --body, and use only `$V` after \
+                 it; move other commands to their own call. Found: {live}"
+            );
             return Err(RecoverableError::with_hint(error, hint).into());
         }
     }

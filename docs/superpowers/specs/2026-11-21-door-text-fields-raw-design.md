@@ -34,7 +34,7 @@ The user of this work is an **ordinary agent**: a session that knows the door fr
 1. **G1 — one text field raw from stdin, in one command.** `codescout call doc '<small json>' --text body - <<'EOF'` … `EOF`: the JSON carries no markdown, the body is read from stdin byte for byte, with no JSON escaping. The same for the box verbs.
 2. **G2 — more text fields from files.** The same `--text <field> <file>` takes a field from a file, for a call that fills more than one (several `body_edits`).
 3. **G3 — the silent JSON trap is refused.** An inline input whose string values hold a control character that a mis-escaped body produces is refused, with a hint that names G1's form.
-4. **G4 — the bash trap is refused before the shell runs.** A door or box command whose text the shell would substitute (an unquoted heredoc, a backtick or `$` inside a double-quoted argument) is refused by `run_command` before it runs, with G1's form as the hint.
+4. **G4 — the bash trap is refused before the shell runs.** A door or box command whose text the shell would substitute (an unquoted heredoc, a backtick or `$` inside a double-quoted argument) is refused by `run_command` before it runs, with G1's form as the hint. A command whose only expansions are names that it sets itself is exempt (D5).
 5. **G5 — the taught form is G1's form.** The system-prompt line, the door's `--help`, the box verbs' docstrings and every refusal of G3 and G4 teach it.
 
 ## Non-goals
@@ -107,8 +107,9 @@ An encoder (`json.dumps`, `jq`) escapes a real TAB correctly, so its output decl
 - **Where:** in `run_command`, beside the commit-message check (`crate::util::path_security::commit_message_backtick_hazard`, called from `src/tools/run_command/inner.rs` near the "Write the message with a quoted heredoc and `git commit -F`" hint). The server sees the command text before any shell does. All 57 measured door calls went through `run_command`.
 - **Which commands:** a command line that runs `codescout call` or `codescout box`, where the program word is `codescout` or a path ending in `/codescout`.
 - **What is refused** in such a command line:
-  - an **unquoted heredoc** (`<<WORD` or `<<-WORD` whose delimiter has no quote) **anywhere in the same command line**, whatever the body holds — this covers `cat <<EOF | codescout call doc -` and `cat > draft.md <<EOF … EOF; codescout call doc '…' --text body draft.md`; the quoted form costs nothing, so no content test is needed; or
+  - an **unquoted heredoc** (`<<WORD` or `<<-WORD` whose delimiter has no quote) **anywhere in the same command line**, unless the exemption below applies — this covers `cat <<EOF | codescout call doc -` and `cat > draft.md <<EOF … EOF; codescout call doc '…' --text body draft.md`; or
   - the **JSON argument** (the input of `call <tool>`, the first `{…}` argument of a box verb) in **double quotes** holding a backtick or `$` (`$(`, `${`, `$NAME`). Other arguments (`--project "$PWD"`, `--text body "$DIR/draft.md"`, a verb's own flags) are not checked: they are paths and options, where expansion is wanted.
+- **The exemption** *(amended 2026-12-28: 109 refusals in 30 days, 0 live backticks; 68 of them pass now; the gate does not read where a heredoc ends, so it stays safe when it is wrong about that)*. Such a command runs when, from the first `<<` that is not visibly quoted, `"{` or `--body "` to the end of the command, the only expansion is `$NAME` or `${NAME}` of a name that the command sets before that point. The exact rule and what it does not protect: the doc comment of `door_tail_live_text` (`src/util/path_security.rs`).
 - **The refusal** says what the shell would do (run the backticks, expand the variable) and shows G1's form with `<<'EOF'`. `acknowledge_risk=true` passes it, as for the commit check.
 - **A second layer for `Bash`:** the companion plugin (`../claude-plugins/codescout-companion/hooks/`) gets the same test as a `PreToolUse` hook on `Bash`, for harnesses and sessions where `Bash` runs commands. It uses the same refusal text. *(Builder's call: a new hook file, or a branch in `pre-tool-guard.mjs`; and how the two implementations share their test vectors.)* That repository is separate: its change lands as its own commit there.
 - Not refused: a single-quoted argument with an apostrophe problem. The shell reports it (syntax error) or, for two apostrophes, silently drops them; detecting the second needs the agent's intent. The hint of D3 and the taught form avoid it.
@@ -133,7 +134,7 @@ An encoder (`json.dumps`, `jq`) escapes a real TAB correctly, so its output decl
 - A body holding a backtick, `$HOME`, `"`, `'`, `\` and three lines is written verbatim by **one** `run_command` call of the form `codescout call doc '{"action":"create",…}' --text body - <<'EOF'` (or `update` with `--text /patch/body -`), and by `codescout box horizon add '<json>' --text body - <<'EOF'`. A test asserts the bytes.
 - Two `body_edits` sections from two files land verbatim in one call.
 - The reproduction of `C:\temp\new` through `codescout call doc - <<'EOF'` (JSON on stdin) is refused, names `/body` and TAB, and its hint shows `--text body -`.
-- The same body sent with `<<EOF` (unquoted) is refused by `run_command` before it runs.
+- A body with a live backtick or `$HOME` sent with `<<EOF` (unquoted) is refused by `run_command` before it runs.
 - `codescout.doc.create(body=<text with a TAB>)` from a verb still succeeds (D4).
 - After 14 days of use: the share of door writes with a body that use `--text`, the number of D3 and D5 refusals, and the number of new helper scripts in transcripts. *(Not a gate for landing; it is how the direction entry learns whether the form became the natural one.)*
 

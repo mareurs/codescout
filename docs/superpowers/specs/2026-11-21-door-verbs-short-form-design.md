@@ -52,7 +52,7 @@ D2. **Output.** JSON when `--json` is given or stdout is not a terminal; the tab
 
 D3. **Recording.** The row is `call:doc`, as the door's. Its `_door` object gains `"via":"doc-verb"` so `measure-usage.py` can count the short form apart from `codescout call doc`. `measure-usage.py` gets one more count.
 
-D4. **Safe body.** The `run_command` gate (`door_shell_hazard`, `src/util/path_security.rs`) and the companion hook `door-shell-guard.mjs` also judge `codescout doc create|update`: an unquoted heredoc is refused, and so is a double-quoted `--body` value that holds a backtick or `$`. (My call: otherwise the short form reopens the trap that point 4 closed.)
+D4. **Safe body.** The `run_command` gate (`door_shell_hazard`, `src/util/path_security.rs`) and the companion hook `door-shell-guard.mjs` also judge `codescout doc create|update`: an unquoted heredoc is refused, and so is a double-quoted `--body` value that holds a backtick or `$`. (My call: otherwise the short form reopens the trap that point 4 closed.) *(Amended 2026-12-28: the exemption of D5 in `2026-11-21-door-text-fields-raw-design.md` applies here too, so a command whose only expansions are names it sets itself runs. Reason: 109 refusals in 30 days, 0 live backticks; 68 of them pass now; the gate does not read where a heredoc ends, so it stays safe when it is wrong about that.)*
 
 D5. **Teaching.** The door line of `.codescout/system-prompt.md` names the four short forms with one example each (`codescout doc get <id> --heading "## A"`, `find --kind … --semantic …`, `create … --body -` with a quoted heredoc, `update <id> --body -`) and keeps the JSON form for every other action. The scripting guide stays within its cap (2150 bytes; it is 2117).
 
@@ -64,7 +64,7 @@ D5. **Teaching.** The door line of `.codescout/system-prompt.md` names the four 
 - `create` and `update` with `--body -` keep the bytes of the body.
 - A write from a verb waits for the write lock once (`tests/cli_write_lock.rs` stays green).
 - `tests/cli_doc.rs` stays green (it passes `--json`).
-- The gate refuses an unquoted heredoc and a double-quoted `--body` with a backtick in a `codescout doc create` command, and accepts the quoted forms.
+- The gate refuses a live backtick in an unquoted heredoc or a double-quoted `--body` of a `codescout doc create` command, and accepts the quoted forms and an unquoted heredoc with nothing to expand.
 
 ## What is left to the builder
 
