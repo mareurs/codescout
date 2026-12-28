@@ -47,7 +47,7 @@ impl WalkClock {
         if self.cut_notice.is_some() {
             return true;
         }
-        if self.start.elapsed() < self.budget {
+        if !self.is_past_budget() {
             return false;
         }
         self.cut_notice = Some(format!(
@@ -61,6 +61,10 @@ impl WalkClock {
             display_path(search_path),
         ));
         true
+    }
+
+    fn is_past_budget(&self) -> bool {
+        self.start.elapsed() >= self.budget
     }
 }
 
@@ -377,7 +381,9 @@ impl Tool for Grep {
                 r["walk_cut"] = json!(cut);
             }
             if total == 0 {
-                if let Some(w) = audit.completeness_warning(&search_path, include_hidden, &globs) {
+                if let Some(w) =
+                    audit.completeness_warning(&search_path, include_hidden, &globs, &re, &clock)
+                {
                     r["completeness_warning"] = json!(w);
                 }
             } else if let Some(note) =
@@ -749,7 +755,9 @@ impl Tool for Grep {
             result["walk_cut"] = json!(cut);
         }
         if total_match_count == 0 {
-            if let Some(w) = audit.completeness_warning(&search_path, include_hidden, &globs) {
+            if let Some(w) =
+                audit.completeness_warning(&search_path, include_hidden, &globs, &re, &clock)
+            {
                 result["completeness_warning"] = json!(w);
             }
         } else if let Some(note) =
@@ -1475,6 +1483,44 @@ struct WalkAudit {
     accepted: usize,
 }
 
+/// Machine-managed metadata directories present by construction in every project codescout
+/// touches. Excluded from both `WalkAudit::hidden_at_root` and its hidden-path probe:
+/// `.codescout/` logs the caller's own query into `usage.db` and `debug.log` (so probing it
+/// would manufacture a match for every search), and `.git/` holds internal git state already
+/// excluded from the warning list.
+const UNINFORMATIVE_HIDDEN_DIRS: &[&str] = &[".git", ".codescout"];
+
+/// Outcome of probing hidden paths pruned by the main walk.
+///
+/// Per `docs/adrs/2026-08-27-negative-results-name-their-scope.md`, claim only what is proven:
+/// only a completed probe that found no match (`NoMatch`) justifies dropping the hidden-paths
+/// clause from `completeness_warning`. An `Incomplete` probe (wall-clock budget expired or
+/// glob overrides failed to build) leaves absence unproven and keeps the clause.
+#[derive(Debug, PartialEq, Eq)]
+enum HiddenProbe {
+    /// At least one pruned hidden text file matched the pattern.
+    Matched,
+    /// The probe ran to completion and found no match in any pruned hidden text file.
+    NoMatch,
+    /// The probe could not run to completion (wall-clock budget expired or overrides failed to
+    /// build), so absence in hidden paths is not proven.
+    Incomplete,
+}
+
+/// True if any path component of `path` strictly below `root` starts with `.` — i.e. a dotfile
+/// or a file inside a dot-prefixed directory that `WalkBuilder::hidden(true)` pruned.
+fn has_hidden_component_below_root(path: &std::path::Path, root: &std::path::Path) -> bool {
+    let Ok(rel) = path.strip_prefix(root) else {
+        return false;
+    };
+    rel.components().any(|c| {
+        matches!(
+            c,
+            std::path::Component::Normal(name) if name.to_string_lossy().starts_with('.')
+        )
+    })
+}
+
 impl WalkAudit {
     /// Dot-prefixed entries directly under `root`, which `hidden(true)` pruned.
     ///
@@ -1483,25 +1529,19 @@ impl WalkAudit {
     /// than counting them: a reader can judge from `.github/` whether the skip is relevant to
     /// their query, which a bare count never tells them.
     ///
-    /// `.git` and `.codescout` are excluded deliberately — see the comment on `uninformative`
-    /// below. Both exist by construction in every project codescout touches, so naming them
-    /// would make the warning fire on every zero-match everywhere, training readers to skip it
-    /// in the cases that do matter.
+    /// `.git` and `.codescout` are excluded deliberately — see `UNINFORMATIVE_HIDDEN_DIRS`.
+    /// Both exist by construction in every project codescout touches, so naming them would make
+    /// the warning fire on every zero-match everywhere, training readers to skip it in the cases
+    /// that do matter.
     fn hidden_at_root(root: &std::path::Path) -> Vec<String> {
         let Ok(entries) = std::fs::read_dir(root) else {
             return Vec::new(); // not a directory, or unreadable — nothing to claim
         };
-        // Machine-managed metadata directories, present by construction in every project
-        // codescout touches. Their presence carries no information, so naming them would make
-        // the warning fire on essentially every zero-match — the failure mode that stops
-        // warnings from being read. Content inside them is reachable via include_hidden=true
-        // (or, for memories, the `memory` tool) when that is genuinely what was wanted.
-        let uninformative = [".git", ".codescout"];
         let mut names: Vec<String> = entries
             .flatten()
             .filter_map(|e| {
                 let name = e.file_name().to_string_lossy().into_owned();
-                if !name.starts_with('.') || uninformative.contains(&name.as_str()) {
+                if !name.starts_with('.') || UNINFORMATIVE_HIDDEN_DIRS.contains(&name.as_str()) {
                     return None;
                 }
                 let dir = e.file_type().map(|t| t.is_dir()).unwrap_or(false);
@@ -1590,6 +1630,71 @@ impl WalkAudit {
         })
     }
 
+    /// Probe whether any file pruned by `hidden(true)` under `root` matches `re` under the same
+    /// glob overrides and gitignore settings as the main walk.
+    ///
+    /// Excludes `UNINFORMATIVE_HIDDEN_DIRS` (`.git` and `.codescout`) so self-logged queries in
+    /// `.codescout/` or git internals in `.git/` never trigger a false recommendation, skips
+    /// non-hidden files already searched by the main walk, stops on the first match, and honours
+    /// the walk's wall-clock budget.
+    ///
+    /// Returns [`HiddenProbe::Incomplete`] if the wall-clock budget is spent before the probe
+    /// finishes or if glob overrides cannot be built, so the caller keeps the hidden-paths clause
+    /// rather than claiming absence without having checked.
+    fn probe_hidden_paths(
+        root: &std::path::Path,
+        globs: &[String],
+        re: &regex::Regex,
+        clock: &WalkClock,
+    ) -> HiddenProbe {
+        if clock.is_past_budget() {
+            return HiddenProbe::Incomplete;
+        }
+        let mut wb = ignore::WalkBuilder::new(root);
+        wb.hidden(false).git_ignore(true);
+        if !globs.is_empty() {
+            let mut ob = ignore::overrides::OverrideBuilder::new(root);
+            for g in globs {
+                if ob.add(g).is_err() {
+                    return HiddenProbe::Incomplete;
+                }
+            }
+            let Ok(overrides) = ob.build() else {
+                return HiddenProbe::Incomplete;
+            };
+            wb.overrides(overrides);
+        }
+        wb.filter_entry(|entry| {
+            if entry.depth() == 0 {
+                return true;
+            }
+            let name = entry.file_name().to_string_lossy();
+            !UNINFORMATIVE_HIDDEN_DIRS.contains(&name.as_ref())
+        });
+        for entry in wb.build() {
+            if clock.is_past_budget() {
+                return HiddenProbe::Incomplete;
+            }
+            let Ok(entry) = entry else {
+                continue;
+            };
+            if !entry.file_type().map(|t| t.is_file()).unwrap_or(false) {
+                continue;
+            }
+            if !has_hidden_component_below_root(entry.path(), root) {
+                continue;
+            }
+            let Ok(FileRead::Text(bytes)) = read_path_unless_binary(entry.path()) else {
+                continue;
+            };
+            let text = String::from_utf8_lossy(&bytes);
+            if text.lines().any(|line| re.is_match(line)) {
+                return HiddenProbe::Matched;
+            }
+        }
+        HiddenProbe::NoMatch
+    }
+
     /// The warning for a zero-match result, or `None` when the zero can be trusted.
     ///
     /// `None` is load-bearing: a clean walk over a tree with no hidden entries must return a
@@ -1624,14 +1729,26 @@ impl WalkAudit {
         root: &std::path::Path,
         include_hidden: bool,
         globs: &[String],
+        re: &regex::Regex,
+        clock: &WalkClock,
     ) -> Option<String> {
         // The hidden clause names root entries and offers `include_hidden` as the way into
         // them. That is a claim about THIS query only when a glob could land under one — see
-        // `globs_can_reach_a_root_dot_entry`.
+        // `globs_can_reach_a_root_dot_entry` — and we only drop it when the probe completed
+        // and proved no pruned hidden file matches (mareurs/codescout#26). An incomplete
+        // probe keeps the clause rather than claiming absence without having checked.
         let hidden = if include_hidden || !Self::globs_can_reach_a_root_dot_entry(globs) {
             Vec::new()
         } else {
-            Self::hidden_at_root(root)
+            let candidates = Self::hidden_at_root(root);
+            if candidates.is_empty() {
+                Vec::new()
+            } else {
+                match Self::probe_hidden_paths(root, globs, re, clock) {
+                    HiddenProbe::NoMatch => Vec::new(),
+                    HiddenProbe::Matched | HiddenProbe::Incomplete => candidates,
+                }
+            }
         };
         // Only a glob can starve the walk this way. With no glob set, zero accepted files
         // means an empty tree, which the error and hidden clauses already account for.
@@ -3108,10 +3225,11 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(narrow["total"].as_u64().unwrap(), 0, "hidden by default");
-        let narrow_w = narrow["completeness_warning"].as_str().unwrap();
+        // `.scratch/ledger.md` is gitignored, so `include_hidden=true` cannot find `TARGET`
+        // either; the hidden-path probe (issue #26) therefore does not recommend it here.
         assert!(
-            narrow_w.contains(".scratch/"),
-            "the hidden clause should still name the directory: {narrow_w}"
+            narrow.get("completeness_warning").is_none(),
+            "include_hidden=true would still return 0 due to gitignore, so narrow must not recommend it: {narrow}"
         );
 
         let widened = Grep
@@ -3733,9 +3851,6 @@ mod tests {
             json!("**/ci.yml"),
             // one reaching glob among anchored ones is enough
             json!(["src/nope.rs", ".github/ci.yml"]),
-            // absolute and INSIDE the root: its first segment is the root's own path, and
-            // the part that decides reachability comes after it
-            json!(abs_inside),
         ] {
             let w = zero_warning_under_glob(dir.path(), &ctx, glob.clone()).await;
             assert!(
@@ -3743,6 +3858,14 @@ mod tests {
                 "glob {glob} can reach `.github/`, so the zero must still name it: {w}"
             );
         }
+        // Absolute-and-inside-root globs are deliberately not narrowed out by the syntactic
+        // reachability predicate (`globs_can_reach_a_root_dot_entry`), though `OverrideBuilder`
+        // matches globs relative to the walk root so `include_hidden=true` cannot make `abs_inside`
+        // match and the glob-starved clause is the real cause.
+        assert!(
+            WalkAudit::globs_can_reach_a_root_dot_entry(&[abs_inside]),
+            "an absolute glob inside the root must stay conservatively reachable in the predicate"
+        );
     }
 
     /// A negation excludes; it never admits, so it is not a reason to think hidden entries
@@ -3865,6 +3988,249 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn zero_match_recommends_include_hidden_when_pattern_is_only_in_hidden_dir() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join(".github/workflows")).unwrap();
+        std::fs::write(
+            dir.path().join(".github/workflows/ci.yml"),
+            "run: cargo test -- --skip HIDDEN_ONLY_TOKEN\n",
+        )
+        .unwrap();
+        std::fs::write(dir.path().join("visible.rs"), "fn main() {}\n").unwrap();
+        let ctx = rooted_ctx(dir.path()).await;
+
+        for mode in ["lines", "files"] {
+            let res = Grep
+                .call(
+                    json!({
+                        "pattern": "HIDDEN_ONLY_TOKEN",
+                        "path": dir.path().to_str().unwrap(),
+                        "mode": mode
+                    }),
+                    &ctx,
+                )
+                .await
+                .unwrap();
+            assert_eq!(res["total"].as_u64().unwrap(), 0, "{mode}: {res}");
+            let w = res["completeness_warning"]
+                .as_str()
+                .unwrap_or_else(|| panic!("{mode}: expected completeness_warning: {res}"));
+            assert!(
+                w.contains(".github/"),
+                "{mode}: must name the pruned entry: {w}"
+            );
+            assert!(
+                w.contains("include_hidden"),
+                "{mode}: must recommend include_hidden: {w}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn zero_match_omits_include_hidden_when_pattern_is_absent_everywhere() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join(".github/workflows")).unwrap();
+        std::fs::write(
+            dir.path().join(".github/workflows/ci.yml"),
+            "name: CI\non: push\n",
+        )
+        .unwrap();
+        std::fs::write(dir.path().join(".env"), "FOO=bar\n").unwrap();
+        std::fs::write(dir.path().join("visible.rs"), "fn main() {}\n").unwrap();
+        let ctx = rooted_ctx(dir.path()).await;
+
+        for mode in ["lines", "files"] {
+            let res = Grep
+                .call(
+                    json!({
+                        "pattern": "zqxv-no-such-token-anywhere-7731",
+                        "path": dir.path().to_str().unwrap(),
+                        "mode": mode
+                    }),
+                    &ctx,
+                )
+                .await
+                .unwrap();
+            assert_eq!(res["total"].as_u64().unwrap(), 0, "{mode}: {res}");
+            let w = res["completeness_warning"].as_str().unwrap_or_default();
+            assert!(
+                !w.contains("include_hidden"),
+                "{mode}: pattern is absent everywhere, so warning must not recommend include_hidden: {res}"
+            );
+            assert!(
+                res.get("completeness_warning").is_none(),
+                "{mode}: with no other clauses active, warning should be absent: {res}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn zero_match_probe_ignores_codescout_and_git_matches() {
+        // codescout logs the caller's own query into `.codescout/usage.db` and
+        // `.codescout/debug.log`, and `.git` holds internal git state; neither is named in
+        // `hidden_at_root`, and neither may count as evidence for recommending `include_hidden`.
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join(".github")).unwrap();
+        std::fs::write(dir.path().join(".github/ci.yml"), "name: CI\n").unwrap();
+        std::fs::create_dir_all(dir.path().join(".git")).unwrap();
+        std::fs::write(
+            dir.path().join(".git/COMMIT_EDITMSG"),
+            "zqxv-self-logged-token\n",
+        )
+        .unwrap();
+        std::fs::write(dir.path().join("visible.rs"), "fn main() {}\n").unwrap();
+        let ctx = rooted_ctx(dir.path()).await;
+        std::fs::write(
+            dir.path().join(".codescout/debug.log"),
+            "grep pattern=zqxv-self-logged-token\n",
+        )
+        .unwrap();
+
+        for mode in ["lines", "files"] {
+            let res = Grep
+                .call(
+                    json!({
+                        "pattern": "zqxv-self-logged-token",
+                        "path": dir.path().to_str().unwrap(),
+                        "mode": mode
+                    }),
+                    &ctx,
+                )
+                .await
+                .unwrap();
+            assert_eq!(res["total"].as_u64().unwrap(), 0, "{mode}: {res}");
+            assert!(
+                res.get("completeness_warning").is_none(),
+                "{mode}: matches inside .codescout/ or .git/ must not trigger include_hidden warning: {res}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn zero_match_probe_skips_binary_hidden_files() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join(".github")).unwrap();
+        std::fs::write(
+            dir.path().join(".github/blob.bin"),
+            b"BINARY_ONLY_TOKEN\x00\x01\x02",
+        )
+        .unwrap();
+        std::fs::write(dir.path().join("visible.rs"), "fn main() {}\n").unwrap();
+        let ctx = rooted_ctx(dir.path()).await;
+
+        let res = Grep
+            .call(
+                json!({
+                    "pattern": "BINARY_ONLY_TOKEN",
+                    "path": dir.path().to_str().unwrap(),
+                }),
+                &ctx,
+            )
+            .await
+            .unwrap();
+        assert_eq!(res["total"].as_u64().unwrap(), 0);
+        assert!(
+            res.get("completeness_warning").is_none(),
+            "a binary hidden file would still be skipped with include_hidden=true: {res}"
+        );
+    }
+
+    #[tokio::test]
+    async fn zero_match_keeps_glob_starved_warning_when_hidden_dirs_do_not_match() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join(".github")).unwrap();
+        std::fs::write(dir.path().join(".github/ci.yml"), "name: CI\n").unwrap();
+        std::fs::write(dir.path().join("visible.rs"), "fn main() {}\n").unwrap();
+        let ctx = rooted_ctx(dir.path()).await;
+
+        let res = Grep
+            .call(
+                json!({
+                    "pattern": "ABSENT_TOKEN",
+                    "path": dir.path().to_str().unwrap(),
+                    "glob": "*.nope",
+                }),
+                &ctx,
+            )
+            .await
+            .unwrap();
+        assert_eq!(res["total"].as_u64().unwrap(), 0);
+        let w = res["completeness_warning"]
+            .as_str()
+            .expect("glob-starved warning must remain when hidden clause is dropped");
+        assert!(
+            w.contains("passed the glob filter"),
+            "glob-starved clause must remain: {w}"
+        );
+        assert!(
+            !w.contains("include_hidden"),
+            "hidden clause must be dropped when no hidden file matches: {w}"
+        );
+    }
+
+    #[tokio::test]
+    async fn zero_match_keeps_hidden_clause_when_probe_is_cut_by_budget() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join(".github")).unwrap();
+        std::fs::write(dir.path().join(".github/ci.yml"), "name: CI\n").unwrap();
+        std::fs::write(dir.path().join("visible.rs"), "fn main() {}\n").unwrap();
+        let ctx = rooted_ctx(dir.path()).await;
+
+        for mode in ["lines", "files"] {
+            let res = Grep
+                .call(
+                    json!({
+                        "pattern": "ABSENT_TOKEN",
+                        "path": dir.path().to_str().unwrap(),
+                        "mode": mode,
+                        "time_budget_ms": 0,
+                    }),
+                    &ctx,
+                )
+                .await
+                .unwrap();
+            assert_eq!(res["total"].as_u64().unwrap(), 0, "{mode}: {res}");
+            let w = res["completeness_warning"].as_str().unwrap_or_else(|| {
+                panic!("{mode}: incomplete probe must keep hidden clause: {res}")
+            });
+            assert!(
+                w.contains(".github/") && w.contains("include_hidden"),
+                "{mode}: budget-cut probe must not drop hidden clause without checking: {w}"
+            );
+        }
+    }
+
+    #[test]
+    fn probe_hidden_paths_keeps_clause_on_invalid_glob_and_skips_visible_files() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join(".github")).unwrap();
+        std::fs::write(dir.path().join(".github/ci.yml"), "name: CI\n").unwrap();
+        std::fs::write(dir.path().join("visible.rs"), "VISIBLE_ONLY_TOKEN\n").unwrap();
+        let re = regex::Regex::new("VISIBLE_ONLY_TOKEN").unwrap();
+        let clock = WalkClock::new(DEFAULT_WALK_BUDGET_MS);
+
+        // Visible files already searched by the main walk must not count as hidden matches.
+        assert_eq!(
+            WalkAudit::probe_hidden_paths(dir.path(), &[], &re, &clock),
+            HiddenProbe::NoMatch
+        );
+
+        // A glob override that fails to build leaves the probe incomplete, keeping the clause.
+        let bad_globs = vec!["[unclosed".to_string()];
+        assert_eq!(
+            WalkAudit::probe_hidden_paths(dir.path(), &bad_globs, &re, &clock),
+            HiddenProbe::Incomplete
+        );
+        let w = WalkAudit::default()
+            .completeness_warning(dir.path(), false, &bad_globs, &re, &clock)
+            .expect("incomplete probe must keep completeness_warning");
+        assert!(
+            w.contains(".github/") && w.contains("include_hidden"),
+            "incomplete probe must keep the hidden clause: {w}"
+        );
+    }
+
     #[test]
     fn format_grep_surfaces_the_completeness_warning_on_zero_matches() {
         let out = format_grep(&json!({
@@ -3899,10 +4265,13 @@ mod tests {
             std::fs::write(sub.join(format!(".aaa{i}")), "x\n").unwrap();
         }
         std::fs::create_dir_all(sub.join(".zeta")).unwrap();
+        // Place the pattern under the pruned directory so the hidden-path probe confirms
+        // `include_hidden=true` would help and the hidden list is emitted for truncation testing.
+        std::fs::write(sub.join(".zeta/hit.txt"), "HIDDEN_PATTERN\n").unwrap();
         let ctx = rooted_ctx(dir.path()).await;
         let res = Grep
             .call(
-                json!({ "pattern": "ABSENT_PATTERN", "path": sub.to_str().unwrap() }),
+                json!({ "pattern": "HIDDEN_PATTERN", "path": sub.to_str().unwrap() }),
                 &ctx,
             )
             .await
