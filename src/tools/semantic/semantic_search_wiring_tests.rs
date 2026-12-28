@@ -862,8 +862,13 @@ async fn a_session_focused_on_a_member_that_is_a_linked_worktree_keeps_its_own_s
     assert!(out.get("scope_note").is_none(), "{out}");
 }
 
-/// The answer of a topic write, and the semantic anchors that the memory was filed with.
-async fn write_topic(ws: &Members, extra: Value) -> (Value, Vec<String>) {
+/// The answer of a topic write in `ctx`, and the semantic anchors that the memory was filed with.
+async fn write_topic_in(
+    client: crate::retrieval::client::RetrievalClient,
+    ctx: &ToolContext,
+    store_key: &str,
+    input: Value,
+) -> (Value, Vec<String>) {
     use crate::memory::semantic_store::test_support::InMemorySemanticMemoryStore;
     use crate::memory::semantic_store::{MemoryFilter, SemanticMemoryStore};
     use crate::retrieval::embedder::DenseEmbedder;
@@ -883,9 +888,8 @@ async fn write_topic(ws: &Members, extra: Value) -> (Value, Vec<String>) {
         }
     }
 
-    let ctx = ctx_for(&ws.root).await;
     let store = Arc::new(InMemorySemanticMemoryStore::new());
-    ctx.agent.set_code_search_for_test(Arc::new(ws.client()));
+    ctx.agent.set_code_search_for_test(Arc::new(client));
     ctx.agent
         .set_memory_embedder_for_test(Arc::new(OneVector) as Arc<dyn DenseEmbedder>)
         .map_err(|_| ())
@@ -894,19 +898,25 @@ async fn write_topic(ws: &Members, extra: Value) -> (Value, Vec<String>) {
         .set_semantic_memory_store_for_test(store.clone() as Arc<dyn SemanticMemoryStore>)
         .map_err(|_| ())
         .unwrap();
+    let out = crate::tools::memory::Memory.call(input, ctx).await.unwrap();
+    let filed = store
+        .list(store_key, MemoryFilter::default())
+        .await
+        .unwrap();
+    assert_eq!(filed.len(), 1, "the memory itself is always filed: {out}");
+    let anchors = filed[0].memory.anchors.iter().map(|a| a.path.clone());
+    (out, anchors.collect())
+}
+
+/// The answer of a topic write, and the semantic anchors that the memory was filed with.
+async fn write_topic(ws: &Members, extra: Value) -> (Value, Vec<String>) {
+    let ctx = ctx_for(&ws.root).await;
     let mut input = json!({ "action": "write", "topic": "jobs", "content": "How a job runs." });
     for (k, v) in extra.as_object().unwrap() {
         input[k] = v.clone();
     }
-    let out = crate::tools::memory::Memory
-        .call(input, &ctx)
-        .await
-        .unwrap();
     let key = extra["project_id"].as_str().unwrap_or(PROJECT);
-    let filed = store.list(key, MemoryFilter::default()).await.unwrap();
-    assert_eq!(filed.len(), 1, "the memory itself is always filed: {out}");
-    let anchors = filed[0].memory.anchors.iter().map(|a| a.path.clone());
-    (out, anchors.collect())
+    write_topic_in(ws.client(), &ctx, key, input).await
 }
 
 #[tokio::test]
@@ -944,4 +954,146 @@ async fn a_memory_takes_its_anchors_from_the_index_its_own_project_holds() {
     let (out, anchors) = write_topic(&ws, json!({})).await;
     assert!(!anchors.is_empty(), "{out}");
     assert!(!anchors.contains(&"own.py".to_string()), "{anchors:?}");
+}
+
+/// A member with no index of its own gets semantic anchors from the workspace root's index,
+/// narrowed to the member's directory with that prefix stripped — both by explicit `project_id`
+/// and when the session is focused on the member, and through intent verbs too.
+#[tokio::test]
+async fn a_member_with_no_index_of_its_own_gets_semantic_anchors_from_the_root_index() {
+    let ws = members(true).await;
+
+    let (out, anchors) = write_topic(&ws, json!({ "project_id": "worker" })).await;
+    assert_eq!(out, json!("ok"), "{out}");
+    assert_eq!(anchors, vec!["jobs/app.py", "util.py"], "{out}");
+
+    // Focused on the member (no explicit `project_id`): same member-relative anchors.
+    let ctx = ctx_for(&ws.root).await;
+    ctx.agent.activate_within_workspace("worker").await.unwrap();
+    let (out, anchors) = write_topic_in(
+        ws.client(),
+        &ctx,
+        "worker",
+        json!({ "action": "write", "topic": "focused-jobs", "content": "How a job runs." }),
+    )
+    .await;
+    assert_eq!(out, json!("ok"), "{out}");
+    assert_eq!(anchors, vec!["jobs/app.py", "util.py"], "{out}");
+
+    // Files already covered by a path anchor (member-relative) are excluded after prefix stripping.
+    let helper = ws.root.join("worker/src/helper.py");
+    std::fs::create_dir_all(helper.parent().unwrap()).unwrap();
+    std::fs::write(&helper, "def h(): pass\n").unwrap();
+    seed(&ws.store, "worker/src/helper.py", "python").await;
+    let (out, anchors) = write_topic(
+        &ws,
+        json!({
+            "project_id": "worker",
+            "topic": "path-anchored",
+            "content": "See `src/helper.py` for helpers."
+        }),
+    )
+    .await;
+    assert_eq!(out, json!("ok"), "{out}");
+    assert_eq!(anchors, vec!["jobs/app.py", "util.py"], "{out}");
+
+    // Intent verbs (`add` -> `reembed` -> `cross_embed_memory`) go through the same path.
+    let ctx = ctx_for(&ws.root).await;
+    let (out, anchors) = write_topic_in(
+        ws.client(),
+        &ctx,
+        "worker",
+        json!({
+            "action": "add",
+            "topic": "jobs",
+            "project_id": "worker",
+            "subject": "Extra",
+            "content": "How a job runs."
+        }),
+    )
+    .await;
+    assert!(out.get("warnings").is_none(), "{out}");
+    assert_eq!(
+        anchors,
+        vec!["jobs/app.py", "src/helper.py", "util.py"],
+        "{out}"
+    );
+}
+
+/// Another workspace indexed its own `worker`, while THIS workspace indexed its root: our member
+/// ignores the namesake and takes its anchors from THIS workspace's root index.
+#[tokio::test]
+async fn a_member_gets_root_anchors_even_when_another_workspace_indexed_its_id() {
+    let ws = members(true).await;
+    ws.index_another_repository("elsewhere/worker", "worker")
+        .await;
+    let (out, anchors) = write_topic(&ws, json!({ "project_id": "worker" })).await;
+    assert_eq!(out, json!("ok"), "{out}");
+    assert_eq!(anchors, vec!["jobs/app.py", "util.py"], "{out}");
+}
+
+/// With neither member nor root indexed — or when another repository holds the root's name — the
+/// member gets empty anchors and never reads another repository's chunks.
+#[tokio::test]
+async fn a_member_gets_no_anchors_when_root_is_unindexed_or_owned_elsewhere() {
+    let ws = members(false).await;
+    let (out, anchors) = write_topic(&ws, json!({ "project_id": "worker" })).await;
+    assert_eq!(out, json!("ok"), "{out}");
+    assert!(anchors.is_empty(), "{anchors:?}");
+
+    ws.index_another_repository("clone", PROJECT).await;
+    let (out, anchors) = write_topic(&ws, json!({ "project_id": "worker" })).await;
+    assert_eq!(out, json!("ok"), "{out}");
+    assert!(
+        anchors.is_empty(),
+        "must not fall back to another repository's root index: {anchors:?}"
+    );
+}
+
+/// A member whose id matches the workspace root's configured name gets only anchors under its
+/// own subdirectory, never files from the root or sibling members.
+#[tokio::test]
+async fn a_member_named_like_the_root_gets_only_its_own_directorys_anchors() {
+    let mut ws = members(true).await;
+    let renamed = ws.dir.path().join("checkout");
+    std::fs::rename(&ws.root, &renamed).unwrap();
+    ws.root = std::fs::canonicalize(renamed).unwrap();
+
+    let (out, anchors) = write_topic(&ws, json!({ "project_id": PROJECT })).await;
+    assert_eq!(out, json!("ok"), "{out}");
+    assert_eq!(anchors, vec!["same.py"], "{out}");
+}
+
+/// In a linked worktree (even when `.codescout/project.toml` is gitignored there), a member with
+/// no index of its own gets member-relative semantic anchors from the main checkout's root index.
+#[tokio::test]
+async fn a_member_in_a_linked_worktree_gets_semantic_anchors_from_mains_root_index() {
+    let fx = linked_worktree_with_main_index();
+    std::fs::write(
+        fx.wt.join("src/pyproject.toml"),
+        "[project]\nname = \"src\"\n",
+    )
+    .unwrap();
+    std::fs::remove_file(fx.wt.join(".codescout/project.toml")).unwrap();
+
+    let store = Arc::new(SqliteVecCodeStore::at(fx.store_dir.clone()));
+    seed(&store, LIVE, "rust").await;
+    let client = client_with_store_and_embedder(store, Arc::new(ConstEmbedder), Some(3));
+    let ctx = ctx_for(&fx.wt).await;
+    let keys = ctx.agent.checkout_keys(None, Some("src")).await.unwrap();
+    let (out, anchors) = write_topic_in(
+        client,
+        &ctx,
+        &keys.own,
+        json!({
+            "action": "write",
+            "topic": "wt-member",
+            "project_id": "src",
+            "content": "Live behaviour in src."
+        }),
+    )
+    .await;
+    assert_eq!(out, json!("ok"), "{out}");
+    let expected = LIVE.strip_prefix("src/").unwrap();
+    assert_eq!(anchors, vec![expected], "{out}");
 }

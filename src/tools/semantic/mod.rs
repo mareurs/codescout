@@ -10,6 +10,7 @@ mod semantic_search;
 
 pub use index::{IndexStatus, IndexVerify};
 pub use semantic_search::SemanticSearch;
+pub(crate) use semantic_search::{root_index_scope_for, MemberScopeQuery};
 
 #[cfg(test)]
 mod semantic_search_wiring_tests;

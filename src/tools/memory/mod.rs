@@ -387,6 +387,7 @@ async fn cross_embed_memory(
     let anchors = match find_semantic_anchors(
         ctx,
         pin,
+        project_id,
         &code_id,
         &project_dir,
         // Bounded by the same budget the memory's own vector is segmented with; see the doc
@@ -483,6 +484,33 @@ fn anchor_query_prefix(content: &str, budget_chars: usize) -> &str {
     &body[..cut]
 }
 
+/// Normalize a relative path to forward slashes with empty and `.` components removed.
+fn normalize_rel_path(path: &str) -> String {
+    path.replace('\\', "/")
+        .split('/')
+        .filter(|part| !matches!(*part, "" | "."))
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+/// Rewrite a hit's `file_path` from a workspace-root code index so it is relative to a member at
+/// `member_dir` (e.g. `"worker"` or `"crates/foo"`).
+///
+/// Returns `None` when the hit lies outside `member_dir/` (including a sibling whose name starts
+/// with the same bytes, like `worker-old/app.py` for `worker`, or an empty remainder).
+fn strip_member_prefix(file_path: &str, member_dir: &str) -> Option<String> {
+    let file = normalize_rel_path(file_path);
+    if file.is_empty() {
+        return None;
+    }
+    let dir = normalize_rel_path(member_dir);
+    if dir.is_empty() {
+        return Some(file);
+    }
+    let rest = file.strip_prefix(&dir)?.strip_prefix('/')?;
+    (!rest.is_empty()).then(|| rest.to_string())
+}
+
 /// Search the code index for the files a memory's content is about: the semantic anchors.
 /// Excludes files already covered by path anchors.
 ///
@@ -503,13 +531,19 @@ fn anchor_query_prefix(content: &str, budget_chars: usize) -> &str {
 /// reranker errors, so such a failure costs ranking quality, not the search.
 /// docs/issues/archive/2026-11-06-long-memory-semantic-anchor-input-too-large.md
 ///
-/// `project_dir` is the directory of the project that `project_id` names: an index that another
-/// repository holds under that id is an error, because its paths are not this project's files.
+/// `project_dir` is the directory of the project that `project_id` names: when a workspace member
+/// has no index of its own and the enclosing workspace root has one (belonging to this
+/// repository), the anchor search falls back to the root's index narrowed to the member's
+/// directory and strips that prefix so stored anchors stay relative to `project_dir`. Otherwise,
+/// an index that another repository holds under `project_id` is an error, because its paths are
+/// not this project's files.
 ///
 /// Errors are returned to the caller, which files the memory without anchors and reports them.
+#[allow(clippy::too_many_arguments)]
 async fn find_semantic_anchors(
     ctx: &ToolContext,
     pin: Option<&Path>,
+    explicit_project_id: Option<&str>,
     project_id: &str,
     project_dir: &Path,
     query: &str,
@@ -523,11 +557,30 @@ async fn find_semantic_anchors(
     // retrieval stack is offline, search_code errors and the memory is filed without anchors.
     let root = ctx.agent.require_project_root_for(pin).await?;
     let client = ctx.agent.code_search(Some(&root)).await?;
-    if let Some(owner) = client.other_index_owner(project_id, project_dir) {
-        anyhow::bail!(crate::retrieval::index_owner::owned_elsewhere(
-            project_id, &owner
-        ));
-    }
+    let scope = crate::tools::semantic::root_index_scope_for(
+        ctx,
+        client.as_ref(),
+        crate::tools::semantic::MemberScopeQuery {
+            pin,
+            explicit_project_id,
+            project_id,
+            target_dir: project_dir,
+            path: None,
+            allow_unindexed_worktree_root: false,
+        },
+    )
+    .await;
+    let (search_id, member_prefix) = match scope {
+        Some(scope) => (scope.root_id, scope.path),
+        None => {
+            if let Some(owner) = client.other_index_owner(project_id, project_dir) {
+                anyhow::bail!(crate::retrieval::index_owner::owned_elsewhere(
+                    project_id, &owner
+                ));
+            }
+            (project_id.to_string(), None)
+        }
+    };
 
     let min_sim = config.semantic_anchor_min_similarity;
     let top_n = config.semantic_anchor_top_n;
@@ -543,10 +596,10 @@ async fn find_semantic_anchors(
         rerank: true,
         exclude_languages: vec!["markdown".to_string()],
         exclude_paths: Vec::new(),
-        path: None,
+        path: member_prefix.clone(),
         archived: Default::default(),
     };
-    let hits = client.search_code(project_id, query, opts).await?;
+    let hits = client.search_code(&search_id, query, opts).await?;
 
     // Dedupe by file path, keep highest score, apply min_sim + path-anchor exclusions.
     // Prefer rerank_score when the reranker ran; fall back to RRF score otherwise.
@@ -556,11 +609,18 @@ async fn find_semantic_anchors(
         if score < min_sim {
             continue;
         }
-        if path_anchor_files.contains(&h.file_path) {
+        let file_path = match member_prefix.as_deref() {
+            Some(prefix) => match strip_member_prefix(&h.file_path, prefix) {
+                Some(rel) => rel,
+                None => continue,
+            },
+            None => h.file_path.clone(),
+        };
+        if path_anchor_files.contains(&file_path) {
             continue;
         }
         best_per_file
-            .entry(h.file_path.clone())
+            .entry(file_path)
             .and_modify(|s| {
                 if score > *s {
                     *s = score;

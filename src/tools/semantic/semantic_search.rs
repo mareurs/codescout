@@ -1078,14 +1078,135 @@ async fn other_repository_hint(
 
 /// Where a workspace member is searched when it has no index of its own: in the index of the
 /// workspace root, which `codescout index` builds over the files of every member.
-struct RootIndexScope {
-    member: String,
+pub(crate) struct RootIndexScope {
+    pub(crate) member: String,
     /// `.` for the root project listed under an id of its own.
-    member_dir: String,
-    workspace_root: std::path::PathBuf,
-    root_id: String,
+    pub(crate) member_dir: String,
+    pub(crate) workspace_root: std::path::PathBuf,
+    pub(crate) root_id: String,
     /// The member's directory joined with the caller's `path`; `None` for the whole root.
-    path: Option<String>,
+    pub(crate) path: Option<String>,
+}
+
+/// Inputs to [`root_index_scope_for`]: the project a code-index read targets, whether named
+/// explicitly by `project_id` or implied by the session's focus.
+pub(crate) struct MemberScopeQuery<'a> {
+    /// Workspace pin for this call (already resolved once by `call_pin` or
+    /// `ctx.workspace_override`).
+    pub(crate) pin: Option<&'a std::path::Path>,
+    /// `Some(id)` when the call explicitly passed `project_id`; `None` when targeting focus.
+    pub(crate) explicit_project_id: Option<&'a str>,
+    /// The index key that a direct search would query for this project.
+    pub(crate) project_id: &'a str,
+    /// Directory of the focused project (when `explicit_project_id` is `None`) or of the target
+    /// project.
+    pub(crate) target_dir: &'a std::path::Path,
+    /// Optional sub-path relative to the member (for `search_by_description`).
+    pub(crate) path: Option<&'a str>,
+    /// `true` for `search_by_description` (where `search_index` runs main+delta overlay and
+    /// produces the worktree's own missing-index hint); `false` for `find_semantic_anchors`
+    /// (which calls `search_code` directly on `root_id`, so `root_id` must actually hold chunks).
+    pub(crate) allow_unindexed_worktree_root: bool,
+}
+
+/// The scope of a code-index read that names a member of this workspace by `project_id`, or names
+/// none while the session is focused on one, when the member holds no chunks and the root's index
+/// can answer. `None` keeps the search as the caller asked for it: an id that names no member, a
+/// member with its own index, a workspace with no index, another repository's index, or a lookup
+/// that failed. Chunks of another repository under the same name are never treated as an index
+/// here.
+pub(crate) async fn root_index_scope_for(
+    ctx: &ToolContext,
+    client: &dyn crate::retrieval::search::CodeChunkSearch,
+    query: MemberScopeQuery<'_>,
+) -> Option<RootIndexScope> {
+    let workspace_root = match query.pin {
+        Some(pin) => canonical(pin),
+        None => workspace_root(ctx).await?,
+    };
+    let target_dir = canonical(query.target_dir);
+    // A focused root or a focused linked worktree is searched through its own checkout, member or
+    // not.
+    if query.explicit_project_id.is_none()
+        && (target_dir == workspace_root
+            || crate::util::path_security::worktree_main_root(&target_dir).is_some())
+    {
+        return None;
+    }
+    let member = ctx
+        .agent
+        .discovered_projects_at(query.pin)
+        .await
+        .into_iter()
+        .find(|p| match query.explicit_project_id {
+            Some(id) => p.id == id,
+            None => canonical(&workspace_root.join(&p.relative_root)) == target_dir,
+        })?;
+    let member_root = canonical(&workspace_root.join(&member.relative_root));
+    // A member that IS itself a linked worktree of another repository keeps its own main
+    // checkout's index, even when named explicitly by `project_id`.
+    if member_root != workspace_root
+        && crate::util::path_security::worktree_main_root(&member_root).is_some()
+    {
+        return None;
+    }
+    let member_dir = crate::util::fs::to_forward_slash(&member.relative_root);
+    let dir_parts = member_dir
+        .split('/')
+        .filter(|part| !matches!(*part, "" | "."));
+    let is_root = dir_parts.clone().next().is_none();
+    let main_repo =
+        crate::prompts::detect_worktree_info(&workspace_root).and_then(|info| info.main_repo);
+    let root_id = match &main_repo {
+        Some(main) => crate::retrieval::sync::worktree_ids(main, &workspace_root).0,
+        None => {
+            crate::config::project::ProjectConfig::load_or_default(&workspace_root)
+                .ok()?
+                .project
+                .name
+        }
+    };
+    // A member whose id is the configured name of the root has no key of its own: the chunks
+    // under it are the root's.
+    if root_id == query.project_id {
+        if is_root {
+            return None;
+        }
+    } else if client
+        .other_index_owner(query.project_id, &member_root)
+        .is_none()
+        && client.has_code_index(query.project_id).await.ok()?
+    {
+        return None;
+    }
+    if client
+        .other_index_owner(&root_id, &workspace_root)
+        .is_some()
+    {
+        return None;
+    }
+    // In `search_by_description`, the index of a linked worktree is main's plus a delta, under
+    // keys the default search derives; that search also says what is missing. In
+    // `find_semantic_anchors`, `search_code` queries `root_id` directly, so `root_id` must have
+    // chunks.
+    let is_worktree = main_repo.is_some();
+    if !(is_worktree && query.allow_unindexed_worktree_root)
+        && !client.has_code_index(&root_id).await.ok()?
+    {
+        return None;
+    }
+    let parts: Vec<&str> = dir_parts
+        .chain(query.path.unwrap_or_default().split('/'))
+        .filter(|part| !part.is_empty())
+        .collect();
+    let path = (!parts.is_empty()).then(|| parts.join("/"));
+    Some(RootIndexScope {
+        member: member.id,
+        member_dir: if is_root { ".".into() } else { member_dir },
+        workspace_root,
+        root_id,
+        path,
+    })
 }
 
 /// The scope of a search that names a member of this workspace by `project_id`, or names none
@@ -1102,89 +1223,22 @@ async fn root_index_scope(
     if prepared.library_id.is_some() {
         return None;
     }
-    let pin = ctx.workspace_override.as_deref();
-    let workspace_root = workspace_root(ctx).await?;
-    let explicit = has_explicit_project_id(input);
-    let focused_root = canonical(prepared.root.as_deref()?);
-    // A focused linked worktree is searched through its main checkout, member or not.
-    if !explicit
-        && (focused_root == workspace_root
-            || crate::util::path_security::worktree_main_root(&focused_root).is_some())
-    {
-        return None;
-    }
-    let member = ctx
-        .agent
-        .discovered_projects_at(pin)
-        .await
-        .into_iter()
-        .find(|p| {
-            if explicit {
-                p.id == prepared.project_id
-            } else {
-                canonical(&workspace_root.join(&p.relative_root)) == focused_root
-            }
-        })?;
-    let member_dir = crate::util::fs::to_forward_slash(&member.relative_root);
-    let dir_parts = member_dir
-        .split('/')
-        .filter(|part| !matches!(*part, "" | "."));
-    let is_root = dir_parts.clone().next().is_none();
-    let root_id = crate::config::project::ProjectConfig::load_or_default(&workspace_root)
-        .ok()?
-        .project
-        .name;
-    let collection = client.config.collection("code_chunks");
-    // A member whose id is the configured name of the root has no key of its own: the chunks
-    // under it are the root's.
-    if root_id == prepared.project_id {
-        if is_root {
-            return None;
-        }
-    } else if client
-        .other_index_owner(
-            &prepared.project_id,
-            &workspace_root.join(&member.relative_root),
-        )
-        .is_none()
-        && client
-            .project_has_chunks(&collection, &prepared.project_id)
-            .await
-            .ok()?
-    {
-        return None;
-    }
-    if client
-        .other_index_owner(&root_id, &workspace_root)
-        .is_some()
-    {
-        return None;
-    }
-    // The index of a linked worktree is main's plus a delta, under keys the default search
-    // derives; that search also says what is missing.
-    let is_worktree = crate::prompts::detect_worktree_info(&workspace_root)
-        .and_then(|info| info.main_repo)
-        .is_some();
-    if !is_worktree
-        && !client
-            .project_has_chunks(&collection, &root_id)
-            .await
-            .ok()?
-    {
-        return None;
-    }
-    let parts: Vec<&str> = dir_parts
-        .chain(prepared.path.as_deref().unwrap_or_default().split('/'))
-        .filter(|part| !part.is_empty())
-        .collect();
-    let path = (!parts.is_empty()).then(|| parts.join("/"));
-    Some(RootIndexScope {
-        member: member.id,
-        member_dir: if is_root { ".".into() } else { member_dir },
-        workspace_root,
-        root_id,
-        path,
-    })
+    let target_dir = prepared.root.as_deref()?;
+    let explicit_project_id =
+        has_explicit_project_id(input).then_some(prepared.project_id.as_str());
+    root_index_scope_for(
+        ctx,
+        client,
+        MemberScopeQuery {
+            pin: ctx.workspace_override.as_deref(),
+            explicit_project_id,
+            project_id: &prepared.project_id,
+            target_dir,
+            path: prepared.path.as_deref(),
+            allow_unindexed_worktree_root: true,
+        },
+    )
+    .await
 }
 
 /// Search one index (a linked worktree reads main's and its own delta as one).

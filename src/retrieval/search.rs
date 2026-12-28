@@ -394,6 +394,14 @@ pub trait CodeChunkSearch: Send + Sync {
         None
     }
 
+    /// Whether the code index holds any chunks under `project_id`.
+    ///
+    /// Defaults to `true` so minimal test doubles that stub only [`Self::search_code`] keep
+    /// answering directly without triggering a workspace-root fallback.
+    async fn has_code_index(&self, _project_id: &str) -> Result<bool> {
+        Ok(true)
+    }
+
     async fn search_code(
         &self,
         project_id: &str,
@@ -410,6 +418,11 @@ impl CodeChunkSearch for RetrievalClient {
         root: &std::path::Path,
     ) -> Option<std::path::PathBuf> {
         RetrievalClient::other_index_owner(self, project_id, root)
+    }
+
+    async fn has_code_index(&self, project_id: &str) -> Result<bool> {
+        self.project_has_chunks(&self.config.collection("code_chunks"), project_id)
+            .await
     }
 
     async fn search_code(

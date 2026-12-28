@@ -5182,3 +5182,244 @@ fn memory_read_prints_record_dates_ahead_of_the_body() {
         "Record metadata: created=2026-11-03 · updated=2026-11-18 · verified=2026-11-21 · anchors_changed=1\n\n# Topic\nBody"
     );
 }
+
+#[test]
+fn strip_member_prefix_handles_unix_windows_nested_and_sibling_prefixes() {
+    assert_eq!(
+        strip_member_prefix("worker/jobs/app.py", "worker").as_deref(),
+        Some("jobs/app.py")
+    );
+    assert_eq!(
+        strip_member_prefix("crates/foo/src/lib.rs", "crates/foo").as_deref(),
+        Some("src/lib.rs")
+    );
+    assert_eq!(
+        strip_member_prefix("crates\\foo\\src\\lib.rs", "crates\\foo\\").as_deref(),
+        Some("src/lib.rs")
+    );
+    assert_eq!(
+        strip_member_prefix("./worker/./util.py", "./worker/").as_deref(),
+        Some("util.py")
+    );
+    assert_eq!(strip_member_prefix("worker-old/app.py", "worker"), None);
+    assert_eq!(
+        strip_member_prefix("crates/foobar/src/lib.rs", "crates/foo"),
+        None
+    );
+    assert_eq!(strip_member_prefix("main.py", "worker"), None);
+    assert_eq!(strip_member_prefix("worker", "worker"), None);
+    assert_eq!(strip_member_prefix("worker/", "worker"), None);
+    assert_eq!(
+        strip_member_prefix("main.py", ".").as_deref(),
+        Some("main.py")
+    );
+}
+
+#[tokio::test]
+async fn member_memory_write_filters_and_strips_root_hits_through_the_code_search_seam() {
+    use crate::memory::semantic_store::MemoryFilter;
+    use crate::retrieval::search::{CodeChunkSearch, Hit, SearchOpts};
+    use std::sync::{Arc, Mutex};
+
+    type RecordedSearchCalls = Arc<Mutex<Vec<(String, Option<String>)>>>;
+
+    struct RootOnlySearch {
+        root_id: String,
+        calls: RecordedSearchCalls,
+        hits: Vec<Hit>,
+    }
+
+    #[async_trait::async_trait]
+    impl CodeChunkSearch for RootOnlySearch {
+        async fn has_code_index(&self, project_id: &str) -> anyhow::Result<bool> {
+            Ok(project_id == self.root_id)
+        }
+
+        async fn search_code(
+            &self,
+            project_id: &str,
+            _query: &str,
+            opts: SearchOpts,
+        ) -> anyhow::Result<Vec<Hit>> {
+            self.calls
+                .lock()
+                .unwrap()
+                .push((project_id.to_string(), opts.path));
+            Ok(self.hits.clone())
+        }
+    }
+
+    let hit = |path: &str| Hit {
+        chunk_id: format!("c:{path}"),
+        file_path: path.into(),
+        start_line: 1,
+        end_line: 2,
+        content: String::new(),
+        score: 0.9,
+        rerank_score: Some(0.9),
+    };
+
+    let (_dir, root, ctx) = workspace_ctx_with_sub_project().await;
+    let root_id = crate::config::project::ProjectConfig::load_or_default(&root)
+        .unwrap()
+        .project
+        .name;
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    ctx.agent.set_code_search_for_test(Arc::new(RootOnlySearch {
+        root_id: root_id.clone(),
+        calls: calls.clone(),
+        hits: vec![
+            hit("main.rs"),
+            hit("svc/src/lib.rs"),
+            hit("svc\\src\\win.rs"),
+            hit("svc-extra/src/lib.rs"),
+        ],
+    }) as Arc<dyn CodeChunkSearch>);
+
+    let out = Memory
+        .call(
+            json!({
+                "action": "write",
+                "topic": "member-anchors",
+                "project_id": "svc",
+                "content": "# Member anchors\n\nCovers svc behaviour."
+            }),
+            &ctx,
+        )
+        .await
+        .unwrap();
+    assert_eq!(out, json!("ok"), "{out}");
+
+    assert_eq!(
+        *calls.lock().unwrap(),
+        vec![(root_id, Some("svc".to_string()))],
+        "anchor search must query the root index scoped to the member directory"
+    );
+
+    let store = ctx.agent.semantic_memory_store_for(None).await.unwrap();
+    let filed = store.list("svc", MemoryFilter::default()).await.unwrap();
+    assert_eq!(filed.len(), 1);
+    let anchors: Vec<String> = filed[0]
+        .memory
+        .anchors
+        .iter()
+        .map(|a| a.path.clone())
+        .collect();
+    assert_eq!(
+        anchors,
+        vec!["src/lib.rs", "src/win.rs"],
+        "only hits inside svc/ may become anchors, with svc/ stripped and normalized"
+    );
+}
+
+#[tokio::test]
+async fn member_memory_write_with_own_index_does_not_fall_back_to_root() {
+    use crate::retrieval::search::{CodeChunkSearch, Hit, SearchOpts};
+    use std::sync::{Arc, Mutex};
+
+    type RecordedSearchCalls = Arc<Mutex<Vec<(String, Option<String>)>>>;
+
+    struct MemberIndexedSearch {
+        calls: RecordedSearchCalls,
+    }
+
+    #[async_trait::async_trait]
+    impl CodeChunkSearch for MemberIndexedSearch {
+        async fn has_code_index(&self, project_id: &str) -> anyhow::Result<bool> {
+            Ok(project_id == "svc")
+        }
+
+        async fn search_code(
+            &self,
+            project_id: &str,
+            _query: &str,
+            opts: SearchOpts,
+        ) -> anyhow::Result<Vec<Hit>> {
+            self.calls
+                .lock()
+                .unwrap()
+                .push((project_id.to_string(), opts.path));
+            Ok(vec![Hit {
+                chunk_id: "c:own".into(),
+                file_path: "src/own.rs".into(),
+                start_line: 1,
+                end_line: 2,
+                content: String::new(),
+                score: 0.9,
+                rerank_score: Some(0.9),
+            }])
+        }
+    }
+
+    let (_dir, _root, ctx) = workspace_ctx_with_sub_project().await;
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    ctx.agent
+        .set_code_search_for_test(Arc::new(MemberIndexedSearch {
+            calls: calls.clone(),
+        }) as Arc<dyn CodeChunkSearch>);
+
+    let out = Memory
+        .call(
+            json!({
+                "action": "write",
+                "topic": "own-index",
+                "project_id": "svc",
+                "content": "# Own index\n\nMember has its own index."
+            }),
+            &ctx,
+        )
+        .await
+        .unwrap();
+    assert_eq!(out, json!("ok"), "{out}");
+    assert_eq!(
+        *calls.lock().unwrap(),
+        vec![("svc".to_string(), None)],
+        "a member with its own index must search its own index directly"
+    );
+}
+
+#[tokio::test]
+async fn member_memory_write_when_neither_member_nor_root_is_indexed_returns_empty_anchors() {
+    use crate::memory::semantic_store::MemoryFilter;
+    use crate::retrieval::search::{CodeChunkSearch, Hit, SearchOpts};
+    use std::sync::Arc;
+
+    struct UnindexedSearch;
+    #[async_trait::async_trait]
+    impl CodeChunkSearch for UnindexedSearch {
+        async fn has_code_index(&self, _project_id: &str) -> anyhow::Result<bool> {
+            Ok(false)
+        }
+
+        async fn search_code(
+            &self,
+            _project_id: &str,
+            _query: &str,
+            _opts: SearchOpts,
+        ) -> anyhow::Result<Vec<Hit>> {
+            Ok(Vec::new())
+        }
+    }
+
+    let (_dir, _root, ctx) = workspace_ctx_with_sub_project().await;
+    ctx.agent
+        .set_code_search_for_test(Arc::new(UnindexedSearch) as Arc<dyn CodeChunkSearch>);
+
+    let out = Memory
+        .call(
+            json!({
+                "action": "write",
+                "topic": "unindexed",
+                "project_id": "svc",
+                "content": "# Unindexed\n\nNeither member nor root is indexed."
+            }),
+            &ctx,
+        )
+        .await
+        .unwrap();
+    assert_eq!(out, json!("ok"), "{out}");
+    let store = ctx.agent.semantic_memory_store_for(None).await.unwrap();
+    let filed = store.list("svc", MemoryFilter::default()).await.unwrap();
+    assert_eq!(filed.len(), 1);
+    assert!(filed[0].memory.anchors.is_empty());
+}
