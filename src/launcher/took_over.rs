@@ -137,17 +137,23 @@ impl TookOver {
         ))
     }
 
-    /// Why activating a non-absolute path (bare id or relative path) is refused while the default
-    /// project is lost: it would resolve against the start workspace or cwd instead of the
-    /// workspace the agent worked in.
+    /// Why activating a non-absolute path (bare id or relative path) or passing a non-absolute
+    /// `workspace=` pin is refused while the default project is lost: either would resolve against
+    /// the start workspace or cwd instead of the workspace the agent worked in.
     pub(crate) fn non_absolute_path_refusal(
         &self,
         path: &str,
         now: Option<&Path>,
         is_subagent: bool,
+        is_pin: bool,
     ) -> Option<(String, String)> {
         let (moved, now, projects) = self.projects_phrase(now)?;
         let shown = crate::agent::bounded_for_message(path);
+        let rejected = if is_pin {
+            format!("workspace=\"{shown}\"")
+        } else {
+            format!("activating \"{shown}\"")
+        };
         let hint = if is_subagent {
             match (moved, now) {
                 (Moved::To(was), Some(now)) => format!(
@@ -185,8 +191,8 @@ impl TookOver {
         };
         Some((
             format!(
-                "{}. The active project {projects}, so activating \"{shown}\" was refused (only \
-                 an absolute path is accepted while the project is lost).",
+                "{}. The active project {projects}, so {rejected} was refused (only an absolute \
+                 path is accepted while the project is lost).",
                 self.what_happened()
             ),
             hint,
@@ -329,7 +335,7 @@ mod tests {
     fn a_non_absolute_path_refusal_names_the_path_and_the_full_path() {
         let was = Some(Moved::To("/b/api".into()));
         let (error, hint) = after(false, was.clone())
-            .non_absolute_path_refusal("./api", Some(Path::new("/a")), false)
+            .non_absolute_path_refusal("./api", Some(Path::new("/a")), false, false)
             .unwrap();
         assert!(
             error.contains("activating \"./api\" was refused"),
@@ -340,8 +346,12 @@ mod tests {
             "Call workspace(action=\"activate\", path=\"/b/api\") to go on there, or \
              path=\"/a\" to stay."
         );
+        let (pin_err, _) = after(false, was.clone())
+            .non_absolute_path_refusal(".", Some(Path::new("/a")), false, true)
+            .unwrap();
+        assert!(pin_err.contains("workspace=\".\" was refused"), "{pin_err}");
         let (sub_err, sub_hint) = after(false, was)
-            .non_absolute_path_refusal(".", Some(Path::new("/a")), true)
+            .non_absolute_path_refusal(".", Some(Path::new("/a")), true, false)
             .unwrap();
         assert!(
             sub_err.contains("activating \".\" was refused"),
@@ -350,7 +360,7 @@ mod tests {
         assert!(sub_hint.contains("workspace=\"/b/api\""), "{sub_hint}");
         assert!(!sub_hint.contains("action=\"activate\""), "{sub_hint}");
         let (_, not_known_hint) = after(false, Some(Moved::NotKnown))
-            .non_absolute_path_refusal("api", Some(Path::new("/a")), false)
+            .non_absolute_path_refusal("api", Some(Path::new("/a")), false, false)
             .unwrap();
         assert!(
             not_known_hint.contains("path=\"/a\") to stay"),
@@ -358,7 +368,12 @@ mod tests {
         );
         assert!(not_known_hint.contains("full path"), "{not_known_hint}");
         assert_eq!(
-            after(false, None).non_absolute_path_refusal("api", Some(Path::new("/a")), false),
+            after(false, None).non_absolute_path_refusal(
+                "api",
+                Some(Path::new("/a")),
+                false,
+                false
+            ),
             None
         );
     }

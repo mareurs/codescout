@@ -937,6 +937,118 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn relative_workspace_pin_is_refused_while_default_project_is_lost() {
+        let dir = tempfile::tempdir().unwrap();
+        let a_root = make_workspace_dir(&dir.path().join("a"), "a", &["api"]);
+        let b_root = make_workspace_dir(&dir.path().join("b"), "b", &["api"]);
+        std::fs::write(b_root.join("note.txt"), "from-b-root").unwrap();
+        let b_api = b_root.join("api").canonicalize().unwrap();
+        let server = super::super::test_support::make_server_at(&a_root).await;
+
+        let params = json!({
+            "died_at": SWAPPED_AT,
+            "served_before": false,
+            "moved": {"to": b_api},
+            "moved_workspace": b_root,
+        });
+        take_over(&server, Some(params)).await.unwrap();
+
+        // 1. Relative `workspace=` pin on normal tools (`read_file`, `create_file`) is refused
+        //    and creates no file in start workspace `a`, leaving `default_is_lost()` true.
+        for rel_ws in [".", "./api", "api"] {
+            let read = call(
+                &server,
+                "read_file",
+                json!({"path": "note.txt", "workspace": rel_ws}),
+            )
+            .await;
+            let body: Value = serde_json::from_str(&read[0]).unwrap();
+            assert!(
+                body["error"]
+                    .as_str()
+                    .unwrap()
+                    .contains(&format!("workspace=\"{rel_ws}\" was refused")),
+                "read {rel_ws}: {body}"
+            );
+            let write = call(
+                &server,
+                "create_file",
+                json!({"path": "stray.txt", "content": "x", "workspace": rel_ws}),
+            )
+            .await;
+            let wbody: Value = serde_json::from_str(&write[0]).unwrap();
+            assert!(
+                wbody["error"]
+                    .as_str()
+                    .unwrap()
+                    .contains(&format!("workspace=\"{rel_ws}\" was refused")),
+                "write {rel_ws}: {wbody}"
+            );
+            assert!(!a_root.join("stray.txt").exists());
+            assert!(server.agent.default_is_lost());
+        }
+
+        // Absolute `workspace=` pin succeeds while leaving `default_is_lost()` true.
+        let abs_read = call(
+            &server,
+            "read_file",
+            json!({"path": "note.txt", "workspace": b_root}),
+        )
+        .await;
+        assert!(abs_read[0].contains("from-b-root"), "{}", abs_read[0]);
+        assert!(server.agent.default_is_lost());
+
+        // 2. Unrooted subagent passing relative `workspace="."` on `workspace(action="activate")`
+        //    is refused and does NOT pin itself to start workspace `a`.
+        let subagent = "sess-1/sub-rel-pin";
+        let sub_refused = call(
+            &server,
+            "workspace",
+            json!({
+                "action": "activate",
+                "path": ".",
+                "workspace": ".",
+                "dev.codescout.mcp/agentId": subagent,
+            }),
+        )
+        .await;
+        let sbody: Value = serde_json::from_str(&sub_refused[0]).unwrap();
+        assert!(
+            sbody["error"]
+                .as_str()
+                .unwrap()
+                .contains("workspace=\".\" was refused"),
+            "{sbody}"
+        );
+        assert!(
+            sbody["hint"].as_str().unwrap().contains("workspace="),
+            "{sbody}"
+        );
+        assert_eq!(server.agent.principal_root(subagent).await, None);
+        assert!(server.agent.default_is_lost());
+
+        // Absolute `workspace="/b"` pin on subagent `activate(path=".", workspace="/b")` succeeds,
+        // pins the subagent to `/b` (not `/a`), and keeps `default_is_lost()` true.
+        let sub_ok = call(
+            &server,
+            "workspace",
+            json!({
+                "action": "activate",
+                "path": ".",
+                "workspace": b_root,
+                "dev.codescout.mcp/agentId": subagent,
+            }),
+        )
+        .await;
+        assert!(!sub_ok[0].contains("\"error\""), "{}", sub_ok[0]);
+        assert_eq!(
+            server.agent.principal_root(subagent).await.as_deref(),
+            Some(b_root.as_path())
+        );
+        assert!(server.agent.default_is_lost());
+    }
+
+    #[tokio::test]
     async fn activating_lost_member_by_full_path_restores_parent_workspace_and_memories() {
         let dir = tempfile::tempdir().unwrap();
         let a_root = make_workspace_dir(&dir.path().join("a"), "a", &["sub"]);
@@ -1114,8 +1226,9 @@ mod tests {
             .unwrap();
         let err_text = err_res.content[0].as_text().unwrap().text.clone();
         assert!(
-            err_res.is_error == Some(true) || err_text.contains("could not be loaded"),
-            "expected parent config load error, got: {err_res:?}"
+            err_text.contains(&b_toml.display().to_string())
+                && err_text.contains("could not be loaded"),
+            "expected parent project.toml load error, got: {err_res:?}"
         );
         assert!(
             server.agent.default_is_lost(),
@@ -1153,6 +1266,20 @@ mod tests {
                 && fallback[0].contains("standalone"),
             "expected standalone fallback note in activation text, got:\n{}",
             fallback[0]
+        );
+        // Compact overflow summary also surfaces `workspace_restore_note` (M4).
+        let compact = Workspace
+            .format_compact(&json!({
+                "project": "api",
+                "moved": "every caller",
+                "memories": [],
+                "index": {"status": "not_indexed"},
+                "workspace_restore_note": "Previous parent workspace '/b' no longer lists '/b/api' as a member; opened as a standalone project.",
+            }))
+            .unwrap();
+        assert!(
+            compact.contains("⚠ Previous parent workspace '/b' no longer lists '/b/api'"),
+            "compact summary must include workspace_restore_note: {compact}"
         );
         std::fs::remove_file(&b_ws_toml).unwrap();
     }

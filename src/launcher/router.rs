@@ -1219,11 +1219,16 @@ mod tests {
         let read_res = r#"{"jsonrpc":"2.0","id":5,"method":"resources/read","params":{"uri":"project://summary"}}"#;
         let read_doc = r#"{"jsonrpc":"2.0","id":6,"method":"resources/read","params":{"uri":"doc://progressive-disclosure"}}"#;
         let list_res = r#"{"jsonrpc":"2.0","id":7,"method":"resources/list"}"#;
+        let read_no_params = r#"{"jsonrpc":"2.0","id":8,"method":"resources/read"}"#;
+        let read_bad_uri =
+            r#"{"jsonrpc":"2.0","id":9,"method":"resources/read","params":{"uri":123}}"#;
         let lines = [
             (call("1"), vec![refused("1")]),
             (read_res.to_string(), vec![refused("5")]),
             (read_doc.to_string(), vec![out(To::Current, read_doc)]),
             (list_res.to_string(), vec![refused("7")]),
+            (read_no_params.to_string(), vec![refused("8")]),
+            (read_bad_uri.to_string(), vec![refused("9")]),
             (ping.to_string(), vec![out(To::Current, ping)]),
             (
                 format!("[{},{ping},{}]", call("3"), call("4")),

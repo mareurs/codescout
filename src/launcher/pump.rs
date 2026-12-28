@@ -1490,17 +1490,26 @@ mod tests {
             (during_collect, alive_during_read)
         });
         // Watchdog: if the writer thread panics or a future change opens the FIFO a second time,
-        // open the write end non-blocking after a short deadline so `collect_ended` never hangs.
+        // wait up to 15s and then retry opening the write end non-blocking until `done` or an
+        // open succeeds (retrying handles `ENXIO` if no reader is blocked yet), so `collect_ended`
+        // can never hang.
         let watchdog_done = Arc::clone(&done);
         let fifo_watchdog = fifo.clone();
         let watchdog = std::thread::spawn(move || {
-            let deadline = Instant::now() + Duration::from_secs(5);
+            let deadline = Instant::now() + Duration::from_secs(15);
             while !watchdog_done.load(Ordering::SeqCst) {
                 if Instant::now() >= deadline {
-                    let _ = std::fs::OpenOptions::new()
-                        .write(true)
-                        .custom_flags(libc::O_NONBLOCK)
-                        .open(&fifo_watchdog);
+                    while !watchdog_done.load(Ordering::SeqCst) {
+                        if std::fs::OpenOptions::new()
+                            .write(true)
+                            .custom_flags(libc::O_NONBLOCK)
+                            .open(&fifo_watchdog)
+                            .is_ok()
+                        {
+                            return;
+                        }
+                        std::thread::sleep(Duration::from_millis(50));
+                    }
                     return;
                 }
                 std::thread::sleep(Duration::from_millis(20));

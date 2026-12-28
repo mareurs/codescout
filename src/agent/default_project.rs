@@ -94,16 +94,18 @@ impl Agent {
         Some(RecoverableError::with_hint(error, way))
     }
 
-    /// Why activating a non-absolute path (bare id or relative path) is refused while the default
-    /// project is lost.
+    /// Why activating a non-absolute path (bare id or relative path) or passing a non-absolute
+    /// `workspace=` pin is refused while the default project is lost.
     pub(crate) async fn lost_default_non_absolute(
         &self,
         path: &str,
         is_subagent: bool,
+        is_pin: bool,
     ) -> Option<RecoverableError> {
         let word = self.lost().clone()?;
         let now = self.project_root().await;
-        let (error, way) = word.non_absolute_path_refusal(path, now.as_deref(), is_subagent)?;
+        let (error, way) =
+            word.non_absolute_path_refusal(path, now.as_deref(), is_subagent, is_pin)?;
         Some(RecoverableError::with_hint(error, way))
     }
 

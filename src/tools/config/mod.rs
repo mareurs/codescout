@@ -248,7 +248,8 @@ impl Tool for ActivateProject {
                 && ctx.workspace_override.is_none()
                 && caller.root.is_none()
             {
-                if let Some(refusal) = ctx.agent.lost_default_non_absolute(path, true).await {
+                if let Some(refusal) = ctx.agent.lost_default_non_absolute(path, true, false).await
+                {
                     return Err(refusal.into());
                 }
             }
@@ -260,7 +261,11 @@ impl Tool for ActivateProject {
         // instead of the workspace the agent worked in. Refuse every non-absolute path and name
         // the full path.
         if !std::path::Path::new(path).is_absolute() {
-            if let Some(refusal) = ctx.agent.lost_default_non_absolute(path, false).await {
+            if let Some(refusal) = ctx
+                .agent
+                .lost_default_non_absolute(path, false, false)
+                .await
+            {
                 return Err(refusal.into());
             }
         }
@@ -1568,10 +1573,17 @@ fn format_activate_project(result: &Value) -> String {
             .as_str()
             .map(|e| format!("⚠ REPO NAME UNREADABLE: {e}"))
     };
-    let banners = [legacy_banner.map(str::to_string), repo_name_banner]
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>();
+    let restore_banner = result["workspace_restore_note"]
+        .as_str()
+        .map(|n| format!("⚠ {n}"));
+    let banners = [
+        legacy_banner.map(str::to_string),
+        repo_name_banner,
+        restore_banner,
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>();
     let lower_banners = (!banners.is_empty()).then(|| banners.join("\n"));
 
     if let Some(b) = lower_banners {

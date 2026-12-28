@@ -2394,6 +2394,37 @@ impl CodeScoutServer {
         let mut workspace_override = if self.locked_project_root.is_some() {
             None
         } else {
+            // While the default project is lost after a server death, a relative `workspace=` pin
+            // (e.g. `workspace="."` or `workspace="./sub"`) would resolve against the server's
+            // cwd (the start project) and bypass the lost-default gate. Refuse any non-empty,
+            // non-absolute string pin before `extract_workspace_override` canonicalizes it.
+            if let Some(raw_ws) = input
+                .get("workspace")
+                .and_then(Value::as_str)
+                .filter(|s| !s.trim().is_empty())
+            {
+                if !std::path::Path::new(raw_ws).is_absolute() {
+                    if let Some(refusal) = self
+                        .agent
+                        .lost_default_non_absolute(raw_ws, is_subagent, true)
+                        .await
+                    {
+                        return Exit::Recorded(
+                            self.refuse_pin(
+                                &req.name,
+                                &input,
+                                refusal,
+                                asserted_principal.as_deref(),
+                                asserted_conversation.as_deref(),
+                                native_root.as_deref(),
+                                asserted_agent,
+                                asserted_tool_use_id,
+                            )
+                            .await,
+                        );
+                    }
+                }
+            }
             match Self::extract_workspace_override(&input) {
                 Ok(pin) => pin,
                 Err(refusal) => {
