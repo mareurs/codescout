@@ -14615,6 +14615,11 @@ async fn edit_code_refuses_a_callback_replaced_by_a_bare_function() {
         "arr.map(() => 1);".to_string(),
         "items.forEach((i) => check(i));".to_string(),
         "expect(fn(() => 1)).toBe(2);".to_string(),
+        "expect(/ok/.test(out)).toBe(true);".to_string(),
+        "assert(/ok/.test(out));".to_string(),
+        "/ok/.test(out);".to_string(),
+        "new RegExp(s).test(out);".to_string(),
+        "expect(test(\"a\", () => {})).toBe(1);".to_string(),
         format!("beforeEach(() => {block});"),
     ];
     let mut wrong = Vec::new();
@@ -15781,6 +15786,51 @@ async fn edit_code_callback_replace_checks_full_callee_chain() {
     assert!(std::fs::read_to_string(&hook_file)
         .unwrap()
         .contains("afterEach"));
+
+    // 4. Unnamed receiver / argument descent requires an inline function argument:
+    // `foo(1).bar("x", () => {})` is allowed for `bar("x") callback`, while `foo(bar())` is refused.
+    let chain_src = "foo(1).bar(\"x\", () => {\n  return 1;\n});\n";
+    let chain_file = root.join("chain.ts");
+    std::fs::write(&chain_file, chain_src).unwrap();
+    let chain_name = "bar(\"x\") callback";
+    let mut chain_cb = callback_symbol(chain_name, chain_name, 0, 2);
+    chain_cb.file = chain_file.clone();
+    let mut ctx_chain = test_ctx_with_agent(Agent::new(Some(root.clone())).await.unwrap());
+    ctx_chain.lsp = MockLspProvider::with_client(
+        MockLspClient::new().with_symbols(&chain_file, vec![chain_cb]),
+    );
+    let err = EditCode
+        .call(
+            json!({
+                "action": "replace",
+                "path": "chain.ts",
+                "symbol": chain_name,
+                "body": "foo(bar());",
+            }),
+            &ctx_chain,
+        )
+        .await
+        .expect_err(
+            "`foo(bar());` without inline function must be refused on `bar(\"x\") callback`",
+        );
+    assert!(err.to_string().contains("bar"), "{err}");
+    assert_eq!(std::fs::read_to_string(&chain_file).unwrap(), chain_src);
+
+    EditCode
+        .call(
+            json!({
+                "action": "replace",
+                "path": "chain.ts",
+                "symbol": chain_name,
+                "body": "foo(2).bar(\"x\", () => {\n  return 2;\n});",
+            }),
+            &ctx_chain,
+        )
+        .await
+        .expect("`foo(2).bar(\"x\", () => {})` with inline function must be allowed");
+    assert!(std::fs::read_to_string(&chain_file)
+        .unwrap()
+        .contains("return 2;"));
 }
 
 /// TypeScript overload sets must stay one symbol: `insert after`, `repair_symbol_range`, and

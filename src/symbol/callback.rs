@@ -224,7 +224,9 @@ pub(crate) fn has_callback_call_statement(path: &Path, body: &str, sym_name: &st
             };
             expr = only;
         }
-        if ok && expr.kind() == "call_expression" && call_matches_sym_callee(expr, body, &sym_base)
+        if ok
+            && expr.kind() == "call_expression"
+            && call_matches_sym_callee(expr, body, &sym_base, false)
         {
             return true;
         }
@@ -258,31 +260,56 @@ fn unwrap_value_expr(mut node: Node) -> Node {
     node
 }
 
+fn call_has_direct_function_arg(call: Node) -> bool {
+    let Some(args) = call.child_by_field_name("arguments") else {
+        return false;
+    };
+    let mut c = args.walk();
+    for arg in args.named_children(&mut c) {
+        let arg = unwrap_value_expr(arg);
+        if matches!(
+            arg.kind(),
+            "arrow_function" | "function_expression" | "generator_function"
+        ) {
+            return true;
+        }
+    }
+    false
+}
+
 /// True when `call`, an inner call in its callee chain (e.g. `test("a", () => {}).timeout(5000)`
 /// or `test.each([1, 2])("n=%i", (n) => {})`), or a direct call-expression argument (e.g.
 /// `app.get("/x", auth(async (req) => {}))`) has a base callee chain matching `sym_base`.
-/// Never descends into function bodies.
-fn call_matches_sym_callee(mut call: Node, source: &str, sym_base: &[&str]) -> bool {
+///
+/// When reached via argument descent (`via_arg`) or when the callee dropped an unnamed receiver
+/// object (`object_dropped`, e.g. `/ok/.test(out)` or `new RegExp(s).test(out)`), requires the
+/// matched call itself to pass an inline function argument. Does not descend into arguments after
+/// stepping through a member chain (so `expect(test("a", () => {})).toBe(1)` is refused), and
+/// never descends into function bodies.
+fn call_matches_sym_callee(mut call: Node, source: &str, sym_base: &[&str], via_arg: bool) -> bool {
+    let mut stepped_member = false;
     loop {
         if let Some(func) = call.child_by_field_name("function") {
             let func = unwrap_value_expr(func);
-            if let Some(name) = callee_name(func, source) {
+            if let Some((name, object_dropped)) = callee_name_with_drop(func, source) {
                 let base =
                     strip_test_modifiers(name.split('.').filter(|s| !s.is_empty()).collect());
-                if callee_chains_match(sym_base, &base) {
+                let matched = callee_chains_match(sym_base, &base)
+                    && (!(via_arg || object_dropped) || call_has_direct_function_arg(call));
+                if matched {
                     return true;
                 }
             }
-            // Also check direct call-expression arguments (for wrapping calls like
-            // `app.get("/x", auth(() => {}))`), never descending into function bodies.
-            if let Some(args) = call.child_by_field_name("arguments") {
-                let mut c = args.walk();
-                for arg in args.named_children(&mut c) {
-                    let arg = unwrap_value_expr(arg);
-                    if arg.kind() == "call_expression"
-                        && call_matches_sym_callee(arg, source, sym_base)
-                    {
-                        return true;
+            if !stepped_member {
+                if let Some(args) = call.child_by_field_name("arguments") {
+                    let mut c = args.walk();
+                    for arg in args.named_children(&mut c) {
+                        let arg = unwrap_value_expr(arg);
+                        if arg.kind() == "call_expression"
+                            && call_matches_sym_callee(arg, source, sym_base, true)
+                        {
+                            return true;
+                        }
                     }
                 }
             }
@@ -296,6 +323,7 @@ fn call_matches_sym_callee(mut call: Node, source: &str, sym_base: &[&str]) -> b
                         let obj = unwrap_value_expr(obj);
                         if obj.kind() == "call_expression" {
                             call = obj;
+                            stepped_member = true;
                             continue;
                         }
                     }
@@ -1036,16 +1064,22 @@ fn callback_name(node: Node, source: &str) -> Option<String> {
 
 /// `a` or `a.b.c`; of `f().b`, only `b`.
 fn callee_name(node: Node, source: &str) -> Option<String> {
+    callee_name_with_drop(node, source).map(|(name, _)| name)
+}
+
+/// Like [`callee_name`], also reporting whether an unnamed receiver object was dropped
+/// (`a.b` → `false`; `f().b`, `/ok/.test`, `new RegExp(s).test` → `true`).
+fn callee_name_with_drop(node: Node, source: &str) -> Option<(String, bool)> {
     match node.kind() {
-        "identifier" => Some(source[node.byte_range()].to_string()),
+        "identifier" => Some((source[node.byte_range()].to_string(), false)),
         "member_expression" => {
             let right = &source[node.child_by_field_name("property")?.byte_range()];
             let left = node
                 .child_by_field_name("object")
-                .and_then(|object| callee_name(object, source));
+                .and_then(|object| callee_name_with_drop(object, source));
             Some(match left {
-                Some(left) => format!("{left}.{right}"),
-                None => right.to_string(),
+                Some((left, dropped)) => (format!("{left}.{right}"), dropped),
+                None => (right.to_string(), true),
             })
         }
         _ => None,
