@@ -341,24 +341,28 @@ fn rewrite_flags(
         a.status = Some(rest.remove(0).to_string());
     }
     if !rest.is_empty() {
-        match verb {
-            RewriteVerb::Now => {
-                if rest == ["-"] {
-                    // `-` is stdin in the whole box CLI: the text of `now` comes from there.
-                    a.texts.push(TextArg {
-                        field: "body".to_string(),
-                        source: "-".to_string(),
-                        inline: false,
-                    });
-                    notes.push("read `-` as the text on stdin".to_string());
-                } else {
-                    a.words = Some(rest.join(" "));
-                    notes.push("read the words after the entry as the text".to_string());
-                }
-            }
-            RewriteVerb::Close => {
+        // `-` is stdin in the whole box CLI: alone, the text of `now` and the reason of `close`
+        // come from there; after words it would give that text twice.
+        let mut words_or_stdin = |field: &str, what: &str, place: &str, form: &str| {
+            if rest == ["-"] {
+                a.texts.push(TextArg {
+                    field: field.to_string(),
+                    source: "-".to_string(),
+                    inline: false,
+                });
+                notes.push(format!("read `-` as the {what} on stdin"));
+            } else if rest.last() == Some(&"-") {
+                return Err(super::words_and_dash(form, what));
+            } else {
                 a.words = Some(rest.join(" "));
-                notes.push("read the words after the status as the reason".to_string());
+                notes.push(format!("read the words after the {place} as the {what}"));
+            }
+            Ok(())
+        };
+        match verb {
+            RewriteVerb::Now => words_or_stdin("body", "text", "entry", "now <entry>")?,
+            RewriteVerb::Close => {
+                words_or_stdin("reason", "reason", "status", "close <entry> <status>")?
             }
             RewriteVerb::Edit => notes.push(ignored_note(
                 &rest,
@@ -3408,6 +3412,73 @@ mod tests {
             (vec!["c".to_string()], vec!["d".to_string()])
         );
         assert!(n.is_empty(), "{n:?}");
+    }
+
+    // mutation: a lone `-` after the status is the reason `-`, a trailing `-` is written as text, or
+    // a `-` elsewhere is taken for stdin.
+    #[test]
+    fn box_stdin_dash_after_now_and_close_is_stdin_or_refused() {
+        let flags = |verb: RewriteVerb, a: &[&str]| {
+            let mut notes = Vec::new();
+            rewrite_flags(verb, &strings(a), &mut notes).map(|p| (p, notes))
+        };
+        let from_stdin = |field: &str| {
+            vec![TextArg {
+                field: field.to_string(),
+                source: "-".to_string(),
+                inline: false,
+            }]
+        };
+        let (p, n) = flags(RewriteVerb::Close, &["cache", "done", "-"]).unwrap();
+        assert_eq!((p.words, p.texts), (None, from_stdin("reason")));
+        assert_eq!(n, ["read `-` as the reason on stdin"]);
+        let (p, n) = flags(RewriteVerb::Now, &["cache", "-"]).unwrap();
+        assert_eq!((p.words, p.texts), (None, from_stdin("body")));
+        assert_eq!(n, ["read `-` as the text on stdin"]);
+
+        for (verb, args, forms) in [
+            (
+                RewriteVerb::Now,
+                &["cache", "some", "words", "-"][..],
+                ["`now <entry> <words>`", "`now <entry> -`"],
+            ),
+            (
+                RewriteVerb::Close,
+                &["cache", "done", "some", "words", "-"],
+                [
+                    "`close <entry> <status> <words>`",
+                    "`close <entry> <status> -`",
+                ],
+            ),
+            (
+                RewriteVerb::Close,
+                &["cache", "done", "-", "-"],
+                [
+                    "`close <entry> <status> <words>`",
+                    "`close <entry> <status> -`",
+                ],
+            ),
+        ] {
+            let refused = flags(verb, args).unwrap_err();
+            for form in forms {
+                assert!(refused.contains(form), "{args:?}: {refused}");
+            }
+        }
+
+        for (verb, args, words) in [
+            (
+                RewriteVerb::Now,
+                &["cache", "fix", "a", "-", "b"][..],
+                "fix a - b",
+            ),
+            (RewriteVerb::Now, &["cache", "ends in a -"], "ends in a -"),
+            (RewriteVerb::Now, &["cache", "-", "first"], "- first"),
+            (RewriteVerb::Close, &["cache", "done", "-", "c"], "- c"),
+        ] {
+            let (p, _) = flags(verb, args).unwrap();
+            assert_eq!(p.words.as_deref(), Some(words), "{args:?}");
+            assert!(p.texts.is_empty(), "{args:?}");
+        }
     }
 
     /// The loose words of `now` and `close` reach the entry as its text and its reason.

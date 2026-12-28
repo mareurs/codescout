@@ -1325,7 +1325,18 @@ async fn scratch_run(args: &BoxArgs, cwd: &Path, session: &Session) -> Evaluated
         locked = stdin.lock();
         &mut locked
     };
-    scratch_run_in(args, cwd, session, input).await
+    let (rec, mut input) = record::Recorder::of(session).of_call(&args.args, input);
+    let mut done = scratch_run_in(args, cwd, session, &mut input).await;
+    if let Some(note) = scratch::unread_note(args) {
+        done.outcome = note_unread_stdin(
+            done.outcome,
+            rec.has_read_stdin(),
+            crate::platform::stdin_has_unread,
+            note,
+            scratch::wants_json(args),
+        );
+    }
+    done
 }
 
 /// [`scratch_run`] with the input given.
@@ -1509,15 +1520,16 @@ async fn write(
         "end" => end::end(root, key, &rest, json, &rec).await,
         other => Ok(not_done(json, &format!("`{other}` is not a write verb"))),
     }?;
-    // An `edit` whose flags give the change leaves stdin alone: a loop may be reading it.
-    let out = match verb {
-        "edit" => note_unread_stdin(
+    // A call whose words or flags give the change leaves stdin alone: a loop may be reading it.
+    let out = match unread_note(verb) {
+        Some(unread) => note_unread_stdin(
             out,
             rec.has_read_stdin(),
             crate::platform::stdin_has_unread,
+            unread,
             json,
         ),
-        _ => out,
+        None => out,
     };
     Ok(match note {
         Some(note) => read::with_notes(out, &[note], json),
@@ -1525,21 +1537,41 @@ async fn write(
     })
 }
 
-/// `out` of an `edit`, with a note when it succeeded, did not read stdin and `waiting` finds bytes
-/// there: a change sent on stdin beside the flags was not made.
+/// What a write `verb` says about a stdin it left unread; `None` for a verb that says nothing.
+///
+/// A loop or a script may own those bytes, and `-` there would take the next row for this entry:
+/// each note names that case first, then what was not written, then the form that works.
+fn unread_note(verb: &str) -> Option<&'static str> {
+    match verb {
+        "edit" => Some(
+            "stdin was not read; that is right when a loop or a script feeds it, but if it holds \
+             a JSON change for this entry, that change was not made: send it with `-`",
+        ),
+        "now" => Some(
+            "stdin was not read; that is right when a loop or a script feeds it, but if it holds \
+             the text for this entry, that text was not written: send it with `now <entry> -`",
+        ),
+        // `close` does not run twice on an entry: `now` is the one call that adds text blind.
+        "close" => Some(
+            "stdin was not read; that is right when a loop or a script feeds it, but if it holds \
+             the reason for this entry, that reason was not written: add it with `now <entry> -`, \
+             which writes its `## Now` section",
+        ),
+        _ => None,
+    }
+}
+
+/// `out` with `note` when the call succeeded, did not read stdin and `waiting` finds bytes there.
 fn note_unread_stdin(
     out: Outcome,
     was_read: bool,
     waiting: impl FnOnce() -> bool,
+    note: &str,
     json: bool,
 ) -> Outcome {
     if out.code != 0 || was_read || !waiting() {
         return out;
     }
-    // A loop or a script may own these bytes: `-` there would take the next row for this entry.
-    let note =
-        "stdin was not read; that is right when a loop or a script feeds it, but if it holds a \
-                JSON change for this entry, that change was not made: send it with `-`";
     read::with_notes(out, &[note.to_string()], json)
 }
 
@@ -1762,11 +1794,29 @@ mod tests {
             code,
             stdout: stdout.to_string(),
         };
-        let refused = note_unread_stdin(out(2, "NOT DONE — x\n"), false, || true, false);
+        let refused = note_unread_stdin(
+            out(2, "NOT DONE — x\n"),
+            false,
+            || true,
+            unread_note("edit").unwrap(),
+            false,
+        );
         assert_eq!(refused.stdout, "NOT DONE — x\n");
-        let read = note_unread_stdin(out(0, "k\n"), true, || true, false);
+        let read = note_unread_stdin(
+            out(0, "k\n"),
+            true,
+            || true,
+            unread_note("edit").unwrap(),
+            false,
+        );
         assert_eq!(read.stdout, "k\n");
-        let noted = note_unread_stdin(out(0, "{\"done\":true}\n"), false, || true, true);
+        let noted = note_unread_stdin(
+            out(0, "{\"done\":true}\n"),
+            false,
+            || true,
+            unread_note("edit").unwrap(),
+            true,
+        );
         let v: Value = serde_json::from_str(&noted.stdout).unwrap();
         assert_eq!(v["done"], true);
         let note = v["notes"][0].as_str().unwrap();
