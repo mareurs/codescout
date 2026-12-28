@@ -323,7 +323,7 @@ async fn spawn_background_command(
     // emitted at spawn time rather than five seconds later.
     let mut hint = format!(
         "Started; outcome not yet observed. If the codescout-companion hook is active, end your \
-         turn: a wake message arrives when the job ends. If the job runs past 30 minutes, a \
+         turn: a wake message arrives when the job ends. If the job runs past 120 minutes, a \
          \"still running\" wake ends that watcher: then run one run_command that names {} \
          (for example tail -1), or no end wake arrives. Without a wake, use your harness's \
          timer if available and read the job with run_command(\"tail -50 {}\") for its state. \
