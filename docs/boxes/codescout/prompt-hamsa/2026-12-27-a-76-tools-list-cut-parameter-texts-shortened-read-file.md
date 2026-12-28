@@ -27,6 +27,8 @@ status_since: 2026-12-27
 
 **Prediction:** over the 14 days after the release: (a) `tools/list` is at least 2,000 chars below 20,784; (b) the error rate of each touched tool stays within +1.5 points of its rate over 2026-12-14 to 2026-12-27: `edit_file` 3.63%, `edit_code` 7.92%, `symbols` 1.58%, `read_file` 0.40%, `create_file` 0.92%, `run_command` 0.18%, `tree` 0.00% (85 calls); (c) no answer to `offset`, `limit` or `recursive` carries a "not applied" note. A tool that breaks (b) gets the text of the parameter named in its new errors back.
 
+**Installed:** (1) to (3) with build e53ec9d99, 2026-12-28 01:55; (4) and (5) with build 3a53331e3, 2026-12-28 13:11 (EET). (a) holds: 17,402 chars measured on the installed binary. Check (b) and (c) from 2027-01-11.
+
 **Eval status:** absent. Inspection plus `usage.db` before and after, as in A-57. The change of 2026-12-14 to -27 is one maintainer's workload, and `symbol_at` had 2 calls in it, so its cut cannot be checked this way.
 
 **Confidence:** medium.
