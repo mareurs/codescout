@@ -8,7 +8,8 @@ entry_kind: residual
 log:
 - '2026-11-18 open created codescout:305b2f32-c048-42f9-a16d-0fdd4ef56073'
 - '2026-11-21 open -> blocked codescout:305b2f32-c048-42f9-a16d-0fdd4ef56073'
-revisit_by: 2026-12-21
+- '2026-12-28 edited:revisit_by codescout:996d5de0-d8b4-4216-b8f1-23edf8a252b7'
+revisit_by: 2027-01-31
 source: docs/superpowers/specs/2026-11-17-python-script-runner-design.md
 status_since: 2026-11-21
 ---
@@ -20,3 +21,7 @@ status_since: 2026-11-21
 **Not possible from the Linux host.**
 
 **Blocked 2026-11-21 (operator: 'alege', the session chose):** waits for a Windows host to run the two commands above, and for a push, so that CI's windows-gnu job runs on a head at or after `8bdb299cf` (nothing is pushed unless the operator asks). `revisit_by` 2026-12-21 is 30 days, a date the session picked.
+
+## Now
+
+Checked 2026-12-28: still open, and the operator moved the date to 2027-01-31. CI runs on `master`, `experiments` and pull requests only. Its last run on `experiments`, 2026-12-26, was on `26d78b73d`, a head without `src/cli/py/`, so no Windows or macOS lane has compiled this code yet. A push to `experiments` or a pull request gives the first reading.
