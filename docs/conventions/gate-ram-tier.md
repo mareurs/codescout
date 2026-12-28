@@ -99,6 +99,7 @@ CODESCOUT_GATE_RAM_MEM_FLOOR_MB=12288
 CODESCOUT_GATE_RAM_IDLE_MIN=60
 CODESCOUT_GATE_RAM_CARGO_ENV=1
 CODESCOUT_GATE_RAM_CEILING_MB=20480
+CODESCOUT_GATE_RAM_INCR_SLOTS=1
 ```
 
 Every `_MB` value is in MiB.
@@ -111,8 +112,9 @@ Every `_MB` value is in MiB.
 | `CODESCOUT_GATE_RAM_COLD_MB` | Logical size of a cold slot. The pool rule assumes a small slot still needs `COLD` minus its size. |
 | `CODESCOUT_GATE_RAM_MEM_FLOOR_MB` | `MemAvailable` below this value skips the RAM tier at lease time. The evictor uses the same value as its pressure limit. |
 | `CODESCOUT_GATE_RAM_IDLE_MIN` | Idle minutes after which the evictor empties a slot. |
-| `CODESCOUT_GATE_RAM_CARGO_ENV` | `1` exports `CARGO_PROFILE_DEV_DEBUG=line-tables-only` and `CARGO_INCREMENTAL=0` in a RAM lease. A variable that the caller already set is left alone. `0` turns this off. Any other whole number also counts as off, and the tier does not warn about it. |
-| `CODESCOUT_GATE_RAM_CEILING_MB` | An unnamed lease empties its own RAM slot when the slot is larger than this, and the run builds cold. The check comes before the pool rule, so the rule sees the small slot. A named `--slot ram-N` is never emptied. Cargo keeps the outputs of a superseded build, and a source change re-links every integration test, so a warm slot grows 8 to 11 GB in one run (pool log, 2026-11-21 and 22). The default is a full tree (11.3 GB measured) plus one such generation. A cold RAM run costs about 2.5 minutes more than a warm one. `CODESCOUT_SLOT_CEILING_MB` does not apply to the RAM tier: its default of 49152 is above the whole pool. |
+| `CODESCOUT_GATE_RAM_CARGO_ENV` | `1` exports `CARGO_PROFILE_DEV_DEBUG=line-tables-only` and `CARGO_INCREMENTAL=0` in a RAM lease. An incremental slot (`CODESCOUT_GATE_RAM_INCR_SLOTS`) leaves `CARGO_INCREMENTAL` unset. A variable that the caller already set is left alone. `0` turns this off. Any other whole number also counts as off, and the tier does not warn about it. |
+| `CODESCOUT_GATE_RAM_INCR_SLOTS` | Number of incremental slots: slots 1 to this number. `with-slot.sh cargo test --lib` tries them first, the one that its own checkout leased last before the others; every other run tries the plain slots first. Incremental state serves only the checkout that wrote it, so a machine with many worktrees gains from more than one. `0` means none, and so does `CODESCOUT_GATE_INCR_SLOT=off`. |
+| `CODESCOUT_GATE_RAM_CEILING_MB` | When an unnamed lease finds its own RAM slot larger than this, it removes the `incremental` directories, and empties the slot when it is still larger, so that run builds cold. The check comes before the pool rule, so the rule sees the small slot. A named `--slot ram-N` is never emptied. Cargo keeps the outputs of a superseded build, and a source change re-links every integration test, so a warm slot grows 8 to 11 GB in one run (pool log, 2026-11-21 and 22). The default is a full tree (11.3 GB measured) plus one such generation. A cold RAM run costs about 2.5 minutes more than a warm one. `CODESCOUT_SLOT_CEILING_MB` does not apply to the RAM tier: its default of 49152 is above the whole pool. |
 
 ### File format
 
@@ -152,7 +154,7 @@ A slot that no run holds is not counted. When a budget is short, the lease empti
 
 ### The disk pool, when the RAM tier gives a lease up
 
-A lease that ends on the disk pool takes the same two build settings as a RAM lease: `CARGO_PROFILE_DEV_DEBUG=line-tables-only` and `CARGO_INCREMENTAL=0`. The caller's own value of either one wins. Disk slot 1 is the exception: it is the incremental slot, so it leaves `CARGO_INCREMENTAL` unset, and `with-slot.sh cargo test --lib` tries it first (`CODESCOUT_GATE_INCR_SLOT=off` makes it a plain slot). `CODESCOUT_GATE_DISK_CARGO_ENV=0` turns them off for disk leases. Without them a disk slot held 29 to 31 GB, and a RAM slot 11 to 13 GB for the same code (pool log, 2026-12-14 to 15).
+A lease that ends on the disk pool takes the same two build settings as a RAM lease: `CARGO_PROFILE_DEV_DEBUG=line-tables-only` and `CARGO_INCREMENTAL=0`. The caller's own value of either one wins. Disk slot 1 is the exception, as the incremental RAM slots are: it leaves `CARGO_INCREMENTAL` unset, and `with-slot.sh cargo test --lib` tries it first (`CODESCOUT_GATE_INCR_SLOT=off` makes it a plain slot). `CODESCOUT_GATE_DISK_CARGO_ENV=0` turns them off for disk leases. Without them a disk slot held 29 to 31 GB, and a RAM slot 11 to 13 GB for the same code (pool log, 2026-12-14 to 15).
 
 An unnamed disk lease must also leave the disk free space. The pool may hold at most its own size, plus the free space that `df -Pm` reports for it, less `CODESCOUT_GATE_DISK_MIN_FREE_MB` (default 20480). The lease empties free slots, largest first, to meet this and the older `CODESCOUT_GATE_DISK_BUDGET_MB`. If it still does not fit, the lease exits 2 and runs nothing. `CODESCOUT_GATE_DISK_MIN_FREE_MB=0` turns this rule off, and so does a `df` that fails.
 
