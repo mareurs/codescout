@@ -1,84 +1,74 @@
 # Compact Tool Schemas & `workspace(action: activate)` Safety
 
-Two related improvements land together: tool schema descriptions were trimmed by ~24% (~1,763
-tokens), and a new Iron Law + server guidance was added for safe cross-project navigation with
-`workspace(action: activate)`.
-
 ## Compact tool schemas
 
-Parameter descriptions in all tool schemas previously repeated usage guidance that already
-lives in `server_instructions.md`. They now answer only "what is this parameter?" — not "how
-should you use the tool?". The system prompt is the right place for workflow guidance; schemas
-are for type/shape information.
+A tool's description and schema travel in the client's requests again and again, so codescout
+keeps them short:
 
-**Net effect:** ~1,763 fewer tokens injected on every MCP request, partially offset by ~448
-tokens added for the new Iron Law. Net saving across a typical session is significant since
-`server_instructions.md` is injected on every tool call.
+- A parameter text says what the parameter is. How to use the tools together is in the server
+  instructions and in the guides that arrive with the first call that needs them.
+- A description has a limit of 300 characters by default. A test also limits the size of the
+  whole tool list, because a limit per tool does not bound the sum.
+- A few older spellings still work although the schema does not list them. For example,
+  `read_file` reads `offset` and `limit`, and the schema names `start_line` and `end_line`.
 
-## `workspace(action: activate)` safety — Iron Law #4
+See [Tool Description Diet](tool-description-diet.md) for where the long usage notes are.
 
-A new Iron Law was added to `server_instructions.md`:
+## Which project a call uses
 
-> **ALWAYS RESTORE THE ACTIVE PROJECT.** After `workspace(action: activate)` to a different project,
-> you MUST `workspace(action: activate)` back to the original before finishing your task. The MCP server
-> is shared state — forgetting to return silently breaks all subsequent tool calls for the
-> parent conversation.
+Each server process has one active project. It is the default for every call that does not name
+another one. Two things change the project of a call:
 
-### Cross-project navigation patterns
-
-The supported cross-project navigation patterns, by need:
-
-| Need | Pattern |
+| Need | Use |
 |---|---|
-| Quick lookup / one-off cross-project call | Pass `workspace: "<absolute path>"` on the tool call — pins that one call, no state change, no risk |
-| Sustained exploration (single agent) | `workspace(action: activate, path: "<other>")` → work → `workspace(action: activate)` back |
-| Concurrent subagents on *different* workspaces | Each subagent passes `workspace: "<absolute path>"` per call (see below) — do **not** rely on `activate` |
-
-**Subagents are especially risky** — they share the MCP server instance with their parent
-conversation. A subagent that calls `workspace(action: activate)` and exits without restoring leaves the
-parent's subsequent tool calls operating against the wrong project root, with no error.
-
-### Concurrent subagents — per-request `workspace` pinning
-
-Iron Law #4 (restore the active project) is enough for *sequential* cross-project work by a
-single agent. It is **not** enough when parallel subagents share one server and operate on
-*different* workspaces. The active project is process-global, so two subagents that
-`workspace(action: activate)` different paths race — last writer wins, and the loser silently
-reads or writes the wrong workspace. "Restore when done" cannot help: the corruption happens
-mid-flight, in the window between the two activations.
-
-The fix is to **not activate at all** in that case. Every pinnable tool accepts an optional
-`workspace` parameter — an absolute path that pins *that one call* to the named workspace,
-regardless of the shared active project:
+| One call, or a few, in another project | `workspace: "<absolute path>"` on the call. It changes nothing for later calls |
+| Longer work in another project | `workspace(action: activate, path: "<other>")`, then the work, then activate the first project again |
+| Subagents that work in different projects at the same time | See the next section |
 
 ```
 symbols(name: "Foo", workspace: "/home/me/project-a")
 run_command(command: "cargo test", workspace: "/home/me/project-b")
 ```
 
-Concurrent pins never collide — each call resolves independently against its own workspace.
-Single-workspace work omits the parameter and is unaffected. The unpinned
-`workspace(action: activate)` path still emits a `concurrent_activation_warning` on a rapid
-foreign switch, now pointing at this pin as the primary remedy (separate Claude Code windows
-remain a clean fallback — separate processes, separate active-project slots).
+Every tool except `workspace` and `get_guide` accepts `workspace`. Calls with different values
+do not affect each other, also when they run at the same time.
 
-**Why a per-call parameter, and not a per-subagent active project?** The MCP `RequestContext`
-exposes no stable per-subagent key, so there is nowhere to hang a "this subagent's project"
-slot — the resolution has to travel *with the request*. The `workspace` parameter is that
-request-scoped carrier.
-### `workspace(action: activate)` response hint
+An activated project is open for writing, at home and elsewhere. When the main agent goes to
+another project and does not come back, its later calls read and write there.
 
-When switching away from the home project, the `workspace(action: activate)` response now includes a
-reminder to restore:
+## Subagents
 
-```
-Active project: other-project (/path/to/other)
-⚠ You switched away from home-project. Remember to workspace(action: activate) back when done.
-```
+What a subagent's `activate` moves depends on whether the server can tell the subagent from its
+parent:
 
-### Workspace system prompt
+| Client | A subagent's `activate` moves |
+|---|---|
+| Claude Code with the companion plugin, OpenCode | only that subagent. Its later calls need no `workspace` |
+| Codex | the subagent's own server process. That process starts in the folder of the session, not in the project that the parent activated |
+| A client that does not identify its callers | every caller of the server, the parent included |
 
-`build_system_prompt_draft` (the generated per-project system prompt) now includes a
-cross-project navigation section when the workspace has more than one project registered.
-This ensures the guidance is present in project-specific contexts, not just the global
-server instructions.
+The answer to `activate` says which case applies: `moved: this subagent` or
+`moved: every caller`. A subagent that reads `every caller` must activate the first project again
+before it ends.
+
+In Codex, and in a client that does not identify its callers, pass `workspace` on every call of a
+subagent. It is the only safe way when subagents work in different projects at the same time.
+
+A subagent that moved alone keeps its project when the server restarts. If that folder is gone,
+its calls are refused until it activates another project or passes `workspace`; they never run in
+the parent's project instead. Such a subagent cannot activate a member of the current workspace:
+it passes `project_id` or `workspace`.
+
+## Warnings
+
+- **Reminder to return.** An `activate` that leaves the first project ends with the call that goes
+  back. [`workspace` Output](activate-project-output-optimization.md) shows the full answer.
+- **`concurrent_activation_warning`.** The answer to an `activate` that replaces, within a few
+  seconds, a different project that another caller activated.
+- **`_workspace_notice`.** Another caller moved the active project, and your call named no
+  project. It says who moved it and where to, once for each move, and names the fix: pass
+  `workspace`.
+
+The last one needs to know who calls, so it does not appear in a client that does not identify its
+callers. The warnings report a wrong project; they do not prevent it. Only `workspace` on the call
+does.

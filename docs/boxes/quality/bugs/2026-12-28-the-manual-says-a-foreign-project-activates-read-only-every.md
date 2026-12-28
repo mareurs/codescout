@@ -16,4 +16,4 @@ status_since: 2026-12-28
 
 **Harm:** a reader counts on a write guard that is not there.
 
-**Fix direction:** remove the page and its line in `docs/manual/src/SUMMARY.md`. `docs/manual/src/concepts/compact-schemas-and-activate-project-safety.md` already says that an activated project is open for writing.
+**Fix direction:** remove the page, its line in `docs/manual/src/SUMMARY.md` and the text that links it (`docs/manual/src/tools/workflow-and-config.md:273`). `docs/manual/src/concepts/compact-schemas-and-activate-project-safety.md` already says that an activated project is open for writing.
