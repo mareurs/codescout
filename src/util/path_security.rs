@@ -2334,52 +2334,945 @@ fn leading_name(text: &str) -> &str {
 ///
 /// **Scoped by what is wrong, not by what looks similar:**
 ///
-/// - The loop keyword must START a command (`while`/`until` after `;`, `&`, `|`, `(`, `{` or a
-///   newline), so `echo while; pgrep -f x` is not a loop.
+/// - The `pgrep` invocation must sit INSIDE the condition or body of a `while` or `until`
+///   statement (parsed via `tree-sitter-bash`, falling back to a shell-aware lexical loop
+///   scanner whenever `tree-sitter-bash` reports a parse error). A `pgrep` before a `while`,
+///   after its matching `done`, piped into or out of a `while`, redirected into a `while`
+///   (`done < <(pgrep …)`), inside a finite `for` loop, or inside a heredoc, comment, or
+///   quoted string is not flagged. Nested `for`/`select`/`while`/`until` … `done` loops keep
+///   an enclosing `while`/`until` open until its own `done`.
+/// - `sh`/`bash`/`dash`/`zsh -c <script>` and `eval <args…>` are inspected recursively (up to
+///   depth 4), carrying the enclosing wait-loop state into the inner script so both
+///   `bash -c "while pgrep -f foo; do sleep 1; done"` and `while bash -c 'pgrep -f foo'; do …; done`
+///   are caught, while non-executing commands like `echo "while pgrep -f …"` stay allowed.
 /// - Only a full-command-line match is flagged: `-f`, a flag cluster holding `f` (`-af`), or
 ///   `--full`. Plain `pgrep name` matches process names and does not see the shell.
 /// - `-x` / `--exact` is skipped: the shell's line is the whole command, so an exact match
 ///   against a shorter pattern cannot hit it.
-/// - A clause with a bracket class, a variable or a substitution is skipped: the pattern text
+/// - A pattern with a bracket class, a variable or a substitution is skipped: the pattern text
 ///   is then not what the shell's command line holds.
-/// - Heredoc bodies are stripped first: a script written to a file is not run here.
 ///
 /// 29 `run_command` calls in `usage.db` ran such a loop; 15 ran 25 s or longer, the mean was
 /// 615 s and the longest 3,000 s (FR-14, `docs/trackers/frictions/`).
 pub fn self_matching_pgrep_loop(command: &str) -> Option<String> {
-    static LOOP_START: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
-    static PGREP: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
-    let loop_start = LOOP_START.get_or_init(|| {
-        Regex::new(r"(?:^|[;&|({\n])\s*(?:while|until)\s").expect("LOOP_START regex compiles")
-    });
-    let pgrep = PGREP.get_or_init(|| Regex::new(r"\bpgrep\b").expect("PGREP regex compiles"));
+    self_matching_pgrep_loop_inner(command, false, 4)
+}
 
-    let stripped = strip_heredoc_bodies(command);
-    let s: &str = stripped.as_ref();
-    let loop_at = loop_start.find(s)?.start();
+fn self_matching_pgrep_loop_inner(
+    command: &str,
+    initial_in_wait_loop: bool,
+    remaining_depth: u8,
+) -> Option<String> {
+    if !command.contains("pgrep")
+        || (!initial_in_wait_loop && !command.contains("while") && !command.contains("until"))
+    {
+        return None;
+    }
 
-    for found in pgrep.find_iter(s) {
-        if found.start() < loop_at {
-            continue;
+    let mut parser = tree_sitter::Parser::new();
+    let tree = parser
+        .set_language(&tree_sitter_bash::LANGUAGE.into())
+        .ok()
+        .and_then(|()| parser.parse(command, None));
+
+    match tree {
+        Some(tree) if !tree.root_node().has_error() => find_self_matching_pgrep_ast(
+            tree.root_node(),
+            command,
+            initial_in_wait_loop,
+            remaining_depth,
+        ),
+        _ => self_matching_pgrep_loop_lexical(command, initial_in_wait_loop, remaining_depth),
+    }
+}
+
+/// A single word slice (byte range) of a simple command in its source string.
+#[derive(Clone, Copy)]
+struct CommandWord {
+    start: usize,
+    end: usize,
+}
+
+/// Walk a clean (error-free) `tree-sitter-bash` syntax tree to find a self-matching `pgrep -f`
+/// invocation inside a `while`/`until` loop (or inside a nested `sh -c`/`eval` script).
+fn find_self_matching_pgrep_ast(
+    root: tree_sitter::Node<'_>,
+    command: &str,
+    initial_in_wait_loop: bool,
+    remaining_depth: u8,
+) -> Option<String> {
+    let mut handled_commands = std::collections::HashSet::new();
+    let mut stack = vec![(root, initial_in_wait_loop)];
+    while let Some((node, in_wait_loop)) = stack.pop() {
+        match node.kind() {
+            "redirected_statement" => {
+                if let Some(clause) = inspect_redirected_command(
+                    node,
+                    command,
+                    in_wait_loop,
+                    remaining_depth,
+                    &mut handled_commands,
+                ) {
+                    return Some(clause);
+                }
+            }
+            "command" if !handled_commands.contains(&node.id()) => {
+                if let Some(clause) =
+                    inspect_ast_command(node, command, in_wait_loop, remaining_depth)
+                {
+                    return Some(clause);
+                }
+            }
+            _ => {}
         }
-        let rest = &s[found.start()..];
-        let end = rest.find([';', '&', '|', '\n', ')']).unwrap_or(rest.len());
-        let clause = rest[..end].trim();
-        if clause.contains(['[', '$', '`']) {
-            continue;
-        }
-        let tokens: Vec<&str> = clause.split_whitespace().skip(1).collect();
-        let short = |t: &&str, letter: char| {
-            t.starts_with('-') && !t.starts_with("--") && t.contains(letter)
-        };
-        let full = tokens.iter().any(|t| *t == "--full" || short(t, 'f'));
-        let exact = tokens.iter().any(|t| *t == "--exact" || short(t, 'x'));
-        let has_pattern = tokens.iter().any(|t| !t.starts_with('-'));
-        if full && !exact && has_pattern {
-            return Some(clause.chars().take(60).collect());
+        let child_in_wait_loop = in_wait_loop || node.kind() == "while_statement";
+        let mut cursor = node.walk();
+        let children: Vec<_> = node.children(&mut cursor).collect();
+        for child in children.into_iter().rev() {
+            stack.push((child, child_in_wait_loop));
         }
     }
     None
+}
+
+/// Collect words of a `command` node (its `"name"` and `"argument"` children).
+fn collect_ast_command_words(cmd: tree_sitter::Node<'_>) -> Option<Vec<CommandWord>> {
+    let name = cmd.child_by_field_name("name")?;
+    let mut words = vec![CommandWord {
+        start: name.start_byte(),
+        end: name.end_byte(),
+    }];
+    let mut cursor = cmd.walk();
+    for arg in cmd.children_by_field_name("argument", &mut cursor) {
+        words.push(CommandWord {
+            start: arg.start_byte(),
+            end: arg.end_byte(),
+        });
+    }
+    Some(words)
+}
+
+fn inspect_ast_command(
+    cmd: tree_sitter::Node<'_>,
+    src: &str,
+    in_wait_loop: bool,
+    remaining_depth: u8,
+) -> Option<String> {
+    let words = collect_ast_command_words(cmd)?;
+    inspect_command_words(&words, src, in_wait_loop, remaining_depth)
+}
+
+/// Find the trailing simple `command` that receives any extra `file_redirect` `destination` words
+/// attached to an enclosing `redirected_statement` (recording every `redirected_statement` along
+/// the path so stacked redirections are all collected in source order).
+///
+/// In `tree-sitter-bash`, `negated_command` (`! pgrep >/dev/null -f foo`), `list`
+/// (`sleep 1 && pgrep >/dev/null -f foo`), and `pipeline` can sit as the `body` of a
+/// `redirected_statement` whose `file_redirect` swallowed arguments after `>/dev/null`. Compound
+/// statements (`while_statement`, `for_statement`, `if_statement`, `subshell`,
+/// `compound_statement`, `case_statement`) return `None` because a redirect after `done`/`fi`/
+/// `)`/`}` applies to the compound statement rather than to an inner command.
+fn trailing_command_and_redirects<'a>(
+    redir_stmt: tree_sitter::Node<'a>,
+) -> Option<(tree_sitter::Node<'a>, Vec<tree_sitter::Node<'a>>)> {
+    let mut redir_stmts = vec![redir_stmt];
+    let mut cur = redir_stmt.child_by_field_name("body")?;
+    loop {
+        match cur.kind() {
+            "command" => {
+                // Innermost redirected_statement appears earlier in source than outer ones.
+                redir_stmts.reverse();
+                return Some((cur, redir_stmts));
+            }
+            "redirected_statement" => {
+                redir_stmts.push(cur);
+                cur = cur.child_by_field_name("body")?;
+            }
+            "negated_command" | "list" | "pipeline" => {
+                let mut cursor = cur.walk();
+                cur = cur.named_children(&mut cursor).last()?;
+            }
+            _ => return None,
+        }
+    }
+}
+
+/// Inspect a `redirected_statement` whose trailing statement is a `command`.
+///
+/// In `tree-sitter-bash`, `file_redirect`'s `destination` field is `REPEAT1(_literal)`, so any
+/// command arguments written AFTER an inline redirect (`pgrep >/dev/null -f foo`,
+/// `! pgrep >/dev/null -f foo`, `sleep 1 && pgrep >/dev/null -f foo`) are attached as extra
+/// `destination` children of `file_redirect` rather than `argument` children of `command`. Skip
+/// the first `destination` (the actual redirect target; 0 for close-fd `<&-`/`>&-`) and include
+/// any remaining `destination` children as command arguments.
+fn inspect_redirected_command(
+    redir_stmt: tree_sitter::Node<'_>,
+    src: &str,
+    in_wait_loop: bool,
+    remaining_depth: u8,
+    handled_commands: &mut std::collections::HashSet<usize>,
+) -> Option<String> {
+    let (cmd, redir_stmts) = trailing_command_and_redirects(redir_stmt)?;
+    if !handled_commands.insert(cmd.id()) {
+        return None;
+    }
+    let mut words = collect_ast_command_words(cmd)?;
+    for stmt in redir_stmts {
+        let mut stmt_cursor = stmt.walk();
+        for redir in stmt.children_by_field_name("redirect", &mut stmt_cursor) {
+            if redir.kind() != "file_redirect" {
+                continue;
+            }
+            let mut op_cursor = redir.walk();
+            let is_close_fd = redir
+                .children(&mut op_cursor)
+                .any(|ch| !ch.is_named() && matches!(ch.kind(), "<&-" | ">&-"));
+            let skip_targets = usize::from(!is_close_fd);
+            let mut dest_cursor = redir.walk();
+            for extra_arg in redir
+                .children_by_field_name("destination", &mut dest_cursor)
+                .skip(skip_targets)
+            {
+                words.push(CommandWord {
+                    start: extra_arg.start_byte(),
+                    end: extra_arg.end_byte(),
+                });
+            }
+        }
+    }
+    inspect_command_words(&words, src, in_wait_loop, remaining_depth)
+}
+
+/// Classify a simple command's words (shared by both the AST walk and the lexical fallback):
+/// - If the executed head is `pgrep` and `in_wait_loop` is true, check `-f`/`--full`, `-x`/`--exact`,
+///   and literal-pattern criteria.
+/// - If the executed head is `sh`/`bash`/`dash`/`zsh` with `-c` or `eval` (and `remaining_depth > 0`),
+///   recursively inspect the inner script carrying `in_wait_loop`.
+fn inspect_command_words(
+    words: &[CommandWord],
+    src: &str,
+    in_wait_loop: bool,
+    remaining_depth: u8,
+) -> Option<String> {
+    let unquoted: Vec<String> = words
+        .iter()
+        .map(|w| unquote_shell_word(&src[w.start..w.end]))
+        .collect();
+    let head_idx = producer_index(&unquoted);
+    let head = unquoted.get(head_idx)?;
+    let head_base = head.rsplit(['/', '\\']).next()?;
+
+    if head_base == "pgrep" {
+        if !in_wait_loop {
+            return None;
+        }
+        return check_pgrep_args(words, &unquoted, head_idx, src);
+    }
+
+    if remaining_depth > 0 {
+        if matches!(head_base, "sh" | "bash" | "dash" | "zsh") {
+            if let Some(script) = extract_shell_c_script(&unquoted[head_idx + 1..]) {
+                return self_matching_pgrep_loop_inner(script, in_wait_loop, remaining_depth - 1);
+            }
+        } else if head_base == "eval" {
+            let mut rest = &unquoted[head_idx + 1..];
+            if rest.first().map(String::as_str) == Some("--") {
+                rest = &rest[1..];
+            }
+            if !rest.is_empty() {
+                let joined = rest.join(" ");
+                return self_matching_pgrep_loop_inner(&joined, in_wait_loop, remaining_depth - 1);
+            }
+        }
+    }
+
+    None
+}
+
+/// Evaluate `pgrep`'s options and positional pattern tokens.
+fn check_pgrep_args(
+    words: &[CommandWord],
+    unquoted: &[String],
+    head_idx: usize,
+    src: &str,
+) -> Option<String> {
+    let mut full = false;
+    let mut exact = false;
+    let mut has_pattern = false;
+    let mut pattern_escaped_or_dynamic = false;
+    let mut after_double_dash = false;
+    let mut i = head_idx + 1;
+    while i < words.len() {
+        let raw = &src[words[i].start..words[i].end];
+        let tok = unquoted[i].as_str();
+        if !after_double_dash && tok == "--" {
+            after_double_dash = true;
+            i += 1;
+            continue;
+        }
+        if !after_double_dash && tok.starts_with("--") {
+            if tok == "--full" {
+                full = true;
+            } else if tok == "--exact" {
+                exact = true;
+            } else if pgrep_long_option_takes_value(tok) {
+                i += 2;
+                continue;
+            }
+            i += 1;
+            continue;
+        }
+        if !after_double_dash && tok.starts_with('-') && tok.len() > 1 {
+            let mut takes_next = false;
+            let mut chars = tok[1..].chars();
+            while let Some(ch) = chars.next() {
+                match ch {
+                    'f' => full = true,
+                    'x' => exact = true,
+                    c if pgrep_short_option_takes_value(c) => {
+                        if chars.as_str().is_empty() {
+                            takes_next = true;
+                        }
+                        break;
+                    }
+                    _ => {}
+                }
+            }
+            i += if takes_next { 2 } else { 1 };
+            continue;
+        }
+        has_pattern = true;
+        if raw.contains(['[', '$', '`']) {
+            pattern_escaped_or_dynamic = true;
+        }
+        i += 1;
+    }
+
+    if full && !exact && has_pattern && !pattern_escaped_or_dynamic {
+        let start = words[head_idx].start;
+        let end = words.last().map_or(start, |w| w.end);
+        return Some(src[start..end].trim().chars().take(60).collect());
+    }
+    None
+}
+
+/// Extract the `<script>` argument from `sh`/`bash`/`dash`/`zsh` arguments when `-c` (or `+c`,
+/// which bash also accepts as command-string mode) is present — standalone or clustered such as
+/// `-lc`, `-ec`, `-xc`, `-oc pipefail`, `-co pipefail`, respecting `-o`/`+o`/`-O`/`+O` (each of
+/// which consumes the next argv word while remaining letters in the same cluster still parse as
+/// flags in real bash), `--rcfile`/`--init-file`, and `--`/`-`.
+fn extract_shell_c_script(args: &[String]) -> Option<&str> {
+    let mut has_c = false;
+    let mut i = 0;
+    while i < args.len() {
+        let tok = args[i].as_str();
+        if tok == "--" || tok == "-" {
+            i += 1;
+            break;
+        }
+        if tok.starts_with("--") {
+            if matches!(tok, "--rcfile" | "--init-file") {
+                i += 2;
+            } else {
+                i += 1;
+            }
+            continue;
+        }
+        if (tok.starts_with('-') || tok.starts_with('+')) && tok.len() > 1 {
+            let mut takes_next = 0usize;
+            for ch in tok[1..].chars() {
+                match ch {
+                    'c' => has_c = true,
+                    'o' | 'O' => takes_next += 1,
+                    _ => {}
+                }
+            }
+            i += 1 + takes_next;
+            continue;
+        }
+        break;
+    }
+    if has_c {
+        args.get(i).map(String::as_str)
+    } else {
+        None
+    }
+}
+
+/// Remove shell quotes/escapes from a single shell word slice.
+fn unquote_shell_word(raw: &str) -> String {
+    match crate::platform::posix_tokenize(raw) {
+        Ok(mut parts) if parts.len() == 1 => parts.remove(0),
+        Ok(parts) if parts.is_empty() => String::new(),
+        _ => raw.to_string(),
+    }
+}
+
+/// Short `pgrep` options that consume the remainder of the cluster or the next argument as a value.
+fn pgrep_short_option_takes_value(ch: char) -> bool {
+    matches!(
+        ch,
+        'd' | 'F' | 'g' | 'G' | 'O' | 'p' | 'P' | 'r' | 's' | 't' | 'u' | 'U'
+    )
+}
+
+/// Long `pgrep` options (without `=`) that consume the next argument as a value.
+fn pgrep_long_option_takes_value(opt: &str) -> bool {
+    matches!(
+        opt,
+        "--delimiter"
+            | "--pidfile"
+            | "--pgroup"
+            | "--group"
+            | "--older"
+            | "--pid"
+            | "--parent"
+            | "--runstates"
+            | "--session"
+            | "--signal"
+            | "--terminal"
+            | "--euid"
+            | "--uid"
+            | "--cgroup"
+            | "--ns"
+            | "--nslist"
+            | "--env"
+    )
+}
+
+/// Shell-aware lexical fallback used when `tree-sitter-bash` reports a parse error (`has_error()`)
+/// or fails to parse.
+///
+/// Tracks nested `while`/`until` (`Wait`) and `for`/`select` (`Finite`) loops opened in command
+/// positions and closed by matching unquoted `done` tokens. A match inside a `Wait` frame is
+/// held until that frame's matching `done` is seen, so an actually-unclosed `while` (which bash
+/// rejects with a syntax error) stays allowed while valid bash constructs containing a bashism
+/// `tree-sitter-bash` did not understand still refuse self-matching wait loops and still allow
+/// one-shot `pgrep -f` after closed loops.
+fn self_matching_pgrep_loop_lexical(
+    command: &str,
+    initial_in_wait_loop: bool,
+    remaining_depth: u8,
+) -> Option<String> {
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum LoopKind {
+        Wait,
+        Finite,
+    }
+    struct LoopFrame {
+        kind: LoopKind,
+        pending: Option<String>,
+    }
+
+    let stripped = strip_heredoc_bodies(command);
+    let s: &str = stripped.as_ref();
+    let tokens = lex_shell_tokens(s);
+
+    let mut loop_stack: Vec<LoopFrame> = Vec::new();
+    let mut cmd_words: Vec<CommandWord> = Vec::new();
+    let mut at_cmd_start = true;
+    let mut expect_redirect_target = false;
+
+    let record_hit = |found: String, loop_stack: &mut [LoopFrame]| -> Option<String> {
+        if initial_in_wait_loop {
+            return Some(found);
+        }
+        if let Some(wait_frame) = loop_stack
+            .iter_mut()
+            .rev()
+            .find(|f| f.kind == LoopKind::Wait)
+        {
+            if wait_frame.pending.is_none() {
+                wait_frame.pending = Some(found);
+            }
+            None
+        } else {
+            // Matched an already-closed inner loop (e.g. inside `bash -c` or `$(...)`).
+            Some(found)
+        }
+    };
+
+    let check_word_substitutions = |raw: &str, in_wait_loop: bool| -> Option<String> {
+        if remaining_depth == 0
+            || (!raw.contains("$(")
+                && !raw.contains("<(")
+                && !raw.contains(">(")
+                && !raw.contains('`'))
+        {
+            return None;
+        }
+        for sub in extract_shell_substitutions(raw) {
+            if let Some(found) =
+                self_matching_pgrep_loop_inner(sub, in_wait_loop, remaining_depth - 1)
+            {
+                return Some(found);
+            }
+        }
+        None
+    };
+
+    let flush_cmd = |cmd_words: &mut Vec<CommandWord>,
+                     loop_stack: &mut [LoopFrame]|
+     -> Option<String> {
+        if cmd_words.is_empty() {
+            return None;
+        }
+        let in_wait_loop =
+            initial_in_wait_loop || loop_stack.iter().any(|f| f.kind == LoopKind::Wait);
+        let mut hit = inspect_command_words(cmd_words, s, in_wait_loop, remaining_depth);
+        if hit.is_none() {
+            for w in cmd_words.iter() {
+                if let Some(found) = check_word_substitutions(&s[w.start..w.end], in_wait_loop) {
+                    hit = Some(found);
+                    break;
+                }
+            }
+        }
+        cmd_words.clear();
+        let found = hit?;
+        record_hit(found, loop_stack)
+    };
+
+    for tok in tokens {
+        match tok {
+            LexToken::Sep => {
+                if let Some(found) = flush_cmd(&mut cmd_words, &mut loop_stack) {
+                    return Some(found);
+                }
+                at_cmd_start = true;
+                expect_redirect_target = false;
+            }
+            LexToken::Redirect { takes_target } => {
+                expect_redirect_target = takes_target;
+                at_cmd_start = false;
+            }
+            LexToken::Word { start, end, quoted } => {
+                let raw = &s[start..end];
+                if expect_redirect_target {
+                    expect_redirect_target = false;
+                    let in_wait_loop =
+                        initial_in_wait_loop || loop_stack.iter().any(|f| f.kind == LoopKind::Wait);
+                    if let Some(found) = check_word_substitutions(raw, in_wait_loop) {
+                        if let Some(emit) = record_hit(found, &mut loop_stack) {
+                            return Some(emit);
+                        }
+                    }
+                    continue;
+                }
+                if at_cmd_start && !quoted {
+                    match raw {
+                        "while" | "until" => {
+                            loop_stack.push(LoopFrame {
+                                kind: LoopKind::Wait,
+                                pending: None,
+                            });
+                            continue;
+                        }
+                        "for" | "select" => {
+                            loop_stack.push(LoopFrame {
+                                kind: LoopKind::Finite,
+                                pending: None,
+                            });
+                            at_cmd_start = false;
+                            continue;
+                        }
+                        "done" => {
+                            if let Some(frame) = loop_stack.pop() {
+                                if frame.kind == LoopKind::Wait {
+                                    if let Some(found) = frame.pending {
+                                        return Some(found);
+                                    }
+                                }
+                            }
+                            at_cmd_start = false;
+                            continue;
+                        }
+                        "do" | "then" | "else" | "elif" | "if" | "!" | "{" => {
+                            continue;
+                        }
+                        "fi" | "esac" | "}" => {
+                            at_cmd_start = false;
+                            continue;
+                        }
+                        _ => {}
+                    }
+                }
+                cmd_words.push(CommandWord { start, end });
+                at_cmd_start = false;
+            }
+        }
+    }
+
+    flush_cmd(&mut cmd_words, &mut loop_stack)
+}
+
+enum LexToken {
+    Sep,
+    Redirect {
+        takes_target: bool,
+    },
+    Word {
+        start: usize,
+        end: usize,
+        quoted: bool,
+    },
+}
+
+/// Byte width of the UTF-8 character starting at `bytes[i]` (clamped to remaining bytes).
+/// Keeps every scanner index on a UTF-8 character boundary without slicing `&str`.
+fn utf8_char_len(bytes: &[u8], i: usize) -> usize {
+    let b = bytes[i];
+    let len = if b < 0x80 {
+        1
+    } else if b & 0xE0 == 0xC0 {
+        2
+    } else if b & 0xF0 == 0xE0 {
+        3
+    } else if b & 0xF8 == 0xF0 {
+        4
+    } else {
+        1
+    };
+    len.min(bytes.len() - i)
+}
+
+/// If `bytes[i..]` starts with a shell redirection operator (optionally preceded by a pure-digit
+/// fd prefix, never matching process substitutions `<(` / `>(`), return `(op_byte_len, takes_target)`.
+fn match_redirect_at(bytes: &[u8], i: usize) -> Option<(usize, bool)> {
+    let mut d = i;
+    while d < bytes.len() && bytes[d].is_ascii_digit() {
+        d += 1;
+    }
+    let rest = &bytes[d..];
+    if rest.starts_with(b"<(") || rest.starts_with(b">(") {
+        return None;
+    }
+    for op in [b"<&-" as &[u8], b">&-"] {
+        if rest.starts_with(op) {
+            return Some((d - i + op.len(), false));
+        }
+    }
+    if d == i {
+        for op in [b"&>>" as &[u8], b"&>"] {
+            if rest.starts_with(op) {
+                return Some((op.len(), true));
+            }
+        }
+    }
+    for op in [
+        b"<<<" as &[u8],
+        b"<<-",
+        b">>",
+        b">|",
+        b"<&",
+        b">&",
+        b"<<",
+        b"<",
+        b">",
+    ] {
+        if rest.starts_with(op) {
+            return Some((d - i + op.len(), true));
+        }
+    }
+    None
+}
+
+/// Tokenize a shell command into command separators, redirection operators, and raw words,
+/// respecting quotes, escapes, `\<newline>` continuations, comments, glued redirections,
+/// multi-byte UTF-8, and parenthesized/backtick substitutions.
+fn lex_shell_tokens(s: &str) -> Vec<LexToken> {
+    let bytes = s.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0;
+
+    while i < bytes.len() {
+        // Skip horizontal whitespace and unquoted `\<newline>` / `\<cr><lf>` line continuations.
+        loop {
+            if i < bytes.len() && matches!(bytes[i], b' ' | b'\t' | b'\r') {
+                i += 1;
+            } else if bytes[i..].starts_with(b"\\\n") {
+                i += 2;
+            } else if bytes[i..].starts_with(b"\\\r\n") {
+                i += 3;
+            } else {
+                break;
+            }
+        }
+        if i >= bytes.len() {
+            break;
+        }
+
+        // Line break separates commands.
+        if bytes[i] == b'\n' {
+            out.push(LexToken::Sep);
+            i += 1;
+            continue;
+        }
+
+        // Comment at word start runs until newline (leaving newline as a separator).
+        if bytes[i] == b'#' {
+            while i < bytes.len() && bytes[i] != b'\n' {
+                i += utf8_char_len(bytes, i);
+            }
+            continue;
+        }
+
+        // Multi-char and single-char command separators.
+        if let Some(sep_len) = [b"&&" as &[u8], b"||", b";;&", b";;", b";&", b"|&"]
+            .into_iter()
+            .find_map(|op| bytes[i..].starts_with(op).then_some(op.len()))
+        {
+            out.push(LexToken::Sep);
+            i += sep_len;
+            continue;
+        }
+        if matches!(bytes[i], b';' | b'|' | b'(' | b')')
+            || (bytes[i] == b'&' && is_background_ampersand(s, i))
+        {
+            out.push(LexToken::Sep);
+            i += 1;
+            continue;
+        }
+
+        // Redirection operator at token start (including pure-digit fd prefix like `2>` or `2>&1`).
+        if let Some((op_len, takes_target)) = match_redirect_at(bytes, i) {
+            out.push(LexToken::Redirect { takes_target });
+            i += op_len;
+            continue;
+        }
+
+        // Scan one word (keeping quotes, escapes, and `$(...)`/`<(...)`/`>(...)`/`...` intact,
+        // while breaking at unquoted `<`/`>`/`&>` redirections so `done>/dev/null` and
+        // `pgrep>/dev/null -f foo` split cleanly).
+        let start = i;
+        let mut quoted = false;
+        let mut in_single = false;
+        let mut in_double = false;
+        while i < bytes.len() {
+            let b = bytes[i];
+            if in_single {
+                if b == b'\'' {
+                    in_single = false;
+                    i += 1;
+                } else {
+                    i += utf8_char_len(bytes, i);
+                }
+                continue;
+            }
+            if b == b'\\' {
+                if bytes[i..].starts_with(b"\\\n") {
+                    i += 2;
+                    continue;
+                }
+                if bytes[i..].starts_with(b"\\\r\n") {
+                    i += 3;
+                    continue;
+                }
+                quoted = true;
+                i += 1;
+                if i < bytes.len() {
+                    i += utf8_char_len(bytes, i);
+                }
+                continue;
+            }
+            if in_double {
+                if b == b'"' {
+                    in_double = false;
+                    i += 1;
+                } else if bytes[i..].starts_with(b"$(") {
+                    i = advance_past_paren_sub(bytes, i + 2);
+                } else if b == b'`' {
+                    i = advance_past_backtick_sub(bytes, i + 1);
+                } else {
+                    i += utf8_char_len(bytes, i);
+                }
+                continue;
+            }
+            match b {
+                b'\'' => {
+                    quoted = true;
+                    in_single = true;
+                    i += 1;
+                }
+                b'"' => {
+                    quoted = true;
+                    in_double = true;
+                    i += 1;
+                }
+                b' ' | b'\t' | b'\r' | b'\n' | b';' | b'|' | b'(' | b')' => break,
+                b'&' if is_background_ampersand(s, i)
+                    || bytes[i..].starts_with(b"&&")
+                    || bytes[i..].starts_with(b"&>") =>
+                {
+                    break;
+                }
+                b'<' | b'>' if bytes.get(i + 1) != Some(&b'(') => break,
+                b'$' | b'<' | b'>' if bytes.get(i + 1) == Some(&b'(') => {
+                    i = advance_past_paren_sub(bytes, i + 2);
+                }
+                b'`' => {
+                    i = advance_past_backtick_sub(bytes, i + 1);
+                }
+                _ => {
+                    i += utf8_char_len(bytes, i);
+                }
+            }
+        }
+        if i > start {
+            out.push(LexToken::Word {
+                start,
+                end: i,
+                quoted,
+            });
+        }
+    }
+
+    out
+}
+
+/// Given `start` immediately after `$(`, `<(`, or `>(`, return the byte offset right after the
+/// matching `)` (or `bytes.len()` if unclosed).
+fn advance_past_paren_sub(bytes: &[u8], start: usize) -> usize {
+    let mut i = start;
+    let mut depth = 1usize;
+    let mut in_single = false;
+    let mut in_double = false;
+    while i < bytes.len() && depth > 0 {
+        let b = bytes[i];
+        if in_single {
+            if b == b'\'' {
+                in_single = false;
+                i += 1;
+            } else {
+                i += utf8_char_len(bytes, i);
+            }
+            continue;
+        }
+        if b == b'\\' {
+            i += 1;
+            if i < bytes.len() {
+                i += utf8_char_len(bytes, i);
+            }
+            continue;
+        }
+        if in_double {
+            if b == b'"' {
+                in_double = false;
+                i += 1;
+            } else {
+                i += utf8_char_len(bytes, i);
+            }
+            continue;
+        }
+        match b {
+            b'\'' => {
+                in_single = true;
+                i += 1;
+            }
+            b'"' => {
+                in_double = true;
+                i += 1;
+            }
+            b'(' => {
+                depth += 1;
+                i += 1;
+            }
+            b')' => {
+                depth -= 1;
+                i += 1;
+            }
+            _ => {
+                i += utf8_char_len(bytes, i);
+            }
+        }
+    }
+    i
+}
+
+/// Given `start` immediately after an opening backtick, return the byte offset right after the
+/// matching unescaped backtick (or `bytes.len()` if unclosed).
+fn advance_past_backtick_sub(bytes: &[u8], start: usize) -> usize {
+    let mut i = start;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\\' => {
+                i += 1;
+                if i < bytes.len() {
+                    i += utf8_char_len(bytes, i);
+                }
+            }
+            b'`' => return i + 1,
+            _ => i += utf8_char_len(bytes, i),
+        }
+    }
+    i
+}
+
+/// Extract inner command strings from `$(...)`, `<(...)`, `>(...)`, and `` `...` `` inside one raw
+/// shell word (skipping single-quoted spans and escaped delimiters).
+fn extract_shell_substitutions(raw: &str) -> Vec<&str> {
+    let bytes = raw.as_bytes();
+    let mut subs = Vec::new();
+    let mut i = 0;
+    let mut in_single = false;
+    let mut in_double = false;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if in_single {
+            if b == b'\'' {
+                in_single = false;
+                i += 1;
+            } else {
+                i += utf8_char_len(bytes, i);
+            }
+            continue;
+        }
+        if b == b'\\' {
+            i += 1;
+            if i < bytes.len() {
+                i += utf8_char_len(bytes, i);
+            }
+            continue;
+        }
+        if b == b'\'' && !in_double {
+            in_single = true;
+            i += 1;
+            continue;
+        }
+        if b == b'"' {
+            in_double = !in_double;
+            i += 1;
+            continue;
+        }
+        if bytes[i..].starts_with(b"$(")
+            || (!in_double && (bytes[i..].starts_with(b"<(") || bytes[i..].starts_with(b">(")))
+        {
+            let body_start = i + 2;
+            let after = advance_past_paren_sub(bytes, body_start);
+            let body_end = if after > body_start && bytes[after - 1] == b')' {
+                after - 1
+            } else {
+                after
+            };
+            subs.push(&raw[body_start..body_end]);
+            i = after;
+            continue;
+        }
+        if b == b'`' {
+            let body_start = i + 1;
+            let after = advance_past_backtick_sub(bytes, body_start);
+            let body_end = if after > body_start && bytes[after - 1] == b'`' {
+                after - 1
+            } else {
+                after
+            };
+            subs.push(&raw[body_start..body_end]);
+            i = after;
+            continue;
+        }
+        i += utf8_char_len(bytes, i);
+    }
+    subs
 }
 
 /// Split a command into independently-piped segments at top-level `;`, `&&`, `||`.
@@ -2790,9 +3683,10 @@ fn grep_is_counting(stage: &str) -> bool {
 /// compound-command
 /// keywords that introduce a command (`if`, `while`, `until`, `do`, `then`, `else`, `elif`,
 /// `!`). Grouping (`(`, `{`)
-/// is NOT skipped here: [`executed_command`], this function's only caller, strips it in both
-/// forms (standalone and glued to a word), and a mutation run showed a second copy here could
-/// never fire.
+/// is NOT skipped here: [`executed_command`] strips it in both forms (standalone and glued to a
+/// word), and [`inspect_command_words`] calls this on already-separated command words (where
+/// grouping is syntax outside the `command` node or separated by the lexical scanner). A mutation
+/// run showed a second grouping copy here could never fire.
 ///
 /// Without it the first token was the head, so `FOO=1 cargo test | grep` read as the unknown
 /// command `FOO=1`, fell to "ambiguous -> bounded", and the pipe masked cargo's exit status —
@@ -5761,19 +6655,80 @@ mod tests {
             "while pgrep -f \"cargo test --lib\"; do sleep 10; done",
             "until ! pgrep -af eval_run >/dev/null 2>&1; do sleep 5; done",
             "while [ -n \"$(pgrep -f foo)\" ]; do sleep 1; done",
+            "while [[ -n $(pgrep -f foo) ]]; do sleep 1; done",
+            "while [ -n \"`pgrep -f foo`\" ]; do sleep 1; done",
             "sleep 1; while pgrep -fl foo; do sleep 1; done",
             "while pgrep --full foo; do sleep 1; done",
+            "while pgrep -fa foo; do sleep 1; done",
             "false && while pgrep -f foo; do sleep 1; done",
+            // `pgrep` in the body of a `while` or `until` loop.
+            "while true; do pgrep -f foo || break; sleep 1; done",
+            "until false; do pgrep -af foo && break; sleep 1; done",
+            // Nested inside `if`, subshell, brace group, pipeline, or `case` within `while`.
+            "while sleep 1; do if pgrep -f foo; then break; fi; done",
+            "while true; do (pgrep -f foo) || break; sleep 1; done",
+            "while true; do { pgrep -f foo; } || break; sleep 1; done",
+            "while pgrep -f foo | grep -q bar; do sleep 1; done",
+            "while true; do case x in x) pgrep -f foo;; esac; sleep 1; done",
+            // Nested `for`, `select`, or inner `while` closed before `pgrep`: outer `while` is
+            // still open, so the inner `done` must not clear wait-loop state.
+            "while true; do for x in a b; do echo $x; done; pgrep -f foo; done",
+            "while true; do select x in a b; do break; done; pgrep -f foo; done",
+            "while true; do while read f; do echo \"$f\"; done < file; pgrep -f foo; done",
+            "for x in a b; do while pgrep -f foo; do sleep 1; done; done",
+            // Quoted, commented, or heredoc `done` inside the body does not close the loop.
+            "while true; do echo 'done'; pgrep -f foo; done",
+            "while true; do echo \"done\"; pgrep -f foo; done",
+            "while true; do # done\npgrep -f foo; done",
+            "while true; do cat <<'EOF'\ndone\nEOF\npgrep -f foo; done",
+            "while true; do done_flag=1; pgrep -f foo; done",
+            // `while` inside command substitution still inherits the outer shell's cmdline.
+            "echo \"$(while pgrep -f foo; do sleep 1; done)\"",
+            // Wrapper commands, full paths, quoted/escaped head & flags, value-taking flags, `--`,
+            // inline redirects before arguments, and redirects with `$`.
+            "while /usr/bin/pgrep -f foo; do sleep 1; done",
+            "while env pgrep -f foo; do sleep 1; done",
+            r#"while \pgrep "-f" foo; do sleep 1; done"#,
+            "while pgrep -u \"$USER\" -f foo; do sleep 1; done",
+            "while pgrep --uid \"$USER\" -f foo; do sleep 1; done",
+            "while pgrep -f -- -weird; do sleep 1; done",
+            "while pgrep -f \"a;b\"; do sleep 1; done",
+            "while pgrep -f foo >/tmp/$OUT; do sleep 1; done",
+            "while pgrep >/dev/null -f foo; do sleep 1; done",
+            "while pgrep -f >/dev/null foo; do sleep 1; done",
+            "while pgrep 2>&- -f foo; do sleep 1; done",
+            "while >/dev/null pgrep -f foo; do sleep 1; done",
+            // I-3: inline redirect when `redirected_statement` wraps `negated_command` or `list`.
+            "until ! pgrep >/dev/null -f foo; do sleep 1; done",
+            "while sleep 1 && pgrep >/dev/null -f foo; do sleep 1; done",
         ] {
             assert!(
                 self_matching_pgrep_loop(cmd).is_some(),
                 "must be flagged: {cmd:?}"
             );
         }
+
+        // Pin returned clause formatting (excludes trailing redirects) and 60-char truncation.
+        assert_eq!(
+            self_matching_pgrep_loop(
+                "until ! pgrep -af eval_run >/dev/null 2>&1; do sleep 5; done"
+            )
+            .as_deref(),
+            Some("pgrep -af eval_run")
+        );
+        let long_pat = "a".repeat(80);
+        let long_cmd = format!("while pgrep -f {long_pat}; do sleep 1; done");
+        let clause = self_matching_pgrep_loop(&long_cmd).expect("long pattern must be flagged");
+        assert_eq!(
+            clause.chars().count(),
+            60,
+            "clause must truncate at 60 chars: {clause:?}"
+        );
+        assert!(clause.starts_with("pgrep -f aaaaa"), "got: {clause:?}");
     }
 
     /// The controls that make the test above discriminate: each is a loop or a `pgrep` that
-    /// works, and flagging any of them would punish the documented remedy.
+    /// works, and flagging any of them would punish the documented remedy or a one-shot `pgrep`.
     #[test]
     fn a_pgrep_loop_that_can_end_or_is_not_run_here_is_not_flagged() {
         for cmd in [
@@ -5781,25 +6736,229 @@ mod tests {
             "while pgrep -f \"[e]val_run\"; do sleep 1; done",
             // A variable or substitution: the text in the shell's line is not the pattern.
             "while pgrep -f \"$PAT\"; do sleep 1; done",
+            "while pgrep -f \"$(echo foo)\"; do sleep 1; done",
+            "while pgrep -f \"`echo foo`\"; do sleep 1; done",
             // Process-name match, not the full command line.
             "while pgrep eval_run; do sleep 1; done",
+            // Glued value for `-u` containing `f` is not `-f`.
+            "while pgrep -ufoo bar; do sleep 1; done",
+            // Long option taking a separate value: `foo` is `--uid`'s value, not a pattern.
+            "while pgrep --uid foo -l; do sleep 1; done",
+            "while pgrep --uid foo -f; do sleep 1; done",
+            // `-f` with no pattern at all fails immediately rather than looping forever.
+            "while pgrep -f; do sleep 1; done",
             // An exact match against the whole line cannot hit the longer shell line.
             "while pgrep -fx 'eval_run --flag'; do sleep 1; done",
+            "while pgrep --full --exact 'eval_run --flag'; do sleep 1; done",
+            // `-x` written AFTER an inline redirect must still reach the `pgrep` check.
+            "while pgrep -f foo >/dev/null -x; do sleep 1; done",
             // Waiting on a pid.
             "while kill -0 1234; do sleep 1; done",
             // `pgrep -f` outside a loop returns at once.
             "pgrep -f foo",
-            // `while` is an argument here, not a loop.
+            // Exact friction repro: unrelated `for` and closed `while read` before one-shot `pgrep`.
+            "for r in a b; do git -C $r status; done\nls foo | while read f; do echo \"$f\"; done\npgrep -af \"scripts/release.sh codescout-companion 1.30.3\"",
+            // `pgrep` after a closed `while` or `until` loop is one-shot.
+            "while read f; do echo \"$f\"; done; pgrep -f foo",
+            "until test -f /tmp/x; do sleep 1; done; pgrep -af foo",
+            "while IFS= read -r f; do echo \"$f\"; done < <(ls); pgrep -af foo",
+            // `pgrep` before a `while` loop is one-shot.
+            "pgrep -f foo; while true; do sleep 1; done",
+            // `pgrep` piped into or out of a `while` loop runs once, not per iteration.
+            "pgrep -af foo | while read f; do echo \"$f\"; done",
+            "while read f; do echo \"$f\"; done | pgrep -f foo",
+            "while read f; do echo \"$f\"; done < <(pgrep -f foo)",
+            // Finite `for` loops terminate regardless of `pgrep`.
+            "for x in a b; do pgrep -f foo; done",
+            "for ((i=0; i<3; i++)); do pgrep -f foo; done",
+            // `while` in non-keyword positions, quotes, comments, identifiers, or heredocs.
             "echo while; pgrep -f foo",
+            "echo 'while true; do'; pgrep -f foo",
+            "echo \"while true; do\"; pgrep -f foo",
+            "# while true; do\npgrep -f foo",
+            "while_x=1; pgrep -f foo",
+            "my_until=1; pgrep -f foo",
+            "cat <<'EOF'\nwhile true; do\nEOF\npgrep -f foo",
+            // `pgrep` only mentioned in a string or comment inside a `while` loop.
+            "while true; do echo \"pgrep -f foo\"; sleep 1; done",
+            "while true; do # pgrep -f foo\nsleep 1; done",
+            "while true; do cat <<'EOF'\npgrep -f foo\nEOF\nsleep 1; done",
             // A script written to a file is not run by this call.
             "cat > w.sh <<'EOF'\nwhile pgrep -f foo; do sleep 1; done\nEOF",
+            "cat > w.sh <<EOF\nwhile pgrep -f foo; do sleep 1; done\nEOF",
             // A loop with no `pgrep`.
             "while true; do sleep 1; done",
+            // Unclosed `while` (syntax error: bash will not run it).
+            "while pgrep -f foo; do sleep 1",
         ] {
             assert_eq!(
                 self_matching_pgrep_loop(cmd),
                 None,
                 "must not be flagged: {cmd:?}"
+            );
+        }
+    }
+
+    /// Recursive inspection of `sh`/`bash`/`dash`/`zsh -c <script>` and `eval <args…>`,
+    /// carrying enclosing wait-loop state while leaving non-executing commands like `echo` alone.
+    #[test]
+    fn self_matching_pgrep_loop_inspects_nested_shell_c_and_eval() {
+        for (cmd, expected_clause) in [
+            (
+                "bash -c \"sleep 5; while pgrep -f foo; do sleep 1; done\"",
+                "pgrep -f foo",
+            ),
+            (
+                "sh -lc \"until pgrep -af foo; do sleep 1; done\"",
+                "pgrep -af foo",
+            ),
+            (
+                "dash -ec 'while pgrep -f foo; do sleep 1; done'",
+                "pgrep -f foo",
+            ),
+            (
+                "zsh -euo pipefail -c 'while pgrep -f foo; do sleep 1; done'",
+                "pgrep -f foo",
+            ),
+            (
+                "bash -oc pipefail 'while pgrep -f foo; do sleep 1; done'",
+                "pgrep -f foo",
+            ),
+            (
+                "bash -co pipefail 'while pgrep -f foo; do sleep 1; done'",
+                "pgrep -f foo",
+            ),
+            (
+                "bash +c 'while pgrep -f foo; do sleep 1; done'",
+                "pgrep -f foo",
+            ),
+            (
+                "bash -c -- 'while pgrep -f foo; do sleep 1; done'",
+                "pgrep -f foo",
+            ),
+            (
+                "/bin/bash -xc 'while pgrep -f foo; do sleep 1; done'",
+                "pgrep -f foo",
+            ),
+            (
+                "while bash -c 'pgrep -f foo'; do sleep 1; done",
+                "pgrep -f foo",
+            ),
+            (
+                "while true; do sh -c 'pgrep -af foo' || break; sleep 1; done",
+                "pgrep -af foo",
+            ),
+            (
+                "eval 'while pgrep -f foo; do sleep 1; done'",
+                "pgrep -f foo",
+            ),
+            (
+                "eval -- 'while pgrep -f foo; do sleep 1; done'",
+                "pgrep -f foo",
+            ),
+            ("while true; do eval 'pgrep -f foo'; done", "pgrep -f foo"),
+            ("while true; do eval pgrep -f foo; done", "pgrep -f foo"),
+            (
+                "bash >/dev/null -c 'while pgrep -f foo; do sleep 1; done'",
+                "pgrep -f foo",
+            ),
+        ] {
+            assert_eq!(
+                self_matching_pgrep_loop(cmd).as_deref(),
+                Some(expected_clause),
+                "must be flagged with exact clause: {cmd:?}"
+            );
+        }
+
+        for cmd in [
+            "bash -c 'for r in a b; do echo $r; done; pgrep -f foo'",
+            "echo \"while pgrep -f foo; do sleep 1; done\"",
+            "echo 'while pgrep -f foo; do sleep 1; done'",
+            "while bash -c 'pgrep -f \"[f]oo\"'; do sleep 1; done",
+            "bash script.sh 'while pgrep -f foo; do sleep 1; done'",
+            "bash -e script.sh",
+            "eval 'for x in a b; do echo $x; done; pgrep -f foo'",
+        ] {
+            assert_eq!(
+                self_matching_pgrep_loop(cmd),
+                None,
+                "must not be flagged: {cmd:?}"
+            );
+        }
+    }
+
+    /// When `tree-sitter-bash` emits an `ERROR` node (e.g. on valid bash `coproc MY ( sleep 1 )`),
+    /// `self_matching_pgrep_loop` must fall back to the lexical loop scanner instead of silently
+    /// failing open or stretching loop scope past `done`. Every fixture asserts `has_error()` so
+    /// this test proves the fallback path actually ran.
+    #[test]
+    fn self_matching_pgrep_loop_falls_back_cleanly_when_tree_sitter_reports_error() {
+        let mut parser = tree_sitter::Parser::new();
+        parser
+            .set_language(&tree_sitter_bash::LANGUAGE.into())
+            .expect("tree-sitter-bash language loads");
+
+        for cmd in [
+            // Error-inducing valid bashism BEFORE a `while` loop.
+            "coproc MY ( sleep 1 ); while pgrep -f foo; do sleep 1; done",
+            // Error-inducing valid bashism INSIDE a `while` loop.
+            "while pgrep -f foo; do coproc MY ( sleep 1 ); done",
+            // Nested `for ... done` inside outer `while` under `has_error()`.
+            "coproc MY ( sleep 1 ); while true; do for x in a b; do echo $x; done; pgrep -f foo; done",
+            // Command substitution inside `while` under `has_error()`.
+            "coproc MY ( sleep 1 ); while [ -n \"$(pgrep -f foo)\" ]; do sleep 1; done",
+            // `bash -c` under `has_error()`.
+            "coproc MY ( sleep 1 ); bash -c 'while pgrep -f foo; do sleep 1; done'",
+            // Inline redirect before flags and before command name under `has_error()`.
+            "coproc MY ( sleep 1 ); while pgrep >/dev/null -f foo; do sleep 1; done",
+            "coproc MY ( sleep 1 ); while >/dev/null pgrep -f foo; do sleep 1; done",
+            // I-1: unquoted `\<newline>` and `\<cr><lf>` line continuations before `while`.
+            "coproc MY ( sleep 1 ); true && \\\nwhile pgrep -f foo; do sleep 1; done",
+            "coproc MY ( sleep 1 ); true && \\\r\nwhile pgrep -f foo; do sleep 1; done",
+            // I-2: glued redirects (`pgrep>/dev/null`, `foo>$OUT`, `done>/dev/null`).
+            "coproc MY ( sleep 1 ); while pgrep>/dev/null -f foo; do sleep 1; done",
+            "coproc MY ( sleep 1 ); while pgrep -f foo>$OUT; do sleep 1; done",
+            "coproc MY ( sleep 1 ); while pgrep -f foo; do sleep 1; done>/dev/null",
+            // B-1: multi-byte UTF-8 (2-byte é, 3-byte —/→, 4-byte 🚀) inside quotes, unquoted,
+            // and adjacent to `$(...)` must never panic on char boundaries.
+            "coproc MY ( sleep 1 ); echo \"é—→🚀\"; while pgrep -f foo; do sleep 1; done",
+            "coproc MY ( sleep 1 ); echo é—→🚀; while pgrep -f foo; do sleep 1; done",
+            "coproc MY ( sleep 1 ); echo é$(date); while [ -n \"🚀$(pgrep -f foo)\" ]; do sleep 1; done",
+            "coproc MY ( sleep 1 ); echo \"🚀$(date)\"; while pgrep -f foo; do sleep 1; done",
+        ] {
+            let tree = parser.parse(cmd, None).expect("parse returns a tree");
+            assert!(
+                tree.root_node().has_error(),
+                "fixture must exercise the has_error() fallback: {cmd:?}"
+            );
+            assert!(
+                self_matching_pgrep_loop(cmd).is_some(),
+                "fallback must still refuse self-matching wait loop: {cmd:?}"
+            );
+        }
+
+        for cmd in [
+            // Error-inducing bashism AFTER a closed `while` and BEFORE a one-shot `pgrep -f`.
+            "while read f; do echo \"$f\"; done; coproc MY ( sleep 1 ); pgrep -f foo",
+            // Error-inducing bashism BEFORE closed loops and a one-shot `pgrep -af`.
+            "coproc MY ( sleep 1 ); for r in a b; do echo $r; done; ls | while read f; do echo \"$f\"; done; pgrep -af foo",
+            // I-2: glued redirect directly after `done` must still close the loop frame.
+            "coproc MY ( sleep 1 ); while read f; do echo \"$f\"; done>/dev/null; pgrep -f foo",
+            "coproc MY ( sleep 1 ); while read f; do echo \"$f\"; done<file; pgrep -f foo",
+            // B-1: multi-byte UTF-8 in quotes and adjacent to `$(...)` with one-shot `pgrep`.
+            "coproc MY ( sleep 1 ); echo \"é—→🚀\" é$(date) \"🚀$(date)\"; while read f; do echo \"$f\"; done; pgrep -f foo",
+            // Genuinely unclosed `while` (syntax error: bash refuses to execute it).
+            "while pgrep -f foo; do sleep 1",
+        ] {
+            let tree = parser.parse(cmd, None).expect("parse returns a tree");
+            assert!(
+                tree.root_node().has_error(),
+                "fixture must exercise the has_error() fallback: {cmd:?}"
+            );
+            assert_eq!(
+                self_matching_pgrep_loop(cmd),
+                None,
+                "fallback must allow one-shot pgrep or unclosed syntax error: {cmd:?}"
             );
         }
     }

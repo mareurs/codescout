@@ -1962,6 +1962,39 @@ async fn run_command_refuses_a_self_matching_pgrep_loop_and_honours_acknowledge_
     assert!(ok.is_ok(), "acknowledge_risk must bypass the gate: {ok:?}");
 }
 
+/// Regression for the one-shot `pgrep -f` false positive: an unrelated `for` loop and a
+/// closed `while read` loop in the same command must not cause a subsequent one-shot
+/// `pgrep -af` to be refused as a wait loop, while a `pgrep -f` still inside an enclosing
+/// `while` after a nested `for ... done` must still be refused.
+#[tokio::test]
+async fn run_command_allows_one_shot_pgrep_after_unrelated_loops_and_refuses_nested_while() {
+    let (_dir, ctx) = project_ctx().await;
+
+    // Exact shape from the friction: `for` + `while read` (both closed) followed by one-shot
+    // `pgrep -af`. The trailing `|| true` ensures exit 0 whether or not anything matches.
+    let one_shot = "for r in a b; do echo \"$r\" >/dev/null; done\n\
+                    printf 'x\\n' | while read f; do echo \"$f\" >/dev/null; done\n\
+                    pgrep -af \"zzz_no_such_release_script_12345\" >/dev/null || true";
+    let ok = RunCommand
+        .call(json!({"command": one_shot}), &ctx)
+        .await
+        .expect("one-shot pgrep after closed loops must not be refused");
+    assert_eq!(ok["exit_code"], 0, "expected clean execution: {ok}");
+
+    // Control: inner `for ... done` must not close the enclosing `while`. `false &&` keeps
+    // the loop inert while preserving the AST shape the gate inspects.
+    let nested =
+        "false && while true; do for x in a b; do echo \"$x\"; done; pgrep -f zzz_marker; done";
+    let err = RunCommand
+        .call(json!({"command": nested}), &ctx)
+        .await
+        .expect_err("pgrep inside outer while after inner for..done must still be refused");
+    assert!(
+        err.to_string().contains("never ends"),
+        "expected wait-loop refusal, got: {err}"
+    );
+}
+
 /// End-to-end regression for the heredoc pipe-rewrite corruption: write a file through a
 /// heredoc whose body contains pipes, then read the bytes back.
 ///
