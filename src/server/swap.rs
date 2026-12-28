@@ -765,12 +765,14 @@ mod tests {
         release_for(server, "claude-code").await
     }
 
-    /// The launcher swaps under Claude Code only: to another client the release never comes.
+    /// The launcher swaps only under clients it knows: to another client the release never comes.
     #[tokio::test]
     async fn status_names_no_release_to_a_client_that_is_not_swapped() {
         let (_dir, server) = watched_server("the next build").await;
-        assert_eq!(release_for(&server, "codex-mcp-client").await, None);
-        assert!(release_in_status(&server).await.is_some());
+        assert_eq!(release_for(&server, "other-client").await, None);
+        for client in ["claude-code", "antigravity-client", "codex-mcp-client"] {
+            assert!(release_for(&server, client).await.is_some(), "{client}");
+        }
     }
 
     #[tokio::test]

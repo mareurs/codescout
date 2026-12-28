@@ -36,8 +36,8 @@ WORK="$(mktemp -d "${TMPDIR:-/tmp}/rb-guard-XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
 mkdir -p "$WORK/home"
 export HOME="$WORK/home"
-# The first changes which file the build writes, the second whether a session takes it.
-unset CARGO_TARGET_DIR CLAUDE_CODE_SESSION_ID
+# The first changes which file the build writes, the others whether a session takes it.
+unset CARGO_TARGET_DIR CLAUDE_CODE_SESSION_ID ANTIGRAVITY_AGENT CODEX_THREAD_ID CODEX_SESSION_ID
 
 # The marker: records that the build path was reached, and its argv. Its EXISTENCE is
 # what the allow rows assert -- "no refusal printed" is monotone under the script dying
@@ -372,6 +372,14 @@ has "no session id: the answer of the mark is shown" "$OUT" "rb.sh: did mark"
 release_run CLAUDE_CODE_SESSION_ID=s1
 eq  "with a session: marked, then taken"     "$(released)" "mark take"
 has "with a session: the answer of the take is shown" "$OUT" "rb.sh: did take"
+release_run ANTIGRAVITY_AGENT=1
+eq  "in Antigravity: marked, then taken"     "$(released)" "mark take"
+release_run ANTIGRAVITY_AGENT=0
+eq  "ANTIGRAVITY_AGENT=0: marked, nothing taken" "$(released)" "mark"
+release_run CODEX_THREAD_ID=t1
+eq  "in Codex (CODEX_THREAD_ID): marked, then taken" "$(released)" "mark take"
+release_run CODEX_SESSION_ID=c1
+eq  "in Codex (CODEX_SESSION_ID): marked, then taken" "$(released)" "mark take"
 printf '#!/usr/bin/env bash\necho fleet >> "%s"\n' "$RELEASEMARK" > "$WORK/orderfleet"
 chmod +x "$WORK/orderfleet"
 release_run CLAUDE_CODE_SESSION_ID=s1 CODESCOUT_RB_FLEET_CMD="$WORK/orderfleet"

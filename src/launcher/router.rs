@@ -1287,4 +1287,75 @@ mod tests {
         assert_eq!(current(&mut router, "noise"), [out(To::Client, "noise")]);
         assert_eq!(router.in_flight(), 0);
     }
+
+    /// Both Codex and Antigravity send `server/discover` before `initialize` (with numeric ids
+    /// `0, 1, ...` and `1, 2, ...`). The pre-initialize request must close cleanly on its answer
+    /// (including a `-32601` error) and must not be replayed during `greet_next`.
+    #[test]
+    fn a_request_before_initialize_closes_cleanly_and_is_not_replayed() {
+        for (discover_id, init_id, client_info) in [
+            (
+                0,
+                1,
+                r#"{"name":"codex-mcp-client","title":"Codex","version":"0.180.0"}"#,
+            ),
+            (1, 2, r#"{"name":"antigravity-client","version":"v1.0.0"}"#),
+        ] {
+            let mut router = Router::new();
+            let discover =
+                format!(r#"{{"jsonrpc":"2.0","id":{discover_id},"method":"server/discover"}}"#);
+            let discover_err = format!(
+                r#"{{"jsonrpc":"2.0","id":{discover_id},"error":{{"code":-32601,"message":"Method not found"}}}}"#
+            );
+            let init = format!(
+                r#"{{"jsonrpc":"2.0","id":{init_id},"method":"initialize","params":{{"protocolVersion":"2025-06-18","capabilities":{{}},"clientInfo":{client_info}}}}}"#
+            );
+            let init_ok = format!(r#"{{"jsonrpc":"2.0","id":{init_id},"result":{{}}}}"#);
+
+            assert_eq!(
+                client(&mut router, &discover),
+                [out(To::Current, &discover)]
+            );
+            assert_eq!(router.in_flight(), 1);
+            assert!(!router.initialize_answered());
+            assert_eq!(router.greet_next(), []);
+
+            assert_eq!(
+                current(&mut router, &discover_err),
+                [out(To::Client, &discover_err)]
+            );
+            assert_eq!(router.in_flight(), 0);
+            assert!(!router.initialize_answered());
+
+            assert_eq!(client(&mut router, &init), [out(To::Current, &init)]);
+            assert_eq!(router.in_flight(), 1);
+            assert!(!router.initialize_answered());
+
+            assert_eq!(current(&mut router, &init_ok), [out(To::Client, &init_ok)]);
+            assert_eq!(router.in_flight(), 0);
+            assert!(router.initialize_answered());
+
+            client(&mut router, SAID_INITIALIZED);
+            assert!(router.initialized());
+
+            let expected_name: Value = serde_json::from_str(client_info).unwrap();
+            assert_eq!(router.client_name(), expected_name["name"].as_str());
+
+            let replayed = router.greet_next();
+            assert_eq!(replayed.len(), 1);
+            let msg: Value = serde_json::from_slice(&replayed[0].line).unwrap();
+            assert_eq!(msg["method"], "initialize");
+            assert_eq!(msg["params"]["clientInfo"], expected_name);
+
+            let followers = next(&mut router, &answer(&id_of(&replayed[0])));
+            let list = id_of(&followers[1]);
+            next(
+                &mut router,
+                &format!(
+                    r#"{{"jsonrpc":"2.0","id":{list},"result":{{"tools":[{{"name":"grep"}}]}}}}"#
+                ),
+            );
+            assert!(router.next_is_proven());
+        }
+    }
 }

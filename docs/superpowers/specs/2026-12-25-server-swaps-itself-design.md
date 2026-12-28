@@ -1,6 +1,6 @@
 # The stdio server takes a new release without /mcp: design
 
-Status: implemented, merged and installed 2026-12-26 (`d36ec7fd5`). Approved 2026-12-25, second version, approach B. The first version chose approach A (`execv` in place). A review against the code found that A can leave a session with no server, so this version proposes approach B. Size: medium.
+Status: implemented, merged and installed 2026-12-26 (`d36ec7fd5`); extended to Antigravity (`antigravity-client`) and Codex (`codex-mcp-client`) 2026-12-27. Approved 2026-12-25, second version, approach B. The first version chose approach A (`execv` in place). A review against the code found that A can leave a session with no server, so this version proposes approach B. Size: medium.
 
 ## Intent
 
@@ -8,7 +8,7 @@ After a release build, each open Claude Code session keeps the old server until 
 
 **Goals:** no `/mcp` after `scripts/rb.sh`; at no moment a session without a working server; an agent is told when the code under it changed.
 
-**Not goals:** plugin reloads; LSP muxes (they end by themselves); Windows; a swap for clients other than Claude Code, until it is tried on them.
+**Not goals:** plugin reloads; LSP muxes (they end by themselves); Windows; a swap for clients other than Claude Code, Antigravity and Codex, until it is tried on them.
 
 **It fails if** a session loses its server, a request is lost or answered twice, or a call runs in another project than the agent thinks. Each is worse than a `/mcp`.
 
@@ -40,6 +40,11 @@ After a release build, each open Claude Code session keeps the old server until 
 - Two sessions at once, with no `take`: each changed by itself, under its own launcher, and its next call had the line. No second call was made there either.
 - The old server was gone at the next look, 77 s after the change (one change looked at), and no process was left after the sessions ended. Each launcher held 1 to 7 MB of its own memory and had one thread.
 
+**Shown for B by hand, with live Codex and Antigravity clients** (throwaway launcher-swap probe, 2026-12-27):
+
+- **`codex-mcp-client` (`codex-cli 0.180.0`):** sends `server/discover` before `initialize` (`clientInfo = {"name": "codex-mcp-client", "title": "Codex", "version": "0.180.0"}`, numeric ids `0, 1, 2, ...`). Survives child swap + `notifications/tools/list_changed` cleanly: call 1 ran on child v1, swap ran between calls, call 2 ran on child v2 with zero errors or drops. Nuance: Codex `0.180.0` does not re-fetch `tools/list` on `notifications/tools/list_changed`, so existing tools immediately run on the new binary while newly added tools appear on the next session start.
+- **`antigravity-client` (`agy`, `v1.0.0`):** sends `server/discover` before `initialize` (`clientInfo = {"name": "antigravity-client", "version": "v1.0.0"}`, numeric ids `1, 2, 3, ...`). Survives child swap + `notifications/tools/list_changed` cleanly AND immediately re-fetches `tools/list`, calling both existing tools on child v2 and a newly added v2-only tool in the same turn.
+
 **Not shown:** whether new server `instructions` reach a running session (assume not); the memory of a release build; macOS.
 
 ## Design
@@ -70,11 +75,11 @@ The launcher sees that no request is in flight in either direction and that no t
 
 If yes, the answer holds the current session id, which after `/clear` is not the one in the environment. A no delays the swap to the next look.
 
-**The session that builds** does not wait 120 s: `rb.sh` ends with `codescout release take`, which finds the launcher by the session id in the slot files and signals it. The swap then comes at the first moment that meets the other conditions, so after the call or the job that ran `rb.sh`.
+**The session that builds** does not wait 120 s: `rb.sh` ends with `codescout release take`, which finds the launcher by the session id in the slot files under Claude Code (or `--session`), or by the nearest ancestor process owning a running launcher under Antigravity (`ANTIGRAVITY_AGENT=1`) and Codex (`CODEX_THREAD_ID` / `CODEX_SESSION_ID`), and signals it. The swap then comes at the first moment that meets the other conditions, so after the call or the job that ran `rb.sh`.
 
 ### 4. The swap
 
-1. The launcher starts the new child, with the current session id as `CLAUDE_CODE_SESSION_ID`. It compares the SHA-256 of the program file with the marker before the start. When the child has listed its tools, it compares the file with the hash from before the start. It does not read `/proc/<pid>/exe`.
+1. The launcher starts the new child, exporting the current session id as `CLAUDE_CODE_SESSION_ID` only when the client is `claude-code`. It compares the SHA-256 of the program file with the marker before the start. When the child has listed its tools, it compares the file with the hash from before the start. It does not read `/proc/<pid>/exe`.
 2. It sends the saved `initialize` and `initialized` and a `tools/list`, and keeps the answers for itself. The old child serves the client all this time.
 3. When the list is there and not empty, and no request is in flight, it asks `swapReady` once more, sends every later line to the new child, and sends the client `notifications/tools/list_changed`.
 4. The old child stays for 60 s with its stdin open. Then its stdin is closed and the launcher waits for it.
@@ -128,7 +133,7 @@ Test first, with real processes on real pipes:
 
 - 120 s of quiet. Shorter reaches the sessions sooner and loses more handles in the middle of work.
 - An ungated release is taken too. Taking only a gated one would keep `/mcp` for each quick build.
-- Only when `initialize` names Claude Code.
+- Only when `initialize` names Claude Code (`claude-code`), Antigravity (`antigravity-client`), or Codex (`codex-mcp-client`).
 
 ## Left to the builder
 

@@ -186,7 +186,12 @@ release_built() {
         return 0
     fi
     release_step mark || return 0
-    [ -z "${CLAUDE_CODE_SESSION_ID:-}" ] || release_step take || true
+    if [ -n "${CLAUDE_CODE_SESSION_ID:-}" ] \
+        || [ "${ANTIGRAVITY_AGENT:-}" = "1" ] \
+        || [ -n "${CODEX_THREAD_ID:-}" ] \
+        || [ -n "${CODEX_SESSION_ID:-}" ]; then
+        release_step take || true
+    fi
 }
 
 build_and_exit() {

@@ -527,6 +527,12 @@ impl Pump {
         marker::sha256_of(&self.cfg.program).ok()
     }
 
+    /// Only Claude Code uses `CLAUDE_CODE_SESSION_ID` for child-session continuity; never inject
+    /// it into Antigravity or Codex children.
+    fn passes_claude_session(&self) -> bool {
+        self.router.client_name() == Some("claude-code")
+    }
+
     /// Starts one child of the installed `build`.
     fn start(&mut self, role: Role, build: Option<String>, now: Instant) -> std::io::Result<()> {
         let mut command = Command::new(&self.cfg.program);
@@ -542,7 +548,11 @@ impl Pump {
             .args(&self.cfg.args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped());
-        if let Some(session) = &self.session {
+        let session = self
+            .passes_claude_session()
+            .then(|| self.session.clone())
+            .flatten();
+        if let Some(session) = &session {
             command.env(SESSION, session);
         }
         let mut process = command.spawn()?;
@@ -563,7 +573,7 @@ impl Pump {
             process,
             role,
             build,
-            session: self.session.clone(),
+            session,
             to,
             from: Some(from),
             lines: Lines::default(),
@@ -643,7 +653,7 @@ impl Pump {
             served_before: false,
             moved,
         };
-        if session.is_some() {
+        if self.passes_claude_session() && session.is_some() {
             self.session = session;
         }
     }
@@ -947,7 +957,7 @@ impl Pump {
     /// The current child can be replaced now: by the new child that waits, or it is time to
     /// start one.
     fn said_yes(&mut self, session: Option<String>, now: Instant) {
-        if session.is_some() {
+        if self.passes_claude_session() && session.is_some() {
             self.session = session;
         }
         if let Some(at) = self.at(Role::Proven) {
