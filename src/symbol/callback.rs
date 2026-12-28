@@ -123,21 +123,86 @@ fn parse(path: &Path, source: &str) -> Option<tree_sitter::Tree> {
     parser.parse(source, None)
 }
 
-/// True when `body` holds at least one top-level call statement that either passes a function
-/// argument (directly, in a callee chain like `test(…).timeout(5000)`, or via a wrapping call
-/// like `app.get("/x", auth(() => {}))`) or invokes the same root callee as `sym_name` (such as
-/// `test.todo("adds");` or `test.skip("adds", fnRef);` for `test("adds") callback`).
+const TEST_MODIFIERS: &[&str] = &[
+    "skip",
+    "only",
+    "todo",
+    "each",
+    "concurrent",
+    "sequential",
+    "fails",
+    "fixme",
+    "slow",
+    "extend",
+];
+
+/// Strip trailing test-runner modifiers (`.skip`, `.only`, `.todo`, `.each`, …) from a callee
+/// chain while keeping at least the root segment (`["test", "skip"]` → `["test"]`,
+/// `["t", "test", "only"]` → `["t", "test"]`, `["t", "equal"]` → `["t", "equal"]`).
+fn strip_test_modifiers(mut chain: Vec<&str>) -> Vec<&str> {
+    while chain.len() > 1 && chain.last().is_some_and(|m| TEST_MODIFIERS.contains(m)) {
+        chain.pop();
+    }
+    chain
+}
+
+fn same_test_runner_family(a: &str, b: &str) -> bool {
+    const FAMILIES: &[&[&str]] = &[
+        &["test", "it", "specify"],
+        &["describe", "context", "suite"],
+        &[
+            "beforeEach",
+            "afterEach",
+            "beforeAll",
+            "afterAll",
+            "before",
+            "after",
+        ],
+    ];
+    FAMILIES
+        .iter()
+        .any(|fam| fam.contains(&a) && fam.contains(&b))
+}
+
+fn callee_chains_match(sym_base: &[&str], call_base: &[&str]) -> bool {
+    if sym_base.is_empty() || call_base.is_empty() {
+        return false;
+    }
+    if sym_base == call_base {
+        return true;
+    }
+    sym_base.len() == 1
+        && call_base.len() == 1
+        && same_test_runner_family(sym_base[0], call_base[0])
+}
+
+/// True when `body` holds at least one top-level call statement whose base callee chain (after
+/// stripping test-runner modifiers such as `.skip`, `.only`, `.todo`, `.each`) matches the
+/// callback symbol's own base callee chain — or swaps between single-identifier siblings in the
+/// same test-runner family (`test`/`it`/`specify`, `describe`/`context`/`suite`, or lifecycle
+/// hooks).
 ///
 /// The lines of a callback symbol hold the whole call, so replacing them with inner statements
-/// (`const sum = 2 + 2;\nexpect(sum).toBe(4);`, `setup();`) or a bare function deletes the call.
+/// (`expect(() => parse("")).toThrow();`, `arr.map(() => 1);`, `t.equal(1, 1);`, `setup();`)
+/// or a bare function deletes the call and is refused.
 pub(crate) fn has_callback_call_statement(path: &Path, body: &str, sym_name: &str) -> bool {
     let Some(tree) = parse(path, body) else {
         return false;
     };
-    let sym_root = sym_name
-        .split(['(', ' ', '.'])
+    let raw_sym_callee = sym_name
+        .split(['(', ' '])
         .next()
-        .filter(|s| !s.is_empty());
+        .unwrap_or_default()
+        .trim_end_matches("...");
+    let sym_base = strip_test_modifiers(
+        raw_sym_callee
+            .split('.')
+            .filter(|s| !s.is_empty())
+            .collect(),
+    );
+    if sym_base.is_empty() {
+        return false;
+    }
     let root = tree.root_node();
     let mut cursor = root.walk();
     for stmt in root.named_children(&mut cursor) {
@@ -159,13 +224,9 @@ pub(crate) fn has_callback_call_statement(path: &Path, body: &str, sym_name: &st
             };
             expr = only;
         }
-        if ok && expr.kind() == "call_expression" {
-            if call_chain_has_function_arg(expr) {
-                return true;
-            }
-            if sym_root.is_some() && root_callee_ident(expr, body) == sym_root {
-                return true;
-            }
+        if ok && expr.kind() == "call_expression" && call_matches_sym_callee(expr, body, &sym_base)
+        {
+            return true;
         }
     }
     false
@@ -197,68 +258,52 @@ fn unwrap_value_expr(mut node: Node) -> Node {
     node
 }
 
-fn call_has_function_arg(call: Node) -> bool {
-    let Some(args) = call.child_by_field_name("arguments") else {
-        return false;
-    };
-    let mut c = args.walk();
-    for arg in args.named_children(&mut c) {
-        let arg = unwrap_value_expr(arg);
-        if matches!(
-            arg.kind(),
-            "arrow_function" | "function_expression" | "generator_function"
-        ) {
-            return true;
-        }
-        // Wrapping call argument, e.g. `app.get("/x", auth(async (req) => {}))`.
-        if arg.kind() == "call_expression" && call_has_function_arg(arg) {
-            return true;
-        }
-    }
-    false
-}
-
-/// True when `call` or an inner call in its callee chain (e.g. `test("a", () => {}).timeout(5000)`)
-/// passes a function argument.
-fn call_chain_has_function_arg(mut call: Node) -> bool {
+/// True when `call`, an inner call in its callee chain (e.g. `test("a", () => {}).timeout(5000)`
+/// or `test.each([1, 2])("n=%i", (n) => {})`), or a direct call-expression argument (e.g.
+/// `app.get("/x", auth(async (req) => {}))`) has a base callee chain matching `sym_base`.
+/// Never descends into function bodies.
+fn call_matches_sym_callee(mut call: Node, source: &str, sym_base: &[&str]) -> bool {
     loop {
-        if call_has_function_arg(call) {
-            return true;
-        }
-        let Some(func) = call.child_by_field_name("function") else {
-            return false;
-        };
-        let func = unwrap_value_expr(func);
-        match func.kind() {
-            "call_expression" => call = func,
-            "member_expression" => {
-                let Some(obj) = func.child_by_field_name("object") else {
-                    return false;
-                };
-                let obj = unwrap_value_expr(obj);
-                if obj.kind() == "call_expression" {
-                    call = obj;
-                } else {
-                    return false;
+        if let Some(func) = call.child_by_field_name("function") {
+            let func = unwrap_value_expr(func);
+            if let Some(name) = callee_name(func, source) {
+                let base =
+                    strip_test_modifiers(name.split('.').filter(|s| !s.is_empty()).collect());
+                if callee_chains_match(sym_base, &base) {
+                    return true;
                 }
             }
-            _ => return false,
+            // Also check direct call-expression arguments (for wrapping calls like
+            // `app.get("/x", auth(() => {}))`), never descending into function bodies.
+            if let Some(args) = call.child_by_field_name("arguments") {
+                let mut c = args.walk();
+                for arg in args.named_children(&mut c) {
+                    let arg = unwrap_value_expr(arg);
+                    if arg.kind() == "call_expression"
+                        && call_matches_sym_callee(arg, source, sym_base)
+                    {
+                        return true;
+                    }
+                }
+            }
+            match func.kind() {
+                "call_expression" => {
+                    call = func;
+                    continue;
+                }
+                "member_expression" => {
+                    if let Some(obj) = func.child_by_field_name("object") {
+                        let obj = unwrap_value_expr(obj);
+                        if obj.kind() == "call_expression" {
+                            call = obj;
+                            continue;
+                        }
+                    }
+                }
+                _ => {}
+            }
         }
-    }
-}
-
-/// The root identifier of a call's callee chain (`test` for `test(...)`, `test.todo(...)`,
-/// `test.each(...)("...", ...)`).
-fn root_callee_ident<'a>(call: Node<'a>, source: &'a str) -> Option<&'a str> {
-    let mut node = call.child_by_field_name("function")?;
-    loop {
-        node = unwrap_value_expr(node);
-        match node.kind() {
-            "identifier" => return Some(&source[node.byte_range()]),
-            "member_expression" => node = node.child_by_field_name("object")?,
-            "call_expression" => node = node.child_by_field_name("function")?,
-            _ => return None,
-        }
+        return false;
     }
 }
 
@@ -509,6 +554,97 @@ fn collect_js_ts_decls(
     }
 }
 
+/// Unwrap `export_statement` / `ambient_declaration` around a statement-level declaration node.
+fn unwrap_decl_wrapper(mut node: Node) -> Node {
+    while matches!(node.kind(), "export_statement" | "ambient_declaration") {
+        let mut c = node.walk();
+        let mut inner = None;
+        for child in node.named_children(&mut c) {
+            if child.kind() != "comment" {
+                inner = Some(child);
+                break;
+            }
+        }
+        let Some(child) = inner else { break };
+        node = child;
+    }
+    node
+}
+
+/// Walk up from a declaration to its enclosing statement wrapper (`export_statement` /
+/// `ambient_declaration`), stopping at the statement list level.
+fn statement_wrapper(mut node: Node) -> Node {
+    while let Some(parent) = node.parent() {
+        if matches!(parent.kind(), "export_statement" | "ambient_declaration") {
+            node = parent;
+        } else {
+            break;
+        }
+    }
+    node
+}
+
+/// Given a `function_signature` named `name`, walk forward through contiguous same-named overload
+/// siblings in the same statement list (skipping comments). Returns the trailing implementation
+/// (`function_declaration` / `generator_function_declaration`) if present, otherwise the last
+/// contiguous `function_signature`, so an overload set is never split between two signatures.
+fn overload_set_tail<'a>(sig: Node<'a>, name: &str, source: &str) -> Node<'a> {
+    let mut tail = sig;
+    let mut sibling = statement_wrapper(sig).next_named_sibling();
+    while let Some(next) = sibling {
+        if next.kind() == "comment" {
+            sibling = next.next_named_sibling();
+            continue;
+        }
+        let inner = unwrap_decl_wrapper(next);
+        let same_name = inner
+            .child_by_field_name("name")
+            .is_some_and(|n| &source[n.byte_range()] == name);
+        if !same_name {
+            break;
+        }
+        match inner.kind() {
+            "function_signature" => {
+                tail = inner;
+                sibling = next.next_named_sibling();
+            }
+            "function_declaration" | "generator_function_declaration" => {
+                return inner;
+            }
+            _ => break,
+        }
+    }
+    tail
+}
+
+/// Given a `method_signature` named `name`, walk forward through contiguous same-named overload
+/// siblings in the same `class_body`/`interface_body`/`object_type` (skipping comments).
+fn method_overload_tail<'a>(sig: Node<'a>, name: &str, source: &str) -> Node<'a> {
+    let mut tail = sig;
+    let mut sibling = sig.next_named_sibling();
+    while let Some(next) = sibling {
+        if next.kind() == "comment" {
+            sibling = next.next_named_sibling();
+            continue;
+        }
+        let same_name = next
+            .child_by_field_name("name")
+            .is_some_and(|n| &source[n.byte_range()] == name);
+        if !same_name {
+            break;
+        }
+        match next.kind() {
+            "method_signature" => {
+                tail = next;
+                sibling = next.next_named_sibling();
+            }
+            "method_definition" => return next,
+            _ => break,
+        }
+    }
+    tail
+}
+
 fn record_js_ts_decl(
     node: Node,
     source: &str,
@@ -533,9 +669,22 @@ fn record_js_ts_decl(
     };
 
     match node.kind() {
+        "function_signature" => {
+            if let Some(name_node) = node.child_by_field_name("name") {
+                let name = &source[name_node.byte_range()];
+                let tail = overload_set_tail(node, name, source);
+                if !tail.has_error() {
+                    push(
+                        name_node,
+                        node.start_position().row as u32,
+                        tail.end_position().row as u32,
+                        statement_insert_after_end_line(tail, lines),
+                    );
+                }
+            }
+        }
         "function_declaration"
         | "generator_function_declaration"
-        | "function_signature"
         | "class_declaration"
         | "abstract_class_declaration"
         | "interface_declaration"
@@ -589,7 +738,25 @@ fn record_js_ts_decl(
                 );
             }
         }
-        "method_signature" | "property_signature" => {
+        "method_signature" => {
+            if let Some(name_node) = node.child_by_field_name("name") {
+                let name = &source[name_node.byte_range()];
+                let tail = method_overload_tail(node, name, source);
+                if !tail.has_error() {
+                    push(
+                        name_node,
+                        node.start_position().row as u32,
+                        tail.end_position().row as u32,
+                        member_insert_after_end_line(
+                            tail,
+                            &["class_body", "interface_body", "object_type"],
+                            lines,
+                        ),
+                    );
+                }
+            }
+        }
+        "property_signature" => {
             if let Some(name_node) = node.child_by_field_name("name") {
                 push(
                     name_node,
@@ -650,6 +817,29 @@ fn record_js_ts_decl(
                         None,
                     );
                 }
+            }
+        }
+        // Non-statement-list bindings (`for (const x of xs)`, `catch (err)`, function parameters):
+        // recorded with `insert_after_end_line: None` so an exact-line hit refuses instead of
+        // falling back ±1 line to an unrelated same-named declaration above or below.
+        "for_in_statement" => {
+            if let Some(left) = node.child_by_field_name("left") {
+                collect_pattern_bindings(left, None, None, source, callbacks, out);
+            }
+        }
+        "catch_clause" => {
+            if let Some(param) = node.child_by_field_name("parameter") {
+                collect_pattern_bindings(param, None, None, source, callbacks, out);
+            }
+        }
+        "required_parameter" | "optional_parameter" => {
+            if let Some(pat) = node.child_by_field_name("pattern") {
+                collect_pattern_bindings(pat, None, None, source, callbacks, out);
+            }
+        }
+        "arrow_function" => {
+            if let Some(param) = node.child_by_field_name("parameter") {
+                collect_pattern_bindings(param, None, None, source, callbacks, out);
             }
         }
         "lexical_declaration" | "variable_declaration" => {
