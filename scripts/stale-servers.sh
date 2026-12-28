@@ -104,6 +104,7 @@
 #     launcher    a launcher; under a session, the newest one
 #     launched    the server of a session's launcher that the session talks to: the newest, or
 #                 the one before it while the newest waits (scripts/launcher-rule.sh)
+#     launched-other  the served server of a launcher under a non-Claude parent (agy/codex swap)
 #     waiting     a newest server under a launcher that has not taken over yet
 #     kept        an older server under a launcher. It ends by itself.
 #     SUPERSEDED  an older server or launcher under the same session. A newer one replaced it.
@@ -213,6 +214,8 @@ mark_superseded() {
                     else if (st[i] < st[served[pp[i]]]) c = "kept"
                     else if (st[i] > st[served[pp[i]]]) c = "waiting"
                     else if (par[up] == "session") c = "launched"
+                    else if (par[up] == "other") c = "launched-other"
+                    else if (par[up] == "gone") c = "NO-PARENT"
                 } else if (kd[i] != "mux") {
                     if (par[i] == "gone") c = "NO-PARENT"
                     else if (par[i] == "session" && st[i] < newest[pp[i]]) c = "SUPERSEDED"
@@ -238,9 +241,10 @@ sessions_report() {
         $3 == "server" && $5 == "launched" && $4 == "STALE" && !($2 in auto) {
             auto[$2] = 1; m++; asess[m] = $2; acwd[m] = $6; ame[m] = $7
         }
-        $5 == "SUPERSEDED"                             { sup++ }
-        $3 == "server" && $5 == "-" && $4 == "STALE"   { other++ }
-        $3 == "server" && $5 == "NO-PARENT"            { orphan++ }
+        $5 == "SUPERSEDED"                                        { sup++ }
+        $3 == "server" && $5 == "launched-other" && $4 == "STALE" { other_launched++ }
+        $3 == "server" && $5 == "-" && $4 == "STALE"              { other++ }
+        $3 == "server" && $5 == "NO-PARENT"                       { orphan++ }
         END {
             if (n == 0 && m == 0) {
                 print "FLEET: no Claude Code session talks to a server on a replaced binary."
@@ -262,9 +266,10 @@ sessions_report() {
                     printf "    %-9s %s/%s.sock  launched in %s%s\n", asess[i], sockdir, asess[i], acwd[i],
                         (ame[i] == "self" ? "   <-- you" : "")
             }
-            if (sup)    printf "%d superseded server(s) will not be reaped by /mcp: scripts/stale-servers.sh lists them.\n", sup
-            if (other)  printf "%d stale server(s) under a non-Claude parent (e.g. codex) are beyond /mcp.\n", other
-            if (orphan) printf "%d server(s) have no parent process left.\n", orphan
+            if (sup)            printf "%d superseded server(s) will not be reaped by /mcp: scripts/stale-servers.sh lists them.\n", sup
+            if (other_launched) printf "%d stale server(s) under a non-Claude launcher (Antigravity and Codex take the release by themselves once on a launcher with this change).\n", other_launched
+            if (other)          printf "%d stale server(s) under a non-Claude parent without a launcher are beyond /mcp.\n", other
+            if (orphan)         printf "%d server(s) have no parent process left.\n", orphan
         }'
 }
 
@@ -294,10 +299,11 @@ remedy() {
         echo "idle-timeout. Reconnect those sessions (/mcp) to pick up the current binary."
     fi
     if [ "$by_itself" -gt 0 ]; then
-        echo "LAUNCHERS: a stale server under a launcher takes the release by itself, with no /mcp, once"
-        echo "the build is marked (scripts/rb.sh marks it; after another build: scripts/rb.sh --mark)."
-        echo "A job or another active project holds it back, and two failed starts end it:"
-        echo "workspace(action=\"status\") shows blocked_by; if it stays, type /mcp."
+        echo "LAUNCHERS: a stale server under a launcher takes the release by itself (Claude Code,"
+        echo "Antigravity, Codex), with no /mcp, once the build is marked (scripts/rb.sh marks it;"
+        echo "after another build: scripts/rb.sh --mark). A job or another active project holds it"
+        echo "back, and two failed starts end it: workspace(action=\"status\") shows blocked_by; if it stays, type /mcp"
+        echo "(or restart the client)."
     fi
     if [ "$superseded" -gt 0 ]; then
         # Its own branch because the SERVERS remedy is wrong for it: /mcp is what left it.
@@ -329,7 +335,7 @@ table_report() {
     local superseded=0 stale_live=0 by_itself=0 kept=0
     local n_server=0 stale_server=0 n_mux=0 stale_mux=0 n_launcher=0 stale_launcher=0
 
-    printf '%-10s %-9s %-9s %-8s %-8s %-11s %s\n' AGE_SEC PID PPID KIND STATUS CONN STARTED
+    printf '%-10s %-9s %-9s %-8s %-8s %-14s %s\n' AGE_SEC PID PPID KIND STATUS CONN STARTED
     while IFS='|' read -r e pid pp kd fl conn st; do
         [ -n "${pid:-}" ] || continue
         stale=0
@@ -351,11 +357,14 @@ table_report() {
             elif [ "$stale" -eq 1 ] && [ "$conn" = launched ]; then
                 by_itself=$((by_itself + 1))
                 note="takes the release by itself"
-            elif [ "$conn" != SUPERSEDED ]; then
+            elif [ "$stale" -eq 1 ] && [ "$conn" = launched-other ]; then
+                by_itself=$((by_itself + 1))
+                note="under a non-Claude launcher (Antigravity/Codex take the release by themselves once on a current launcher)"
+            elif [ "$conn" != SUPERSEDED ] && [ "$conn" != NO-PARENT ]; then
                 stale_live=$((stale_live + stale))
             fi
         fi
-        printf '%-10s %-9s %-9s %-8s %-8s %-11s %s%s\n' "$e" "$pid" "$pp" "$kd" "$fl" "$conn" "$st" "${note:+  <- $note}"
+        printf '%-10s %-9s %-9s %-8s %-8s %-14s %s%s\n' "$e" "$pid" "$pp" "$kd" "$fl" "$conn" "$st" "${note:+  <- $note}"
     done
 
     echo
@@ -440,8 +449,10 @@ if [ "$mode" = sessions ]; then
     while IFS='|' read -r _e pid pp kd fl _st; do
         [ -n "${pid:-}" ] || continue
         [ -z "${IS_LAUNCHER[$pid]:-}" ] || kd=launcher
-        # A server under a launcher belongs to the session above the launcher.
-        [ "${CONN[$pid]:-}" != launched ] || pp=${PPID_OF[$pp]}
+        # A server under a launcher belongs to the client above the launcher.
+        if [ "${CONN[$pid]:-}" = launched ] || [ "${CONN[$pid]:-}" = launched-other ]; then
+            pp=${PPID_OF[$pp]}
+        fi
         printf '%s|%s|%s|%s|%s|%s|%s\n' "$pid" "$pp" "$kd" "$fl" "${CONN[$pid]:-?}" \
             "$(readlink "/proc/$pp/cwd" 2>/dev/null || echo '?')" \
             "$([ -n "$me" ] && [ "$pp" = "$me" ] && echo self || echo -)"

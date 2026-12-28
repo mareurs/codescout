@@ -165,17 +165,22 @@ is an extractor regression wearing the costume of a docs improvement.
 
 ### Before cherry-pick: read the live output of any tool-facing change (required)
 
-`./scripts/rb.sh` puts the new code in place: a Claude Code session with a launcher takes the
-release by itself; without one, type `/mcp` once. It is held back while another project is active
-or a job runs (`workspace(action="status")` shows `blocked_by`), and given up after the build
-failed twice: if it stays, type `/mcp`.
+`./scripts/rb.sh` puts the new code in place: a Claude Code, Antigravity or Codex session with a
+launcher takes the release by itself; without one, type `/mcp` once (or restart the client).
+Already-running Antigravity or Codex launchers started before this change keep their older
+`swaps_under` allowlist until that session restarts once. It is
+held back while another project is active or a job runs (`workspace(action="status")` shows
+`blocked_by`), and given up after the build failed twice: if it stays, type `/mcp` (or restart the
+client). In Codex `0.180.0`, existing tools run on the new binary immediately after the swap while
+newly added tools appear on the next session start.
 
 **Rollback.** To an older build that has the launcher too: put it in place and run
 `./scripts/rb.sh --mark`. To a build without one: type `/mcp` in every open session, because a
 launcher cannot start that build after a crash (it does not know `--launched-by`).
 
 Running code does not establish that what
-the code *says* is useful. A session without a launcher, and every other client, keeps
+the code *says* is useful. A session without a launcher, and any client other than Claude Code,
+Antigravity or Codex, keeps
 executing the binary it started from, serving that build's guides, prompt surfaces and guide
 routing, until it is reconnected. Measured 2026-08-21: **21–22 of 26 codescout PROCESSES on this
 machine were running a deleted binary, the oldest 17 days old** — the range and the unit

@@ -203,8 +203,8 @@ eq "the parent of a launched server is the launcher, and the server is the one t
 eq "the older server under a launcher is kept, not superseded" \
    "80|launcher 81|kept 82|launched" \
    "$(conn '80|500|100|server|session' '81|80|110|launched|other' '82|80|900|launched|other')"
-eq "under a parent that is no session no server is said to swap" \
-   "80|launcher 81|kept 82|-" \
+eq "under a non-Claude parent a launcher's served server is launched-other" \
+   "80|launcher 81|kept 82|launched-other" \
    "$(conn '80|500|100|server|other' '81|80|110|launched|other' '82|80|900|launched|other')"
 eq "a mux under a server makes no launcher"     "83|live 84|-" \
    "$(conn '83|500|100|server|session' '84|83|110|mux|other')"
@@ -219,6 +219,9 @@ eq "and a plain server beside a newer launcher is SUPERSEDED" \
    "$(conn '94|500|100|server|session' '95|500|300|server|session' '96|95|310|launched|other')"
 eq "a launched server whose launcher is gone is NO-PARENT" "97|NO-PARENT" \
    "$(conn '97|999999|100|launched|gone')"
+eq "a served server under an orphaned launcher is NO-PARENT" \
+   "98|NO-PARENT 99|NO-PARENT" \
+   "$(conn '98|999999|100|server|gone' '99|98|110|launched|other')"
 
 # A new server that has not taken over waits with no time limit, and the older one answers. A
 # launcher ends its old server 60 s after a change, so beside an older one a newest server of
@@ -233,8 +236,8 @@ eq "an old server with no older one beside it is the one talked to" "80|launcher
    "$(conn '80|500|100|server|session|9000' '81|80|200|launched|other|8000')"
 eq "of two older ones the newer is talked to" "80|launcher 83|kept 81|waiting 82|launched" \
    "$(conn '80|500|50|server|session|900' '83|80|100|launched|other|800' '81|80|300|launched|other|91' '82|80|200|launched|other|500')"
-eq "under a parent that is no session the newest one still waits" \
-   "80|launcher 81|waiting 82|-" \
+eq "under a non-Claude parent the newest one still waits while the older is launched-other" \
+   "80|launcher 81|waiting 82|launched-other" \
    "$(conn '80|500|100|server|other|900' '81|80|200|launched|other|91' '82|80|110|launched|other|800')"
 
 BY_ITSELF="$(bash "$SRC" --remedy 0 0 0 2)"
@@ -262,6 +265,13 @@ eq "the caller's own row is marked there too"  "yes" "$(has '503.sock  launched 
 eq "a kept old server alone lists nothing and counts nowhere" \
    "FLEET: no Claude Code session talks to a server on a replaced binary." \
    "$(fleet '55|504|server|STALE|kept|/w/e|-')"
+F7="$(fleet '60|700|server|STALE|launched-other|/w/f|-' '61|701|server|STALE|-|/w/g|-')"
+eq "a non-Claude launched server is reported distinctly from one without a launcher" "yes" \
+   "$(has '1 stale server(s) under a non-Claude launcher (Antigravity and Codex take the release by themselves once on a launcher with this change).' "$F7")"
+eq "and the non-launched non-Claude server stays beyond /mcp" "yes" \
+   "$(has '1 stale server(s) under a non-Claude parent without a launcher are beyond /mcp.' "$F7")"
+eq "and neither is listed as a Claude Code session" "yes" \
+   "$(has 'FLEET: no Claude Code session' "$F7")"
 
 echo
 echo "== the table: what is counted, and who is told what =="
@@ -290,6 +300,20 @@ eq "a server that waits for the change is counted as a server" \
    "servers=2 stale=1 current=1 superseded=0;muxes=0 stale=0 current=0;launchers=1 stale=0 current=1 old_servers_kept=0;" \
    "$(summary "$T3")"
 eq "and needs no action"                        "no no" "$(has 'SERVERS:' "$T3") $(has 'LAUNCHERS:' "$T3")"
+
+T4="$(table '100|80|500|launcher|STALE|launcher|x' '90|81|80|server|STALE|launched-other|x')"
+eq "a stale server under a non-Claude launcher counts as a server and launcher" \
+   "servers=1 stale=1 current=0 superseded=0;muxes=0 stale=0 current=0;launchers=1 stale=1 current=0 old_servers_kept=0;" \
+   "$(summary "$T4")"
+eq "and gets the LAUNCHERS remedy, not SERVERS" "yes no" "$(has 'LAUNCHERS:' "$T4") $(has 'SERVERS:' "$T4")"
+eq "and carries the non-Claude launcher note" "yes" \
+   "$(has 'under a non-Claude launcher (Antigravity/Codex take the release by themselves once on a current launcher)' "$T4")"
+
+T5="$(table '100|97|999999|server|STALE|NO-PARENT|x')"
+eq "a stale parentless server is counted as a server" \
+   "servers=1 stale=1 current=0 superseded=0;muxes=0 stale=0 current=0;launchers=0 stale=0 current=0 old_servers_kept=0;" \
+   "$(summary "$T5")"
+eq "and is NOT told to reconnect via /mcp" "no no" "$(has 'SERVERS:' "$T5") $(has 'Reconnect those sessions' "$T5")"
 
 echo
 echo "== the live loop, over a session with a launcher =="
