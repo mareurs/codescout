@@ -1940,16 +1940,21 @@ async fn file(
     // All entry checks and filing passed: now settle `.hidden/` in `.gitignore` before copying
     // hidden attachments.
     let mut gitignore_added = false;
-    let mut hidden_failed: Option<Refusal> = None;
+    let mut hidden_failed: Option<super::files::HiddenError> = None;
     if let (true, Some((dir, _, _))) = (entry.hidden, &plan) {
-        match super::files::prepare_hidden(root, dir) {
+        match super::files::prepare_hidden_after_write(root, dir) {
             Ok(added) => {
                 gitignore_added = added;
                 if gitignore_added {
                     rec.note_written(".gitignore");
                 }
             }
-            Err(r) => hidden_failed = Some(r),
+            Err(err) => {
+                if err.gitignore_changed {
+                    rec.note_written(".gitignore");
+                }
+                hidden_failed = Some(err);
+            }
         }
     }
     // The files of `--attach` go beside the filed entry. A batched box's flush records entries
@@ -1958,14 +1963,8 @@ async fn file(
         .as_ref()
         .is_some_and(|(_, schema, _)| schema.commit == CommitMode::Batched);
     let attach = (!entry.attach.is_empty()).then(|| {
-        if let Some(r) = hidden_failed {
-            return super::files::AttachStep {
-                attached: Vec::new(),
-                gitignore: false,
-                gitignore_dirty: false,
-                failed: Some(r),
-                wrote: false,
-            };
+        if let Some(err) = hidden_failed {
+            return super::files::AttachStep::failed_hidden(root, err);
         }
         let dir = plan.as_ref().map_or_else(
             || rel.rsplit_once('/').map_or("", |(d, _)| d).to_string(),
@@ -6612,6 +6611,176 @@ mod tests {
             "no .gitignore created"
         );
         assert!(!out.stdout.contains(".gitignore"), "{}", out.stdout);
+    }
+
+    // mutation: heuristic override check misses `!*` or falsely blocks `!.hidden-example/` / `!.hidden/keep`.
+    #[tokio::test]
+    async fn add_attach_hidden_handles_wildcard_override_and_harmless_negations() {
+        let (_d, src) = outside_file("scan.pdf", "secret");
+
+        // 1. `docs/.gitignore` with `!*`: refused BEFORE filing, root `.gitignore` untouched.
+        let r = box_k(&["finding"], true);
+        no_global_excludes(&r);
+        r.write("docs/.gitignore", "!*\n");
+        committed(&r);
+        let door = FakeDoor::new(&r);
+        let (out, notes) = add_through(
+            &door,
+            &[
+                "--title",
+                "Wildcard blocked",
+                "--text",
+                "body",
+                "-",
+                "--attach",
+                &src,
+                "--hidden",
+            ],
+            "b\n",
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 2, "{out:?} {notes}");
+        assert!(out.stdout.contains("docs/.gitignore"), "{}", out.stdout);
+        assert!(door.calls().is_empty(), "{:?}", door.calls());
+        assert!(!r.path().join(".gitignore").exists());
+        assert!(!r.path().join("docs/boxes/k/k/.hidden").exists());
+
+        // 2. Harmless negations `!.hidden-example/` and `!.hidden/keep`: allowed and succeed cleanly.
+        for pattern in ["!.hidden-example/\n", "!.hidden/keep\n"] {
+            let r = box_k(&["finding"], true);
+            no_global_excludes(&r);
+            r.write("docs/.gitignore", pattern);
+            committed(&r);
+            let door = FakeDoor::new(&r);
+            let (out, notes) = add_through(
+                &door,
+                &[
+                    "--title",
+                    "Harmless negation",
+                    "--text",
+                    "body",
+                    "-",
+                    "--attach",
+                    &src,
+                    "--hidden",
+                ],
+                "b\n",
+                false,
+            )
+            .await;
+            assert_eq!(out.code, 0, "{pattern:?}: {out:?} {notes}");
+            assert_eq!(
+                std::fs::read_to_string(r.path().join(".gitignore")).unwrap(),
+                ".hidden/\n",
+                "{pattern:?}"
+            );
+        }
+    }
+
+    // mutation: post-write `prepare_hidden` failure in `add` says `nothing is filed` or drops `.gitignore` tracking.
+    #[tokio::test]
+    async fn add_attach_hidden_post_write_prepare_hidden_failure_tracks_gitignore_and_words_cleanly(
+    ) {
+        struct SabotageAfterFileDoor {
+            inner: FakeDoor,
+        }
+        #[async_trait::async_trait]
+        impl DocDoor for SabotageAfterFileDoor {
+            fn root(&self) -> &Path {
+                self.inner.root()
+            }
+            async fn call(&self, input: Value) -> Result<Value> {
+                let res = self.inner.call(input).await?;
+                std::fs::write(self.inner.root().join("docs/.gitignore"), "!.hidden/\n")?;
+                Ok(res)
+            }
+        }
+
+        let (_d, src) = outside_file("scan.pdf", "secret");
+        for json in [false, true] {
+            let r = box_k(&["finding"], true);
+            no_global_excludes(&r);
+            let door = SabotageAfterFileDoor {
+                inner: FakeDoor::new(&r),
+            };
+            let rec = Recorder::none();
+            let (out, notes) = add_as(
+                &door,
+                &rec,
+                &[
+                    "--title",
+                    "Post write hidden fail",
+                    "--text",
+                    "body",
+                    "-",
+                    "--attach",
+                    &src,
+                    "--hidden",
+                ],
+                "b\n",
+                json,
+            )
+            .await;
+            assert_eq!(out.code, 1, "json={json}: {out:?} {notes}");
+            assert_eq!(
+                std::fs::read_to_string(r.path().join(".gitignore")).unwrap(),
+                ".hidden/\n"
+            );
+            assert!(
+                rec.written_paths().contains(&".gitignore".to_string()),
+                "written_paths must record .gitignore: {:?}",
+                rec.written_paths()
+            );
+            assert!(
+                !out.stdout.contains("nothing is filed"),
+                "must not contradict the entry write: {}",
+                out.stdout
+            );
+            assert!(
+                out.stdout.contains("no hidden file is copied"),
+                "{}",
+                out.stdout
+            );
+            if json {
+                let v: Value = serde_json::from_str(out.stdout.trim()).unwrap();
+                assert_eq!(v["done"], false, "{v}");
+                assert!(
+                    v["not_done"]
+                        .as_str()
+                        .unwrap()
+                        .contains("is filed (docs/boxes/k/k/"),
+                    "{v}"
+                );
+                assert_eq!(v["gitignore"]["path"], ".gitignore", "{v}");
+                assert!(
+                    v["gitignore"]["commit"]
+                        .as_str()
+                        .unwrap()
+                        .contains("git add -- .gitignore"),
+                    "{v}"
+                );
+            } else {
+                assert!(
+                    out.stdout.contains("is filed (docs/boxes/k/k/")
+                        && out.stdout.contains(") without its files:"),
+                    "{}",
+                    out.stdout
+                );
+                assert!(
+                    out.stdout.contains("added the line .hidden/ to .gitignore"),
+                    "{}",
+                    out.stdout
+                );
+                assert!(
+                    out.stdout.contains(
+                        "git add -- .gitignore && git commit -m 'docs(trackers): k: ignore .hidden/' -- .gitignore"
+                    ),
+                    "{}",
+                    out.stdout
+                );
+            }
+        }
     }
 
     // mutation: `add --attach` takes the next flag as its path.
