@@ -20812,13 +20812,6 @@ fn box_edit_attach_leaves_stdin_unread_without_dash_and_merges_with_dash() {
 fn box_edit_attach_hidden_leaves_gitignore_unchanged_when_refused_and_updates_when_valid() {
     let fx = fixture();
     opt_in_with(&fx, "/.codescout/derived.db*\n");
-    let config_excludes = Command::new("git")
-        .arg("-C")
-        .arg(&fx.root)
-        .args(["config", "core.excludesFile", "/dev/null"])
-        .status()
-        .unwrap();
-    assert!(config_excludes.success());
     box_with_verb_in(
         &fx,
         "---\ntitle: L\nlifetime: ledger\nentry_kinds: [f]\nstatuses: {open: open, working: open, fixed: terminal}\ninitial_status: open\n---\nReadme.\n",
@@ -20834,6 +20827,17 @@ fn box_edit_attach_hidden_leaves_gitignore_unchanged_when_refused_and_updates_wh
     );
     assert!(add.status.success(), "{}", said_by(&add));
     commit_all(&fx);
+    let config_excludes = Command::new("git")
+        .arg("-C")
+        .arg(&fx.root)
+        .args(["config", "core.excludesFile", "/dev/null"])
+        .status()
+        .unwrap();
+    assert!(config_excludes.success());
+    assert_eq!(
+        git(&fx.root, &["config", "--get", "core.excludesFile"]),
+        "/dev/null"
+    );
 
     let head_before = git(&fx.root, &["rev-parse", "HEAD"]);
     let ignore_before = std::fs::read_to_string(fx.root.join(".gitignore")).unwrap();
@@ -20854,6 +20858,7 @@ fn box_edit_attach_hidden_leaves_gitignore_unchanged_when_refused_and_updates_wh
     );
     let said = said_by(&out);
     assert_eq!(out.status.code(), Some(2), "{said}");
+    assert!(said.contains("not found"), "{said}");
     assert_eq!(
         std::fs::read_to_string(fx.root.join(".gitignore")).unwrap(),
         ignore_before,
@@ -20880,6 +20885,7 @@ fn box_edit_attach_hidden_leaves_gitignore_unchanged_when_refused_and_updates_wh
     );
     let said = said_by(&out);
     assert_eq!(out.status.code(), Some(2), "{said}");
+    assert!(said.contains("undeclared_field"), "{said}");
     assert_eq!(
         std::fs::read_to_string(fx.root.join(".gitignore")).unwrap(),
         ignore_before,
@@ -20919,13 +20925,6 @@ fn box_edit_attach_hidden_leaves_gitignore_unchanged_when_refused_and_updates_wh
 fn box_edit_attach_hidden_does_not_leak_git_common_dir_into_outer_repo() {
     let fx = fixture();
     opt_in_with(&fx, "/.codescout/derived.db*\n");
-    let config_excludes = Command::new("git")
-        .arg("-C")
-        .arg(&fx.root)
-        .args(["config", "core.excludesFile", "/dev/null"])
-        .status()
-        .unwrap();
-    assert!(config_excludes.success());
     box_with_verb_in(
         &fx,
         "---\ntitle: L\nlifetime: ledger\nentry_kinds: [f]\nstatuses: {open: open, working: open, fixed: terminal}\ninitial_status: open\n---\nReadme.\n",
@@ -20941,6 +20940,19 @@ fn box_edit_attach_hidden_does_not_leak_git_common_dir_into_outer_repo() {
     );
     assert!(add.status.success(), "{}", said_by(&add));
     commit_all(&fx);
+    // Set `core.excludesFile` AFTER `box_with_verb_in` / `commit_all` so `scratch_override_after_append`
+    // genuinely runs `git config core.excludesFile ...` inside the scratch repo.
+    let config_excludes = Command::new("git")
+        .arg("-C")
+        .arg(&fx.root)
+        .args(["config", "core.excludesFile", "/dev/null"])
+        .status()
+        .unwrap();
+    assert!(config_excludes.success());
+    assert_eq!(
+        git(&fx.root, &["config", "--get", "core.excludesFile"]),
+        "/dev/null"
+    );
 
     // Separate outer git repository whose `.git` is passed via `GIT_COMMON_DIR`.
     let outer = fx.state.path().join("outer-repo");
@@ -20981,6 +20993,7 @@ fn box_edit_attach_hidden_does_not_leak_git_common_dir_into_outer_repo() {
     let out = cmd.output().unwrap();
     let said = said_by(&out);
     assert_eq!(out.status.code(), Some(2), "{said}");
+    assert!(said.contains("not found"), "{said}");
     assert_eq!(
         std::fs::read(&outer_config_path).unwrap(),
         outer_config_before,
