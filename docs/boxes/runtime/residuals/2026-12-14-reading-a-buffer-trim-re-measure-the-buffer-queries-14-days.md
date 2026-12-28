@@ -1,13 +1,14 @@
 ---
 kind: entry
-status: blocked
+status: done
 title: 'Reading a buffer trim: re-measure the buffer queries 14 days after a binary with the trimmed text runs'
+closed: 2026-12-28
 created: 2026-12-14
 entry_kind: measurement
 log:
 - '2026-12-14 open created codescout:5096a360-12a5-4ffd-b225-3ed00704000f'
 - '2026-12-28 open -> blocked codescout:943dc9ff-948c-463a-98de-8b5947a7b15b'
-revisit_by: 2026-12-28
+- '2026-12-28 blocked -> done codescout:943dc9ff-948c-463a-98de-8b5947a7b15b'
 status_since: 2026-12-28
 ---
 
@@ -24,3 +25,11 @@ status_since: 2026-12-28
 **Rule:** if (b) or (c) breaks, `git revert 22bf5b14f` and reaffirm the four fragments. A call is not a need, and there is no control group: a model that does not know `[-N:]` does not try it, so a quiet result is not proof that the grammar line was useless; it only shows that the trim cost no visible errors.
 
 **Close:** `done` with the numbers; `dropped` with a reason if the section changed again before the date.
+
+## Closed
+
+Measured 2026-12-28 over the 14 days since the trimmed text was first served; all three predictions hold.
+(a) One delivery of the section is 1,476 B (limit 1,600), read in the transcripts: 792 deliveries of that size, the last on 2026-12-28. The earlier text was 2,412 to 2,451 B.
+(b) 293 buffer queries in 35 sessions that got the section first, 1 error (0.34%, limit 4%, sample floor 150). The error is an expired `@file_` handle, not the path grammar.
+(c) 0 `json_path` calls with a filter or a slice (limit 1).
+The trim stays; no revert. Command: `python3 scripts/probe_buffer_query_use.py 14`. The size came from the text between the section's start and end markers in the tool results.
