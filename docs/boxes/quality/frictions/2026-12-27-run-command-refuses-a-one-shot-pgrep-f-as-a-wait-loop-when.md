@@ -15,3 +15,5 @@ status_since: 2026-12-27
 **Seen:** 2026-12-27, build 95cede0bf. Cost: one turn, the whole call was refused.
 
 **Proposal:** refuse only when the `pgrep` is in the condition or the body of an `until`/`while` loop, not when a loop is elsewhere in the command.
+
+**Fix merged (`a4a6e4375`, not yet installed):** `self_matching_pgrep_loop` now walks the `tree-sitter-bash` AST (tracking `while_statement` ancestry, inline/stacked redirects, and bounded `sh`/`bash`/`dash`/`zsh -c` + `eval` recursion) with a UTF-8-safe lexical fallback when `tree-sitter` reports parse errors. Ready to verify and close `fixed-verified` once installed.
