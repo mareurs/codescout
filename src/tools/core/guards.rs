@@ -10,10 +10,48 @@ pub(crate) fn activate_call(path: &str) -> String {
     )
 }
 
+/// True when `s` has the shape of a JS/TS callback symbol name that
+/// `typescript-language-server` invents: `<callee>(<strings>) callback` or
+/// `<callee>... callback` (when the callee exceeds 150 UTF-16 units).
+///
+/// The callee is a non-empty JS identifier chain (`test`, `test.skip`, `t.test`)
+/// with no regex operators, while `<strings>` is arbitrary test-title text that
+/// legitimately contains `(`, `)`, `.*`, `|`, `[a-z]`, `^`, `$`, etc.
+pub(crate) fn is_callback_symbol_name(s: &str) -> bool {
+    let Some(prefix) = s.strip_suffix(" callback") else {
+        return false;
+    };
+    let is_callee = |c: &str| {
+        !c.is_empty()
+            && !c.starts_with('.')
+            && !c.ends_with('.')
+            && !c.contains("..")
+            && c.chars()
+                .all(|ch| ch.is_alphanumeric() || matches!(ch, '_' | '$' | '.' | '#'))
+    };
+    if let Some(callee) = prefix.strip_suffix("...") {
+        return is_callee(callee);
+    }
+    if let Some(open) = prefix.find('(') {
+        if !prefix.ends_with(')') || !is_callee(&prefix[..open]) {
+            return false;
+        }
+        let inner = &prefix[open + 1..prefix.len() - 1];
+        return inner.is_empty() || inner.starts_with(['"', '\'', '`']);
+    }
+    false
+}
+
 /// Returns true if the input looks like it was intended as a regex pattern
 /// rather than a plain symbol name or literal text.
 // Used by symbols and search_pattern.
 pub(crate) fn is_regex_like(s: &str) -> bool {
+    // JS/TS callback symbol names invented by typescript-language-server
+    // (`test("adds") callback`, `describe("foo.*bar|baz") callback`) always
+    // contain `(...)` and may hold regex metacharacters inside the test title.
+    if is_callback_symbol_name(s) {
+        return false;
+    }
     // Alternation: `foo|bar` but not `|leading` or `trailing|`
     if s.contains('|') {
         let parts: Vec<&str> = s.split('|').collect();

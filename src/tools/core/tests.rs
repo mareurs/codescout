@@ -555,6 +555,37 @@ fn is_regex_like_rejects_brackets_without_range() {
     assert!(!is_regex_like("[i32; 4]"));
 }
 
+#[test]
+fn is_regex_like_allows_js_ts_callback_symbol_names() {
+    assert!(!is_regex_like(r#"test("adds") callback"#));
+    assert!(!is_regex_like("test('adds') callback"));
+    assert!(!is_regex_like(r#"test.only("only one") callback"#));
+    assert!(!is_regex_like("beforeEach() callback"));
+    assert!(!is_regex_like("t.test(`tmpl ${1 + 1}`) callback"));
+    assert!(!is_regex_like(
+        r#"describe("foo.*bar|baz [a-z]+? ^$ \d") callback"#
+    ));
+    assert!(!is_regex_like(r#"test("a (b) c") callback"#));
+    assert!(!is_regex_like(r#"test("truncated...) callback"#));
+    assert!(!is_regex_like("longCalleeName... callback"));
+}
+
+#[test]
+fn is_regex_like_still_catches_regex_patterns_ending_in_callback() {
+    assert!(is_regex_like("(foo|bar) callback"));
+    assert!(is_regex_like("foo.*bar callback"));
+    assert!(is_regex_like("test(.*) callback"));
+    assert!(is_regex_like("foo(bar|baz) callback"));
+    assert!(is_regex_like("some(thing) callback"));
+    assert!(is_regex_like(r#"foo|bar("a") callback"#));
+    assert!(is_regex_like(r#"foo.*bar("a") callback"#));
+    assert!(is_regex_like(r#"[a-z]("a") callback"#));
+    assert!(is_regex_like(r#"^test("a") callback"#));
+    assert!(is_regex_like(r#"foo..bar("a") callback"#));
+    assert!(is_regex_like(r#".test("a") callback"#));
+    assert!(is_regex_like(r#"test.("a") callback"#));
+}
+
 // ---- call_content auto-buffering tests ----
 
 async fn bare_ctx() -> ToolContext {
