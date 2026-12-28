@@ -2097,6 +2097,10 @@ async fn run_in_background_returns_bg_handle() {
         hint.contains("past 120 minutes") && hint.contains("no end wake arrives"),
         "the spawn hint must state the 120-minute limit and its consequence, got: {hint}"
     );
+    assert!(
+        hint.contains(&format!("then run one run_command that names {output_id}")),
+        "the spawn hint must name the read that starts the next watcher, got: {hint}"
+    );
 }
 /// Two background calls started at the same time each get the handle of THEIR OWN command.
 ///
