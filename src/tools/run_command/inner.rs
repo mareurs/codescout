@@ -120,32 +120,75 @@ impl Drop for PgidKillGuard {
     }
 }
 
-fn resolve_work_dir(root: &Path, cwd_param: Option<&str>) -> anyhow::Result<std::path::PathBuf> {
-    if let Some(rel) = cwd_param {
-        let candidate = root.join(rel);
-        let canonical = candidate.canonicalize().map_err(|e| {
-            RecoverableError::with_hint(
-                format!("cwd '{}' is not a valid directory: {}", rel, e),
-                "Provide a relative path to an existing subdirectory of the project.",
-            )
-        })?;
-        let canonical_root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
-        let tmp = crate::platform::temp_dir();
-        let canonical_tmp = tmp.canonicalize().unwrap_or(tmp);
-        let under_project = canonical.starts_with(canonical_root.as_path());
-        let under_tmp = canonical.starts_with(canonical_tmp.as_path());
-        if !under_project && !under_tmp {
-            return Err(RecoverableError::with_hint(
-                format!("cwd '{}' escapes project root", rel),
-                "The cwd must be a subdirectory within the project, or a path under the \
-                 platform temp directory.",
-            )
-            .into());
-        }
+/// Why a `cwd` gives no working directory.
+enum BadCwd {
+    Unreadable(std::io::Error),
+    /// The canonical folder, outside the project and the temp folder.
+    Escapes(std::path::PathBuf),
+}
+
+/// The canonical folder that `rel` names, when a command may start there.
+fn contained_cwd(root: &Path, rel: &str) -> Result<std::path::PathBuf, BadCwd> {
+    let canonical = root.join(rel).canonicalize().map_err(BadCwd::Unreadable)?;
+    let canonical_root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    let tmp = crate::platform::temp_dir();
+    let canonical_tmp = tmp.canonicalize().unwrap_or(tmp);
+    if canonical.starts_with(canonical_root) || canonical.starts_with(canonical_tmp) {
         Ok(canonical)
     } else {
-        Ok(root.to_path_buf())
+        Err(BadCwd::Escapes(canonical))
     }
+}
+
+const CWD_WITHIN: &str = "The cwd must be a subdirectory within the project, or a path under the \
+                          platform temp directory.";
+
+/// The hint for a `cwd` at `dir`, outside the project: the call that runs there. In a repository
+/// that is a `workspace` pin on its top level. Outside one it is a leading `cd`, because a pin makes
+/// a project of its folder. A `--locked-project` server ignores the pin and gets neither.
+pub(super) fn outside_project_hint(dir: &Path) -> String {
+    if crate::tools::invocation_context::locked_project_root().is_some() || !dir.is_dir() {
+        return CWD_WITHIN.to_string();
+    }
+    let top = git2::Repository::discover(dir)
+        .ok()
+        .and_then(|repo| repo.workdir().and_then(|w| w.canonicalize().ok()));
+    let quoted = |path: &Path| json!(crate::util::fs::to_forward_slash(path)).to_string();
+    if let Some((top, below)) = top
+        .as_deref()
+        .and_then(|top| Some((top, dir.strip_prefix(top).ok()?)))
+    {
+        let cwd = if below.as_os_str().is_empty() {
+            "no cwd".to_string()
+        } else {
+            format!("cwd={}", quoted(below))
+        };
+        return format!("Run it there: pass workspace={} and {cwd}.", quoted(top));
+    }
+    match crate::util::text::shell_quote(&crate::util::fs::to_forward_slash(dir)) {
+        Some(word) => format!(
+            "It is in no git repository: start the command with `cd {word} &&` and pass no cwd."
+        ),
+        None => CWD_WITHIN.to_string(),
+    }
+}
+
+fn resolve_work_dir(root: &Path, cwd_param: Option<&str>) -> anyhow::Result<std::path::PathBuf> {
+    let Some(rel) = cwd_param else {
+        return Ok(root.to_path_buf());
+    };
+    contained_cwd(root, rel).map_err(|bad| match bad {
+        BadCwd::Unreadable(e) => RecoverableError::with_hint(
+            format!("cwd '{}' is not a valid directory: {}", rel, e),
+            "Provide a relative path to an existing subdirectory of the project.",
+        )
+        .into(),
+        BadCwd::Escapes(dir) => RecoverableError::with_hint(
+            format!("cwd '{}' escapes project root", rel),
+            outside_project_hint(&dir),
+        )
+        .into(),
+    })
 }
 
 /// Refuse a command that would work in a half-made worktree ([`half_made_worktree`]): in `work_dir`,
@@ -889,7 +932,11 @@ pub(crate) async fn run_command_inner(
     // `git reset --hard` there would reach the main checkout with this reason never shown. A `cwd`
     // that does not resolve gets its own refusal at step 4.
     if !buffer_only && !acknowledge_risk {
-        if let Ok(work_dir) = resolve_work_dir(root, cwd_param) {
+        let work_dir = match cwd_param {
+            Some(rel) => contained_cwd(root, rel).ok(),
+            None => Some(root.to_path_buf()),
+        };
+        if let Some(work_dir) = work_dir {
             refuse_half_made_worktree(resolved_command, &work_dir)?;
         }
     }
