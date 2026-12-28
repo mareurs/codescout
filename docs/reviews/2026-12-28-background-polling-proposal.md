@@ -1,6 +1,6 @@
 # Proposal: an answer at the poll for a main agent that waits on its own background job
 
-**Status:** draft for the operator. Not a decision. It changes no ADR, guide, tracker or code.
+**Status:** draft for the operator. It changes no ADR, guide, tracker or code. One point is agreed: on 2026-12-28 the operator chose to raise the watcher limit from 30 to 120 minutes (section 6a), as a separate task. The rest is not decided.
 **Date:** 2026-12-28 · **Base:** codescout `b69f6cf70`, claude-plugins `5cba457c`
 **Question:** when the main agent waits in a foreground `run_command` on a background job that it started itself, should the answer say "you can end the turn, a wake is armed"?
 
@@ -8,11 +8,11 @@
 
 ## Summary for the operator
 
-**Recommendation: keep the current guidance now. Do not re-serve the background-start section, and do not ship an answer at the poll yet. If polling is worth fixing, the next step is a silent measurement in the companion.**
+**Recommendation: keep the current guidance now. Do not re-serve the background-start section, and do not ship an answer at the poll yet. Raise the watcher limit from 30 to 120 minutes first (agreed, section 6a). If polling is still worth fixing after that, the next step is a silent measurement in the companion.**
 
 1. **The polling is real, but uneven.** The recorded limit is 5 polls per 100 background starts. The pooled rate is 9.7. This repository's journal gives 2.9; the second journal gives 12.5. All 115 counted polls are recorded as main-agent calls, in 34 sessions, with at most 20 in one.
 2. **Crossing the limit does not prove the recorded remedy.** The bug that set the limit also compared the remedy: 0.5 polls per 100 starts without the section, 0.8 with it. That comparison was not randomised, and polling was near zero then. It shows no benefit, and it cannot rule one out at today's rate.
-3. **"Armed" can be observed. "Will be delivered" cannot.** Jobs of 30 minutes or longer often lost their end wake (43 of 56), `claude -p` gets none, and 6 to 7% of main-session starts had no wake for an unknown reason.
+3. **"Armed" can be observed. "Will be delivered" cannot.** `claude -p` gets no wake, and 6 to 7% of main-session starts had none for an unknown reason (measured 2026-12-20). In November, 43 of 56 jobs of 30 minutes or longer lost their end wake; in this week's records none did.
 4. **The reach is limited.** Only 28% of the main agent's own-job waits name a handle (105 of 374). A line that arrives after the poll cannot save the first wait.
 5. **If something is built later,** the best form is one line from the companion's Claude Code mod, after the poll. A refusal is the worst.
 
@@ -128,7 +128,7 @@ Those 10 polls, in 5 sessions:
 
 **Armed is not delivered:**
 
-- Of armed jobs shorter than 30 minutes, all 833 have a claimed end wake. Of those that ran 30 minutes or longer, **43 of 56 ended with none**; the issue traces this to no read of the handle after the "still running" wake. "Claimed" is the watcher's own mark, not proof that the agent saw it (`docs/issues/2026-11-11-background-job-past-30-minutes-loses-its-end-wake-unless-the-handle-is-read-after-the-heartbeat.md`).
+- Of armed jobs shorter than 30 minutes, all 833 have a claimed end wake. Of those that ran 30 minutes or longer, **43 of 56 ended with none**; the issue traces this to no read of the handle after the "still running" wake. That was measured on 2026-11-11, before the texts and the safety net were fixed. In the records on this machine on 2026-12-28 (all projects, oldest from 2026-12-23), all 94 armed jobs of 30 minutes or longer have a claimed end. A claim can come from the watcher or from the safety net at the next prompt; the records do not say which. "Claimed" is the watcher's own mark, not proof that the agent saw it (`docs/issues/2026-11-11-background-job-past-30-minutes-loses-its-end-wake-unless-the-handle-is-read-after-the-heartbeat.md`).
 - In transcripts, 203 of 3,155 main-session starts (6.4%) and 77 of 1,089 (7.1%) had no wake. All but one were in files that got other wakes, so an absent hook is an unlikely cause. The real cause is unknown (the bug behind BL-89).
 - In `claude -p` and the Agent SDK a wake is a stated non-goal, because Claude Code kills async hooks at teardown (`docs/superpowers/specs/2026-10-29-background-job-wake-design.md`, Non-goals). There, "end the turn" can end the run before the result is read.
 
@@ -181,6 +181,37 @@ The honest sentence is therefore "a watcher for this job is running", not "you w
 
 **Evidence:** `spawn_background_command` in `src/tools/run_command/inner.rs`; `envelope_keys` in `src/tools/run_command/mod.rs`; `SECTION_WAIVERS` in `src/prompts/mod.rs`; `rearmTarget` and `watch` in claude-plugins `codescout-companion/hooks/wake-on-job-end.mjs`; the entries linked in section 2.
 
+## 6a. Agreed: raise the watcher limit from 30 to 120 minutes
+
+**Why.** At 30 minutes the watcher wakes the session only to say "still running", and the session must then read the handle once to get another watcher. A higher limit removes that extra turn and that rule for most long jobs. It does not repair the 6 to 7% of missing wakes, and it does not address polling as such: 9 of this repository's 10 polls were on jobs younger than 30 minutes.
+
+**How many jobs.** Finished job records on this machine, 2026-12-28, all projects:
+
+| Duration | All | Armed (a watcher was attached) |
+|---|---|---|
+| Under 30 minutes | 949 | 720 |
+| 30 to 120 minutes | 117 | 90 |
+| 120 minutes or longer | 4 | 4 |
+
+So 90 of the 94 armed long jobs would end while the first watcher still runs.
+
+**An earlier choice.** The issue of 2026-11-11 left the default alone on purpose: a higher limit only moves the edge, and jobs of up to 770 minutes existed. The table shows that few jobs now pass 120 minutes. The re-arm rule stays for those.
+
+**What must change, as a separate task:**
+
+| Where | Change |
+|---|---|
+| claude-plugins `codescout-companion/hooks/hooks.json:75` | The hook `timeout` must be **above** 7,200 s, for example 7,500. Claude Code kills the watcher at the timeout, before it can say "still running" |
+| `codescout-companion/hooks/wake-on-job-end.mjs:140-148` | Default 1,800 to 7,200 s; cap 7,000 to a value between 7,200 and the timeout |
+| `codescout-companion/background-wake/engine.mjs:6,14` | The same default and cap for the `v1` engine |
+| `codescout-companion/hooks/wake-missed-jobs.mjs:141` and the tests of all three | Texts and expected values that name 30 minutes, 1,800 or 7,000 |
+| `src/tools/run_command/inner.rs:326` and `src/tools/run_command/tests.rs:2094-2098` | "30 minutes" in the start answer and its test |
+| Box `context-engineering/composition`, segments `bg-job-step-end-turn` and `bg-no-wake-foreign-process` | "30 minutes" in the guide text |
+
+**What gets worse.** A job that hangs is reported after 2 hours, not after 30 minutes. One idle watcher process per job lives up to four times longer. While old and new versions run side by side, the start answer and the watcher can name different limits.
+
+**Check before release.** Only a `timeout` of 7,200 s was tried, and no test near that length is recorded. Run one real job of about 100 minutes and one that passes 120. The first must wake the session at its end; the second must bring the "still running" wake, not silence. If Claude Code refuses a timeout above 7,200 s, use 7,000 s (about 116 minutes): in these records that covers nearly the same jobs.
+
 ## 7. What to measure before any rollout
 
 Each step needs the operator's word. The limits are proposals, not measured values.
@@ -215,6 +246,7 @@ With 6 to 7% of starts known to get no wake, the second limit will probably fail
 ## 8. Limits of this review
 
 - The second journal's counts, the slow-call cohort and the subagent figures were supplied, not re-derived. The labels of that cohort ("wait", "repeat") were checked only by their author. This repository's counts are small (10 polls, 5 sessions).
+- The job records of section 6a are a live cache of about five days. They include jobs of every project, and those with no watcher, such as a subagent's.
 - The hook and mod behaviour was read from source, not run. Not tested: whether the mod can add a line to a `run_command` answer without disturbing the re-arm, and how `claude -p` behaves on the current Claude Code version.
-- An independent reviewer read the first draft against the source and recounted this repository's figures. This version includes its corrections and the coordinator's split by journal. It was not reviewed a second time.
+- An independent reviewer read the first draft against the source and recounted this repository's figures. This version includes its corrections and the coordinator's split by journal. It was not reviewed a second time, and section 6a was written after that review.
 - No model trial and no live change was made.
