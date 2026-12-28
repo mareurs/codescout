@@ -1190,6 +1190,39 @@ async fn a_linked_worktree_member_keeps_explicit_search_fallback_and_memory_own_
     .await;
     assert_eq!(out, json!("ok"), "{out}");
     assert_eq!(anchors, vec![LIVE], "{out}");
+
+    // Even when `wt`'s own main checkout has NO chunks while `outer` holds chunks under `wt/`,
+    // an explicit `project_id="wt"` memory write must stay on `wt`'s own checkout and take no
+    // anchors from `outer` (kills flipping `keep_member_worktree_on_own_index` to `false`).
+    let outer_only_dir = tempfile::tempdir().unwrap();
+    let outer_only_store = Arc::new(SqliteVecCodeStore::at(outer_only_dir.path().to_path_buf()));
+    seed_project(
+        &outer_only_store,
+        "outer",
+        "wt/src/outer.rs",
+        "rust",
+        vec![1.0, 0.0, 0.0],
+    )
+    .await;
+    let ctx_outer_only = ctx_for(&ws).await;
+    let client = client_with_store_and_embedder(outer_only_store, Arc::new(ConstEmbedder), Some(3));
+    let (out, anchors) = write_topic_in(
+        client,
+        &ctx_outer_only,
+        &keys.own,
+        json!({
+            "action": "write",
+            "topic": "wt-unindexed-own",
+            "project_id": "wt",
+            "content": "Linked worktree member with no main index yet."
+        }),
+    )
+    .await;
+    assert_eq!(out, json!("ok"), "{out}");
+    assert!(
+        anchors.is_empty(),
+        "a linked-worktree member must not pull anchors from the outer workspace: {anchors:?}"
+    );
 }
 
 /// On `sqlite-vec` (per-root stores under `<root>/.codescout/embeddings`, no shared
@@ -1350,9 +1383,11 @@ async fn a_focused_member_reads_the_workspace_roots_sqlite_vec_store_per_root() 
     assert_eq!(own_anchors, vec!["own.py"], "{out}");
 }
 
-/// A git submodule workspace (`.git` file pointing at `../.git/modules/sub`) is its own
-/// repository, not a linked worktree of the superproject: neither `search_by_description` nor
-/// `find_semantic_anchors` may adopt the superproject's index name or leak its chunks.
+/// A git submodule workspace (`.git` file pointing at `<super>/.git/modules/sub`):
+/// - `find_semantic_anchors` uses strict `worktree_main_root`, so a memory write in the
+///   submodule's member never adopts the superproject's index name or leaks its chunks;
+/// - `search_by_description` matches `project_sync` / `search_index` (`detect_worktree_info`),
+///   so an existing submodule index under `<super>@sub` remains searchable with no regression.
 #[tokio::test]
 async fn a_submodule_workspace_never_adopts_its_superprojects_index() {
     let dir = tempfile::tempdir().unwrap();
@@ -1368,8 +1403,8 @@ async fn a_submodule_workspace_never_adopts_its_superprojects_index() {
 
     std::fs::create_dir_all(sub_root.join(".codescout")).unwrap();
     // Use an absolute gitdir pointing into the superproject's `.git/modules/sub` so
-    // `detect_worktree_info` would resolve `main_repo = Some(super_root)` while
-    // `worktree_main_root` rejects it as a submodule.
+    // `detect_worktree_info` resolves `main_repo = Some(super_root)` (matching `project_sync`
+    // and `search_index`) while `worktree_main_root` rejects it as a submodule.
     std::fs::write(
         sub_root.join(".git"),
         format!(
@@ -1391,8 +1426,9 @@ async fn a_submodule_workspace_never_adopts_its_superprojects_index() {
     .unwrap();
     std::fs::write(sub_root.join("worker/app.py"), "def f(): pass\n").unwrap();
 
-    // Superproject is indexed under `"super"` (including a path under `worker/`) with no owner
-    // record (`lite = true` / unowned), while `"sub"` and `"worker"` have no index.
+    // Superproject is indexed under `"super"`, and `project_sync` wrote the submodule's own
+    // chunks under `"super@sub"` with `.codescout/index-state.json`; `"sub"` and `"worker"` have
+    // no separate index.
     let store = Arc::new(SqliteVecCodeStore::at(dir.path().join("store")));
     seed_project(
         &store,
@@ -1402,19 +1438,37 @@ async fn a_submodule_workspace_never_adopts_its_superprojects_index() {
         vec![1.0, 0.0, 0.0],
     )
     .await;
+    seed_project(
+        &store,
+        "super@sub",
+        "worker/app.py",
+        "python",
+        vec![1.0, 0.0, 0.0],
+    )
+    .await;
+    crate::retrieval::index_state::write_index_state_with_dirty(
+        &sub_root,
+        &["worker/app.py".to_string()],
+        crate::retrieval::index_state::ModelStamp::Preserve,
+        &[],
+    )
+    .unwrap();
 
     let ctx = ctx_for(&sub_root).await;
 
+    // `search_by_description(project_id="worker")` still finds the submodule's `super@sub` chunk.
     let client = client_with_store_and_embedder(store.clone(), Arc::new(ConstEmbedder), Some(3));
     let input = json!({ "query": "anything", "project_id": "worker" });
     let prepared = prepare(&input, &ctx).await.unwrap();
     let out = execute(&input, &ctx, &client, prepared).await.unwrap();
     assert!(
-        files(&out).is_empty(),
-        "submodule search must never read superproject chunks: {out}"
+        files(&out).contains(&"worker/app.py".to_string()),
+        "submodule search must still find its own super@sub chunks: {out}"
     );
-    assert!(out.get("scope_note").is_none(), "{out}");
+    assert!(out["scope_note"].is_string(), "{out}");
 
+    // Memory write in the submodule's `worker` member never adopts `"super"` or leaks
+    // `worker/super_secret.py`.
     let client = client_with_store_and_embedder(store, Arc::new(ConstEmbedder), Some(3));
     let (out, anchors) = write_topic_in(
         client,

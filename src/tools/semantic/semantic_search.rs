@@ -1174,10 +1174,17 @@ pub(crate) async fn root_index_scope_for(
         .split('/')
         .filter(|part| !matches!(*part, "" | "."));
     let is_root = dir_parts.clone().next().is_none();
-    // `worktree_main_root` (not `detect_worktree_info`): rejects git submodules
-    // (`gitdir: ../.git/modules/<sub>`) so a submodule workspace never adopts its
-    // superproject's index identity.
-    let main_repo = crate::util::path_security::worktree_main_root(&workspace_root);
+    // `search_by_description` (`allow_unindexed_worktree_root == true`) matches `project_sync`
+    // and `search_index` by using `detect_worktree_info` (which includes git submodules whose
+    // index lives under `<super>@<sub>`), preserving existing submodule member search behavior.
+    // `find_semantic_anchors` (`allow_unindexed_worktree_root == false`) queries `root_id`
+    // directly with no delta overlay, so it uses strict `worktree_main_root` (which rejects git
+    // submodules) and never adopts a superproject's index identity.
+    let main_repo = if query.allow_unindexed_worktree_root {
+        crate::prompts::detect_worktree_info(&workspace_root).and_then(|info| info.main_repo)
+    } else {
+        crate::util::path_security::worktree_main_root(&workspace_root)
+    };
     let root_id = match &main_repo {
         Some(main) => crate::retrieval::sync::worktree_ids(main, &workspace_root).0,
         None => match crate::config::project::ProjectConfig::load_or_default(&workspace_root) {
