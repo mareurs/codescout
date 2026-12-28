@@ -10176,6 +10176,8 @@ EOF"#;
     #[test]
     fn door_shell_refusal_rows_shared_with_the_companion_guard() {
         let rows: &[(&str, Option<&str>)] = &[
+            // a here-string with a quoted word is no opener, so K is set before the tail
+            ("cat <<<'x'; K=1; codescout call doc \"{$K}\"", None),
             // a body line that ends in a backslash before the terminator
             ("codescout call doc - <<EOF\nfoo \\\nEOF\n`date`\nEOF", Some("UnquotedHeredoc")),
             // the same with <<-
@@ -10373,6 +10375,10 @@ EOF"#;
             let (_, got) = door_shell_refusal(cmd).expect("a refusal");
             assert_eq!(got, live, "command {cmd:?}");
         }
+        // The old gate alone still flags a bare heredoc with nothing to expand.
+        let harmless = "codescout call doc - <<EOF\nbody\nEOF";
+        assert!(door_shell_hazard(harmless).is_some());
+        assert_eq!(door_shell_refusal(harmless), None);
         // The old gate passes an opener split right after `<<`; the exemption alone would not.
         let split = "codescout call doc - <<\\\nEOF\n`date`\nEOF";
         assert_eq!(door_shell_refusal(split), None);
