@@ -11,7 +11,7 @@ status_since: 2026-12-18
 
 **Phase:** 3. **Bug:** [[2026-12-01-sessions-poll-background-jobs-although-a-wake-hook-exists]]
 
-**Next:** The operator decides on the fallback, a line from the hook at the start of a job; if it is built, try it on the 5.6 models. The measurement is done (below) and the close rule is not met for the latest window. The rule was: 200 or more paired starts, clean wake flow above 72%, early reads below 47 per 523 starts.
+**Next:** Count again, free of charge, when about 200 more background jobs ran on the 5.6 models; look from 2027-01-05. Run `cost.py` and `by_model.py` in `docs/evals/data/2026-12-28-bl-89-wake-flow/` on the new days. Act only if polls take more than 5% of the tokens of main sessions; a line at the start of a job is then the first thing to try, on the 5.6 models. **Decided by the operator, 2026-12-28:** until then no paid trial and no new line. The old close rule (200 or more paired starts, clean wake flow above 72%, early reads below 47 per 523 starts) is not met for Dec 21..26.
 
 **Status note:** triaged 2026-12-18, cleanup run 1. Evidence: A rate, not a code defect; the fix shipped 2026-11-10 (22cc87a0f) and its effect is unmeasured.
 
@@ -21,6 +21,6 @@ status_since: 2026-12-18
 
 **2026-12-28, by model** (same file, 1,952 jobs from Nov 28 to Dec 27): a job was polled before its wake in 120 of 1,756 starts of the 5.5 models (7%) and in 68 of 189 of the 5.6 models (36%, 9 of 11 sessions). Claude Code changed version with the model, so the cause is not separated. Only a paid controlled run could do that.
 
-**2026-12-28, cost** (same file): requests that held a poll were 0.3% of all requests of main sessions in Dec 14..19 and 3.6% in Dec 21..26, with 4.2% of the cache reads and 4.7% of the output tokens. Recommendation, not decided: no paid trial and no new line now; count again after about 200 more jobs on the 5.6 models, and act if polls take more than 5% of the tokens.
+**2026-12-28, cost** (same file): requests that held a poll were 0.3% of all requests of main sessions in Dec 14..19 and 3.6% in Dec 21..26, with 4.2% of the cache reads and 4.7% of the output tokens. The operator's decision on it is under Next.
 
 **Also open:** two older texts still treat the missing wakes as unexplained: `docs/reviews/2026-12-28-background-polling-proposal.md` (summary point 3, sections 4 and 7) and the script entries of [[promoting-the-background-job-wake-hook-and-how-to-measure-it]]. Add one line to each that cites the result above.
