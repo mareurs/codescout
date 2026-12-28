@@ -1279,6 +1279,141 @@ impl Agent {
         }
         Ok(())
     }
+
+    /// Activate `workspace_root` and focus its non-root member at `member_root` in one atomic step
+    /// (clearing any lost-default state and writing the member + workspace to the slot once).
+    /// Returns `Ok(false)` without mutating state if `member_root` is not a discovered non-root
+    /// member of `workspace_root`.
+    pub async fn activate_member_in_workspace(
+        &self,
+        workspace_root: PathBuf,
+        member_root: &Path,
+    ) -> Result<bool> {
+        let workspace_root = existing_project_dir(workspace_root, "project root")?;
+        let res = Self::load_project_resources(&workspace_root).await?;
+        let member = res.discovered.iter().find_map(|dp| {
+            if dp.relative_root == Path::new(".") {
+                return None;
+            }
+            let abs = workspace_root.join(&dp.relative_root);
+            let canonical = std::fs::canonicalize(&abs).ok()?;
+            (canonical == member_root).then(|| (dp.id.clone(), dp.relative_root.clone(), abs))
+        });
+        let Some((member_id, relative_root, abs_root)) = member else {
+            return Ok(false);
+        };
+
+        // Load member resources outside any lock, sharing construction with
+        // `activate_within_workspace` so the two paths cannot drift.
+        existing_project_dir(abs_root.clone(), "sub-project root")?;
+        let fresh_member_lock = write_guard::open_lock_file(&abs_root)
+            .with_context(|| format!("failed to open write.lock for {}", abs_root.display()))?;
+        let mut active = Self::load_member_active_project(
+            &workspace_root,
+            &member_id,
+            &relative_root,
+            abs_root.clone(),
+            fresh_member_lock,
+        )?;
+
+        {
+            let mut inner = self.inner.write().await;
+            let existing_member_locks = inner.workspaces.values().find_map(|ws| {
+                ws.projects.iter().find_map(|p| match &p.state {
+                    ProjectState::Activated(ap) if ap.root.as_path() == abs_root.as_path() => {
+                        Some((
+                            ap.write_lock.clone(),
+                            ap.file_lock.clone(),
+                            ap.dirty_files.clone(),
+                        ))
+                    }
+                    _ => None,
+                })
+            });
+            if let Some((write_lock, file_lock, dirty_files)) = existing_member_locks {
+                active.write_lock = write_lock;
+                active.file_lock = file_lock;
+                active.dirty_files = dirty_files;
+            }
+
+            let mut ws = inner.build_workspace(&workspace_root, res);
+            if let Some(project_mut) = ws
+                .projects
+                .iter_mut()
+                .find(|p| p.discovered.id == member_id)
+            {
+                project_mut.state = ProjectState::Activated(Box::new(active));
+                ws.focused = Some(member_id);
+            } else {
+                return Ok(false);
+            }
+
+            if inner.home_root.is_none() {
+                inner.home_root = Some(workspace_root.clone());
+            }
+            inner.workspaces.clear();
+            inner.workspaces.insert(workspace_root.clone(), ws);
+            inner.default_workspace_root = Some(workspace_root);
+            inner.project_explicitly_activated = true;
+            self.default_chosen(&inner.downgrade());
+        }
+        Ok(true)
+    }
+
+    /// Build an [`ActiveProject`] for a workspace project (typically a non-root member) using the
+    /// workspace-scoped memory directory and member id. Shared by
+    /// [`Self::activate_member_in_workspace`] and [`Self::activate_within_workspace`] so the two
+    /// activation paths cannot drift apart.
+    fn load_member_active_project(
+        workspace_root: &Path,
+        project_id: &str,
+        relative_root: &Path,
+        abs_root: PathBuf,
+        file_lock: Arc<std::fs::File>,
+    ) -> Result<ActiveProject> {
+        // Stamped BEFORE the read it describes so any concurrent edit triggers a reload.
+        let config_stamp = ConfigStamp::of(&abs_root);
+        let mut config = ProjectConfig::load_or_default(&abs_root)?;
+        // A non-root member is keyed by its workspace id, the one `list_projects` shows. The
+        // loader names it after its directory, which differs when a `[[project]]` entry
+        // declares another id, and then a search by that id finds nothing.
+        let member_id = (relative_root != Path::new(".")).then(|| project_id.to_string());
+        if let Some(id) = &member_id {
+            config.project.name = id.clone();
+        }
+        // Resolve through the workspace, NOT `MemoryStore::open(&abs_root)`. Every branch of the
+        // live `memory` tool — write included — routes through `member_memory_dir`, which places
+        // a non-root project's memories at `<workspace_root>/.codescout/projects/<id>/memories`.
+        // `private_memory` stays project-local because `.codescout/private-memories/` is
+        // gitignored by design.
+        // docs/issues/archive/2026-07-07-memory-tool-hides-project-memories-after-workspace-activate.md
+        let mem_dir =
+            crate::workspace::member_memory_dir(workspace_root, project_id, Some(relative_root));
+        let memory = MemoryStore::from_dir(mem_dir)?;
+        let private_memory = MemoryStore::open_private(&abs_root)?;
+        let registry_path = abs_root.join(".codescout").join("libraries.json");
+        let library_registry = LibraryRegistry::load(&registry_path).unwrap_or_default();
+        let head_sha = resolve_head_sha(&abs_root);
+        let has_git_remote = probe_has_git_remote(&abs_root);
+        Ok(ActiveProject {
+            root: abs_root,
+            config,
+            config_stamp,
+            config_load_error: None,
+            memory,
+            private_memory,
+            library_registry,
+            dirty_files: Arc::new(std::sync::Mutex::new(std::collections::HashSet::new())),
+            read_only: false,
+            head_sha,
+            has_git_remote,
+            write_lock: Arc::new(tokio::sync::Mutex::new(())),
+            file_lock,
+            session_write_roots: Arc::new(std::sync::Mutex::new(Vec::new())),
+            member_id,
+        })
+    }
+
     /// Load all lock-free I/O for a project root (config, memory, library
     /// registry, sub-project discovery, write-lock file). Shared by `activate`
     /// and `ensure_resident`; the products are assembled into a `Workspace`
@@ -2105,58 +2240,13 @@ impl Agent {
             return Ok(());
         }
 
-        // Load config, memory, library registry for the sub-project
-        let mut config = ProjectConfig::load_or_default(&abs_root)?;
-        // A non-root member is keyed by its workspace id, the one `list_projects` shows. The
-        // loader names it after its directory, which differs when a `[[project]]` entry
-        // declares another id, and then a search by that id finds nothing.
-        let member_id = (relative_root.as_path() != Path::new(".")).then(|| project_id.to_string());
-        if let Some(id) = &member_id {
-            config.project.name = id.clone();
-        }
-        // Resolve through the workspace, NOT `MemoryStore::open(&abs_root)`. Every
-        // branch of the live `memory` tool — write included — routes through
-        // `Workspace::memory_dir_for_project`, which places a non-root project's
-        // memories at `<workspace_root>/.codescout/projects/<id>/memories`. Opening
-        // the sub-project root instead reads `<abs_root>/.codescout/memories`, a
-        // directory nothing writes to; and `MemoryStore` creates its directory on
-        // open, so the miss also left an empty one behind corroborating itself. The
-        // two resolve to the same path for the root project (`relative_root == "."`),
-        // which is why this only ever surfaced on sub-projects and why two verify-open
-        // passes against the home project could not clear it.
-        //
-        // `private_memory` deliberately stays project-local: the memory tool reads
-        // private topics from `p.private_memory` on BOTH surfaces, so they already
-        // agree, and `.codescout/private-memories/` is gitignored by design.
-        //
-        // docs/issues/archive/2026-07-07-memory-tool-hides-project-memories-after-workspace-activate.md
-        let memory = MemoryStore::from_dir(ws.memory_dir_for_project(project_id))?;
-        let private_memory = MemoryStore::open_private(&abs_root)?;
-        let registry_path = abs_root.join(".codescout").join("libraries.json");
-        let library_registry = LibraryRegistry::load(&registry_path).unwrap_or_default();
-        let head_sha = resolve_head_sha(&abs_root);
-
-        let active = ActiveProject {
-            root: abs_root.clone(),
-            config,
-            // This path reuses a config already resolved above rather than reading
-            // one, so the stamp is taken here. Any write since that resolve leaves a
-            // NEWER file than this stamp describes, which the next gated call sees as
-            // a difference and reloads — the safe direction.
-            config_stamp: ConfigStamp::of(&abs_root),
-            config_load_error: None,
-            memory,
-            private_memory,
-            library_registry,
-            dirty_files: Arc::new(std::sync::Mutex::new(std::collections::HashSet::new())),
-            read_only: false,
-            head_sha,
-            has_git_remote: probe_has_git_remote(&abs_root),
-            write_lock: Arc::new(tokio::sync::Mutex::new(())),
+        let active = Self::load_member_active_project(
+            &ws.root,
+            project_id,
+            &relative_root,
+            abs_root,
             file_lock,
-            session_write_roots: Arc::new(std::sync::Mutex::new(Vec::new())),
-            member_id: member_id.clone(),
-        };
+        )?;
 
         // Promote in-place
         let project_mut = ws

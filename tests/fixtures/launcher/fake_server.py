@@ -142,6 +142,13 @@ def main():
                 else:
                     send(yes)
         elif word and BEHAVIOUR != "no_word":
+            die_flag = LOG + ".die_on_word"
+            if os.path.exists(die_flag):
+                try:
+                    os.unlink(die_flag)
+                except FileNotFoundError:
+                    pass
+                os._exit(9)
             wait = {"slow_word": 0.5, "late_word": 4}.get(BEHAVIOUR)
             if wait:
                 later(wait, take_word, request)

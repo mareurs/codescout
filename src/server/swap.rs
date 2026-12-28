@@ -816,4 +816,693 @@ mod tests {
         let (_dir, server) = make_server().await;
         assert_eq!(release_in_status(&server).await, None);
     }
+
+    /// Creates a Cargo workspace layout with a root crate and named sub-crates.
+    fn make_workspace_dir(root: &Path, root_name: &str, members: &[&str]) -> PathBuf {
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(
+            root.join("Cargo.toml"),
+            format!("[package]\nname = \"{root_name}\"\nversion = \"0.1.0\"\n"),
+        )
+        .unwrap();
+        for member in members {
+            let m = root.join(member);
+            std::fs::create_dir_all(m.join("src")).unwrap();
+            std::fs::write(
+                m.join("Cargo.toml"),
+                format!("[package]\nname = \"{member}\"\nversion = \"0.1.0\"\n"),
+            )
+            .unwrap();
+            std::fs::write(m.join("note.txt"), format!("{root_name}/{member}")).unwrap();
+        }
+        root.canonicalize().unwrap()
+    }
+
+    #[tokio::test]
+    async fn non_absolute_activation_is_refused_while_default_project_is_lost() {
+        let dir = tempfile::tempdir().unwrap();
+        let a_root = make_workspace_dir(&dir.path().join("a"), "a", &["api"]);
+        let b_root = make_workspace_dir(&dir.path().join("b"), "b", &["api"]);
+        let b_api = b_root.join("api").canonicalize().unwrap();
+        let server = super::super::test_support::make_server_at(&a_root).await;
+
+        let params = json!({
+            "died_at": SWAPPED_AT,
+            "served_before": false,
+            "moved": {"to": b_api},
+            "moved_workspace": b_root,
+        });
+        take_over(&server, Some(params)).await.unwrap();
+
+        // Bare ids AND relative paths ("./api", "api/", ".\\api", ".") are all refused, leaving
+        // the default project lost and the start project intact.
+        for non_abs in ["api", "missing", "./api", "api/", ".\\api", "."] {
+            let blocks = call(
+                &server,
+                "workspace",
+                json!({"action": "activate", "path": non_abs}),
+            )
+            .await;
+            let body: Value = serde_json::from_str(&blocks[0]).unwrap();
+            let err = body["error"].as_str().unwrap();
+            let hint = body["hint"].as_str().unwrap();
+            assert!(
+                err.contains(&format!("activating \"{non_abs}\" was refused")),
+                "{non_abs}: {body}"
+            );
+            assert!(
+                hint.contains(&format!("path=\"{}\"", b_api.display())),
+                "{non_abs}: {body}"
+            );
+            assert!(
+                hint.contains(&format!("path=\"{}\"", a_root.display())),
+                "{non_abs}: {body}"
+            );
+            assert!(
+                server.agent.default_is_lost(),
+                "{non_abs} must not clear lost state"
+            );
+            assert_eq!(
+                server.agent.project_root().await.as_deref(),
+                Some(a_root.as_path())
+            );
+        }
+
+        // An unrooted subagent calling `workspace(action="activate", ...)` with relative paths
+        // (".", "api", "./api") is ALSO refused and must NOT pin itself to start workspace `a`.
+        let subagent = "sess-1/sub-rel-activate";
+        for non_abs in [".", "api", "./api", "src"] {
+            let blocks = call(
+                &server,
+                "workspace",
+                json!({
+                    "action": "activate",
+                    "path": non_abs,
+                    "dev.codescout.mcp/agentId": subagent,
+                }),
+            )
+            .await;
+            let body: Value = serde_json::from_str(&blocks[0]).unwrap();
+            let err = body["error"].as_str().unwrap();
+            let hint = body["hint"].as_str().unwrap();
+            assert!(
+                err.contains(&format!("activating \"{non_abs}\" was refused")),
+                "subagent {non_abs}: {body}"
+            );
+            assert!(hint.contains("workspace="), "subagent {non_abs}: {body}");
+            assert!(
+                !hint.contains("action=\"activate\""),
+                "subagent {non_abs}: {body}"
+            );
+            assert_eq!(
+                server.agent.principal_root(subagent).await,
+                None,
+                "subagent {non_abs} must not pin to start workspace"
+            );
+            assert!(server.agent.default_is_lost());
+        }
+
+        // Full path still recovers cleanly.
+        call(
+            &server,
+            "workspace",
+            json!({"action": "activate", "path": b_api}),
+        )
+        .await;
+        assert!(!server.agent.default_is_lost());
+        assert_eq!(
+            server.agent.project_root().await.as_deref(),
+            Some(b_api.as_path())
+        );
+    }
+
+    #[tokio::test]
+    async fn relative_workspace_pin_is_refused_while_default_project_is_lost() {
+        let dir = tempfile::tempdir().unwrap();
+        let a_root = make_workspace_dir(&dir.path().join("a"), "a", &["api"]);
+        let b_root = make_workspace_dir(&dir.path().join("b"), "b", &["api"]);
+        std::fs::write(b_root.join("note.txt"), "from-b-root").unwrap();
+        let b_api = b_root.join("api").canonicalize().unwrap();
+        let server = super::super::test_support::make_server_at(&a_root).await;
+
+        let params = json!({
+            "died_at": SWAPPED_AT,
+            "served_before": false,
+            "moved": {"to": b_api},
+            "moved_workspace": b_root,
+        });
+        take_over(&server, Some(params)).await.unwrap();
+
+        // 1. Relative `workspace=` pin on normal tools (`read_file`, `create_file`) is refused
+        //    and creates no file in start workspace `a`, leaving `default_is_lost()` true.
+        for rel_ws in [".", "./api", "api"] {
+            let read = call(
+                &server,
+                "read_file",
+                json!({"path": "note.txt", "workspace": rel_ws}),
+            )
+            .await;
+            let body: Value = serde_json::from_str(&read[0]).unwrap();
+            assert!(
+                body["error"]
+                    .as_str()
+                    .unwrap()
+                    .contains(&format!("workspace=\"{rel_ws}\" was refused")),
+                "read {rel_ws}: {body}"
+            );
+            let write = call(
+                &server,
+                "create_file",
+                json!({"path": "stray.txt", "content": "x", "workspace": rel_ws}),
+            )
+            .await;
+            let wbody: Value = serde_json::from_str(&write[0]).unwrap();
+            assert!(
+                wbody["error"]
+                    .as_str()
+                    .unwrap()
+                    .contains(&format!("workspace=\"{rel_ws}\" was refused")),
+                "write {rel_ws}: {wbody}"
+            );
+            assert!(!a_root.join("stray.txt").exists());
+            assert!(server.agent.default_is_lost());
+        }
+
+        // Absolute `workspace=` pin succeeds while leaving `default_is_lost()` true.
+        let abs_read = call(
+            &server,
+            "read_file",
+            json!({"path": "note.txt", "workspace": b_root}),
+        )
+        .await;
+        assert!(abs_read[0].contains("from-b-root"), "{}", abs_read[0]);
+        assert!(server.agent.default_is_lost());
+
+        // 2. Unrooted subagent passing relative `workspace="."` on `workspace(action="activate")`
+        //    is refused and does NOT pin itself to start workspace `a`.
+        let subagent = "sess-1/sub-rel-pin";
+        let sub_refused = call(
+            &server,
+            "workspace",
+            json!({
+                "action": "activate",
+                "path": ".",
+                "workspace": ".",
+                "dev.codescout.mcp/agentId": subagent,
+            }),
+        )
+        .await;
+        let sbody: Value = serde_json::from_str(&sub_refused[0]).unwrap();
+        assert!(
+            sbody["error"]
+                .as_str()
+                .unwrap()
+                .contains("workspace=\".\" was refused"),
+            "{sbody}"
+        );
+        assert!(
+            sbody["hint"].as_str().unwrap().contains("workspace="),
+            "{sbody}"
+        );
+        assert_eq!(server.agent.principal_root(subagent).await, None);
+        assert!(server.agent.default_is_lost());
+
+        // Absolute `workspace="/b"` pin on subagent `activate(path=".", workspace="/b")` succeeds,
+        // pins the subagent to `/b` (not `/a`), and keeps `default_is_lost()` true.
+        let sub_ok = call(
+            &server,
+            "workspace",
+            json!({
+                "action": "activate",
+                "path": ".",
+                "workspace": b_root,
+                "dev.codescout.mcp/agentId": subagent,
+            }),
+        )
+        .await;
+        assert!(!sub_ok[0].contains("\"error\""), "{}", sub_ok[0]);
+        assert_eq!(
+            server.agent.principal_root(subagent).await.as_deref(),
+            Some(b_root.as_path())
+        );
+        assert!(server.agent.default_is_lost());
+    }
+
+    #[tokio::test]
+    async fn activating_lost_member_by_full_path_restores_parent_workspace_and_memories() {
+        let dir = tempfile::tempdir().unwrap();
+        let a_root = make_workspace_dir(&dir.path().join("a"), "a", &["sub"]);
+        let b_root = make_workspace_dir(&dir.path().join("b"), "b", &["api", "web"]);
+        let c_root = make_workspace_dir(&dir.path().join("c"), "c", &[]);
+        let a_sub = a_root.join("sub").canonicalize().unwrap();
+        let b_api = b_root.join("api").canonicalize().unwrap();
+
+        // Seed a workspace-scoped memory for member `api` of workspace `b` (the real location
+        // `Workspace::memory_dir_for_project` uses, NOT `b/api/.codescout/memories`).
+        let ws_mem_dir = b_root.join(".codescout/projects/api/memories");
+        std::fs::create_dir_all(&ws_mem_dir).unwrap();
+        std::fs::write(ws_mem_dir.join("arch.md"), "api workspace memory").unwrap();
+
+        let server = super::super::test_support::make_server_at(&a_root).await;
+        let took_b_api = || {
+            Some(json!({
+                "died_at": SWAPPED_AT,
+                "served_before": false,
+                "moved": {"to": b_api},
+                "moved_workspace": b_root,
+            }))
+        };
+
+        // 1. Following the refusal hint (`path="/b/api"`) restores workspace `/b` focused on `api`.
+        take_over(&server, took_b_api()).await.unwrap();
+        call(
+            &server,
+            "workspace",
+            json!({"action": "activate", "path": b_api}),
+        )
+        .await;
+        assert!(!server.agent.default_is_lost());
+        assert_eq!(
+            server.agent.default_workspace_root().await.as_deref(),
+            Some(b_root.as_path())
+        );
+        assert_eq!(
+            server.agent.project_root().await.as_deref(),
+            Some(b_api.as_path())
+        );
+        let mem_dir = server
+            .agent
+            .with_project(|p| Ok(p.memory.dir().to_path_buf()))
+            .await
+            .unwrap();
+        assert_eq!(mem_dir, ws_mem_dir);
+        assert!(
+            !b_api.join(".codescout/memories").exists(),
+            "must not create standalone member memory dir"
+        );
+        // The slot keeps both moved and moved_workspace.
+        let slot_path = server.rendezvous.lock().path().unwrap().to_path_buf();
+        let slot: Value =
+            serde_json::from_str(&std::fs::read_to_string(slot_path).unwrap()).unwrap();
+        assert_eq!(slot["moved"], json!({"to": b_api}));
+        assert_eq!(slot["moved_workspace"], json!(b_root));
+
+        // 2. Activating `/b` directly stays at `/b` root (NOT member `api`).
+        call(
+            &server,
+            "workspace",
+            json!({"action": "activate", "path": a_root}),
+        )
+        .await;
+        take_over(&server, took_b_api()).await.unwrap();
+        call(
+            &server,
+            "workspace",
+            json!({"action": "activate", "path": b_root}),
+        )
+        .await;
+        assert!(!server.agent.default_is_lost());
+        assert_eq!(
+            server.agent.project_root().await.as_deref(),
+            Some(b_root.as_path())
+        );
+
+        // 3. Activating `/a` (start project) or `/c` (third project) clears lost and focuses them.
+        for target in [&a_root, &c_root] {
+            take_over(&server, took_b_api()).await.unwrap();
+            call(
+                &server,
+                "workspace",
+                json!({"action": "activate", "path": target}),
+            )
+            .await;
+            assert!(!server.agent.default_is_lost());
+            assert_eq!(
+                server.agent.project_root().await.as_deref(),
+                Some(target.as_path())
+            );
+        }
+
+        // 4. Member of start workspace (`/a/sub`) restores focus within `/a` with workspace memories.
+        let a_sub_mem = a_root.join(".codescout/projects/sub/memories");
+        std::fs::create_dir_all(&a_sub_mem).unwrap();
+        call(
+            &server,
+            "workspace",
+            json!({"action": "activate", "path": a_root}),
+        )
+        .await;
+        take_over(
+            &server,
+            Some(json!({
+                "died_at": SWAPPED_AT,
+                "served_before": false,
+                "moved": {"to": a_sub},
+                "moved_workspace": a_root,
+            })),
+        )
+        .await
+        .unwrap();
+        call(
+            &server,
+            "workspace",
+            json!({"action": "activate", "path": a_sub}),
+        )
+        .await;
+        assert!(!server.agent.default_is_lost());
+        assert_eq!(
+            server.agent.default_workspace_root().await.as_deref(),
+            Some(a_root.as_path())
+        );
+        assert_eq!(
+            server.agent.project_root().await.as_deref(),
+            Some(a_sub.as_path())
+        );
+        let a_mem_dir = server
+            .agent
+            .with_project(|p| Ok(p.memory.dir().to_path_buf()))
+            .await
+            .unwrap();
+        assert_eq!(a_mem_dir, a_sub_mem);
+
+        // 5. If the lost member no longer exists, activating it errors and leaves default lost.
+        let gone_api = b_root.join("gone_api");
+        take_over(
+            &server,
+            Some(json!({
+                "died_at": SWAPPED_AT,
+                "served_before": false,
+                "moved": {"to": gone_api},
+                "moved_workspace": b_root,
+            })),
+        )
+        .await
+        .unwrap();
+        let missing = call(
+            &server,
+            "workspace",
+            json!({"action": "activate", "path": gone_api}),
+        )
+        .await;
+        assert!(missing[0].contains("not a directory"), "{}", missing[0]);
+        assert!(server.agent.default_is_lost());
+
+        // 6. Parent workspace error (e.g. corrupt `/b/.codescout/project.toml`) propagates and
+        // leaves default lost instead of silently opening `/b/api` standalone.
+        call(
+            &server,
+            "workspace",
+            json!({"action": "activate", "path": a_root}),
+        )
+        .await;
+        let b_toml_dir = b_root.join(".codescout");
+        std::fs::create_dir_all(&b_toml_dir).unwrap();
+        let b_toml = b_toml_dir.join("project.toml");
+        std::fs::write(&b_toml, "not valid toml = [[[").unwrap();
+        take_over(&server, took_b_api()).await.unwrap();
+        let err_res = server
+            .call_tool_by_name("workspace", json!({"action": "activate", "path": b_api}))
+            .await
+            .unwrap();
+        let err_text = err_res.content[0].as_text().unwrap().text.clone();
+        assert!(
+            err_text.contains(&b_toml.display().to_string())
+                && err_text.contains("could not be loaded"),
+            "expected parent project.toml load error, got: {err_res:?}"
+        );
+        assert!(
+            server.agent.default_is_lost(),
+            "parent workspace load error must keep default lost"
+        );
+        assert_eq!(
+            server.agent.default_workspace_root().await.as_deref(),
+            Some(a_root.as_path())
+        );
+        std::fs::remove_file(&b_toml).unwrap();
+
+        // 7. When parent workspace `/b` loads cleanly but no longer lists `api` as a member
+        // (`Ok(false)`), activation falls back to standalone `/b/api` and notes it in the response.
+        let b_ws_toml = b_toml_dir.join("workspace.toml");
+        std::fs::write(
+            &b_ws_toml,
+            "exclude_projects = [\"api\"]\n\n[workspace]\nname = \"b\"\n",
+        )
+        .unwrap();
+        take_over(&server, took_b_api()).await.unwrap();
+        let fallback = call(
+            &server,
+            "workspace",
+            json!({"action": "activate", "path": b_api}),
+        )
+        .await;
+        assert!(!server.agent.default_is_lost());
+        assert_eq!(
+            server.agent.default_workspace_root().await.as_deref(),
+            Some(b_api.as_path())
+        );
+        assert!(
+            fallback[0].contains("workspace_restore_note:")
+                && fallback[0].contains("no longer lists")
+                && fallback[0].contains("standalone"),
+            "expected standalone fallback note in activation text, got:\n{}",
+            fallback[0]
+        );
+        // Compact overflow summary also surfaces `workspace_restore_note` (M4).
+        let compact = Workspace
+            .format_compact(&json!({
+                "project": "api",
+                "moved": "every caller",
+                "memories": [],
+                "index": {"status": "not_indexed"},
+                "workspace_restore_note": "Previous parent workspace '/b' no longer lists '/b/api' as a member; opened as a standalone project.",
+            }))
+            .unwrap();
+        assert!(
+            compact.contains("⚠ Previous parent workspace '/b' no longer lists '/b/api'"),
+            "compact summary must include workspace_restore_note: {compact}"
+        );
+        std::fs::remove_file(&b_ws_toml).unwrap();
+    }
+
+    /// M1: When lost workspace B is nested inside start workspace A (e.g. `/A/B/api`),
+    /// `lost_member_workspace` must win over `focus_target` so workspace B is restored instead of
+    /// matching `/A/B/api` as a member of A.
+    #[tokio::test]
+    async fn nested_lost_workspace_member_restores_inner_workspace_not_outer_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let a_root = make_workspace_dir(&dir.path().join("a"), "a", &[]);
+        // Nest workspace `b` (with member `api`) inside `a`, with a distinct language or manifest
+        // so `a` discovers `a/b` or `a/b/api`. Using a python root in `a` and rust in `a/b/api`
+        // guarantees `a` discovers `a/b/api` as a member if not skipped!
+        let nested_b = a_root.join("b");
+        let nested_api = nested_b.join("api");
+        std::fs::create_dir_all(nested_api.join("src")).unwrap();
+        std::fs::write(
+            nested_b.join("pyproject.toml"),
+            "[project]\nname = \"b\"\nversion = \"0.1.0\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            nested_api.join("Cargo.toml"),
+            "[package]\nname = \"api\"\nversion = \"0.1.0\"\n",
+        )
+        .unwrap();
+        let nested_b = nested_b.canonicalize().unwrap();
+        let nested_api = nested_api.canonicalize().unwrap();
+        let nested_mem = nested_b.join(".codescout/projects/api/memories");
+        std::fs::create_dir_all(&nested_mem).unwrap();
+
+        let server = super::super::test_support::make_server_at(&a_root).await;
+        take_over(
+            &server,
+            Some(json!({
+                "died_at": SWAPPED_AT,
+                "served_before": false,
+                "moved": {"to": nested_api},
+                "moved_workspace": nested_b,
+            })),
+        )
+        .await
+        .unwrap();
+
+        call(
+            &server,
+            "workspace",
+            json!({"action": "activate", "path": nested_api}),
+        )
+        .await;
+        assert!(!server.agent.default_is_lost());
+        assert_eq!(
+            server.agent.default_workspace_root().await.as_deref(),
+            Some(nested_b.as_path()),
+            "must restore nested workspace B, not focus inside outer start workspace A"
+        );
+        assert_eq!(
+            server.agent.project_root().await.as_deref(),
+            Some(nested_api.as_path())
+        );
+        let mem_dir = server
+            .agent
+            .with_project(|p| Ok(p.memory.dir().to_path_buf()))
+            .await
+            .unwrap();
+        assert_eq!(mem_dir, nested_mem);
+    }
+
+    #[tokio::test]
+    async fn subagent_without_root_is_refused_with_workspace_pin_hint_while_lost() {
+        let dir = tempfile::tempdir().unwrap();
+        let a_root = make_workspace_dir(&dir.path().join("a"), "a", &["sub"]);
+        let b_root = make_workspace_dir(&dir.path().join("b"), "b", &[]);
+        std::fs::write(b_root.join("note.txt"), "from-b").unwrap();
+        let a_sub = a_root.join("sub").canonicalize().unwrap();
+        let server = super::super::test_support::make_server_at(&a_root).await;
+
+        let subagent = "sess-1/sub-without-root";
+        for (moved, ws, pin_target, expected_note) in [
+            (
+                json!({"to": a_sub}),
+                Some(a_root.clone()),
+                a_sub.clone(),
+                "a/sub",
+            ),
+            (json!({"to": b_root}), None, b_root.clone(), "from-b"),
+            (json!("not_known"), None, b_root.clone(), "from-b"),
+        ] {
+            let mut params = json!({
+                "died_at": SWAPPED_AT,
+                "served_before": false,
+                "moved": moved,
+            });
+            if let Some(ws) = ws {
+                params["moved_workspace"] = json!(ws);
+            }
+            take_over(&server, Some(params)).await.unwrap();
+
+            // Two consecutive unpinned calls from the subagent are BOTH refused (proving
+            // `keep_first_root` did not pin the subagent to the wrong start workspace on call 1).
+            for attempt in 0..2 {
+                let blocks = call(
+                    &server,
+                    "read_file",
+                    json!({
+                        "path": "note.txt",
+                        "dev.codescout.mcp/agentId": subagent,
+                    }),
+                )
+                .await;
+                let body: Value = serde_json::from_str(&blocks[0]).unwrap();
+                let hint = body["hint"].as_str().unwrap();
+                assert!(
+                    body["error"].as_str().unwrap().contains(END),
+                    "attempt {attempt}: {body}"
+                );
+                assert!(
+                    hint.contains("workspace="),
+                    "attempt {attempt}: hint must name workspace=: {hint}"
+                );
+                assert!(
+                    !hint.contains("action=\"activate\""),
+                    "attempt {attempt}: subagent must not be told to activate: {hint}"
+                );
+                assert_eq!(
+                    server.agent.principal_root(subagent).await,
+                    None,
+                    "attempt {attempt}: subagent must not be pinned to start workspace while lost"
+                );
+            }
+
+            // Pinning with `workspace=<path>` succeeds and leaves `default_is_lost()` true.
+            let pinned = call(
+                &server,
+                "read_file",
+                json!({
+                    "path": "note.txt",
+                    "workspace": pin_target,
+                    "dev.codescout.mcp/agentId": subagent,
+                }),
+            )
+            .await;
+            assert!(
+                pinned[0].contains(expected_note),
+                "expected {expected_note} in {}",
+                pinned[0]
+            );
+            assert!(
+                server.agent.default_is_lost(),
+                "a subagent's pinned call must not clear lost_default"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn read_and_list_resources_are_gated_while_default_project_is_lost() {
+        let (_dir, server) = make_server().await;
+        let first = server.agent.project_root().await.unwrap();
+        let other = tempfile::tempdir().unwrap();
+        let other = other.path().canonicalize().unwrap();
+
+        // Precondition: listing and reading work before any death.
+        assert!(server.list_resources_inner().await.is_ok());
+        assert!(server
+            .read_resource_inner("project://summary")
+            .await
+            .is_ok());
+        assert!(server
+            .read_resource_inner("doc://progressive-disclosure")
+            .await
+            .is_ok());
+
+        take_over(&server, word(false, json!({"to": other})))
+            .await
+            .unwrap();
+
+        // Project-dependent reads and `resources/list` are refused while default is lost.
+        for err in [
+            server
+                .read_resource_inner("project://summary")
+                .await
+                .expect_err("project://summary must be refused while lost"),
+            server
+                .read_resource_inner("memory://anything")
+                .await
+                .expect_err("memory:// must be refused while lost"),
+            server
+                .list_resources_inner()
+                .await
+                .expect_err("resources/list must be refused while lost"),
+        ] {
+            assert_eq!(err.code, rmcp::model::ErrorCode(-32000));
+            assert!(err.message.contains(END), "{}", err.message);
+            assert!(
+                err.message.contains(&other.display().to_string()),
+                "{}",
+                err.message
+            );
+            assert!(
+                err.message.contains("workspace(action=\"activate\""),
+                "{}",
+                err.message
+            );
+        }
+
+        // Static `doc://` guides are project-independent and stay readable while lost.
+        assert!(server
+            .read_resource_inner("doc://progressive-disclosure")
+            .await
+            .is_ok());
+
+        // Activating restores `resources/list` and project-dependent `resources/read`.
+        call(
+            &server,
+            "workspace",
+            json!({"action": "activate", "path": first}),
+        )
+        .await;
+        assert!(server.list_resources_inner().await.is_ok());
+        assert!(server
+            .read_resource_inner("project://summary")
+            .await
+            .is_ok());
+    }
 }

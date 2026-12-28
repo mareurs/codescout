@@ -682,6 +682,71 @@ fn a_server_that_is_started_again_is_told_before_it_gets_a_line_of_the_client() 
 }
 
 #[test]
+fn a_server_killed_in_taking_hands_the_same_word_and_held_calls_to_the_third() {
+    let place = Place::new();
+    place.release("ok", "a");
+    let mut client = Client::greeted(&place, times());
+    let first = client.pid();
+    place.note_in_slot(
+        &first,
+        json!({"moved": {"to": "/b/api"}, "moved_workspace": "/b"}),
+    );
+    // Make the second server die as soon as it receives `codescout/tookOver` (while in `Taking`).
+    std::fs::write(place.dir.path().join("log.die_on_word"), "").unwrap();
+
+    let open = client.ask("die", json!({"signal": 9}));
+    assert_eq!(client.next(), died(open));
+    let first_held = client.ask("pid", json!({}));
+    let second_held = client.ask("echo", json!({"text": "held-once"}));
+
+    // Both the second server (which dies in Taking) and the third emit `list_changed`.
+    let mut answers = std::collections::HashMap::new();
+    while answers.len() < 2 {
+        let message = client.next();
+        if message == list_changed() {
+            continue;
+        }
+        let id = message["id"].as_u64().unwrap();
+        assert!(
+            answers.insert(id, message).is_none(),
+            "duplicate answer for {id}"
+        );
+    }
+    let third_pid: u64 = answers[&first_held]["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert_eq!(
+        answers[&second_held]["result"]["content"][0]["text"],
+        "held-once"
+    );
+    client.expect_silence(300);
+
+    let starts = place.starts();
+    assert_eq!(starts.len(), 3, "{starts:?}");
+    assert_eq!(starts[2]["pid"], third_pid);
+    let expected_word = json!({
+        "served_before": false,
+        "moved": {"to": "/b/api"},
+        "moved_workspace": "/b",
+    });
+    assert_eq!(place.words(), [expected_word.clone(), expected_word]);
+    // Held calls were only delivered once — to the third server, never to the second.
+    let held_calls: Vec<Value> = place
+        .requests("tools/call")
+        .into_iter()
+        .filter(|r| r["id"] == first_held || r["id"] == second_held)
+        .collect();
+    assert_eq!(held_calls.len(), 2, "{held_calls:?}");
+    assert!(
+        held_calls.iter().all(|r| r["pid"] == third_pid),
+        "{held_calls:?}"
+    );
+    assert_eq!(client.close(&place), 0);
+}
+
+#[test]
 fn an_old_server_that_takes_over_again_is_told_before_it_gets_a_line_of_the_client() {
     let place = Place::new();
     place.release("slow_word", "a");

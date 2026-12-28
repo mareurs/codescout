@@ -506,3 +506,175 @@ fn after_a_crash_without_a_slot_no_call_runs_until_a_project_is_chosen() {
     assert!(start.join("one.txt").exists());
     run.end();
 }
+
+/// Exercises all four recovery gaps end-to-end through the real server under the launcher:
+/// 1. Bare-id activate while lost is refused (cannot open start workspace's same-named member).
+/// 2. Activating the lost member's full path restores its parent workspace and workspace memories.
+/// 3. A subagent without a root is refused with a `workspace=` hint, and pinning succeeds.
+/// 4. `resources/read` is refused while the default project is lost.
+#[test]
+fn after_a_crash_in_a_workspace_member_recovery_gates_bare_id_subagent_and_resources() {
+    let mut run = Run::new();
+    let start = run.start_project();
+    // Give the start project a member named `api` too, so bare-id activation would collide.
+    let start_api = start.join("api");
+    std::fs::create_dir_all(start_api.join("src")).unwrap();
+    std::fs::write(
+        start.join("Cargo.toml"),
+        "[package]\nname = \"project\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        start_api.join("Cargo.toml"),
+        "[package]\nname = \"api\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    std::fs::write(start_api.join("note.txt"), "start-api").unwrap();
+
+    // Another workspace `other` with its own member `api` and a workspace-scoped memory.
+    let other = run.project("other");
+    let other_api = other.join("api");
+    std::fs::create_dir_all(other_api.join("src")).unwrap();
+    std::fs::write(
+        other.join("Cargo.toml"),
+        "[package]\nname = \"other\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        other_api.join("Cargo.toml"),
+        "[package]\nname = \"api\"\nversion = \"0.1.0\"\n",
+    )
+    .unwrap();
+    std::fs::write(other_api.join("note.txt"), "other-api").unwrap();
+    let ws_mem_dir = other.join(".codescout/projects/api/memories");
+    std::fs::create_dir_all(&ws_mem_dir).unwrap();
+    std::fs::write(ws_mem_dir.join("arch.md"), "member-memory-body").unwrap();
+
+    // Activate `other`, then focus member `api`: slot records both `moved` and `moved_workspace`.
+    run.activate(&other);
+    let focus = run.call("workspace", json!({"action": "activate", "path": "api"}));
+    assert!(!focus[0].contains("\"error\""), "{focus:?}");
+    let slot = run.slot();
+    assert_eq!(slot["moved"], json!({"to": other_api}));
+    assert_eq!(slot["moved_workspace"], json!(other));
+
+    run.crash();
+
+    // Gap 4: `resources/read` (project-dependent) and `resources/list` are refused while default
+    // is lost, while static `doc://` guides remain readable.
+    run.client.id += 1;
+    let res_id = run.client.id;
+    run.client.send(&json!({
+        "jsonrpc": "2.0",
+        "id": res_id,
+        "method": "resources/read",
+        "params": {"uri": "project://summary"},
+    }));
+    let res_reply = run.client.answer(res_id);
+    assert_eq!(res_reply["error"]["code"], -32000, "{res_reply}");
+    let res_msg = res_reply["error"]["message"].as_str().unwrap();
+    assert!(
+        res_msg.contains(&other_api.display().to_string()),
+        "{res_msg}"
+    );
+
+    run.client.id += 1;
+    let list_id = run.client.id;
+    run.client.send(&json!({
+        "jsonrpc": "2.0",
+        "id": list_id,
+        "method": "resources/list",
+    }));
+    let list_reply = run.client.answer(list_id);
+    assert_eq!(list_reply["error"]["code"], -32000, "{list_reply}");
+
+    run.client.id += 1;
+    let doc_id = run.client.id;
+    run.client.send(&json!({
+        "jsonrpc": "2.0",
+        "id": doc_id,
+        "method": "resources/read",
+        "params": {"uri": "doc://progressive-disclosure"},
+    }));
+    let doc_reply = run.client.answer(doc_id);
+    assert!(doc_reply.get("error").is_none(), "{doc_reply}");
+
+    // Gap 1: bare-id ("api") and relative ("./api") activates are refused and do not open start's `api`.
+    for non_abs in ["api", "./api"] {
+        let bare = run.call("workspace", json!({"action": "activate", "path": non_abs}));
+        let bare_body: Value = serde_json::from_str(&bare[0]).unwrap();
+        assert!(
+            bare_body["error"]
+                .as_str()
+                .unwrap()
+                .contains(&format!("activating \"{non_abs}\" was refused")),
+            "{non_abs}: {bare_body}"
+        );
+        assert!(
+            bare_body["hint"]
+                .as_str()
+                .unwrap()
+                .contains(&other_api.display().to_string()),
+            "{non_abs}: {bare_body}"
+        );
+    }
+
+    // Gap 3 + Missing test #2: subagent without a root gets a `workspace=` hint, not activate.
+    let subagent = "launcher-real-server/sub-no-root";
+    for _ in 0..2 {
+        let sub_refusal = run.call(
+            "read_file",
+            json!({"path": "note.txt", "dev.codescout.mcp/agentId": subagent}),
+        );
+        let body: Value = serde_json::from_str(&sub_refusal[0]).unwrap();
+        let hint = body["hint"].as_str().unwrap();
+        assert!(hint.contains("workspace="), "{body}");
+        assert!(!hint.contains("action=\"activate\""), "{body}");
+    }
+    let pinned = run.call(
+        "read_file",
+        json!({
+            "path": "note.txt",
+            "workspace": other_api,
+            "dev.codescout.mcp/agentId": subagent,
+        }),
+    );
+    assert!(pinned[0].contains("other-api"), "{pinned:?}");
+
+    // Gap 2: following the refusal hint with `other/api`'s full path restores workspace `other`
+    // focused on member `api`, keeping workspace memories intact and lifting all refusals.
+    run.activate(&other_api);
+    let mem = run.call("memory", json!({"action": "read", "name": "arch"}));
+    assert!(mem[0].contains("member-memory-body"), "{mem:?}");
+    let wrote = run.call(
+        "memory",
+        json!({"action": "write", "name": "after", "content": "written-after-restore"}),
+    );
+    assert!(!wrote[0].contains("\"error\""), "{wrote:?}");
+    assert!(
+        ws_mem_dir.join("after.md").exists(),
+        "memory write after restore must go to parent workspace member memory dir"
+    );
+    assert!(
+        !other_api.join(".codescout/memories/after.md").exists(),
+        "memory write after restore must not go to standalone member memory dir"
+    );
+    let restored_slot = run.slot();
+    assert_eq!(restored_slot["moved"], json!({"to": other_api}));
+    assert_eq!(restored_slot["moved_workspace"], json!(other));
+
+    // `resources/read` succeeds again once restored.
+    run.client.id += 1;
+    let res_ok_id = run.client.id;
+    run.client.send(&json!({
+        "jsonrpc": "2.0",
+        "id": res_ok_id,
+        "method": "resources/read",
+        "params": {"uri": "project://summary"},
+    }));
+    let res_ok = run.client.answer(res_ok_id);
+    assert!(res_ok.get("error").is_none(), "{res_ok}");
+    assert!(res_ok["result"]["contents"].is_array(), "{res_ok}");
+
+    run.end();
+}

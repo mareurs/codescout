@@ -55,6 +55,9 @@ pub struct Entry {
     /// launcher reads it when this server died, and tells the next one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub moved: Option<Moved>,
+    /// The workspace root of `moved`, when the active project is a non-root member of a workspace.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub moved_workspace: Option<String>,
 }
 
 /// What the launcher needs of the slot of a dead server. It reads no other field, so that a later
@@ -63,6 +66,8 @@ pub struct Entry {
 pub struct Left {
     pub session: Option<String>,
     pub moved: Option<Moved>,
+    #[serde(default)]
+    pub moved_workspace: Option<String>,
 }
 
 /// What the server `pid` left in its slot. `None`: there is no slot, or it cannot be read.
@@ -121,6 +126,8 @@ pub struct Rendezvous {
     session_start_source: Option<String>,
     /// What our slot must say in [`Entry::moved`].
     moved: Option<Moved>,
+    /// What our slot must say in [`Entry::moved_workspace`].
+    moved_workspace: Option<String>,
 }
 
 impl Rendezvous {
@@ -159,6 +166,7 @@ impl Rendezvous {
             active: false,
             session_start_source: None,
             moved: None,
+            moved_workspace: None,
         };
         let Some(dir) = dir else {
             return inert();
@@ -185,6 +193,7 @@ impl Rendezvous {
             hook_source_at: inherited.source.as_ref().map(|(_, at)| *at),
             launcher,
             moved: None,
+            moved_workspace: None,
         };
         let path = slot_path(&dir, pid);
         match serde_json::to_string(&entry) {
@@ -196,6 +205,7 @@ impl Rendezvous {
                     active: inherited.hook_at.is_some(),
                     session_start_source: entry.hook_source,
                     moved: None,
+                    moved_workspace: None,
                 },
                 Err(e) => {
                     tracing::debug!("rendezvous publish failed ({}): {e}", path.display());
@@ -209,9 +219,11 @@ impl Rendezvous {
         }
     }
 
-    /// Says in the slot where the default project is now. It is on disk when this returns.
-    pub(crate) fn note_moved(&mut self, moved: Option<Moved>) {
+    /// Says in the slot where the default project is now (and its workspace root, when it is a
+    /// non-root member of a workspace). It is on disk when this returns.
+    pub(crate) fn note_moved(&mut self, moved: Option<Moved>, moved_workspace: Option<String>) {
         self.moved = moved;
+        self.moved_workspace = self.moved.as_ref().and(moved_workspace);
         self.write_moved();
     }
 
@@ -221,6 +233,12 @@ impl Rendezvous {
             match self.moved.as_ref().map(serde_json::to_value) {
                 Some(Ok(moved)) => fields.insert("moved".into(), moved),
                 _ => fields.remove("moved"),
+            };
+            match &self.moved_workspace {
+                Some(workspace) if self.moved.is_some() => {
+                    fields.insert("moved_workspace".into(), workspace.clone().into())
+                }
+                _ => fields.remove("moved_workspace"),
             };
         });
         if let Err(error) = written {
@@ -320,7 +338,7 @@ impl Rendezvous {
         let entry: Entry = std::fs::read_to_string(path)
             .ok()
             .and_then(|t| serde_json::from_str(&t).ok())?;
-        if entry.moved != self.moved {
+        if entry.moved != self.moved || entry.moved_workspace != self.moved_workspace {
             // A hook that read the slot before our last write put the old text back.
             self.write_moved();
         }
@@ -700,12 +718,21 @@ mod tests {
         );
 
         for moved in [Moved::To("/b".into()), Moved::NotKnown] {
-            r.note_moved(Some(moved.clone()));
+            r.note_moved(Some(moved.clone()), None);
             let (slot, left) = slot_and_left(dir.path());
             assert_eq!(slot["moved"], serde_json::to_value(&moved).unwrap());
+            assert_eq!(slot.get("moved_workspace"), None);
             assert_eq!(left.moved, Some(moved));
+            assert_eq!(left.moved_workspace, None);
         }
-        r.note_moved(None);
+        r.note_moved(Some(Moved::To("/b/api".into())), Some("/b".into()));
+        let (slot, left) = slot_and_left(dir.path());
+        assert_eq!(slot["moved"], serde_json::json!({"to": "/b/api"}));
+        assert_eq!(slot["moved_workspace"], "/b");
+        assert_eq!(left.moved, Some(Moved::To("/b/api".into())));
+        assert_eq!(left.moved_workspace.as_deref(), Some("/b"));
+
+        r.note_moved(None, None);
         assert_eq!(slot_and_left(dir.path()).0, first);
     }
 
@@ -714,16 +741,18 @@ mod tests {
     fn a_project_that_a_hook_wrote_over_is_back_after_the_next_poll() {
         let dir = tempfile::tempdir().unwrap();
         let mut r = Rendezvous::publish(Some(dir.path().to_path_buf()), Some("old"));
-        let moved = Some(Moved::To("/b".into()));
+        let moved = Some(Moved::To("/b/api".into()));
+        let workspace = Some("/b".to_string());
         let path = r.path().unwrap().to_path_buf();
         let before = std::fs::read_to_string(&path).unwrap();
-        r.note_moved(moved.clone());
+        r.note_moved(moved.clone(), workspace.clone());
         std::fs::write(&path, before).unwrap();
         stamp_as_hook(&path, "new");
         assert_eq!(slot_and_left(dir.path()).1.moved, None);
         assert_eq!(r.poll().as_deref(), Some("new"));
         let (slot, left) = slot_and_left(dir.path());
         assert_eq!(left.moved, moved);
+        assert_eq!(left.moved_workspace, workspace);
         assert_eq!(slot["session"], "new");
         assert!(!slot["hook_at"].is_null());
     }
@@ -739,7 +768,7 @@ mod tests {
                 stamp_as_hook(path, "new");
             }
         });
-        r.note_moved(Some(Moved::To("/b".into())));
+        r.note_moved(Some(Moved::To("/b".into())), None);
         drop(hook);
         let (slot, left) = slot_and_left(dir.path());
         assert_eq!(slot["session"], "new");
@@ -754,7 +783,7 @@ mod tests {
         let mut r = Rendezvous::publish(Some(dir.path().to_path_buf()), Some("s"));
         let path = r.path().unwrap().to_path_buf();
         std::fs::write(&path, "[]").unwrap();
-        r.note_moved(Some(Moved::To("/b".into())));
+        r.note_moved(Some(Moved::To("/b".into())), None);
         assert!(!path.exists());
         assert!(left_by(dir.path(), std::process::id()).is_none());
     }
@@ -1249,6 +1278,7 @@ mod tests {
             hook_source_at: None,
             launcher: None,
             moved: None,
+            moved_workspace: None,
         };
         std::fs::write(r.path().unwrap(), serde_json::to_string(&repaired).unwrap()).unwrap();
         filetime::set_file_mtime(
@@ -1317,6 +1347,7 @@ mod tests {
             hook_source_at: None,
             launcher: None,
             moved: None,
+            moved_workspace: None,
         };
         std::fs::write(
             dir.join(format!("{pid}.json")),
@@ -1370,6 +1401,7 @@ mod tests {
             hook_source_at: Some(at),
             launcher: None,
             moved: None,
+            moved_workspace: None,
         };
         std::fs::write(
             dir.join(format!("{pid}.json")),
