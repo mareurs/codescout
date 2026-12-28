@@ -82,7 +82,7 @@ def events_of(records):
                 if block.get("name") == RUN and given.get("run_in_background") in (True, "true"):
                     starts[block["id"]] = when
                 else:
-                    out.append({"kind": "call", "when": when, "name": block.get("name"), "command": command,
+                    out.append({"kind": "call", "id": block.get("id"), "when": when, "name": block.get("name"), "command": command,
                                 "in_command": HANDLE.findall(command),
                                 "handles": HANDLE.findall(command) + HANDLE.findall(str(given.get("path") or ""))})
         elif record.get("type") == "user":
@@ -93,7 +93,7 @@ def events_of(records):
                     found = OUTPUT_ID.search(text([block]))
                     if found:
                         paired.add(tid)
-                        out.append({"kind": "start", "when": starts[tid], "handle": found[1]})
+                        out.append({"kind": "start", "id": tid, "when": starts[tid], "handle": found[1]})
             said = text(content)
             if "Stop hook feedback" in said:
                 out += [{"kind": "wake", "when": when, "handle": w[1], "what": w[2], "idle": True} for w in WAKE.finditer(said)]
