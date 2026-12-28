@@ -1,13 +1,14 @@
 ---
 kind: entry
-status: open
+status: landed
 title: 'edit_code can never edit a JS/TS test("…") callback symbol: the position check looks for the name with " callback" in the source line'
 created: 2026-12-27
 entry_kind: bug
 log:
 - '2026-12-27 open created codescout:24a8005d-a346-457a-8ebf-225b8e3f05c0'
+- '2026-12-28 open -> landed codescout:24a8005d-a346-457a-8ebf-225b8e3f05c0'
 severity: med
-status_since: 2026-12-27
+status_since: 2026-12-28
 ---
 
 **Symptom:** `edit_code` replace or insert on a symbol that `symbols` lists as `test("adds two numbers") callback` is refused: "expected near line 3 but that line is unrelated code — LSP positions are likely stale after a prior edit". The hint (call `symbols(path)`, retry) cannot help.
@@ -26,4 +27,12 @@ status_since: 2026-12-27
 
 **Field:** 9 of 9 `edit_code` calls on a `… callback` symbol failed in 30 days (at least 3 sessions, one TypeScript project); no such call succeeded.
 
-**Wanted:** the check accepts a synthesized callback name when the line holds its call head (`test("adds two numbers"`). A test with a really stale position must stay refused.
+**Fix, merged into `experiments` on 2026-12-28 (`2d1b910a6`, `c62b45d9d`), not installed yet:** for such a name the check rebuilds the name from a parse of the current bytes (`src/symbol/callback.rs`) and accepts only one whole call statement on exactly those lines.
+
+**Refused on purpose:** an arrow that starts on a later line than `test(`, two callbacks with one name in the same place, a call under a braceless `for`, `if` or `else`, and a replace that sends only the function.
+
+**Checked:** 751 unit tests of the symbol tools. A build of the branch before the last rebase, with typescript-language-server: replace, insert after and remove were correct, also after a change on disk just before the edit. In a sample of 70,465 callback symbols of local files, every accepted one is a whole statement by the syntax tree of TypeScript.
+
+**Left:** [[2026-12-28-edit-code-replace-on-a-js-ts-test-callback-accepts-a-body]] and [[2026-12-28-symbols-name-refuses-the-name-of-a-js-ts-test-callback-that]]. The nested `const` of [[2026-12-27-edit-code-insert-after-a-js-ts-symbol-nested-in-a-test]] is not part of this fix.
+
+**Close when:** a replace on a `… callback` symbol works on the installed binary.
