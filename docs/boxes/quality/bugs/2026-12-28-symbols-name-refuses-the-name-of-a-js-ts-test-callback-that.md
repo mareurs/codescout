@@ -1,14 +1,16 @@
 ---
 kind: entry
-status: open
+status: fixed
 title: symbols(name=…) refuses the name of a JS/TS test callback that it prints itself, as "looks like a regex"
 tags:
 - symbols
 - typescript
+closed: 2026-12-28
 created: 2026-12-28
 entry_kind: bug
 log:
 - '2026-12-28 open created codescout:24a8005d-a346-457a-8ebf-225b8e3f05c0'
+- '2026-12-28 open -> fixed codescout:9bb52739-139c-415c-b94d-93334dcc2d2c'
 severity: low
 status_since: 2026-12-28
 ---
@@ -20,3 +22,7 @@ status_since: 2026-12-28
 **Ways that work, both run:** the same name with `exact=true`, and a part of the test's own text without the parentheses (`name="change names a flip"`). The refusal names neither, and its hint leads away from the tool.
 
 **Smallest fix, not built:** let a name that ends in ` callback` through the check, or search it as an exact name. A test title may also hold `.*`, `|` or `[a-z]`, so a change of the parenthesis rule alone is not enough.
+
+## Closed
+
+Fixed on fix/js-ts-callback-symbols (c663dde7b, 654714c91; Opus r4 APPROVE; merged into experiments). Added is_callback_symbol_name in src/tools/core/guards.rs so valid JS/TS callback names (<callee>() callback and <callee>("...") callback, including regex metacharacters inside quoted titles) pass is_regex_like while genuine regexes stay refused.
