@@ -1,15 +1,16 @@
 ---
 kind: entry
-status: inbox
+status: fixing
 title: box edit refuses a title, status or field next to a body change in one call, though scratch edit takes both since 2026-12-26
 created: 2026-12-27
 entry_kind: friction
 friction_kind: other
 log:
 - '2026-12-27 inbox created codescout:24a8005d-a346-457a-8ebf-225b8e3f05c0'
+- '2026-12-28 inbox -> fixing codescout:24a8005d-a346-457a-8ebf-225b8e3f05c0'
 session: 24a8005d-a346-457a-8ebf-225b8e3f05c0
 severity: low
-status_since: 2026-12-27
+status_since: 2026-12-28
 tool: box
 ---
 
@@ -20,3 +21,5 @@ tool: box
 **Decision that covers it:** [[2026-11-23-a-box-verb-does-what-the-agent-meant-and-says-what-it]]: a verb that can tell what was meant does it. This refusal is not in its "Still refused" list.
 
 **Wanted:** one atomic write of both parts, as in `scratch edit` (`src/cli/boxes/write/rewrite.rs`).
+
+**Fix:** `873542ebf`, tests `80d4ad44c`, merged into `experiments` as `fa45711ef` on 2026-12-28. Not installed. Left as it was: `relations` next to a body change, and `memory(action="edit")`. To close: a replay on an installed build that holds the fix.

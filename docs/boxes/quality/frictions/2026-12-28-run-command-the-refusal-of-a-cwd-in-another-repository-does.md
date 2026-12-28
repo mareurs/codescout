@@ -1,12 +1,13 @@
 ---
 kind: entry
-status: inbox
+status: fixing
 title: 'run_command: the refusal of a cwd in another repository does not name workspace='
 created: 2026-12-28
 entry_kind: friction
 friction_kind: other
 log:
 - '2026-12-28 inbox created codescout:24a8005d-a346-457a-8ebf-225b8e3f05c0'
+- '2026-12-28 inbox -> fixing codescout:24a8005d-a346-457a-8ebf-225b8e3f05c0'
 session: 24a8005d-a346-457a-8ebf-225b8e3f05c0
 severity: low
 status_since: 2026-12-28
@@ -19,4 +20,4 @@ tool: run_command
 
 **Wanted:** the refusal names the call that works: `workspace="<top>"`, with `cwd="<rest>"` for a folder below it, and `cd <path> &&` for a folder outside every repository. A server started with `--locked-project` keeps the old text.
 
-**Fix:** commit `6a54012fe` on branch `fix/box-edit-one-call`, in review, not merged, not installed.
+**Fix:** `d061c1f4f`, and `43a15736a` for a repository whose top is the home folder or above it (it gets the `cd` form). Merged into `experiments` as `fa45711ef` on 2026-12-28. Not installed. To close: a replay on an installed build that holds the fix.
