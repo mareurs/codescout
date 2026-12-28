@@ -28,7 +28,7 @@ status_since: 2026-11-25
 
 **Move:** deleted both bullets (commit `2acea844a`, 2 lines). `cargo test --lib prompt_surfaces`: 5 passed. The anchors of `architecture`, `conventions` and `gotchas` hold this path's new hash only. A first `memory(action="reviewed")` call re-hashed EVERY anchored path of those topics (`src/server.rs`, `source.md`, `types.rs`, `agent/mod.rs`, `CLAUDE.md`, `anchors.rs`, `RELEASE.md`, `onboarding.rs`), which claims a review that did not happen. The three files were restored from HEAD and only this path's hash line was set, so the staleness signal of the other paths stays.
 
-**Eval status:** absent (N=0). No observation window is scheduled. Deletion burden (P-4): after 10 or more subagent sessions on this text, none shows a background-job poll past 30 minutes or a dev build expected to change the live binary.
+**Eval status:** absent (N=0). No observation window is scheduled. Deletion burden (P-4): after 10 or more subagent sessions on this text, none shows a background-job poll past the watcher limit or a dev build expected to change the live binary. The limit was 30 minutes when this was written; it is 120 minutes since codescout-companion 1.30.8 (2026-12-28).
 
 **Prediction:** subagent behaviour does not change. A subagent transcript that polls or sleeps on a background job, or expects a dev build to refresh the live binary, falsifies it.
 

@@ -19,6 +19,8 @@ unverified: 'SessionStart of wake-missed-jobs.mjs is not measured through the ha
 
 The companion wake hook (`wake-on-job-end.mjs`) ends its watcher at 30 minutes with a "still running" wake. After that no watcher exists. A job that ends later sends no wake, unless the session ran a `run_command` whose command text names the `@bg_N` handle between the heartbeat and the end. The spawn hint and the owner's rule say "end your turn, a wake arrives, do not poll". They do not say that this stops being true after 30 minutes. Of 56 armed background jobs that ran 30 minutes or longer, 43 ended with no end wake. Of 833 armed jobs shorter than 30 minutes, all 833 got one.
 
+**Update 2026-12-28:** the watcher limit is now 120 minutes, not 30 (codescout-companion 1.30.8, installed in the six Claude Code profiles of this machine; spawn hint and guide in `56e09b16e`). The 30-minute figures in this file are the measurements and code of 2026-11-11. The mechanism is the same past the new limit. A codescout binary built from `7adb23323` up to, but without, `56e09b16e` still names 30 minutes in its spawn hint; the limit that applies is the watcher's.
+
 ## Class fit
 
 The spawn hint (`src/tools/run_command/inner.rs:169-171`) promises an end wake from the shape of the response, without the state that decides it: the job's age, and whether a watcher is still alive. The discriminator (the job record's `started_at`, and the `.watch` marker) is available to the server and is not consulted. A hint that is true for a short job and false for a long one is composed without the request it answers.
@@ -165,7 +167,7 @@ Three parts, one commit per repo. The cliff itself is not removed (a wake needs 
 2. **Heartbeat text (claude-plugins).** `wakeMessage('heartbeat')` in `wake-on-job-end.mjs` says the watcher has ended, names `run_command("tail -1 @bg_N")`, and says that without it no end wake arrives.
 3. **Safety net (claude-plugins).** New hook `wake-missed-jobs.mjs`, on `UserPromptSubmit` and `SessionStart`. It reads the map files of THIS session, and reports each job that has `state` `exited` or `failed`, no `.delivered` and no live `.watch` owner. The report claims `.delivered`, so each end is reported once. For a job of a server that has ended, it does not offer a read of the handle.
 
-Not done, by choice: raising the default deadline (it moves the cliff from 30 to about 117 minutes; jobs of up to 770 minutes exist in the data), and a self re-arm by the hook (a detached child cannot wake the harness).
+Not done, by choice: raising the default deadline (it moves the cliff from 30 to about 117 minutes; jobs of up to 770 minutes exist in the data), and a self re-arm by the hook (a detached child cannot wake the harness). On 2026-12-28 the operator chose the higher limit after all: 120 minutes (`docs/reviews/2026-12-28-background-polling-proposal.md`, section 6a).
 
 ## Fix provenance
 
@@ -183,9 +185,9 @@ Not done, by choice: raising the default deadline (it moves the cliff from 30 to
 
 ## Workarounds
 
-- After a "still running after 30 min" wake, run one command that names the handle (for example `run_command("tail -1 @bg_N")`) before ending the turn. This re-arms a watcher for another 30 minutes. Repeat after each heartbeat.
+- After a "still running" wake (after 120 minutes since companion 1.30.8, 2026-12-28; after 30 minutes before), run one command that names the handle (for example `run_command("tail -1 @bg_N")`) before ending the turn. This starts a new watcher with the same limit. Repeat after each heartbeat.
 - A command that reads the job's log through a file path does not re-arm.
-- Starting a wait-on-pid job (`tail --pid=<pid> -f /dev/null` as a background job) does not help: it is a job too, with the same 30-minute window.
+- Starting a wait-on-pid job (`tail --pid=<pid> -f /dev/null` as a background job) does not help: it is a job too, with the same watcher limit.
 - Use `timeout_secs` in the foreground for a job that fits the harness limit; the harness moves it to a task and notifies on completion (Evidence 5).
 
 ## Resume

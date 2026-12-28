@@ -613,54 +613,56 @@ pub const SECTION_WAIVERS: &[(&str, &str, &str)] = &[
     (
         "progressive-disclosure",
         "Buffer internals",
-        "Pull-only by design (bug 7579b32b1cd2362f): paging a handle, the pool limits, \
+        "Unserved by design (bug 7579b32b1cd2362f): paging a handle, the pool limits, \
          truncation and the handle kinds are reference detail that the envelope's own \
          `hint` makes unnecessary on a first overflow. Serving it would put 2 KB on every \
-         overflow of every tool; `get_guide` returns it to a caller that asks.",
+         overflow of every tool. `get_guide` refuses this internal topic.",
     ),
     (
         "progressive-disclosure",
         "Path-relative annotation",
-        "Pull-only by design (bug 7579b32b1cd2362f): the canonical statement of the \
-         path-relative convention, cited by name from `workspace-state`, a comment in \
-         `server.rs` and `cross-machine-catalog-resume.md`, so the heading must stay. It \
+        "Unserved by design (bug 7579b32b1cd2362f): the canonical statement of the \
+         path-relative convention, cited by name from a comment in `server.rs` and from \
+         `cross-machine-catalog-resume.md`, so the heading must stay. It \
          concerns every tool's response, not one tool's overflow, so no shape serves it; \
          the activation banner states the convention where it matters.",
     ),
     (
         "progressive-disclosure",
         "Anti-patterns",
-        "Pull-only by design (bug 7579b32b1cd2362f): general misuse notes (re-running a \
-         tool instead of querying its buffer, passing a handle to a non-codescout reader) \
-         and one `run_command` note on foreground pipe capture. The response hint and the \
-         emitted buffer-reading section already name the corrective action. The loss is accepted, not absent.",
+        "Unserved by design (bug 7579b32b1cd2362f): general misuse notes (passing a \
+         handle to a non-codescout reader, copying a big result into an argument) \
+         and one `run_command` note on foreground pipe capture. For the handle and the \
+         pipe, the response hint and the emitted buffer-reading section already name the \
+         corrective action; nothing else carries the note on a big result. The loss is \
+         accepted, not absent.",
     ),
     (
         "progressive-disclosure",
         "Reading the stderr of a buffered command: the `.err` suffix",
-        "Pull-only by design (bug 7579b32b1cd2362f, measured 2026-11-10): an overflowing \
+        "Unserved by design (bug 7579b32b1cd2362f, measured 2026-11-10): an overflowing \
          `run_command` response already prints `--- stderr: N of M bytes shown; all of it: \
          output_id.err ---` where the stderr is cut, so the suffix is taught at the moment \
          it applies. The 37 sessions that used a `.err` handle all had an overflow, so \
          the measure cannot split the section from that marker; the redundancy is shown \
-         by mechanism, not by data. `get_guide` returns the section on request.",
+         by mechanism, not by data. `get_guide` refuses this internal topic.",
     ),
     (
         "progressive-disclosure",
         "Background jobs: start, end the turn, read after the wake",
-        "Pull-only by design (bug 7579b32b1cd2362f, measured 2026-11-10): the start \
+        "Unserved by design (bug 7579b32b1cd2362f, measured 2026-11-10): the start \
          response's own `hint` says to end the turn and the wake message names the \
          read, so the section repeats both. Polling fell to about zero on 2026-10-30 \
          for every session, the day after the wake hook shipped. On the same builds it \
          was 0.5 per 100 background starts without this section and 0.8 with it. \
-         `get_guide` returns the section on request.",
+         `get_guide` refuses this internal topic.",
     ),
     (
         "progressive-disclosure",
         "Background jobs: wake at a time or on a condition",
-        "Pull-only by design: the start response's own `hint` carries the recipe (`sleep` for a \
+        "Unserved by design: the start response's own `hint` carries the recipe (`sleep` for a \
          time, `timeout` with `until` for a condition) and the bootstrap names `sleep`. The \
-         section holds the reason and the exit codes. `get_guide` returns it on request.",
+         section holds the reason and the exit codes. `get_guide` refuses this internal topic.",
     ),
     (
         "progressive-disclosure",
@@ -3301,6 +3303,11 @@ mod tests {
             "has ended, do not read",
             "stays `running` for good",
             "did not start",
+            "After 120 minutes",
+            "run_command(\"tail -1 @bg_N\")",
+            "that read starts a new",
+            "120-minute watcher",
+            "The 120-minute rule",
             "tail --pid=<pid> -f /dev/null",
             "pgrep -f",
             "pkill -f",
