@@ -10,6 +10,7 @@ use std::path::Path;
 use tree_sitter::Node;
 
 /// TypeScript's `maxLength` for a navigation item name, in UTF-16 units.
+// cap-class: NOT_A_CAP — repeats the server's own cut so that a rebuilt name equals the name it sent; the name is only compared, never returned
 const MAX_NAME_UNITS: usize = 150;
 
 /// True for a name the TypeScript server can only have made up: a JS or TS identifier holds no
