@@ -1,0 +1,67 @@
+reader version 2; 75 main conversations; read at 2026-12-28 18:08 EET
+
+== 2026-12-14..2026-12-19 Europe/Bucharest (12-13 22:00Z to 12-19 22:00Z)
+left out, headless (claude -p): 0 paired starts
+left out, marking: 0 paired starts
+starts with no handle in the answer, not paired: 3
+-- original: 727 paired starts in 26 sessions
+   woken: 675/727 = 92.8%
+   clean flow: woken, no read or sleep first: 649/727 = 89.3%
+   woken first by "is still running", not by the end: 16/727 = 2.2%
+   clean flow, sleeps under 10 s allowed: 650/727 = 89.4%
+   read before the wake: 41/727 = 5.6%
+   sleep, tail --pid, Monitor or ScheduleWakeup before the wake: 37/727 = 5.1%
+   first read within 3 calls: 31/727 = 4.3%; per 523 starts: 22.3
+   median seconds to the first read: 80 (n=44)
+   no wake: 52/727 = 7.2%
+   clean flow, without any one session 88.5 to 90.6%; 95% over sessions 85.8 to 92.7%
+   first read within 3 calls, without any one session 3.7 to 4.6%; 95% over sessions 2.8 to 5.6%
+   waits before the wake, jobs by kind: {'sleep, names no job': 33, 'sleep, names this job': 4, 'sleep, names another job': 1, 'scheduled': 1}
+-- all wakes: 727 paired starts in 26 sessions
+   woken: 712/727 = 97.9%
+   clean flow: woken, no read or sleep first: 674/727 = 92.7%
+   woken first by "is still running", not by the end: 16/727 = 2.2%
+   clean flow, sleeps under 10 s allowed: 683/727 = 93.9%
+   read before the wake: 31/727 = 4.3%
+   sleep, tail --pid, Monitor or ScheduleWakeup before the wake: 24/727 = 3.3%
+   first read within 3 calls: 22/727 = 3.0%; per 523 starts: 15.8
+   median seconds to the first read: 97 (n=34)
+   no wake: 15/727 = 2.1%
+   clean flow, without any one session 92.2 to 93.6%; 95% over sessions 90.0 to 95.5%
+   first read within 3 calls, without any one session 2.7 to 3.3%; 95% over sessions 1.8 to 4.1%
+   waits before the wake, jobs by kind: {'sleep, names no job': 19, 'sleep, names this job': 4, 'scheduled': 1}
+   mid-turn wakes among them: 37
+   no wake, by what the session shows: {'nothing': 3, 'server or record gone': 8, 'missed-job notice later': 4}
+
+== 2026-12-21..2026-12-26 Europe/Bucharest (12-20 22:00Z to 12-26 22:00Z)
+left out, headless (claude -p): 0 paired starts
+left out, marking: 0 paired starts
+starts with no handle in the answer, not paired: 3
+-- original: 208 paired starts in 13 sessions
+   woken: 163/208 = 78.4%
+   clean flow: woken, no read or sleep first: 127/208 = 61.1%
+   woken first by "is still running", not by the end: 35/208 = 16.8%
+   clean flow, sleeps under 10 s allowed: 131/208 = 63.0%
+   read before the wake: 39/208 = 18.8%
+   sleep, tail --pid, Monitor or ScheduleWakeup before the wake: 61/208 = 29.3%
+   first read within 3 calls: 21/208 = 10.1%; per 523 starts: 52.8
+   median seconds to the first read: 84 (n=39)
+   no wake: 45/208 = 21.6%
+   clean flow, without any one session 56.3 to 65.0%; 95% over sessions 49.6 to 73.3%
+   first read within 3 calls, without any one session 8.4 to 12.5%; 95% over sessions 4.8 to 19.4%
+   waits before the wake, jobs by kind: {'sleep, names no job': 54, 'sleep, names another job': 26, 'scheduled': 15, 'sleep, names this job': 8}
+-- all wakes: 208 paired starts in 13 sessions
+   woken: 207/208 = 99.5%
+   clean flow: woken, no read or sleep first: 144/208 = 69.2%
+   woken first by "is still running", not by the end: 35/208 = 16.8%
+   clean flow, sleeps under 10 s allowed: 153/208 = 73.6%
+   read before the wake: 34/208 = 16.3%
+   sleep, tail --pid, Monitor or ScheduleWakeup before the wake: 43/208 = 20.7%
+   first read within 3 calls: 16/208 = 7.7%; per 523 starts: 40.2
+   median seconds to the first read: 99 (n=34)
+   no wake: 1/208 = 0.5%
+   clean flow, without any one session 65.5 to 73.8%; 95% over sessions 58.3 to 80.8%
+   first read within 3 calls, without any one session 5.9 to 9.4%; 95% over sessions 3.4 to 15.4%
+   waits before the wake, jobs by kind: {'sleep, names no job': 34, 'sleep, names this job': 8, 'sleep, names another job': 2, 'scheduled': 1}
+   mid-turn wakes among them: 44
+   no wake, by what the session shows: {'server or record gone': 1}
