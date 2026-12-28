@@ -58,13 +58,19 @@ SLOT_CEILING_MB_DEFAULT=15360
 # CODESCOUT_SLOT_IDLE_DAYS (whole days) is still read; CODESCOUT_SLOT_IDLE_MIN wins when both are set.
 SLOT_IDLE_MIN_DEFAULT=360
 
-# Disk slot 1 is the incremental slot: a lease that ends in it leaves CARGO_INCREMENTAL unset, every other slot gets
+# Slot 1, in the disk pool and in the RAM tier, is the incremental slot: a lease that ends in it leaves
+# CARGO_INCREMENTAL unset, every other slot gets
 # CARGO_INCREMENTAL=0. The setting belongs to the slot number, so no slot is emptied for a change of settings
 # (slot_reset_on_settings_change), and a caller that sets SLOT_PREFER_INCR=1 (with-slot.sh, for `cargo test --lib`)
 # is offered slot 1 first; it takes the other one when slot 1 is held. 2026-12-26, pool log: a rebuild after an edit of
 # one file took 91 to 113 s with incremental state and 203 to 242 s without. CODESCOUT_GATE_INCR_SLOT=off turns it off.
-# Its incremental state has no limit of its own: it is the first thing slot_tend removes from a slot over the ceiling.
+# On a 64-thread machine (2026-12-28) such a rebuild took 32 s in disk slot 1 and 134 s in a plain RAM slot.
+# Its incremental state has no limit of its own: it is the first thing slot_tend (disk) and
+# ram_slot_ceiling (RAM) remove from a slot over the ceiling.
 # Design: docs/superpowers/specs/2026-12-26-one-incremental-slot-design.md
+# The RAM tier can hold more of them: slots 1 to CODESCOUT_GATE_RAM_INCR_SLOTS (default 1). The state serves only the
+# checkout that wrote it, so ram_slot_order offers a `--lib` run the slot of its own checkout first. In the pool log of
+# that machine (6174 `--lib` runs, simulated) 45% found their state with one such slot, 84% with 3 and 89% with 4.
 SLOT_INCR_N=1
 
 # The pool log (scripts/gate_pool_log.py, bug 1a6ad4aa9d098477): what each lease decided and how its slot grew, so a
@@ -109,9 +115,10 @@ gate_pool_watch() {
 # With <max> (a whole number) and no <slot> the search is bounded: it tries 0 … max-1 only,
 # opens no lock file for a slot numbered <max> or higher, and returns 1, holding nothing, when
 # every one of them is held. <max> is ignored for a named slot; the caller range-checks that.
-# <first> (a slot number, for an unnamed lease) is tried before slot 0, unless <max> excludes it.
+# <first> (slot numbers with spaces between, for an unnamed lease) are tried in that order before slot 0; a number that
+# <max> excludes is passed over.
 slot_lease() {
-    local pool="$1" prefix="$2" who="$3" only="${4:-}" max="${5:-}" first="${6:-}" rc
+    local pool="$1" prefix="$2" who="$3" only="${4:-}" max="${5:-}" first="${6:-}" rc n
     mkdir -p "$pool" || return 2
     SLOT=0
     if [ -n "$only" ]; then
@@ -131,11 +138,12 @@ slot_lease() {
         SLOT_DIR="$pool/$prefix$SLOT"
         return 0
     fi
-    if [ -n "$first" ] && { [ -z "$max" ] || [ "$first" -lt "$max" ]; }; then
-        exec {SLOT_FD}>"$pool/$prefix$first.lock" || return 2
-        if flock -n "$SLOT_FD"; then SLOT="$first"; SLOT_DIR="$pool/$prefix$SLOT"; return 0; fi
+    for n in $first; do
+        [ -z "$max" ] || [ "$n" -lt "$max" ] || continue
+        exec {SLOT_FD}>"$pool/$prefix$n.lock" || return 2
+        if flock -n "$SLOT_FD"; then SLOT="$n"; SLOT_DIR="$pool/$prefix$SLOT"; return 0; fi
         exec {SLOT_FD}>&-   # held, or no flock: the search below tells the two apart
-    fi
+    done
     while :; do
         # Checked before the open: the bound must also keep the lock file from being created.
         [ -z "$max" ] || [ "$SLOT" -lt "$max" ] || return 1
@@ -294,7 +302,7 @@ checkout_target_tend() {
 #
 # THE CONFIG FILE IS PARSED, NEVER SOURCED. It lives in the operator's home and holds paths, so
 # sourcing it would run whatever a line says (`CODESCOUT_GATE_RAM_SLOTS=$(...)`). Each line is
-# matched against a fixed shape and only the eight CODESCOUT_GATE_RAM_* keys are read; any other
+# matched against a fixed shape and only the nine CODESCOUT_GATE_RAM_* keys are read; any other
 # line is ignored. An environment value of the same name wins over the file's.
 #
 # TEST SEAMS (the suite sets them; CI has no zram device): `findmnt` is resolved through PATH;
@@ -303,7 +311,7 @@ checkout_target_tend() {
 # ---------------------------------------------------------------------------------------
 
 # ram_tier_load_config <who> — read the config. Returns 0, and sets RAM_POOL RAM_SLOTS
-# RAM_GROWTH_MB RAM_COLD_MB RAM_MEM_FLOOR_MB RAM_IDLE_MIN RAM_CARGO_ENV RAM_CEILING_MB, when a pool is named
+# RAM_GROWTH_MB RAM_COLD_MB RAM_MEM_FLOOR_MB RAM_IDLE_MIN RAM_CARGO_ENV RAM_CEILING_MB RAM_INCR_SLOTS, when a pool is named
 # and every value is valid. Returns 1 otherwise: with RAM_SKIP set when something is wrong
 # (a line that is not KEY=VALUE, a value that is not a whole number, a relative pool path),
 # and RAM_SKIP empty when the tier is simply not configured. A numeric value is read as
@@ -313,7 +321,7 @@ ram_tier_load_config() {
     local who="$1" cfgdir="${XDG_CONFIG_HOME:-${HOME:+$HOME/.config}}" file=""
     local shape='^CODESCOUT_GATE_RAM_[A-Z_]+=[^[:space:]]*$'
     local -A fromfile=() value=() default=([POOL]="" [SLOTS]=2 [GROWTH_MB]=4096 [COLD_MB]=10240
-        [MEM_FLOOR_MB]=12288 [IDLE_MIN]=60 [CARGO_ENV]=1 [CEILING_MB]=20480)
+        [MEM_FLOOR_MB]=12288 [IDLE_MIN]=60 [CARGO_ENV]=1 [CEILING_MB]=20480 [INCR_SLOTS]=1)
     local line key name var n=0
     RAM_SKIP=""
     # No XDG_CONFIG_HOME and no HOME (an `env -i` run) leaves no directory, so no file: the
@@ -336,7 +344,7 @@ ram_tier_load_config() {
             fi
         done < "$file"
     fi
-    for name in POOL SLOTS GROWTH_MB COLD_MB MEM_FLOOR_MB IDLE_MIN CARGO_ENV CEILING_MB; do
+    for name in POOL SLOTS GROWTH_MB COLD_MB MEM_FLOOR_MB IDLE_MIN CARGO_ENV CEILING_MB INCR_SLOTS; do
         var="CODESCOUT_GATE_RAM_$name"
         value[$name]="${default[$name]}"
         [ -z "${fromfile[$var]+set}" ] || value[$name]="${fromfile[$var]}"
@@ -348,7 +356,7 @@ ram_tier_load_config() {
         *) RAM_SKIP="$who: RAM tier skipped: CODESCOUT_GATE_RAM_POOL must be an absolute path, got '${value[POOL]}'"
            return 1 ;;
     esac
-    for name in SLOTS GROWTH_MB COLD_MB MEM_FLOOR_MB IDLE_MIN CARGO_ENV CEILING_MB; do
+    for name in SLOTS GROWTH_MB COLD_MB MEM_FLOOR_MB IDLE_MIN CARGO_ENV CEILING_MB INCR_SLOTS; do
         if ! [[ "${value[$name]}" =~ ^[0-9]{1,12}$ ]]; then
             RAM_SKIP="$who: RAM tier skipped: CODESCOUT_GATE_RAM_$name must be a whole number (1 to 12 digits), got '${value[$name]}'"
             return 1
@@ -365,7 +373,7 @@ ram_tier_load_config() {
     RAM_SLOTS=$((10#${value[SLOTS]})); RAM_GROWTH_MB=$((10#${value[GROWTH_MB]}))
     RAM_COLD_MB=$((10#${value[COLD_MB]})); RAM_MEM_FLOOR_MB=$((10#${value[MEM_FLOOR_MB]}))
     RAM_IDLE_MIN=$((10#${value[IDLE_MIN]})); RAM_CARGO_ENV=$((10#${value[CARGO_ENV]}))
-    RAM_CEILING_MB=$((10#${value[CEILING_MB]}))
+    RAM_CEILING_MB=$((10#${value[CEILING_MB]})); RAM_INCR_SLOTS=$((10#${value[INCR_SLOTS]}))
 }
 
 # ram_mmstat_field <n> — print field <n> (1-based) of the first line of $RAM_MMSTAT.
@@ -496,14 +504,18 @@ ram_pool_fits() {
     return "$rc"
 }
 
-# ram_slot_ceiling <who> — call it holding the lease, for an UNNAMED lease only. Empties the own slot when it is over
-# RAM_CEILING_MB, so this run builds cold and the admission test that follows sees the small slot. Cargo never deletes
+# ram_slot_ceiling <who> — call it holding the lease, for an UNNAMED lease only. A slot over RAM_CEILING_MB loses its
+# incremental state, as in slot_tend, and is emptied when it is still over, so this run builds cold and the admission test that follows sees the small slot. Cargo never deletes
 # the outputs of a superseded build, and a source change re-links every integration test: a warm slot then grows 8 to
 # 11 GB in one run (pool log, 2026-11-21 and 22: slot-0 reached 30 GB, the 44 GB pool filled to 0 MB free, and a lane
 # died of ENOSPC; bug 1a6ad4aa9d098477). The disk path has this bound in slot_tend; the RAM path had none, and
 # CODESCOUT_SLOT_CEILING_MB (49152) is above the whole RAM pool. A cold RAM run costs about 2.5 minutes more than a warm one.
 ram_slot_ceiling() {
     local who="$1" size
+    size="$(du -sm "$SLOT_DIR" 2>/dev/null | cut -f1)"
+    [[ "$size" =~ ^[0-9]+$ ]] || return 0
+    [ "$size" -gt "$RAM_CEILING_MB" ] || return 0
+    slot_drop_incremental "$who" "$SLOT_DIR" "the slot is ${size}M, over the ${RAM_CEILING_MB}M ceiling (CODESCOUT_GATE_RAM_CEILING_MB)"
     size="$(du -sm "$SLOT_DIR" 2>/dev/null | cut -f1)"
     [[ "$size" =~ ^[0-9]+$ ]] || return 0
     [ "$size" -gt "$RAM_CEILING_MB" ] || return 0
@@ -693,23 +705,50 @@ slot_evict_foreign_members() {
     mkdir -p "$tree" 2>/dev/null && printf '%s\n' "$checkout" > "$stamp"
 }
 
-# lease_ram_target <who> [n] — lease a RAM slot from $RAM_POOL (the caller has loaded the config
+# ram_slot_is_incr <n> — true when RAM slot <n> is an incremental one (1 to RAM_INCR_SLOTS). False for all of them with
+# CODESCOUT_GATE_INCR_SLOT=off, which lease_gate_target has checked.
+ram_slot_is_incr() {
+    [ "${CODESCOUT_GATE_INCR_SLOT:-on}" != off ] && [ "$1" -ge 1 ] && [ "$1" -le "$RAM_INCR_SLOTS" ]
+}
+
+# ram_slot_order — print the RAM slot numbers that an unnamed lease tries before the lowest free one. With
+# SLOT_PREFER_INCR=1: the incremental slots, those last leased by this checkout first, then the ones leased longest ago
+# (no stamp counts as the oldest). Otherwise the plain slots, so that a clippy or a gate run does not take the
+# incremental state of a checkout while a plain slot is free. It only orders: slot_lease takes the locks.
+ram_slot_order() {
+    local n checkout owner other m
+    checkout="$(git rev-parse --show-toplevel 2>/dev/null)" || checkout=""
+    for ((n = 0; n < RAM_SLOTS; n++)); do
+        if [ "${SLOT_PREFER_INCR:-0}" != 1 ]; then
+            ram_slot_is_incr "$n" || echo "0 0 $n"
+            continue
+        fi
+        ram_slot_is_incr "$n" || continue
+        owner=""; other=1
+        { IFS= read -r owner < "$RAM_POOL/slot-$n/.codescout-lessee"; } 2>/dev/null
+        [ -z "$checkout" ] || [ "$owner" != "$checkout" ] || other=0
+        m="$(stat -c %Y -- "$RAM_POOL/slot-$n/.codescout-lessee" 2>/dev/null)" || m=0
+        echo "$other ${m:-0} $n"
+    done | sort -k1,1n -k2,2n -k3,3n | cut -d' ' -f3 | tr '\n' ' '
+}
+
+# lease_ram_target <who> [n] [first] — lease a RAM slot from $RAM_POOL (the caller has loaded the config
 # and admitted the tier). With no <n> it takes the lowest free of the RAM_SLOTS slots, and never
 # creates a slot or a lock file numbered RAM_SLOTS or higher; with <n> it takes exactly slot-<n>
-# (the caller has range-checked it). Returns 0 with SLOT SLOT_FD SLOT_DIR set, GATE_POOL=$RAM_POOL
-# and GATE_TIER=ram; returns 1, holding nothing, otherwise. The slot's directory is created here:
+# (the caller has range-checked it). <first> are tried before slot 0, as in
+# slot_lease. Returns 0 with SLOT SLOT_FD SLOT_DIR set, GATE_POOL=$RAM_POOL and GATE_TIER=ram; returns 1, holding nothing, otherwise. The slot's directory is created here:
 # the evictor empties a RAM slot and leaves only its lock file, so a free slot may have none.
 # It does not tend: the disk ceiling and the high-water bound are disk rules.
 # An UNNAMED lease that returns 1 sets RAM_SKIP to the one line that says why (every slot held, or
 # a pool directory that cannot be made or written), so the caller's fall to disk is never silent and
 # never a raw `mkdir:` / `Permission denied`. A named lease says its own refusal and leaves RAM_SKIP.
 lease_ram_target() {
-    local who="$1" n="${2:-}" rc
+    local who="$1" n="${2:-}" first="${3:-}" rc
     if [ -n "$n" ]; then
         slot_lease "$RAM_POOL" slot- "$who" "$n" || return 1
     else
         # slot_lease's stderr here is the shell's own error text, which the line set below replaces.
-        { slot_lease "$RAM_POOL" slot- "$who" "" "$RAM_SLOTS"; } 2>/dev/null; rc=$?
+        { slot_lease "$RAM_POOL" slot- "$who" "" "$RAM_SLOTS" "$first"; } 2>/dev/null; rc=$?
         case "$rc" in
             0) ;;
             1) RAM_SKIP="$who: RAM tier skipped: all $RAM_SLOTS RAM slots are held (CODESCOUT_GATE_RAM_SLOTS)"
@@ -1342,7 +1381,7 @@ lease_gate_target() {
         '')
             # RAM_SLOTS=0 is a valid config with no slots to lease: straight to disk, saying nothing.
             if ram_tier_load_config "$who" && [ "$RAM_SLOTS" -gt 0 ]; then
-                if ram_tier_admit "$who"; then lease_ram_target "$who" || true; fi
+                if ram_tier_admit "$who"; then lease_ram_target "$who" "" "$(ram_slot_order)" || true; fi
             fi
             [ -z "$RAM_SKIP" ] || { echo "$RAM_SKIP" >&2; gate_pool_event ram_skip who="$who" reason="$RAM_SKIP"; }
             ;;
@@ -1439,7 +1478,9 @@ lease_gate_target() {
     if [ "$cargo_env" -eq 1 ]; then
         [ -n "${CARGO_PROFILE_DEV_DEBUG+x}" ] || export CARGO_PROFILE_DEV_DEBUG=line-tables-only
         # Unset, not 1, in the incremental slot: sccache refuses an explicit CARGO_INCREMENTAL.
-        [ -n "${CARGO_INCREMENTAL+x}" ] || { [ "$GATE_TIER" = disk ] && [ "$SLOT" = "$incr" ]; } || export CARGO_INCREMENTAL=0
+        if [ "$GATE_TIER" = ram ]; then ram_slot_is_incr "$SLOT" || incr=""
+        else [ "$SLOT" = "$incr" ] || incr=""; fi
+        [ -n "${CARGO_INCREMENTAL+x}" ] || [ -n "$incr" ] || export CARGO_INCREMENTAL=0
     fi
     gate_rustflags_apply "$who"
     # A NAMED slot is the operator's, to repair or inspect: it is never emptied for a change of settings.

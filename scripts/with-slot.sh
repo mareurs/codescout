@@ -145,7 +145,7 @@ if why=$(manifest_outside_checkout "$@"); then
 fi
 
 # prefers_incr_slot <command...> — true for `cargo [+toolchain] test|nextest … --lib …`, with --lib before any `--`:
-# the run that compiles the whole crate again after an edit. lease_gate_target then offers it disk slot 1, the
+# the run that compiles the whole crate again after an edit. lease_gate_target then offers it slot 1, the
 # incremental one, first (scripts/slot-pool.sh, SLOT_INCR_N).
 prefers_incr_slot() {
     local a test=0 lib=0

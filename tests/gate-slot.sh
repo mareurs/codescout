@@ -1623,7 +1623,7 @@ eq "V5 and that kept lease carries both settings" "$(v_seen v5b)" "line-tables-o
 u_fresh; mkdir -p "$RAM_V/slot-1"
 v_run_slot v6 ram-1
 eq "V6 --slot ram-1 leases RAM slot-1" "$(s_target v6 2>/dev/null)" "$RAM_V/slot-1"
-eq "V6 and sees line-tables-only and no incremental" "$(v_seen v6)" "line-tables-only 0"
+eq "V6 and sees line-tables-only, and no CARGO_INCREMENTAL in the incremental slot" "$(v_seen v6)" "line-tables-only <unset>"
 v_run_slot v6b ram-1 CODESCOUT_GATE_RAM_CARGO_ENV=0
 eq "V6 with CODESCOUT_GATE_RAM_CARGO_ENV=0 a named slot gets neither" "$(v_seen v6b)" "<unset> <unset>"
 # A numeric --slot is the disk pool: it takes the disk knob.
@@ -2941,6 +2941,57 @@ eq "AN6 a slot whose units alone are over the ceiling is emptied" "$(state "$POO
 # AN7: --slot 1 names the same tree, so it takes the same setting.
 POOL="$WORK/pool-an7"; mkdir -p "$POOL/slot-1"
 eq "AN7 --slot 1 leaves CARGO_INCREMENTAL unset too" "$(an_run an7 -- --slot 1 cargo clean)" "$AN_INC"
+
+echo "AP. RAM slot 1 is the incremental slot too: same preference, setting, fallback and switch as on disk"
+# 2026-12-28, a 64-thread machine with the RAM tier: `cargo test --lib --no-run` after an edit of one file took 132 to
+# 136 s in a RAM slot and 32 to 33 s in disk slot 1, which no run reached because the RAM tier is tried first.
+RAM_P="$WORK/ram-ap"; rm -rf "$RAM_P" "$WORK/df-cap"; mkdir -p "$RAM_P"; ram_src /dev/zram1
+ram_cfg "CODESCOUT_GATE_RAM_POOL=$RAM_P"
+ap_run() { local tag="$1"; shift; an_run "$tag" PATH="$WORK/bin-an:$T_PATH" "${T_OK[@]}" "$@"; }
+POOL="$WORK/pool-ap"
+eq "AP1 cargo test --lib takes RAM slot 1, with CARGO_INCREMENTAL unset" "$(ap_run ap1a -- cargo test --lib)" "$AN_INC"
+eq "AP1 clippy takes RAM slot 0, with CARGO_INCREMENTAL=0" "$(ap_run ap1b -- cargo clippy)" "$AN_PLAIN"
+eq "AP1 both in the RAM pool, the disk pool untouched" \
+    "$(state "$RAM_P/slot-0/.codescout-lessee")$(state "$RAM_P/slot-1/.codescout-lessee")$(state "$POOL")" "keptkeptgone"
+fill "$RAM_P/slot-1/debug/deps/warm"
+ap_run ap1c -- cargo test --lib >/dev/null
+eq "AP1 a second --lib run keeps the slot warm" "$(state "$RAM_P/slot-1/debug/deps/warm")" "kept"
+if hold_lock ap2 "$RAM_P/slot-1.lock"; then
+    eq "AP2 RAM slot 1 held: the --lib run takes RAM slot 0 and its setting" "$(ap_run ap2a -- cargo test --lib)" "$AN_PLAIN"
+else
+    no "the AP2 holder took its lock" "it never did"
+fi
+rm -f "$WORK/hold-ap2"; wait_free "$RAM_P/slot-1.lock"
+eq "AP3 INCR_SLOT=off: a --lib run takes RAM slot 0" "$(ap_run ap3a CODESCOUT_GATE_INCR_SLOT=off -- cargo test --lib)" "$AN_PLAIN"
+rm -rf "$RAM_P"; mkdir -p "$RAM_P"
+eq "AP3 a RAM tier of one slot has no slot 1 to prefer" "$(ap_run ap3b CODESCOUT_GATE_RAM_SLOTS=1 -- cargo test --lib)" "$AN_PLAIN"
+eq "AP3 and opens no lock for it" "$([ -e "$RAM_P/slot-1.lock" ] && echo made || echo none)" "none"
+# AP4: over the ceiling the incremental state goes first, and the compiled units only when the slot is still over.
+ap_run ap4 -- cargo test --lib >/dev/null; an6_fill "$RAM_P/slot-1"   # the lease records the build settings
+ap_run ap4a CODESCOUT_GATE_RAM_CEILING_MB=1 -- cargo test --lib >/dev/null
+eq "AP4 over the ceiling the state goes" "$(state "$RAM_P/slot-1/debug/incremental")" "gone"
+eq "AP4 and the dependency units stay" "$(state "$RAM_P/slot-1/debug/deps/serde-cccc111122223333.d")" "kept"
+eq "AP4 and says so" "$(grep -c 'removed the incremental state of .*CODESCOUT_GATE_RAM_CEILING_MB' "$WORK/out-ap4a")" "1"
+# AP5: with more incremental slots, a run gets the one of its own checkout, else the one leased longest ago.
+rm -rf "$RAM_P"; mkdir -p "$RAM_P"
+AP5=(CODESCOUT_GATE_RAM_SLOTS=5 CODESCOUT_GATE_RAM_INCR_SLOTS=3)
+ap_owner() { mkdir -p "$RAM_P/slot-$1"; echo "$2" > "$RAM_P/slot-$1/.codescout-lessee"; touch -d "$3" "$RAM_P/slot-$1/.codescout-lessee"; }
+ap_owner 1 /other/a "1 hour ago"; ap_owner 2 /other/b "3 hours ago"; ap_owner 3 "$CHECKOUT" "1 minute ago"
+eq "AP5 the slot of this checkout wins over older ones" "$(ap_run ap5a "${AP5[@]}" -- cargo test --lib)" "slot-3 <unset> line-tables-only"
+if hold_lock ap5 "$RAM_P/slot-3.lock"; then
+    eq "AP5 with it held, the slot leased longest ago" "$(ap_run ap5b "${AP5[@]}" -- cargo test --lib)" "slot-2 <unset> line-tables-only"
+else
+    no "the AP5 holder took its lock" "it never did"
+fi
+rm -f "$WORK/hold-ap5"; wait_free "$RAM_P/slot-3.lock"
+if hold_lock ap5c "$RAM_P/slot-0.lock"; then
+    eq "AP5 a clippy run takes the other plain slot, not an incremental one" "$(ap_run ap5c "${AP5[@]}" -- cargo clippy)" "slot-4 0 line-tables-only"
+else
+    no "the AP5 holder of slot 0 took its lock" "it never did"
+fi
+rm -f "$WORK/hold-ap5c"; wait_free "$RAM_P/slot-0.lock"
+eq "AP5 INCR_SLOTS=0: no incremental slot" "$(ap_run ap5d CODESCOUT_GATE_RAM_INCR_SLOTS=0 -- cargo test --lib)" "$AN_PLAIN"
+ram_cfg
 
 echo "AO. CODESCOUT_GATE_ONE_BUILD=1 lets one build run at a time on the machine, and keeps both slots"
 ONE=CODESCOUT_GATE_ONE_BUILD=1; NOWAIT=CODESCOUT_GATE_POOL_WAIT_S=0
