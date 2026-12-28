@@ -34,7 +34,7 @@ use crate::librarian::lifecycle::collection::{
 use crate::librarian::lifecycle::schema::{CollectionSchema, CommitMode};
 use crate::memory::intent::boxes::{
     box_close_with, box_edit_all_with_distinct, box_now, box_rewrite_with_distinct,
-    box_set_with_tags_relations_distinct_and_force, linked_worktree, DocDoor,
+    box_set_with_tags_relations_distinct_and_force, linked_worktree, BodyChange, DocDoor,
 };
 
 /// The verbs that change an entry that exists. Each place that depends on the verb matches it
@@ -82,6 +82,8 @@ impl RewriteVerb {
 
 /// What `now`, `edit` and `close` do to an entry.
 #[derive(Debug, Clone, PartialEq, Eq)]
+// One value per command line, so the size of `Set` next to the others costs nothing.
+#[allow(clippy::large_enum_variant)]
 pub(super) enum Change {
     Now {
         text: String,
@@ -99,7 +101,8 @@ pub(super) enum Change {
     },
     /// Set the `title`, the declared `fields`, the `status` (a status that is not terminal),
     /// tags (`--tag` / `--untag`), and structural `## Relations` edges (`--rel` / `--unrel`) of
-    /// the entry in one atomic update; a `null` field is deleted.
+    /// the entry in one atomic update; a `null` field is deleted. A `body` change goes in the same
+    /// update; it does not come with `--rel` or `--unrel`.
     Set {
         title: Option<String>,
         fields: Map<String, Value>,
@@ -113,6 +116,7 @@ pub(super) enum Change {
         rel_remove: Vec<(String, String)>,
         /// Live entries declared orthogonal (`--distinct-from` / JSON `"distinct_from"`).
         distinct_from: Vec<String>,
+        body: Option<BodyChange>,
     },
     /// Move the entry to the terminal status `status`, with the `reason` when one is given.
     Close {
@@ -406,6 +410,10 @@ fn not_for_verb(flag: &str, verb: &str) -> String {
     format!("`{flag}` is a flag of `edit`, not of `{verb}`; ignored")
 }
 
+/// The refusal of a relation edit next to a body change: both write the body.
+const RELATIONS_AND_BODY: &str = "`--rel` and `--unrel` (`relations`, `unrelations`) change \
+     `## Relations` and cannot be combined with `body` or `old`/`new`; give one or the other";
+
 /// The keys of an `edit` object.
 const EDIT_KEYS: [&str; 10] = [
     "old",
@@ -591,17 +599,36 @@ fn change_of(
                      give one or the other",
                 ));
             }
-            let body = has_old_new || has_body;
-            if sets && body {
-                return Err(Refusal::new(if has_body {
-                    "`body` changes the body, `title`, `fields` and `status` change the \
-                         frontmatter; give one kind of change per call"
-                } else {
-                    "`old` and `new` change the body, `title`, `fields` and `status` change \
-                         the frontmatter; give one kind of change per call"
-                }));
-            }
-            if sets || (!distinct_from.is_empty() && !body) {
+            let body = if has_body {
+                let replacement = match text("body")? {
+                    Some(b) if !b.trim().is_empty() => b,
+                    _ => {
+                        return Err(Refusal::new(
+                            "`body` is missing or empty; it must be a non-empty string",
+                        ))
+                    }
+                };
+                Some(BodyChange::Whole(replacement))
+            } else if has_old_new {
+                let old = match text("old")? {
+                    Some(o) if !o.is_empty() => o,
+                    _ => return Err(Refusal::new(
+                        "`old` is missing or empty; it must be the text to replace, a non-empty string",
+                    )),
+                };
+                let new = text("new")?.ok_or_else(|| {
+                    Refusal::new(
+                        "`new` is missing; give the replacement (an empty string deletes `old`)",
+                    )
+                })?;
+                Some(BodyChange::Pairs(vec![(old, new)]))
+            } else {
+                None
+            };
+            if sets || (!distinct_from.is_empty() && body.is_none()) {
+                if body.is_some() && !(rel_add.is_empty() && rel_remove.is_empty()) {
+                    return Err(Refusal::new(RELATIONS_AND_BODY));
+                }
                 return Ok(Change::Set {
                     title,
                     fields,
@@ -611,43 +638,21 @@ fn change_of(
                     rel_add,
                     rel_remove,
                     distinct_from,
+                    body,
                 });
             }
-            if !body {
-                return Err(Refusal::new(
+            match body {
+                Some(BodyChange::Whole(body)) => Ok(Change::ReplaceBody { body }),
+                Some(BodyChange::Pairs(edits)) => Ok(Change::Edit { edits }),
+                None => Err(Refusal::new(
                     if obj.contains_key("fields") || obj.contains_key("title") {
                         "nothing to change: `title` and `fields` are empty or null"
                     } else {
                         "no change was given: give `old` and `new` or `body` (the body), or \
                          `title`, `fields` and `status` (the frontmatter)"
                     },
-                ));
-            }
-            if has_body {
-                let replacement = match text("body")? {
-                    Some(b) if !b.trim().is_empty() => b,
-                    _ => {
-                        return Err(Refusal::new(
-                            "`body` is missing or empty; it must be a non-empty string",
-                        ))
-                    }
-                };
-                return Ok(Change::ReplaceBody { body: replacement });
-            }
-            let old = match text("old")? {
-                Some(o) if !o.is_empty() => o,
-                _ => return Err(Refusal::new(
-                    "`old` is missing or empty; it must be the text to replace, a non-empty string",
                 )),
-            };
-            let new = text("new")?.ok_or_else(|| {
-                Refusal::new(
-                    "`new` is missing; give the replacement (an empty string deletes `old`)",
-                )
-            })?;
-            Ok(Change::Edit {
-                edits: vec![(old, new)],
-            })
+            }
         }
         RewriteVerb::Close => {
             let status = match text("status")? {
@@ -811,29 +816,19 @@ pub(super) fn rewrite_args(
             Err(r) => return Err(r),
         }
     };
-    // The pairs after the first one (`--old T --new T` repeated) follow it, in the order given.
-    let change = match change {
-        Some(Change::Edit { mut edits }) if !a.extra_old.is_empty() => {
-            edits.extend(a.extra_old.iter().cloned().zip(a.extra_new.iter().cloned()));
-            notes.push(format!(
-                "applied {} --old/--new pairs in order; none is written unless every one applies",
-                edits.len()
-            ));
-            Some(Change::Edit { edits })
-        }
-        change => change,
+    let set_of = |body: Option<BodyChange>| Change::Set {
+        title: None,
+        fields: Map::new(),
+        status: None,
+        tag_add: a.tag.clone(),
+        tag_remove: a.untag.clone(),
+        rel_add: a.rel_add.clone(),
+        rel_remove: a.rel_remove.clone(),
+        distinct_from: all_distinct.clone(),
+        body,
     };
     let change = match (change, extra_set, !all_distinct.is_empty()) {
-        (None, true, _) | (None, false, true) => Some(Change::Set {
-            title: None,
-            fields: Map::new(),
-            status: None,
-            tag_add: a.tag.clone(),
-            tag_remove: a.untag.clone(),
-            rel_add: a.rel_add.clone(),
-            rel_remove: a.rel_remove.clone(),
-            distinct_from: all_distinct.clone(),
-        }),
+        (None, true, _) | (None, false, true) => Some(set_of(None)),
         (
             Some(Change::Set {
                 title,
@@ -842,11 +837,15 @@ pub(super) fn rewrite_args(
                 mut rel_add,
                 mut rel_remove,
                 mut distinct_from,
+                body,
                 ..
             }),
             _,
             _,
         ) => {
+            if body.is_some() && rel_edit {
+                return Err(Refusal::new(RELATIONS_AND_BODY));
+            }
             rel_add.extend(a.rel_add.clone());
             rel_remove.extend(a.rel_remove.clone());
             for df in &all_distinct {
@@ -863,32 +862,39 @@ pub(super) fn rewrite_args(
                 rel_add,
                 rel_remove,
                 distinct_from,
+                body,
             })
         }
-        (Some(Change::Edit { .. }), true, _) => {
-            return Err(Refusal::new(if tag_edit {
-                "`--old` and `--new` change the body, `--tag` and `--untag` change the frontmatter; \
-                 give one kind of change per call"
-            } else {
-                "`--old` and `--new` change raw body text, `--rel` and `--unrel` change `## Relations`; \
-                 give one kind of change per call"
-            }))
+        (Some(Change::Edit { .. } | Change::ReplaceBody { .. }), true, _) if rel_edit => {
+            return Err(Refusal::new(RELATIONS_AND_BODY))
         }
-        (Some(Change::ReplaceBody { .. }), true, _) => {
-            return Err(Refusal::new(if tag_edit {
-                "`body` changes the body, `--tag` and `--untag` change the frontmatter; \
-                 give one kind of change per call"
-            } else {
-                "`body` replaces the whole body, `--rel` and `--unrel` change `## Relations`; \
-                 give one kind of change per call"
-            }))
+        (Some(Change::Edit { edits }), true, _) => Some(set_of(Some(BodyChange::Pairs(edits)))),
+        (Some(Change::ReplaceBody { body }), true, _) => {
+            Some(set_of(Some(BodyChange::Whole(body))))
         }
         (change, _, _) => change,
     };
+    // The pairs after the first one (`--old T --new T` repeated) follow it, in the order given.
+    let mut change = change;
+    if !a.extra_old.is_empty() {
+        if let Some(
+            Change::Edit { edits }
+            | Change::Set {
+                body: Some(BodyChange::Pairs(edits)),
+                ..
+            },
+        ) = &mut change
+        {
+            edits.extend(a.extra_old.iter().cloned().zip(a.extra_new.iter().cloned()));
+            notes.push(format!(
+                "applied {} --old/--new pairs in order; none is written unless every one applies",
+                edits.len()
+            ));
+        }
+    }
     // The one point where a status word reaches the core, whichever way it was given (after the
     // entry, `--status`, the `status` of a JSON object): an alias the readme declares is swapped
     // for its target, and the core judges the target.
-    let mut change = change;
     if let Some(
         Change::Close { status, .. }
         | Change::Set {
@@ -1097,13 +1103,16 @@ pub(super) async fn rewrite(
                     rel_add,
                     rel_remove,
                     distinct_from,
+                    body,
                 } => {
                     let mut prepared_rels = None;
+                    // With a body change the box function asks these checks, of the body it makes.
                     if let (
+                        None,
                         Some((_, schema, _)),
                         Some((entry_key, entry_rel)),
                         Some((kind, cur_status)),
-                    ) = (&plan, &located, &held)
+                    ) = (body, &plan, &located, &held)
                     {
                         if !rel_add.is_empty()
                             || !rel_remove.is_empty()
@@ -1129,6 +1138,7 @@ pub(super) async fn rewrite(
                                 rel_add,
                                 rel_remove,
                                 overlay_ctx_opt.as_ref(),
+                                None,
                             ) {
                                 Ok(prep) => prepared_rels = Some(prep),
                                 Err(witness) => {
@@ -1163,6 +1173,7 @@ pub(super) async fn rewrite(
                         distinct_from,
                         &planned,
                         rw.force,
+                        body.as_ref(),
                     )
                     .await
                 }
@@ -1189,7 +1200,10 @@ pub(super) async fn rewrite(
             };
             if matches!(
                 change,
-                Change::Now { .. } | Change::Edit { .. } | Change::ReplaceBody { .. }
+                Change::Now { .. }
+                    | Change::Edit { .. }
+                    | Change::ReplaceBody { .. }
+                    | Change::Set { body: Some(_), .. }
             ) {
                 size = size_fields(&answer);
             }
@@ -1212,7 +1226,10 @@ pub(super) async fn rewrite(
             // A set that moved the status says so after the key, as `provenance` does; a `ref`
             // value it read as a bare key is named on a line of its own.
             if let Change::Set { .. } = &change {
-                let mut said = Map::new();
+                let mut said = match size.take() {
+                    Value::Object(sized) => sized,
+                    _ => Map::new(),
+                };
                 if let Some(s) = answer["status"].as_str() {
                     said.insert("status".to_string(), json!(s));
                 }
@@ -2336,24 +2353,10 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn edit_refuses_a_mix_of_body_and_frontmatter_and_a_bad_fields_value() {
+    async fn edit_takes_body_with_frontmatter_and_refuses_a_bad_fields_title_or_status_value() {
         let r = box_with_cache(GOAL_AND_NOW);
         let door = FakeDoor::new(&r);
         let cases: &[(&[&str], &str)] = &[
-            (
-                &[
-                    "cache",
-                    "{\"old\": \"a\", \"new\": \"b\", \"fields\": {\"x\": 1}}",
-                ],
-                "one kind of change per call",
-            ),
-            (
-                &[
-                    "cache",
-                    "{\"title\": \"t\", \"old\": \"a\", \"new\": \"b\"}",
-                ],
-                "one kind of change per call",
-            ),
             (
                 &["cache", "{\"fields\": [1]}"],
                 "`fields` must be a JSON object",
@@ -2365,19 +2368,8 @@ mod tests {
                 "no change was given: give `old` and `new`",
             ),
             (&["cache", "{\"title\": \"  \"}"], "`title` is empty"),
-            (
-                &[
-                    "cache",
-                    "{\"status\": \"zombie\", \"old\": \"a\", \"new\": \"b\"}",
-                ],
-                "one kind of change per call",
-            ),
             (&["cache", "{\"status\": \"  \"}"], "`status` is empty"),
             (&["cache", "{\"status\": 3}"], "`status` must be a string"),
-            (
-                &["cache", "--status", "zombie", "--old", "a", "--new", "b"],
-                "one kind of change per call",
-            ),
         ];
         for (args, words) in cases {
             let (out, _) = rewrite_as(&door, &rec("s1"), "edit", args, "", false).await;
@@ -2392,6 +2384,56 @@ mod tests {
             "a refusal of the grammar writes nothing: {:?}",
             door.calls()
         );
+        for args in [
+            &[
+                "cache",
+                "{\"old\": \"keep me\", \"new\": \"kept\", \"fields\": {\"x\": 1}}",
+            ][..],
+            &[
+                "cache",
+                "{\"title\": \"t\", \"old\": \"keep me\", \"new\": \"kept\"}",
+            ][..],
+            &[
+                "cache",
+                "{\"status\": \"blocked\", \"old\": \"keep me\", \"new\": \"kept\"}",
+            ][..],
+            &[
+                "cache", "--status", "blocked", "--old", "keep me", "--new", "kept",
+            ][..],
+        ] {
+            let r = box_with_cache(GOAL_AND_NOW);
+            let door = FakeDoor::new(&r);
+            let (out, _) = rewrite_as(&door, &rec("s1"), "edit", args, "", false).await;
+            assert_eq!(out.code, 0, "{args:?}: {out:?}");
+        }
+    }
+
+    // `distinct_from` next to a body stays a body change. mutation: it makes a set of it, and the call
+    // leaves the body-only path.
+    #[test]
+    fn edit_of_a_body_with_distinct_from_alone_stays_a_body_change() {
+        let r = box_with_cache(GOAL_AND_NOW);
+        let parse = |json: &str| {
+            let args = vec!["cache".to_string(), json.to_string()];
+            rewrite_args(
+                r.path(),
+                "k",
+                RewriteVerb::Edit,
+                &args,
+                &mut "".as_bytes(),
+                &mut Vec::new(),
+            )
+            .unwrap_or_else(|e| panic!("{e:?}"))
+            .change
+        };
+        assert!(matches!(
+            parse(r#"{"old": "a", "new": "b", "distinct_from": ["x"]}"#),
+            Some(Change::Edit { .. })
+        ));
+        assert!(matches!(
+            parse(r#"{"body": "a", "distinct_from": ["x"]}"#),
+            Some(Change::ReplaceBody { .. })
+        ));
     }
 
     // mutation: `status` is read as a key of the old/new grammar, or dropped from the set.
@@ -2419,6 +2461,7 @@ mod tests {
                 rel_add: Vec::new(),
                 rel_remove: Vec::new(),
                 distinct_from: Vec::new(),
+                body: None,
             })
         );
         // The flag form `--status S` reads as the same change.
@@ -2447,6 +2490,7 @@ mod tests {
                 rel_add: Vec::new(),
                 rel_remove: Vec::new(),
                 distinct_from: Vec::new(),
+                body: None,
             })
         );
     }
@@ -3212,18 +3256,12 @@ mod tests {
         );
         assert!(disk.contains("title: "), "{disk}");
 
-        // Reject mixing body with --old/--new, --title, --status, or --tag.
+        // Reject mixing body with --old/--new.
         let before = disk.clone();
-        for bad in [
-            vec!["cache", "--text", "body", "-", "--old", "a", "--new", "b"],
-            vec!["cache", "--text", "body", "-", "--title", "New"],
-            vec!["cache", "--text", "body", "-", "--status", "open"],
-            vec!["cache", "--text", "body", "-", "--tag", "area"],
-        ] {
-            let out = noted_through(&door, RewriteVerb::Edit, &bad, "next\n", false).await;
-            assert_eq!(out.code, 2, "{bad:?}: {out:?}");
-            assert_eq!(std::fs::read_to_string(&entry_path).unwrap(), before);
-        }
+        let bad = ["cache", "--text", "body", "-", "--old", "a", "--new", "b"];
+        let out = noted_through(&door, RewriteVerb::Edit, &bad, "next\n", false).await;
+        assert_eq!(out.code, 2, "{bad:?}: {out:?}");
+        assert_eq!(std::fs::read_to_string(&entry_path).unwrap(), before);
 
         // Reject empty body.
         let empty = noted_through(
@@ -5038,7 +5076,7 @@ mod tests {
     }
 
     // `edit --tag T --untag U` changes the tags in the one update that `edit` makes, reads no stdin,
-    // and a body change with a tag change is refused. mutation: the flags are read and dropped.
+    // and takes a body change in the same update. mutation: the flags are read and dropped.
     #[tokio::test]
     async fn edit_tag_and_untag_send_the_whole_tag_list_in_one_update() {
         let r = box_with_cache(GOAL_AND_NOW);
@@ -5073,15 +5111,21 @@ mod tests {
         let out = rewrite_through(
             &door,
             "edit",
-            &["cache", "--old", "x", "--new", "y", "--tag", "t"],
+            &["cache", "--old", "keep me", "--new", "kept", "--tag", "t"],
             "",
             false,
         )
         .await;
-        assert_eq!(out.code, 2, "{out:?}");
+        assert_eq!(out.code, 0, "{out:?}");
+        let updates: Vec<Value> = door
+            .calls()
+            .into_iter()
+            .filter(|c| c["action"] == "update")
+            .collect();
+        assert_eq!(updates.len(), 2, "one for each call: {updates:?}");
         assert!(
-            out.stdout.contains("one kind of change per call"),
-            "{out:?}"
+            updates[1]["patch"]["body"].is_string() && updates[1]["patch"]["tags"].is_array(),
+            "one update holds both: {updates:?}"
         );
     }
 
@@ -5571,5 +5615,734 @@ mod tests {
             "{}",
             body_bad_conflict.stdout
         );
+    }
+
+    // ---- `edit` with a frontmatter change and a body change in one call ----
+
+    /// One way to give a change on the command line: the flags, the keys of the JSON object and
+    /// stdin, with the keys of the update's patch it stands for.
+    struct Form {
+        name: &'static str,
+        flags: &'static [&'static str],
+        json: Value,
+        stdin: &'static str,
+        patch: Value,
+    }
+
+    fn form(name: &'static str, flags: &'static [&'static str], json: Value, patch: Value) -> Form {
+        Form {
+            name,
+            flags,
+            json,
+            stdin: "",
+            patch,
+        }
+    }
+
+    // mutation: a frontmatter kind next to a body form is refused or dropped, the two are written
+    // by two updates, or a further `--old`/`--new` pair is lost when the change holds both.
+    #[tokio::test]
+    async fn edit_takes_each_frontmatter_kind_with_each_body_form_in_one_update() {
+        let replaced = "## Goal\n\nkept\n\n## Now\n\nold state\n";
+        let twice = "## Goal\n\nkept\n\n## Now\n\nnew state\n";
+        let whole = "## Goal\n\nall new\n";
+        let frontmatter = [
+            form(
+                "--title",
+                &["--title", "New title"],
+                json!({}),
+                json!({"title": "New title"}),
+            ),
+            form(
+                "JSON title",
+                &[],
+                json!({"title": "New title"}),
+                json!({"title": "New title"}),
+            ),
+            form(
+                "JSON fields",
+                &[],
+                json!({"fields": {"confidence": "high"}}),
+                json!({"extra": {"confidence": "high"}}),
+            ),
+            form(
+                "--status",
+                &["--status", "blocked"],
+                json!({}),
+                json!({"status": "blocked"}),
+            ),
+            form(
+                "JSON status",
+                &[],
+                json!({"status": "blocked"}),
+                json!({"status": "blocked"}),
+            ),
+            form(
+                "--tag",
+                &["--tag", "slow"],
+                json!({}),
+                json!({"tags": ["slow"]}),
+            ),
+            form(
+                "--untag",
+                &["--untag", "slow"],
+                json!({}),
+                json!({"tags": []}),
+            ),
+            form(
+                "every kind",
+                &["--title", "New title", "--status", "blocked", "--tag=slow"],
+                json!({"fields": {"confidence": "high"}}),
+                json!({"title": "New title", "status": "blocked", "tags": ["slow"],
+                       "extra": {"confidence": "high"}}),
+            ),
+        ];
+        let mut body = vec![
+            form(
+                "--old --new",
+                &["--old", "keep me", "--new", "kept"],
+                json!({}),
+                json!({"body": replaced}),
+            ),
+            form(
+                "two pairs",
+                &[
+                    "--old",
+                    "keep me",
+                    "--new",
+                    "kept",
+                    "--old",
+                    "old state",
+                    "--new",
+                    "new state",
+                ],
+                json!({}),
+                json!({"body": twice}),
+            ),
+            form(
+                "JSON old new",
+                &[],
+                json!({"old": "keep me", "new": "kept"}),
+                json!({"body": replaced}),
+            ),
+            form(
+                "JSON body",
+                &[],
+                json!({"body": whole}),
+                json!({"body": whole}),
+            ),
+        ];
+        body.push(Form {
+            stdin: "## Goal\n\nall new\n",
+            ..form(
+                "--text body -",
+                &["--text", "body", "-"],
+                json!({}),
+                json!({"body": whole}),
+            )
+        });
+        for front in &frontmatter {
+            for change in &body {
+                let what = format!("{} with {}", front.name, change.name);
+                let r = box_with_cache(GOAL_AND_NOW);
+                let door = FakeDoor::new(&r);
+                let mut object = front.json.as_object().unwrap().clone();
+                object.extend(change.json.as_object().unwrap().clone());
+                let object = Value::Object(object).to_string();
+                let mut args = vec!["cache"];
+                args.extend_from_slice(front.flags);
+                args.extend_from_slice(change.flags);
+                if object != "{}" {
+                    args.push(&object);
+                }
+                let out = rewrite_through(&door, "edit", &args, change.stdin, false).await;
+                assert_eq!(out.code, 0, "{what}: {out:?}");
+                let updates: Vec<Value> = door
+                    .calls()
+                    .into_iter()
+                    .filter(|c| c["action"] == "update")
+                    .collect();
+                assert_eq!(updates.len(), 1, "{what}: {updates:?}");
+                let mut expected = front.patch.as_object().unwrap().clone();
+                expected.extend(change.patch.as_object().unwrap().clone());
+                assert_eq!(updates[0]["patch"], Value::Object(expected), "{what}");
+            }
+        }
+    }
+
+    /// The entry `other` of the box `k` of the door tests below.
+    const OTHER: &str = "docs/boxes/k/k/2026-11-01-other.md";
+    const OTHER_KEY: &str = "2026-11-01-other";
+
+    /// A finding `title` of `status` with `body`, as the door tests below write their entries.
+    fn finding(title: &str, status: &str, body: &str) -> String {
+        format!(
+            "---\nentry_kind: finding\ntitle: {title}\nstatus: {status}\n\
+             status_since: 2026-11-01\ncreated: 2026-11-01\n---\n{body}"
+        )
+    }
+
+    /// The readme of the box `k` with the statuses `open`, `working` and `done` (terminal), and
+    /// `more` as further readme keys.
+    fn working_readme(more: &str) -> String {
+        format!(
+            "---\nkind: collection\ntitle: k\nlifetime: ledger\nentry_kinds: [finding, decision]\n\
+             statuses: {{open: open, working: open, done: terminal}}\ninitial_status: open\n\
+             {more}---\nThe readme body.\n"
+        )
+    }
+
+    /// A checkout of the box `k` over `readme` with `lock-wait`, the finding `other` and `files`.
+    fn two_entries(
+        readme: &str,
+        files: &[(&str, &str)],
+    ) -> super::super::super::door::worktree_testkit::Session {
+        use super::super::super::door::worktree_testkit::{
+            session_with_readme, LOCK_WAIT, LOCK_WAIT_TEXT,
+        };
+        let other = finding("Other entry", "open", "other body\n");
+        let mut all = vec![(LOCK_WAIT, LOCK_WAIT_TEXT), (OTHER, other.as_str())];
+        all.extend_from_slice(files);
+        session_with_readme(readme, &all)
+    }
+
+    /// `edit` with `args` and `stdin` is refused with `words`, and the checkout holds the bytes it
+    /// held.
+    async fn assert_edit_refused_unchanged(
+        door: &LibrarianDoor<'_>,
+        args: &[&str],
+        stdin: &str,
+        words: &str,
+    ) {
+        use super::super::super::door::worktree_testkit::snapshot;
+        let before = snapshot(door.root());
+        let out = noted_through(door, RewriteVerb::Edit, args, stdin, false).await;
+        assert_eq!(out.code, 2, "{args:?}: {out:?}");
+        assert!(
+            out.stdout.starts_with("NOT DONE — ") && out.stdout.contains(words),
+            "{args:?} must say {words:?}: {out:?}"
+        );
+        assert_eq!(snapshot(door.root()), before, "{args:?}: nothing written");
+    }
+
+    // mutation: the real write drops the title, a field, the status, a tag or the body of a call
+    // that gives them together, or the answer drops the status or the size.
+    #[tokio::test]
+    async fn edit_writes_title_fields_status_tags_and_body_together_and_answers_for_both() {
+        let readme = working_readme("fields: {confidence: {type: scalar}}\nentry_cap: 500\n");
+        for json in [false, true] {
+            let s = two_entries(&readme, &[]);
+            let door = LibrarianDoor::new(&s.ctx).unwrap();
+            let out = noted_through(
+                &door,
+                RewriteVerb::Edit,
+                &[
+                    "lock",
+                    "--title",
+                    "Lock wait, v2",
+                    "--status",
+                    "working",
+                    "--tag",
+                    "slow",
+                    r#"{"fields": {"confidence": "high"}, "old": "main", "new": "new"}"#,
+                ],
+                "",
+                json,
+            )
+            .await;
+            assert_eq!(out.code, 0, "{json}: {out:?}");
+            let text = lock_wait_text(&door);
+            for held in [
+                "title: Lock wait, v2\n",
+                "status: working\n",
+                "confidence: high",
+                "slow",
+                "new body\n",
+            ] {
+                assert!(text.contains(held), "{json}: {held:?}: {text}");
+            }
+            if json {
+                let v: Value = serde_json::from_str(&out.stdout).unwrap();
+                assert_eq!(v["done"], true, "{v}");
+                assert_eq!(v["status"], "working", "{v}");
+                assert_eq!(v["entry_cap"], 500, "{v}");
+                assert_eq!(v["bytes"], "new body".len(), "{v}");
+            } else {
+                assert!(
+                    out.stdout
+                        .starts_with("2026-11-01-lock-wait; status working\nbytes: 8 of 500\n"),
+                    "{out:?}"
+                );
+            }
+        }
+    }
+
+    // mutation: a combined call writes one half before the check of the other half refuses, or a
+    // check of either half is not asked: terminal, undeclared, reopen, `old` once, all pairs,
+    // duplicate title, cap (also with a status), a field the box does not declare.
+    #[tokio::test]
+    async fn edit_with_one_bad_half_writes_neither() {
+        let closed = finding("Closed one", "done", "main body\n");
+        let readme = working_readme("entry_cap: 60\n");
+        let s = two_entries(
+            &readme,
+            &[("docs/boxes/k/k/2026-11-01-closed.md", closed.as_str())],
+        );
+        let door = LibrarianDoor::new(&s.ctx).unwrap();
+        let long = "x".repeat(80);
+        let cases: &[(&[&str], &str, &str)] = &[
+            (
+                &["lock", "--status", "done", "--old", "main", "--new", "new"],
+                "",
+                "done is terminal; use close",
+            ),
+            (
+                &["lock", "--status", "nope", "--old", "main", "--new", "new"],
+                "",
+                "`nope` is not a status",
+            ),
+            (
+                &[
+                    "closed", "--status", "open", "--old", "main", "--new", "new",
+                ],
+                "",
+                "does not reopen it",
+            ),
+            (
+                &["lock", "--title", "T", "--old", "absent", "--new", "new"],
+                "",
+                "`old_string` was not found",
+            ),
+            (
+                &[
+                    "lock", "--title", "T", "--old", "main", "--new", "new", "--old", "absent",
+                    "--new", "y",
+                ],
+                "",
+                "pair 2 of 2",
+            ),
+            (
+                &[
+                    "lock",
+                    "--title",
+                    "Other entry",
+                    "--old",
+                    "main",
+                    "--new",
+                    "new",
+                ],
+                "",
+                "already has the title",
+            ),
+            (
+                &["lock", "--title", "T", "--old", "main", "--new", &long],
+                "",
+                "caps an entry at 60 B",
+            ),
+            (
+                &["lock", "--status", "working", "--text", "body", "-"],
+                &long,
+                "caps an entry at 60 B",
+            ),
+            (
+                &[
+                    "lock",
+                    r#"{"fields": {"nope": 1}, "old": "main", "new": "new"}"#,
+                ],
+                "",
+                "nope",
+            ),
+        ];
+        for (args, stdin, words) in cases {
+            assert_edit_refused_unchanged(&door, args, stdin, words).await;
+        }
+    }
+
+    // mutation: the file contract of a status is not asked when the call also changes the body.
+    #[tokio::test]
+    async fn edit_with_a_body_still_asks_the_file_contract_of_the_status() {
+        let readme = working_readme(
+            "files:\n  finding:\n    statuses: [working]\n    required: [log.txt]\n",
+        );
+        let s = two_entries(&readme, &[]);
+        let door = LibrarianDoor::new(&s.ctx).unwrap();
+        assert_edit_refused_unchanged(
+            &door,
+            &[
+                "lock", "--status", "working", "--old", "main", "--new", "new",
+            ],
+            "",
+            "log.txt",
+        )
+        .await;
+    }
+
+    // mutation: a `--rel` or `--unrel` next to a body change is applied or dropped, not refused.
+    #[tokio::test]
+    async fn edit_still_refuses_a_relation_change_next_to_a_body_change() {
+        let s = two_entries(&working_readme(""), &[]);
+        let door = LibrarianDoor::new(&s.ctx).unwrap();
+        let words = "cannot be combined with `body` or `old`/`new`";
+        let cases: &[&[&str]] = &[
+            &[
+                "lock",
+                "--old",
+                "main",
+                "--new",
+                "new",
+                "--depends-on",
+                OTHER_KEY,
+            ],
+            &["lock", "--text", "body", "-", "--depends-on", OTHER_KEY],
+            &[
+                "lock",
+                "--old",
+                "main",
+                "--new",
+                "new",
+                "--tag",
+                "t",
+                "--depends-on",
+                OTHER_KEY,
+            ],
+            &[
+                "lock",
+                "--title",
+                "T",
+                "--old",
+                "main",
+                "--new",
+                "new",
+                "--unrel",
+                "depends_on=2026-11-01-other",
+            ],
+            &[
+                "lock",
+                r#"{"body": "b", "relations": {"depends_on": "2026-11-01-other"}}"#,
+            ],
+            &[
+                "lock",
+                r#"{"old": "main", "new": "n", "title": "T", "unrelations": {"depends_on": "2026-11-01-other"}}"#,
+            ],
+        ];
+        for args in cases {
+            assert_edit_refused_unchanged(&door, args, "stdin body\n", words).await;
+        }
+    }
+
+    const PROVIDES: &str = "## Relations\n\n**Provides:** [[2026-11-01-other]]\n";
+
+    // mutation: the relation checks judge the body on disk, so a relation that the new status
+    // requires is not seen in the new body, or one the new body removes still counts.
+    #[tokio::test]
+    async fn edit_judges_the_relations_a_new_status_requires_in_the_new_body() {
+        let readme =
+            working_readme("relations:\n  provides:\n    min: 1\n    when_status: [working]\n");
+        let linked = finding("Linked", "open", &format!("main body\n\n{PROVIDES}"));
+        let linked_at = "docs/boxes/k/k/2026-11-01-linked.md";
+        let with = format!("main body\n\n{PROVIDES}");
+
+        // The relation only the new body holds counts.
+        for (args, stdin) in [
+            (
+                vec![
+                    "lock",
+                    "--status",
+                    "working",
+                    "--old",
+                    "main body",
+                    "--new",
+                    &with,
+                ],
+                "",
+            ),
+            (
+                vec!["lock", "--status", "working", "--text", "body", "-"],
+                with.as_str(),
+            ),
+        ] {
+            let s = two_entries(&readme, &[]);
+            let door = LibrarianDoor::new(&s.ctx).unwrap();
+            let out = noted_through(&door, RewriteVerb::Edit, &args, stdin, false).await;
+            assert_eq!(out.code, 0, "{args:?}: {out:?}");
+            let text = lock_wait_text(&door);
+            assert!(
+                text.contains("status: working\n") && text.contains("**Provides:**"),
+                "{args:?}: {text}"
+            );
+        }
+
+        // The relation the new body removes does not count, and neither does one that no body has.
+        let s = two_entries(&readme, &[(linked_at, linked.as_str())]);
+        let door = LibrarianDoor::new(&s.ctx).unwrap();
+        for (args, stdin) in [
+            (
+                &["linked", "--status", "working", "--text", "body", "-"][..],
+                "no relation\n",
+            ),
+            (
+                &[
+                    "lock",
+                    "--status",
+                    "working",
+                    "--old",
+                    "main body",
+                    "--new",
+                    "new body",
+                ][..],
+                "",
+            ),
+        ] {
+            assert_edit_refused_unchanged(&door, args, stdin, "[shape.min_count]").await;
+        }
+    }
+
+    // mutation: the check of a body rewrite is not asked when the call also changes the
+    // frontmatter: in a box with no shapes and with no status or field in the call, it is the only
+    // one that reads the new body's relations.
+    #[tokio::test]
+    async fn edit_with_a_title_still_checks_the_relations_of_the_new_body() {
+        let s = two_entries(&working_readme(""), &[]);
+        let door = LibrarianDoor::new(&s.ctx).unwrap();
+        assert_edit_refused_unchanged(
+            &door,
+            &[
+                "lock",
+                "--title",
+                "T",
+                "--old",
+                "main body",
+                "--new",
+                "main body\n\n## Relations\n\n**Depends on:** [[ghost]]\n",
+            ],
+            "",
+            "[graph.broken_relation_target]",
+        )
+        .await;
+    }
+
+    // mutation: the check of a body rewrite reads the fields on disk, so a `ref` field given in the
+    // same call does not count for the shape the new status binds.
+    #[tokio::test]
+    async fn edit_counts_a_ref_field_given_with_the_status_and_a_body_that_adds_a_relation() {
+        let readme = working_readme(
+            "fields: {proof: {type: ref, to: k}}\nrelations:\n  proof:\n    min: 1\n    when_status: [working]\n",
+        );
+        let s = two_entries(&readme, &[]);
+        let door = LibrarianDoor::new(&s.ctx).unwrap();
+        let change = json!({
+            "status": "working",
+            "fields": {"proof": OTHER_KEY},
+            "old": "main body",
+            "new": "main body\n\n## Relations\n\n**Relates to:** [[2026-11-01-other]]",
+        })
+        .to_string();
+        let out = noted_through(&door, RewriteVerb::Edit, &["lock", &change], "", false).await;
+        assert_eq!(out.code, 0, "{out:?}");
+        let text = lock_wait_text(&door);
+        assert!(
+            text.contains("status: working\n") && text.contains("**Relates to:**"),
+            "{text}"
+        );
+    }
+
+    // mutation: the duplicate-anchor check reads the body on disk, `--distinct-from` is dropped
+    // from a call that holds both halves, or the overlay gets the old title or status.
+    #[tokio::test]
+    async fn edit_of_both_halves_of_a_decision_checks_its_anchors_on_the_new_body() {
+        use super::super::super::door::worktree_testkit::{
+            decision, session_with_readme, snapshot,
+        };
+        use crate::librarian::kg::overlay::{
+            active_sibling_decisions_readonly, OverlayContext, OverlayLiveness,
+        };
+        let (a, b) = (decision("First"), decision("Second"));
+        let files = [
+            ("docs/boxes/k/k/2026-11-01-a.md", a.as_str()),
+            ("docs/boxes/k/k/2026-11-01-b.md", b.as_str()),
+        ];
+        let readme = working_readme("");
+        let related = "We chose it.\n\n## Relations\n\n**Relates to:** [[2026-11-01-b]]\n";
+        let rec = rec("s1");
+
+        let s = session_with_readme(&readme, &files);
+        let door = LibrarianDoor::new(&s.ctx).unwrap().with_recorder(&rec);
+        assert_edit_refused_unchanged(
+            &door,
+            &[
+                "2026-11-01-a",
+                "--title",
+                "T",
+                "--old",
+                "chose",
+                "--new",
+                "took",
+            ],
+            "",
+            "2026-11-01-b",
+        )
+        .await;
+
+        for args in [
+            &[
+                "2026-11-01-a",
+                "--title",
+                "Renamed",
+                "--status",
+                "working",
+                "--text",
+                "body",
+                "-",
+            ][..],
+            &[
+                "2026-11-01-a",
+                "--title",
+                "Renamed",
+                "--status",
+                "working",
+                "--old",
+                "chose",
+                "--new",
+                "took",
+                "--distinct-from",
+                "2026-11-01-b",
+            ][..],
+        ] {
+            let s = session_with_readme(&readme, &files);
+            let door = LibrarianDoor::new(&s.ctx).unwrap().with_recorder(&rec);
+            let before = snapshot(door.root());
+            let out = noted_through(&door, RewriteVerb::Edit, args, related, false).await;
+            assert_eq!(out.code, 0, "{args:?}: {out:?}");
+            assert_ne!(snapshot(door.root()), before, "{args:?}");
+            let text = std::fs::read_to_string(door.root().join("docs/boxes/k/k/2026-11-01-a.md"))
+                .unwrap();
+            assert!(
+                text.contains("title: Renamed\n")
+                    && text.contains("status: working\n")
+                    && text.contains("**Relates to:** [[2026-11-01-b]]"),
+                "{args:?}: {text}"
+            );
+            let peer = OverlayContext::new(
+                None,
+                Some("other".to_string()),
+                std::sync::Arc::new(|_: &str| OverlayLiveness::Live),
+                chrono::Utc::now().timestamp(),
+            );
+            let rows = active_sibling_decisions_readonly(&s.main, &peer);
+            let row = rows
+                .iter()
+                .find(|d| d.entry_key == "2026-11-01-a")
+                .unwrap_or_else(|| panic!("{args:?}: no overlay row: {rows:?}"));
+            assert_eq!(
+                (row.title.as_str(), row.status.as_str()),
+                ("Renamed", "working"),
+                "{args:?}: {row:?}"
+            );
+            assert_eq!(row.distinct_from, ["2026-11-01-b"], "{args:?}: {row:?}");
+        }
+    }
+
+    // mutation: the `Relates to` of `--distinct-from` is written past the cap, so that a call that
+    // fits as a body edit alone is refused once it also holds a title.
+    #[tokio::test]
+    async fn edit_of_both_halves_leaves_out_a_distinct_edge_that_passes_the_cap() {
+        let s = two_entries(&working_readme("entry_cap: 30\n"), &[]);
+        let door = LibrarianDoor::new(&s.ctx).unwrap();
+        let out = noted_through(
+            &door,
+            RewriteVerb::Edit,
+            &[
+                "lock",
+                "--title",
+                "T",
+                "--old",
+                "main",
+                "--new",
+                "new",
+                "--distinct-from",
+                OTHER_KEY,
+            ],
+            "",
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 0, "{out:?}");
+        let text = lock_wait_text(&door);
+        assert!(
+            text.contains("title: T\n")
+                && text.contains("new body")
+                && !text.contains("Relates to"),
+            "{text}"
+        );
+    }
+
+    // mutation: a git-ignored entry takes only one half of a call that holds both, or writes one
+    // half before the other is refused.
+    #[tokio::test]
+    async fn edit_of_both_halves_of_a_git_ignored_entry_is_one_write() {
+        let s = two_entries(&working_readme(""), &[]);
+        let door = LibrarianDoor::new(&s.ctx).unwrap();
+        let rel = "docs/boxes/k/k/2026-11-02-local.md";
+        let ignore = door.root().join(".gitignore");
+        let held = std::fs::read_to_string(&ignore).unwrap_or_default();
+        std::fs::write(&ignore, format!("{held}{rel}\n")).unwrap();
+        std::fs::write(
+            door.root().join(rel),
+            finding("Local", "open", "main body\n"),
+        )
+        .unwrap();
+
+        let out = noted_through(
+            &door,
+            RewriteVerb::Edit,
+            &[
+                "2026-11-02-local",
+                "--title",
+                "Local, v2",
+                "--status",
+                "working",
+                "--tag",
+                "t",
+                "--old",
+                "main",
+                "--new",
+                "new",
+            ],
+            "",
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 0, "{out:?}");
+        let text = std::fs::read_to_string(door.root().join(rel)).unwrap();
+        for held in [
+            "title: Local, v2\n",
+            "status: working\n",
+            "- t\n",
+            "new body\n",
+        ] {
+            assert!(text.contains(held), "{held:?}: {text}");
+        }
+        for args in [
+            &[
+                "2026-11-02-local",
+                "--title",
+                "Z",
+                "--old",
+                "absent",
+                "--new",
+                "x",
+            ][..],
+            &[
+                "2026-11-02-local",
+                "--status",
+                "done",
+                "--old",
+                "new",
+                "--new",
+                "x",
+            ][..],
+        ] {
+            assert_edit_refused_unchanged(&door, args, "", "NOT DONE").await;
+        }
     }
 }

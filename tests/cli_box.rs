@@ -1213,7 +1213,7 @@ fn doc_create_records_the_created_file() {
 }
 
 #[test]
-fn a_verb_edits_the_status_of_an_entry_and_the_two_forms_of_edit_do_not_mix() {
+fn a_verb_edits_the_status_of_an_entry_alone_and_with_a_body_change() {
     let fx = fixture();
     opt_in(&fx);
     box_with_verb(
@@ -1227,10 +1227,7 @@ fn a_verb_edits_the_status_of_an_entry_and_the_two_forms_of_edit_do_not_mix() {
          except codescout.CodescoutError as e:\n\
          \x20   print('refused', e.exit_code, e.error)\n\
          print(box.edit(key, status='open') == key)\n\
-         try:\n\
-         \x20   box.edit(key, 'Alpha', 'Gamma', status='open')\n\
-         except codescout.CodescoutError as e:\n\
-         \x20   print('mixed', e.exit_code, e.error)\n",
+         print(box.edit(key, 'Alpha', 'Gamma', status='open') == key)\n",
     );
     let out = boxed(&fx, &["l", "st"]);
     let stdout = text(&out.stdout);
@@ -1247,15 +1244,12 @@ fn a_verb_edits_the_status_of_an_entry_and_the_two_forms_of_edit_do_not_mix() {
         "{stdout}"
     );
     assert_eq!(lines[1], "True", "{stdout}");
-    assert!(
-        lines[2].starts_with("mixed 2 ") && lines[2].contains("one kind of change per call"),
-        "{stdout}"
-    );
+    assert_eq!(lines[2], "True", "{stdout}");
     let stderr = text(&out.stderr);
     assert_eq!(
         stderr.matches("git add -- ").count(),
-        1,
-        "the refusals and the pre-call error ran no write: {stderr}"
+        2,
+        "the refusal ran no write: {stderr}"
     );
 }
 
