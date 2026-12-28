@@ -1,12 +1,14 @@
 ---
 kind: entry
-status: open
+status: done
 title: 'A-57 prediction: re-measure tools/list and the error rates of the touched tools on 2026-12-28'
+closed: 2026-12-28
 created: 2026-12-14
 entry_kind: measurement
 log:
 - '2026-12-14 open created codescout:5096a360-12a5-4ffd-b225-3ed00704000f'
-status_since: 2026-12-14
+- '2026-12-28 open -> done codescout:9bb52739-139c-415c-b94d-93334dcc2d2c'
+status_since: 2026-12-28
 ---
 
 **Due:** 2026-12-28 (14 days after the A-57 surface cut ran in the live server, 2026-12-14). Source: `codescout box codescout/prompt-hamsa show a-57` (the prediction paragraph holds the thresholds).
@@ -22,3 +24,7 @@ status_since: 2026-12-14
 **Rule:** a tool that breaks (b) or (c) has that one parameter restored, as A-57 says. `usage.db` keeps 30 days, so the baseline window ends 2026-12-30; the baseline rates above are the copy that survives.
 
 **Close:** `done` with the numbers in the A-57 entry's Outcome paragraph; `dropped` with a reason if the surface changed again before the date.
+
+## Closed
+
+Measured on 2026-12-28 and recorded in A-57 (codescout/prompt-hamsa/2026-12-13-a-57-tools-list-cut-parameters-with-no-call-in-36-days-call, closed as held). Clean pre-A-76 window (2026-12-14..2026-12-27 21:20 before c182a8295 installed 41ea5c253) and full window agree: all criteria held once the 2026-12-14 author smoke-test calls in session 5096a360 (which accounted for all 3 memory.box calls flagged in the interim note) are separated. Zero parameters restored.
