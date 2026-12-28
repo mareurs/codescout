@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use serde_json::{json, Value};
 
 use crate::error::RecoverableError;
-use crate::symbol::callback::{is_bare_function, is_callback_symbol};
+use crate::symbol::callback::{has_callback_call_statement, is_callback_symbol};
 use crate::tools::write_report::{annotate, changed_lines, syntax_checked, Check};
 use crate::tools::{optional_bool_param, Tool, ToolContext};
 use crate::usage::completeness_cause::Cause;
@@ -1803,11 +1803,15 @@ impl EditCode {
             .into());
         }
 
-        if is_callback_symbol(&sym) && is_bare_function(&full_path, new_body) {
+        if is_callback_symbol(&sym) && !has_callback_call_statement(&full_path, new_body, &sym.name)
+        {
             let callee = sym.name.split(['(', ' ']).next().unwrap_or_default();
-            return Err(RecoverableError::new(format!(
-                "this edit replaces the whole call: send `{callee}(…, () => {{…}})`, not only the function"
-            ))
+            return Err(RecoverableError::with_hint(
+                format!(
+                    "this edit replaces the whole call: body has no callback call statement — send `{callee}(…, () => {{…}})`, not only the function or inner statements"
+                ),
+                "Include the enclosing call in `body`, or use action=\"remove\" to delete the callback.",
+            )
             .into());
         }
 

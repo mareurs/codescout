@@ -14580,12 +14580,13 @@ fn validate_symbol_position_callback_reads_an_enclosing_name_that_holds_the_sepa
     assert_eq!(wrong_verdicts(true, &rows), Vec::<String>::new());
 }
 
-/// The lines of a callback hold the whole call, so a body that is only a function would
-/// delete the call. A body that is another call is an ordinary replace.
+/// The lines of a callback hold the whole call, so a body with no top-level call statement
+/// would delete the call. A body that holds a call statement (even after comments, a helper
+/// binding, or `await`) is an ordinary replace.
 #[tokio::test]
 async fn edit_code_refuses_a_callback_replaced_by_a_bare_function() {
     let block = "{\n  const sum = 2 + 2;\n}";
-    let bare = [
+    let no_call = [
         format!("() => {block}"),
         format!("async () => {block};"),
         format!("(x) => {block}"),
@@ -14595,9 +14596,34 @@ async fn edit_code_refuses_a_callback_replaced_by_a_bare_function() {
         format!("function f() {block};"),
         format!("function* f() {block}"),
         format!("// why\n() => {block}"),
+        // Bodies with no top-level call statement that slipped past `is_bare_function`:
+        "const x = 1;".to_string(),
+        "const x = foo();".to_string(),
+        format!("() => {block},"),
+        format!("() => {block} as any"),
+        String::new(),
+        "   \n  ".to_string(),
+        "// just a comment".to_string(),
+        "/* only a block comment */".to_string(),
+        "export default () => {}".to_string(),
+        "() => {\n  test(\"nested\", () => {});\n}".to_string(),
+        // Inner test-body statements that happen to contain a call (including function-bearing calls):
+        "const sum = 2 + 2;\nexpect(sum).toBe(4);".to_string(),
+        "setup();".to_string(),
+        "assert.equal(1 + 1, 2);".to_string(),
+        "expect(() => parse(\"\")).toThrow();".to_string(),
+        "arr.map(() => 1);".to_string(),
+        "items.forEach((i) => check(i));".to_string(),
+        "expect(fn(() => 1)).toBe(2);".to_string(),
+        "expect(/ok/.test(out)).toBe(true);".to_string(),
+        "assert(/ok/.test(out));".to_string(),
+        "/ok/.test(out);".to_string(),
+        "new RegExp(s).test(out);".to_string(),
+        "expect(test(\"a\", () => {})).toBe(1);".to_string(),
+        format!("beforeEach(() => {block});"),
     ];
     let mut wrong = Vec::new();
-    for body in bare {
+    for body in no_call {
         let args = json!({"action": "replace", "body": body});
         let (out, after) = edit_callback(args, CALLBACK_FILE).await;
         let refused = out.is_err_and(|e| e.to_string().contains("send `test(…, () => {…})`"));
@@ -14605,13 +14631,1483 @@ async fn edit_code_refuses_a_callback_replaced_by_a_bare_function() {
             wrong.push(body);
         }
     }
-    for callee in ["test.skip", "it"] {
-        let body = format!("{callee}(\"adds two numbers\", () => {block});");
+    let valid_calls = [
+        (
+            format!("test.skip(\"adds two numbers\", () => {block});"),
+            "  test.skip(",
+        ),
+        (
+            "test.skip(\"adds two numbers\", fnRef);".to_string(),
+            "  test.skip(\"adds two numbers\", fnRef);",
+        ),
+        (format!("it(\"renamed\", () => {block});"), "  it("),
+        (
+            format!("it.only(\"renamed\", () => {block});"),
+            "  it.only(",
+        ),
+        (
+            format!("specify(\"renamed\", () => {block});"),
+            "  specify(",
+        ),
+        (
+            "test.todo(\"adds two numbers\");".to_string(),
+            "  test.todo(",
+        ),
+        (
+            format!("test.each([1, 2])(\"n=%i\", (n) => {block});"),
+            "  test.each([1, 2])(",
+        ),
+        (
+            format!("test(\"adds two numbers\", () => {block}).timeout(5000);"),
+            ").timeout(5000);",
+        ),
+        (
+            format!("// keep\ntest(\"adds two numbers\", () => {block});"),
+            "  // keep\n  test(",
+        ),
+        (
+            format!("await test(\"adds two numbers\", async () => {block});"),
+            "  await test(",
+        ),
+        (
+            "const expected = 4;\ntest(\"adds two numbers\", () => {\n  const sum = expected;\n});"
+                .to_string(),
+            "  const expected = 4;\n  test(",
+        ),
+    ];
+    for (body, needle) in valid_calls {
         let args = json!({"action": "replace", "body": body});
         let (out, after) = edit_callback(args, CALLBACK_FILE).await;
-        if out.is_err() || !after.contains(&format!("  {callee}(")) {
+        if out.is_err() || !after.contains(needle) {
             wrong.push(body);
         }
     }
     assert_eq!(wrong, Vec::<String>::new());
+}
+
+/// `symbols(name=...)` accepts callback names it printed itself without `exact=true`,
+/// even when the test title contains regex metacharacters (`.*`, `|`, `[a-z]`, `(`, `)`),
+/// while still refusing genuine regex patterns.
+#[tokio::test]
+async fn symbols_name_finds_js_ts_callback_without_exact_flag() {
+    use crate::lsp::{mock::MockLspClient, mock::MockLspProvider};
+
+    let dir = tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join(".codescout")).unwrap();
+    let root = std::fs::canonicalize(dir.path()).unwrap();
+    let file = root.join("a.test.ts");
+    let source = "test(\"adds\", () => {\n  const x = 1;\n});\n\
+                  describe(\"foo.*bar|baz [a-z]+?\", () => {\n  it(\"a (b)\", () => {});\n});\n";
+    std::fs::write(&file, source).unwrap();
+
+    let simple_name = "test(\"adds\") callback";
+    let regexy_name = "describe(\"foo.*bar|baz [a-z]+?\") callback";
+    let nested_name = "it(\"a (b)\") callback";
+    let nested_path = format!("{regexy_name}/{nested_name}");
+
+    let mut simple = callback_symbol(simple_name, simple_name, 0, 2);
+    simple.file = file.clone();
+    let mut nested = callback_symbol(&nested_path, nested_name, 4, 4);
+    nested.file = file.clone();
+    let mut regexy = callback_symbol(regexy_name, regexy_name, 3, 5);
+    regexy.file = file.clone();
+    regexy.children = vec![nested];
+
+    let mut ctx = test_ctx_with_agent(Agent::new(Some(root.clone())).await.unwrap());
+    ctx.lsp = MockLspProvider::with_client(
+        MockLspClient::new().with_symbols(&file, vec![simple, regexy]),
+    );
+
+    for target in [simple_name, regexy_name, nested_name] {
+        let out = Symbols
+            .call(json!({"name": target, "path": "a.test.ts"}), &ctx)
+            .await
+            .unwrap_or_else(|e| panic!("callback name `{target}` must not be refused: {e}"));
+        let syms = out["symbols"].as_array().expect("symbols array");
+        assert_eq!(syms.len(), 1, "expected 1 match for `{target}`, got {out}");
+        assert_eq!(syms[0]["name"].as_str(), Some(target));
+    }
+
+    // Genuine regex patterns remain refused.
+    for regex in ["foo.*bar", "(foo|bar)", "[a-z]foo"] {
+        let err = Symbols
+            .call(json!({"name": regex, "path": "a.test.ts"}), &ctx)
+            .await
+            .expect_err(&format!("regex `{regex}` must stay refused"));
+        assert!(
+            err.to_string().contains("pattern looks like a regex"),
+            "{regex}: {err}"
+        );
+    }
+}
+
+/// `edit_code(insert, position="after")` (plus `before`, `replace`, `remove`) on declarations
+/// nested inside JS/TS test callbacks: data `const`, multi-line arrow `const` (including with a
+/// truncated LSP end line), `let`, `var`, `function`, and destructured `const`.
+#[tokio::test]
+async fn edit_code_inserts_after_js_ts_symbols_nested_in_a_test_callback() {
+    use crate::lsp::{mock::MockLspClient, mock::MockLspProvider};
+    use crate::symbol_model::SymbolKind;
+
+    // 1. Exact reproduction from the bug entry: `const sum = 1 + 1;` inside `test(...)`.
+    let repro_src = "import { test } from \"node:test\";\n\n\
+                     test(\"adds two numbers\", () => {\n  const sum = 1 + 1;\n});\n";
+    let dir = tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join(".codescout")).unwrap();
+    let root = std::fs::canonicalize(dir.path()).unwrap();
+    let file = root.join("sum.test.ts");
+    std::fs::write(&file, repro_src).unwrap();
+
+    let cb_name = "test(\"adds two numbers\") callback";
+    let sum_path = format!("{cb_name}/sum");
+    let sum_sym = SymbolInfo {
+        name: "sum".to_string(),
+        name_path: sum_path.clone(),
+        kind: SymbolKind::Constant,
+        file: file.clone(),
+        start_line: 3,
+        end_line: 3,
+        start_col: 8,
+        children: vec![],
+        range_start_line: Some(3),
+        detail: None,
+    };
+    let mut cb = callback_symbol(cb_name, cb_name, 2, 4);
+    cb.file = file.clone();
+    cb.children = vec![sum_sym];
+
+    let mut ctx = test_ctx_with_agent(Agent::new(Some(root.clone())).await.unwrap());
+    ctx.lsp = MockLspProvider::with_client(MockLspClient::new().with_symbols(&file, vec![cb]));
+
+    // insert after
+    EditCode
+        .call(
+            json!({
+                "action": "insert",
+                "position": "after",
+                "path": "sum.test.ts",
+                "symbol": sum_path,
+                "body": "const doubled = sum * 2;",
+            }),
+            &ctx,
+        )
+        .await
+        .expect("insert after nested const sum");
+    let after = std::fs::read_to_string(&file).unwrap();
+    assert!(
+        after.contains("  const sum = 1 + 1;\n\n  const doubled = sum * 2;\n});\n"),
+        "insert after must land inside the callback right after `sum`: {after}"
+    );
+
+    // Reset file and verify insert before, replace, remove on the nested `sum`.
+    std::fs::write(&file, repro_src).unwrap();
+    EditCode
+        .call(
+            json!({
+                "action": "insert",
+                "position": "before",
+                "path": "sum.test.ts",
+                "symbol": sum_path,
+                "body": "const base = 1;",
+            }),
+            &ctx,
+        )
+        .await
+        .expect("insert before nested const sum");
+    let before_out = std::fs::read_to_string(&file).unwrap();
+    assert!(
+        before_out.contains(
+            "test(\"adds two numbers\", () => {\n  const base = 1;\n\n  const sum = 1 + 1;\n});\n"
+        ),
+        "insert before nested sum: {before_out}"
+    );
+
+    std::fs::write(&file, repro_src).unwrap();
+    EditCode
+        .call(
+            json!({
+                "action": "replace",
+                "path": "sum.test.ts",
+                "symbol": sum_path,
+                "body": "const sum = 2 + 2;",
+            }),
+            &ctx,
+        )
+        .await
+        .expect("replace nested const sum");
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        repro_src.replace("1 + 1", "2 + 2")
+    );
+
+    std::fs::write(&file, repro_src).unwrap();
+    EditCode
+        .call(
+            json!({
+                "action": "remove",
+                "path": "sum.test.ts",
+                "symbol": sum_path,
+            }),
+            &ctx,
+        )
+        .await
+        .expect("remove nested const sum");
+    let removed = std::fs::read_to_string(&file).unwrap();
+    assert!(!removed.contains("const sum"), "{removed}");
+    assert!(
+        removed.ends_with("test(\"adds two numbers\", () => {\n});\n"),
+        "{removed}"
+    );
+
+    // 2. Multi-line arrow const (with truncated LSP end_line), let, var, function, destructuring.
+    let multi_src = "test(\"nested kinds\", () => {\n\
+                     \x20\x20const sum = (\n\
+                     \x20\x20\x20\x20a: number,\n\
+                     \x20\x20\x20\x20b: number,\n\
+                     \x20\x20) => {\n\
+                     \x20\x20\x20\x20return a + b;\n\
+                     \x20\x20};\n\
+                     \x20\x20let count = 0;\n\
+                     \x20\x20var legacy = 1;\n\
+                     \x20\x20function helper(x: number) {\n\
+                     \x20\x20\x20\x20return x;\n\
+                     \x20\x20}\n\
+                     \x20\x20const { a, b } = { a: 1, b: 2 };\n\
+                     });\n";
+    let multi_file = root.join("multi.test.ts");
+    std::fs::write(&multi_file, multi_src).unwrap();
+
+    let cb2_name = "test(\"nested kinds\") callback";
+    let mk = |name: &str, kind: SymbolKind, start: u32, end: u32| SymbolInfo {
+        name: name.to_string(),
+        name_path: format!("{cb2_name}/{name}"),
+        kind,
+        file: multi_file.clone(),
+        start_line: start,
+        end_line: end,
+        start_col: 2,
+        children: vec![],
+        range_start_line: Some(start),
+        detail: None,
+    };
+    let mut cb2 = callback_symbol(cb2_name, cb2_name, 0, 13);
+    cb2.file = multi_file.clone();
+    cb2.children = vec![
+        // Intentionally truncated LSP end_line (1 instead of 6): AST must pin line 6.
+        mk("sum", SymbolKind::Function, 1, 1),
+        mk("count", SymbolKind::Variable, 7, 7),
+        mk("legacy", SymbolKind::Variable, 8, 8),
+        mk("helper", SymbolKind::Function, 9, 11),
+        mk("a", SymbolKind::Constant, 12, 12),
+    ];
+
+    let mut ctx2 = test_ctx_with_agent(Agent::new(Some(root.clone())).await.unwrap());
+    ctx2.lsp =
+        MockLspProvider::with_client(MockLspClient::new().with_symbols(&multi_file, vec![cb2]));
+
+    // Insert after multi-line arrow `sum` must land AFTER `  };` (line 6), before `let count = 0;`.
+    EditCode
+        .call(
+            json!({
+                "action": "insert",
+                "position": "after",
+                "path": "multi.test.ts",
+                "symbol": format!("{cb2_name}/sum"),
+                "body": "const afterSum = sum(1, 2);",
+            }),
+            &ctx2,
+        )
+        .await
+        .expect("insert after multi-line arrow const");
+    let out = std::fs::read_to_string(&multi_file).unwrap();
+    assert!(
+        out.contains("  };\n\n  const afterSum = sum(1, 2);\n\n  let count = 0;"),
+        "insert after multi-line arrow must land after `}};`: {out}"
+    );
+
+    // Check `let`, `var`, `function`, destructured `const` each resolve their exact end line.
+    for (name, expected_after) in [
+        (
+            "count",
+            "  let count = 0;\n\n  const marker = 1;\n\n  var legacy = 1;",
+        ),
+        (
+            "legacy",
+            "  var legacy = 1;\n\n  const marker = 1;\n\n  function helper",
+        ),
+        ("helper", "  }\n\n  const marker = 1;\n\n  const { a, b }"),
+        (
+            "a",
+            "  const { a, b } = { a: 1, b: 2 };\n\n  const marker = 1;\n});\n",
+        ),
+    ] {
+        std::fs::write(&multi_file, multi_src).unwrap();
+        EditCode
+            .call(
+                json!({
+                    "action": "insert",
+                    "position": "after",
+                    "path": "multi.test.ts",
+                    "symbol": format!("{cb2_name}/{name}"),
+                    "body": "const marker = 1;",
+                }),
+                &ctx2,
+            )
+            .await
+            .unwrap_or_else(|e| panic!("insert after `{name}` failed: {e}"));
+        let got = std::fs::read_to_string(&multi_file).unwrap();
+        assert!(got.contains(expected_after), "`{name}`:\n{got}");
+    }
+}
+
+/// A nested `const sum` inside a test callback must never collide with a top-level `function sum`
+/// or with another test's `const sum` of the same name.
+#[tokio::test]
+async fn edit_code_insert_after_disambiguates_nested_callback_symbol_from_top_level_and_sibling() {
+    use crate::lsp::{mock::MockLspClient, mock::MockLspProvider};
+    use crate::symbol_model::SymbolKind;
+
+    let src = "export function sum(a: number, b: number) {\n\
+               \x20\x20return a + b;\n\
+               }\n\n\
+               test(\"first\", () => {\n\
+               \x20\x20const sum = 1 + 1;\n\
+               });\n\
+               test(\"second\", () => {\n\
+               \x20\x20const sum = 2 + 2;\n\
+               });\n";
+
+    let dir = tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join(".codescout")).unwrap();
+    let root = std::fs::canonicalize(dir.path()).unwrap();
+    let file = root.join("disambig.test.ts");
+    std::fs::write(&file, src).unwrap();
+
+    let top_sum = SymbolInfo {
+        name: "sum".to_string(),
+        name_path: "sum".to_string(),
+        kind: SymbolKind::Function,
+        file: file.clone(),
+        start_line: 0,
+        end_line: 2,
+        start_col: 16,
+        children: vec![],
+        range_start_line: Some(0),
+        detail: None,
+    };
+    let mut cb1 = callback_symbol("test(\"first\") callback", "test(\"first\") callback", 4, 6);
+    cb1.file = file.clone();
+    cb1.children = vec![SymbolInfo {
+        name: "sum".to_string(),
+        name_path: "test(\"first\") callback/sum".to_string(),
+        kind: SymbolKind::Constant,
+        file: file.clone(),
+        start_line: 5,
+        end_line: 5,
+        start_col: 8,
+        children: vec![],
+        range_start_line: Some(5),
+        detail: None,
+    }];
+    let mut cb2 = callback_symbol(
+        "test(\"second\") callback",
+        "test(\"second\") callback",
+        7,
+        9,
+    );
+    cb2.file = file.clone();
+    cb2.children = vec![SymbolInfo {
+        name: "sum".to_string(),
+        name_path: "test(\"second\") callback/sum".to_string(),
+        kind: SymbolKind::Constant,
+        file: file.clone(),
+        start_line: 8,
+        end_line: 8,
+        start_col: 8,
+        children: vec![],
+        range_start_line: Some(8),
+        detail: None,
+    }];
+
+    let mut ctx = test_ctx_with_agent(Agent::new(Some(root.clone())).await.unwrap());
+    ctx.lsp = MockLspProvider::with_client(
+        MockLspClient::new().with_symbols(&file, vec![top_sum, cb1, cb2]),
+    );
+
+    // Insert after test("first") callback/sum
+    EditCode
+        .call(
+            json!({
+                "action": "insert",
+                "position": "after",
+                "path": "disambig.test.ts",
+                "symbol": "test(\"first\") callback/sum",
+                "body": "const afterFirst = sum;",
+            }),
+            &ctx,
+        )
+        .await
+        .expect("insert after first callback sum");
+    let got = std::fs::read_to_string(&file).unwrap();
+    assert!(
+        got.contains(
+            "test(\"first\", () => {\n  const sum = 1 + 1;\n\n  const afterFirst = sum;\n});\n"
+        ),
+        "must land in first test, not top-level or second: {got}"
+    );
+
+    // Insert after test("second") callback/sum
+    std::fs::write(&file, src).unwrap();
+    EditCode
+        .call(
+            json!({
+                "action": "insert",
+                "position": "after",
+                "path": "disambig.test.ts",
+                "symbol": "test(\"second\") callback/sum",
+                "body": "const afterSecond = sum;",
+            }),
+            &ctx,
+        )
+        .await
+        .expect("insert after second callback sum");
+    let got = std::fs::read_to_string(&file).unwrap();
+    assert!(
+        got.contains(
+            "test(\"second\", () => {\n  const sum = 2 + 2;\n\n  const afterSecond = sum;\n});\n"
+        ),
+        "must land in second test: {got}"
+    );
+
+    // Insert after top-level `sum`
+    std::fs::write(&file, src).unwrap();
+    EditCode
+        .call(
+            json!({
+                "action": "insert",
+                "position": "after",
+                "path": "disambig.test.ts",
+                "symbol": "sum",
+                "body": "export const ZERO = 0;",
+            }),
+            &ctx,
+        )
+        .await
+        .expect("insert after top-level sum");
+    let got = std::fs::read_to_string(&file).unwrap();
+    assert!(
+        got.contains("  return a + b;\n}\n\nexport const ZERO = 0;\n\ntest(\"first\""),
+        "must land after top-level sum: {got}"
+    );
+}
+
+/// When a nested JS/TS declaration itself has syntax errors, insert-after must still refuse
+/// with `"cannot determine end"` and blame the syntax errors without modifying the file.
+#[tokio::test]
+async fn edit_code_insert_after_nested_js_ts_symbol_refuses_broken_syntax() {
+    use crate::lsp::{mock::MockLspClient, mock::MockLspProvider};
+    use crate::symbol_model::SymbolKind;
+
+    let broken = "test(\"broken\", () => {\n  const sum = 1 +\n});\n";
+    let dir = tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join(".codescout")).unwrap();
+    let root = std::fs::canonicalize(dir.path()).unwrap();
+    let file = root.join("broken.test.ts");
+    std::fs::write(&file, broken).unwrap();
+
+    let cb_name = "test(\"broken\") callback";
+    let mut cb = callback_symbol(cb_name, cb_name, 0, 2);
+    cb.file = file.clone();
+    cb.children = vec![SymbolInfo {
+        name: "sum".to_string(),
+        name_path: format!("{cb_name}/sum"),
+        kind: SymbolKind::Constant,
+        file: file.clone(),
+        start_line: 1,
+        end_line: 1,
+        start_col: 8,
+        children: vec![],
+        range_start_line: Some(1),
+        detail: None,
+    }];
+
+    let mut ctx = test_ctx_with_agent(Agent::new(Some(root.clone())).await.unwrap());
+    ctx.lsp = MockLspProvider::with_client(MockLspClient::new().with_symbols(&file, vec![cb]));
+
+    let err = EditCode
+        .call(
+            json!({
+                "action": "insert",
+                "position": "after",
+                "path": "broken.test.ts",
+                "symbol": format!("{cb_name}/sum"),
+                "body": "const x = 1;",
+            }),
+            &ctx,
+        )
+        .await
+        .expect_err("broken syntax must refuse insert-after");
+    let msg = err.to_string();
+    assert!(msg.contains("cannot determine end"), "{msg}");
+    assert!(msg.contains("has syntax errors"), "{msg}");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), broken);
+}
+
+/// `insert after` on JS/TS declarations must refuse whenever splicing at `end_line + 1` would
+/// land in the wrong scope or cut trailing code on the same line: `for` headers, non-last
+/// multi-declarator bindings, and single-line blocks. A trailing line comment stays allowed.
+#[tokio::test]
+async fn edit_code_insert_after_js_ts_refuses_unsafe_scope_or_trailing_code() {
+    use crate::lsp::{mock::MockLspClient, mock::MockLspProvider};
+    use crate::symbol_model::SymbolKind;
+
+    let dir = tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join(".codescout")).unwrap();
+    let root = std::fs::canonicalize(dir.path()).unwrap();
+
+    // 1. `for (let i = 0; i < n; i++) {` -> insert after `i` would land inside loop body.
+    let for_src =
+        "test(\"loop\", () => {\n  for (let i = 0; i < 3; i++) {\n    work(i);\n  }\n});\n";
+    let for_file = root.join("for.test.ts");
+    std::fs::write(&for_file, for_src).unwrap();
+    let mut cb = callback_symbol("test(\"loop\") callback", "test(\"loop\") callback", 0, 4);
+    cb.file = for_file.clone();
+    cb.children = vec![SymbolInfo {
+        name: "i".to_string(),
+        name_path: "test(\"loop\") callback/i".to_string(),
+        kind: SymbolKind::Variable,
+        file: for_file.clone(),
+        start_line: 1,
+        end_line: 1,
+        start_col: 11,
+        children: vec![],
+        range_start_line: Some(1),
+        detail: None,
+    }];
+    let mut ctx = test_ctx_with_agent(Agent::new(Some(root.clone())).await.unwrap());
+    ctx.lsp = MockLspProvider::with_client(MockLspClient::new().with_symbols(&for_file, vec![cb]));
+    let err = EditCode
+        .call(
+            json!({
+                "action": "insert",
+                "position": "after",
+                "path": "for.test.ts",
+                "symbol": "test(\"loop\") callback/i",
+                "body": "const x = 1;",
+            }),
+            &ctx,
+        )
+        .await
+        .expect_err("for-loop header binding must refuse insert-after");
+    assert!(err.to_string().contains("cannot determine end"), "{err}");
+    assert_eq!(std::fs::read_to_string(&for_file).unwrap(), for_src);
+
+    // 2. `const a = 1, b = () => { ... };` -> insert after `a` refused; after `b` allowed.
+    let multi_decl_src =
+        "test(\"multi\", () => {\n  const a = 1, b = () => {\n    return 2;\n  };\n});\n";
+    let multi_decl_file = root.join("multi_decl.test.ts");
+    std::fs::write(&multi_decl_file, multi_decl_src).unwrap();
+    let mut cb = callback_symbol("test(\"multi\") callback", "test(\"multi\") callback", 0, 4);
+    cb.file = multi_decl_file.clone();
+    cb.children = vec![
+        SymbolInfo {
+            name: "a".to_string(),
+            name_path: "test(\"multi\") callback/a".to_string(),
+            kind: SymbolKind::Constant,
+            file: multi_decl_file.clone(),
+            start_line: 1,
+            end_line: 1,
+            start_col: 8,
+            children: vec![],
+            range_start_line: Some(1),
+            detail: None,
+        },
+        SymbolInfo {
+            name: "b".to_string(),
+            name_path: "test(\"multi\") callback/b".to_string(),
+            kind: SymbolKind::Function,
+            file: multi_decl_file.clone(),
+            start_line: 1,
+            end_line: 3,
+            start_col: 15,
+            children: vec![],
+            range_start_line: Some(1),
+            detail: None,
+        },
+    ];
+    let mut ctx = test_ctx_with_agent(Agent::new(Some(root.clone())).await.unwrap());
+    ctx.lsp =
+        MockLspProvider::with_client(MockLspClient::new().with_symbols(&multi_decl_file, vec![cb]));
+    let err = EditCode
+        .call(
+            json!({
+                "action": "insert",
+                "position": "after",
+                "path": "multi_decl.test.ts",
+                "symbol": "test(\"multi\") callback/a",
+                "body": "const x = 1;",
+            }),
+            &ctx,
+        )
+        .await
+        .expect_err("non-last declarator `a` must refuse insert-after");
+    assert!(err.to_string().contains("cannot determine end"), "{err}");
+    assert_eq!(
+        std::fs::read_to_string(&multi_decl_file).unwrap(),
+        multi_decl_src
+    );
+    EditCode
+        .call(
+            json!({
+                "action": "insert",
+                "position": "after",
+                "path": "multi_decl.test.ts",
+                "symbol": "test(\"multi\") callback/b",
+                "body": "const afterB = b();",
+            }),
+            &ctx,
+        )
+        .await
+        .expect("last declarator `b` may insert-after cleanly");
+    assert!(std::fs::read_to_string(&multi_decl_file)
+        .unwrap()
+        .contains("  };\n\n  const afterB = b();\n});\n"));
+
+    // 3. One-line callback block `test("t", () => { const sum = 1; });` -> refused.
+    let oneline_cb_src = "test(\"t\", () => { const sum = 1; });\n";
+    let oneline_cb_file = root.join("oneline_cb.test.ts");
+    std::fs::write(&oneline_cb_file, oneline_cb_src).unwrap();
+    let mut cb = callback_symbol("test(\"t\") callback", "test(\"t\") callback", 0, 0);
+    cb.file = oneline_cb_file.clone();
+    cb.children = vec![SymbolInfo {
+        name: "sum".to_string(),
+        name_path: "test(\"t\") callback/sum".to_string(),
+        kind: SymbolKind::Constant,
+        file: oneline_cb_file.clone(),
+        start_line: 0,
+        end_line: 0,
+        start_col: 24,
+        children: vec![],
+        range_start_line: Some(0),
+        detail: None,
+    }];
+    let mut ctx = test_ctx_with_agent(Agent::new(Some(root.clone())).await.unwrap());
+    ctx.lsp =
+        MockLspProvider::with_client(MockLspClient::new().with_symbols(&oneline_cb_file, vec![cb]));
+    let err = EditCode
+        .call(
+            json!({
+                "action": "insert",
+                "position": "after",
+                "path": "oneline_cb.test.ts",
+                "symbol": "test(\"t\") callback/sum",
+                "body": "const x = 2;",
+            }),
+            &ctx,
+        )
+        .await
+        .expect_err("one-line block must refuse insert-after");
+    assert!(err.to_string().contains("cannot determine end"), "{err}");
+    assert_eq!(
+        std::fs::read_to_string(&oneline_cb_file).unwrap(),
+        oneline_cb_src
+    );
+
+    // 4. One-line `if (x) { const y = 1; }` -> refused.
+    let oneline_if_src = "test(\"cond\", () => {\n  if (x) { const y = 1; }\n});\n";
+    let oneline_if_file = root.join("oneline_if.test.ts");
+    std::fs::write(&oneline_if_file, oneline_if_src).unwrap();
+    let mut cb = callback_symbol("test(\"cond\") callback", "test(\"cond\") callback", 0, 2);
+    cb.file = oneline_if_file.clone();
+    cb.children = vec![SymbolInfo {
+        name: "y".to_string(),
+        name_path: "test(\"cond\") callback/y".to_string(),
+        kind: SymbolKind::Constant,
+        file: oneline_if_file.clone(),
+        start_line: 1,
+        end_line: 1,
+        start_col: 17,
+        children: vec![],
+        range_start_line: Some(1),
+        detail: None,
+    }];
+    let mut ctx = test_ctx_with_agent(Agent::new(Some(root.clone())).await.unwrap());
+    ctx.lsp =
+        MockLspProvider::with_client(MockLspClient::new().with_symbols(&oneline_if_file, vec![cb]));
+    let err = EditCode
+        .call(
+            json!({
+                "action": "insert",
+                "position": "after",
+                "path": "oneline_if.test.ts",
+                "symbol": "test(\"cond\") callback/y",
+                "body": "const z = 2;",
+            }),
+            &ctx,
+        )
+        .await
+        .expect_err("one-line if block must refuse insert-after");
+    assert!(err.to_string().contains("cannot determine end"), "{err}");
+    assert_eq!(
+        std::fs::read_to_string(&oneline_if_file).unwrap(),
+        oneline_if_src
+    );
+
+    // 5. Trailing line comment on the declaration's end line stays allowed.
+    let comment_src = "test(\"note\", () => {\n  const sum = 1; // keep note\n});\n";
+    let comment_file = root.join("comment.test.ts");
+    std::fs::write(&comment_file, comment_src).unwrap();
+    let mut cb = callback_symbol("test(\"note\") callback", "test(\"note\") callback", 0, 2);
+    cb.file = comment_file.clone();
+    cb.children = vec![SymbolInfo {
+        name: "sum".to_string(),
+        name_path: "test(\"note\") callback/sum".to_string(),
+        kind: SymbolKind::Constant,
+        file: comment_file.clone(),
+        start_line: 1,
+        end_line: 1,
+        start_col: 8,
+        children: vec![],
+        range_start_line: Some(1),
+        detail: None,
+    }];
+    let mut ctx = test_ctx_with_agent(Agent::new(Some(root.clone())).await.unwrap());
+    ctx.lsp =
+        MockLspProvider::with_client(MockLspClient::new().with_symbols(&comment_file, vec![cb]));
+    EditCode
+        .call(
+            json!({
+                "action": "insert",
+                "position": "after",
+                "path": "comment.test.ts",
+                "symbol": "test(\"note\") callback/sum",
+                "body": "const next = sum + 1;",
+            }),
+            &ctx,
+        )
+        .await
+        .expect("trailing // comment must remain allowed for insert-after");
+    assert!(std::fs::read_to_string(&comment_file)
+        .unwrap()
+        .contains("  const sum = 1; // keep note\n\n  const next = sum + 1;\n});\n"));
+}
+
+/// Multi-line destructuring (`const {\n  a,\n  b,\n} = obj;`, aliases `{ b: c }`, defaults
+/// `{ a = 1 }`): `repair_symbol_range` / `replace` / `remove` must keep each binding's own line
+/// range rather than widening it to `} = obj;`, while `insert after` lands after `} = obj;`.
+#[tokio::test]
+async fn edit_code_multiline_destructuring_keeps_own_range_and_inserts_after_statement() {
+    use crate::lsp::{mock::MockLspClient, mock::MockLspProvider};
+    use crate::symbol_model::SymbolKind;
+
+    let src = "test(\"destructure\", () => {\n\
+               \x20\x20const {\n\
+               \x20\x20\x20\x20a,\n\
+               \x20\x20\x20\x20b: c,\n\
+               \x20\x20\x20\x20d = 1,\n\
+               \x20\x20} = obj;\n\
+               });\n";
+
+    let dir = tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join(".codescout")).unwrap();
+    let root = std::fs::canonicalize(dir.path()).unwrap();
+    let file = root.join("destr.test.ts");
+    std::fs::write(&file, src).unwrap();
+
+    let cb_name = "test(\"destructure\") callback";
+    let mk = |name: &str, line: u32| SymbolInfo {
+        name: name.to_string(),
+        name_path: format!("{cb_name}/{name}"),
+        kind: SymbolKind::Constant,
+        file: file.clone(),
+        start_line: line,
+        end_line: line,
+        start_col: 4,
+        children: vec![],
+        range_start_line: Some(line),
+        detail: None,
+    };
+
+    // `repair_symbol_range` must NOT widen any destructured binding (`a`, alias `c`, default `d`).
+    for (name, line) in [("a", 2), ("c", 3), ("d", 4)] {
+        let mut sym = mk(name, line);
+        assert!(
+            crate::symbol::query::repair_symbol_range(&mut sym).is_none(),
+            "`{name}` must not be widened to `}} = obj;`"
+        );
+        assert_eq!(sym.end_line, line, "`{name}` end_line must stay {line}");
+    }
+
+    let mut cb = callback_symbol(cb_name, cb_name, 0, 6);
+    cb.file = file.clone();
+    cb.children = vec![mk("a", 2), mk("c", 3), mk("d", 4)];
+    let mut ctx = test_ctx_with_agent(Agent::new(Some(root.clone())).await.unwrap());
+    ctx.lsp = MockLspProvider::with_client(MockLspClient::new().with_symbols(&file, vec![cb]));
+
+    // `replace` on `a` replaces only line 2, keeping `const {`, `b: c`, `d = 1`, and `} = obj;`.
+    EditCode
+        .call(
+            json!({
+                "action": "replace",
+                "path": "destr.test.ts",
+                "symbol": format!("{cb_name}/a"),
+                "body": "a: aRenamed,",
+            }),
+            &ctx,
+        )
+        .await
+        .expect("replace destructured binding `a`");
+    let replaced = std::fs::read_to_string(&file).unwrap();
+    assert_eq!(replaced, src.replace("    a,\n", "    a: aRenamed,\n"));
+
+    // `remove` on `a` removes only line 2, keeping the rest of the destructuring intact.
+    std::fs::write(&file, src).unwrap();
+    EditCode
+        .call(
+            json!({
+                "action": "remove",
+                "path": "destr.test.ts",
+                "symbol": format!("{cb_name}/a"),
+            }),
+            &ctx,
+        )
+        .await
+        .expect("remove destructured binding `a`");
+    let removed = std::fs::read_to_string(&file).unwrap();
+    assert_eq!(removed, src.replace("    a,\n", ""));
+
+    // `insert after` on `a`, alias `c`, and default `d` all land cleanly after `} = obj;`.
+    for name in ["a", "c", "d"] {
+        std::fs::write(&file, src).unwrap();
+        EditCode
+            .call(
+                json!({
+                    "action": "insert",
+                    "position": "after",
+                    "path": "destr.test.ts",
+                    "symbol": format!("{cb_name}/{name}"),
+                    "body": "const afterDestr = c + d;",
+                }),
+                &ctx,
+            )
+            .await
+            .unwrap_or_else(|e| panic!("insert after `{name}` failed: {e}"));
+        let got = std::fs::read_to_string(&file).unwrap();
+        assert!(
+            got.contains("  } = obj;\n\n    const afterDestr = c + d;\n});\n")
+                || got.contains("  } = obj;\n\n  const afterDestr = c + d;\n});\n"),
+            "`{name}` insert-after must land after `}} = obj;`: {got}"
+        );
+    }
+}
+
+/// Covers ±1-line start-line fallback, `.tsx` (with JSX inside a test callback), and `.js`
+/// end-to-end callback + nested symbol operations.
+#[tokio::test]
+async fn edit_code_and_symbols_cover_tsx_js_and_plus_minus_one_line_fallback() {
+    use crate::lsp::{mock::MockLspClient, mock::MockLspProvider};
+    use crate::symbol_model::SymbolKind;
+
+    let dir = tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join(".codescout")).unwrap();
+    let root = std::fs::canonicalize(dir.path()).unwrap();
+
+    // 1. ±1-line fallback: LSP reports a lead-in line 1 line above `const sum` (e.g. a comment).
+    let near_src = "test(\"near\", () => {\n  // sum comment\n  const sum = 1 + 1;\n});\n";
+    let near_file = root.join("near.test.ts");
+    std::fs::write(&near_file, near_src).unwrap();
+    let mut cb = callback_symbol("test(\"near\") callback", "test(\"near\") callback", 0, 3);
+    cb.file = near_file.clone();
+    cb.children = vec![SymbolInfo {
+        name: "sum".to_string(),
+        name_path: "test(\"near\") callback/sum".to_string(),
+        kind: SymbolKind::Constant,
+        file: near_file.clone(),
+        start_line: 1, // 1 line above `const sum` (lead-in comment)
+        end_line: 2,
+        start_col: 2,
+        children: vec![],
+        range_start_line: Some(1),
+        detail: None,
+    }];
+    let mut ctx = test_ctx_with_agent(Agent::new(Some(root.clone())).await.unwrap());
+    ctx.lsp = MockLspProvider::with_client(MockLspClient::new().with_symbols(&near_file, vec![cb]));
+    EditCode
+        .call(
+            json!({
+                "action": "insert",
+                "position": "after",
+                "path": "near.test.ts",
+                "symbol": "test(\"near\") callback/sum",
+                "body": "const next = sum;",
+            }),
+            &ctx,
+        )
+        .await
+        .expect("±1-line fallback must resolve `sum` on line 2");
+    assert!(std::fs::read_to_string(&near_file)
+        .unwrap()
+        .contains("  const sum = 1 + 1;\n\n  const next = sum;\n});\n"));
+
+    // 2. `.tsx` fixture with JSX `<App />` inside `test(...)`.
+    let tsx_src = "test(\"renders <App />\", () => {\n  const el = <App />;\n});\n";
+    let tsx_file = root.join("app.test.tsx");
+    std::fs::write(&tsx_file, tsx_src).unwrap();
+    let tsx_cb_name = "test(\"renders <App />\") callback";
+    let mut tsx_cb = callback_symbol(tsx_cb_name, tsx_cb_name, 0, 2);
+    tsx_cb.file = tsx_file.clone();
+    tsx_cb.children = vec![SymbolInfo {
+        name: "el".to_string(),
+        name_path: format!("{tsx_cb_name}/el"),
+        kind: SymbolKind::Constant,
+        file: tsx_file.clone(),
+        start_line: 1,
+        end_line: 1,
+        start_col: 8,
+        children: vec![],
+        range_start_line: Some(1),
+        detail: None,
+    }];
+    let mut ctx_tsx = test_ctx_with_agent(Agent::new(Some(root.clone())).await.unwrap());
+    ctx_tsx.lsp =
+        MockLspProvider::with_client(MockLspClient::new().with_symbols(&tsx_file, vec![tsx_cb]));
+
+    let found = Symbols
+        .call(
+            json!({"name": tsx_cb_name, "path": "app.test.tsx"}),
+            &ctx_tsx,
+        )
+        .await
+        .expect("symbols(name) on .tsx callback");
+    assert_eq!(found["symbols"].as_array().unwrap().len(), 1);
+
+    EditCode
+        .call(
+            json!({
+                "action": "insert",
+                "position": "after",
+                "path": "app.test.tsx",
+                "symbol": format!("{tsx_cb_name}/el"),
+                "body": "render(el);",
+            }),
+            &ctx_tsx,
+        )
+        .await
+        .expect("insert after JSX const in .tsx callback");
+    assert!(std::fs::read_to_string(&tsx_file)
+        .unwrap()
+        .contains("  const el = <App />;\n\n  render(el);\n});\n"));
+
+    // 3. `.js` fixture: callback replace + insert after nested const.
+    let js_src = "test(\"adds\", () => {\n  const sum = 1 + 1;\n});\n";
+    let js_file = root.join("sum.test.js");
+    std::fs::write(&js_file, js_src).unwrap();
+    let js_cb_name = "test(\"adds\") callback";
+    let mut js_cb = callback_symbol(js_cb_name, js_cb_name, 0, 2);
+    js_cb.file = js_file.clone();
+    js_cb.children = vec![SymbolInfo {
+        name: "sum".to_string(),
+        name_path: format!("{js_cb_name}/sum"),
+        kind: SymbolKind::Constant,
+        file: js_file.clone(),
+        start_line: 1,
+        end_line: 1,
+        start_col: 8,
+        children: vec![],
+        range_start_line: Some(1),
+        detail: None,
+    }];
+    let mut ctx_js = test_ctx_with_agent(Agent::new(Some(root.clone())).await.unwrap());
+    ctx_js.lsp =
+        MockLspProvider::with_client(MockLspClient::new().with_symbols(&js_file, vec![js_cb]));
+
+    EditCode
+        .call(
+            json!({
+                "action": "insert",
+                "position": "after",
+                "path": "sum.test.js",
+                "symbol": format!("{js_cb_name}/sum"),
+                "body": "const doubled = sum * 2;",
+            }),
+            &ctx_js,
+        )
+        .await
+        .expect("insert after nested const in .js callback");
+    assert!(std::fs::read_to_string(&js_file)
+        .unwrap()
+        .contains("  const sum = 1 + 1;\n\n  const doubled = sum * 2;\n});\n"));
+
+    std::fs::write(&js_file, js_src).unwrap();
+    let err = EditCode
+        .call(
+            json!({
+                "action": "replace",
+                "path": "sum.test.js",
+                "symbol": js_cb_name,
+                "body": "const sum = 2 + 2;\nexpect(sum).toBe(4);",
+            }),
+            &ctx_js,
+        )
+        .await
+        .expect_err("replace .js callback with inner statements must refuse");
+    assert!(
+        err.to_string().contains("send `test(…, () => {…})`"),
+        "{err}"
+    );
+    assert_eq!(std::fs::read_to_string(&js_file).unwrap(), js_src);
+}
+
+/// Member-callee callback replace (`t.test`, `app.get`, `beforeEach`): `t.equal(1, 1);` must be
+/// refused on `t.test("a") callback` while `t.test.skip(...)`, `app.get("/x", auth(...))`, and
+/// hook-family swaps (`beforeEach` → `afterEach`) are allowed.
+#[tokio::test]
+async fn edit_code_callback_replace_checks_full_callee_chain() {
+    use crate::lsp::{mock::MockLspClient, mock::MockLspProvider};
+
+    let dir = tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join(".codescout")).unwrap();
+    let root = std::fs::canonicalize(dir.path()).unwrap();
+
+    // 1. `t.test("a") callback`: `t.equal(1, 1);` refused, `t.test.skip(...)` allowed.
+    let tap_src = "await t.test(\"a\", async (t) => {\n  t.equal(1, 1);\n});\n";
+    let tap_file = root.join("tap.test.ts");
+    std::fs::write(&tap_file, tap_src).unwrap();
+    let tap_name = "t.test(\"a\") callback";
+    let mut tap_cb = callback_symbol(tap_name, tap_name, 0, 2);
+    tap_cb.file = tap_file.clone();
+    let mut ctx = test_ctx_with_agent(Agent::new(Some(root.clone())).await.unwrap());
+    ctx.lsp =
+        MockLspProvider::with_client(MockLspClient::new().with_symbols(&tap_file, vec![tap_cb]));
+
+    let err = EditCode
+        .call(
+            json!({
+                "action": "replace",
+                "path": "tap.test.ts",
+                "symbol": tap_name,
+                "body": "t.equal(1, 1);",
+            }),
+            &ctx,
+        )
+        .await
+        .expect_err("`t.equal(1, 1);` must be refused on `t.test(\"a\") callback`");
+    assert!(err.to_string().contains("t.test"), "{err}");
+    assert_eq!(std::fs::read_to_string(&tap_file).unwrap(), tap_src);
+
+    EditCode
+        .call(
+            json!({
+                "action": "replace",
+                "path": "tap.test.ts",
+                "symbol": tap_name,
+                "body": "await t.test.skip(\"a\", async (t) => {\n  t.equal(2, 2);\n});",
+            }),
+            &ctx,
+        )
+        .await
+        .expect("`t.test.skip(...)` must be allowed on `t.test(\"a\") callback`");
+    assert!(std::fs::read_to_string(&tap_file)
+        .unwrap()
+        .contains("t.test.skip"));
+
+    // 2. `app.get("/x") callback` and `auth() callback`: `app.get("/x", auth(() => {}));` allowed.
+    let direct_app_src = "app.get(\"/x\", async (req) => {\n  return req;\n});\n";
+    let direct_app_file = root.join("direct_app.ts");
+    std::fs::write(&direct_app_file, direct_app_src).unwrap();
+    let mut direct_app_cb =
+        callback_symbol("app.get(\"/x\") callback", "app.get(\"/x\") callback", 0, 2);
+    direct_app_cb.file = direct_app_file.clone();
+    let mut ctx_direct = test_ctx_with_agent(Agent::new(Some(root.clone())).await.unwrap());
+    ctx_direct.lsp = MockLspProvider::with_client(
+        MockLspClient::new().with_symbols(&direct_app_file, vec![direct_app_cb]),
+    );
+    EditCode
+        .call(
+            json!({
+                "action": "replace",
+                "path": "direct_app.ts",
+                "symbol": "app.get(\"/x\") callback",
+                "body": "app.get(\"/x\", auth(async (req) => {\n  return ok(req);\n}));",
+            }),
+            &ctx_direct,
+        )
+        .await
+        .expect("`app.get(\"/x\", auth(...))` must be allowed for `app.get(\"/x\") callback`");
+    assert!(std::fs::read_to_string(&direct_app_file)
+        .unwrap()
+        .contains("auth(async"));
+
+    let app_src = "app.get(\"/x\", auth(async (req) => {\n  return req;\n}));\n";
+    let app_file = root.join("app.ts");
+    std::fs::write(&app_file, app_src).unwrap();
+    let mut auth_cb = callback_symbol("auth() callback", "auth() callback", 0, 2);
+    auth_cb.file = app_file.clone();
+    let mut ctx_app = test_ctx_with_agent(Agent::new(Some(root.clone())).await.unwrap());
+    ctx_app.lsp =
+        MockLspProvider::with_client(MockLspClient::new().with_symbols(&app_file, vec![auth_cb]));
+    EditCode
+        .call(
+            json!({
+                "action": "replace",
+                "path": "app.ts",
+                "symbol": "auth() callback",
+                "body": "app.get(\"/x\", auth(async (req) => {\n  return ok(req);\n}));",
+            }),
+            &ctx_app,
+        )
+        .await
+        .expect("wrapping call `app.get(\"/x\", auth(...))` must be allowed for `auth() callback`");
+    assert!(std::fs::read_to_string(&app_file)
+        .unwrap()
+        .contains("ok(req)"));
+
+    // 3. Lifecycle hook sibling swap: `beforeEach` → `afterEach` allowed.
+    let hook_src = "beforeEach(() => {\n  reset();\n});\n";
+    let hook_file = root.join("hook.test.ts");
+    std::fs::write(&hook_file, hook_src).unwrap();
+    let mut hook_cb = callback_symbol("beforeEach() callback", "beforeEach() callback", 0, 2);
+    hook_cb.file = hook_file.clone();
+    let mut ctx_hook = test_ctx_with_agent(Agent::new(Some(root.clone())).await.unwrap());
+    ctx_hook.lsp =
+        MockLspProvider::with_client(MockLspClient::new().with_symbols(&hook_file, vec![hook_cb]));
+    EditCode
+        .call(
+            json!({
+                "action": "replace",
+                "path": "hook.test.ts",
+                "symbol": "beforeEach() callback",
+                "body": "afterEach(() => {\n  cleanup();\n});",
+            }),
+            &ctx_hook,
+        )
+        .await
+        .expect("hook-family swap `beforeEach` -> `afterEach` must be allowed");
+    assert!(std::fs::read_to_string(&hook_file)
+        .unwrap()
+        .contains("afterEach"));
+
+    // 4. Unnamed receiver / argument descent requires an inline function argument:
+    // `foo(1).bar("x", () => {})` is allowed for `bar("x") callback`, while `foo(bar())` is refused.
+    let chain_src = "foo(1).bar(\"x\", () => {\n  return 1;\n});\n";
+    let chain_file = root.join("chain.ts");
+    std::fs::write(&chain_file, chain_src).unwrap();
+    let chain_name = "bar(\"x\") callback";
+    let mut chain_cb = callback_symbol(chain_name, chain_name, 0, 2);
+    chain_cb.file = chain_file.clone();
+    let mut ctx_chain = test_ctx_with_agent(Agent::new(Some(root.clone())).await.unwrap());
+    ctx_chain.lsp = MockLspProvider::with_client(
+        MockLspClient::new().with_symbols(&chain_file, vec![chain_cb]),
+    );
+    let err = EditCode
+        .call(
+            json!({
+                "action": "replace",
+                "path": "chain.ts",
+                "symbol": chain_name,
+                "body": "foo(bar());",
+            }),
+            &ctx_chain,
+        )
+        .await
+        .expect_err(
+            "`foo(bar());` without inline function must be refused on `bar(\"x\") callback`",
+        );
+    assert!(err.to_string().contains("bar"), "{err}");
+    assert_eq!(std::fs::read_to_string(&chain_file).unwrap(), chain_src);
+
+    EditCode
+        .call(
+            json!({
+                "action": "replace",
+                "path": "chain.ts",
+                "symbol": chain_name,
+                "body": "foo(2).bar(\"x\", () => {\n  return 2;\n});",
+            }),
+            &ctx_chain,
+        )
+        .await
+        .expect("`foo(2).bar(\"x\", () => {})` with inline function must be allowed");
+    assert!(std::fs::read_to_string(&chain_file)
+        .unwrap()
+        .contains("return 2;"));
+}
+
+/// TypeScript overload sets must stay one symbol: `insert after`, `repair_symbol_range`, and
+/// `replace` starting on line 0 (`function foo(a: string): void;`) must resolve to the
+/// implementation's end line rather than splitting between overload signatures.
+#[tokio::test]
+async fn edit_code_ts_overload_set_never_splits_signatures() {
+    use crate::lsp::{mock::MockLspClient, mock::MockLspProvider};
+    use crate::symbol_model::SymbolKind;
+
+    let src = "function foo(a: string): void;\n\
+               function foo(a: number): void;\n\
+               function foo(a: any) {\n\
+               \x20\x20return a;\n\
+               }\n";
+    let dir = tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join(".codescout")).unwrap();
+    let root = std::fs::canonicalize(dir.path()).unwrap();
+    let file = root.join("overloads.ts");
+    std::fs::write(&file, src).unwrap();
+
+    // LSP reports `foo` starting on line 0 with truncated end line 0.
+    let mut sym = SymbolInfo {
+        name: "foo".to_string(),
+        name_path: "foo".to_string(),
+        kind: SymbolKind::Function,
+        file: file.clone(),
+        start_line: 0,
+        end_line: 0,
+        start_col: 9,
+        children: vec![],
+        range_start_line: Some(0),
+        detail: None,
+    };
+    let repaired = crate::symbol::query::repair_symbol_range(&mut sym)
+        .expect("overload signature on line 0 must repair to implementation end line 4");
+    assert_eq!(repaired.ast_end_line, 4);
+    assert_eq!(sym.end_line, 4);
+
+    let mut ctx = test_ctx_with_agent(Agent::new(Some(root.clone())).await.unwrap());
+    ctx.lsp = MockLspProvider::with_client(MockLspClient::new().with_symbols(
+        &file,
+        vec![SymbolInfo {
+            name: "foo".to_string(),
+            name_path: "foo".to_string(),
+            kind: SymbolKind::Function,
+            file: file.clone(),
+            start_line: 0,
+            end_line: 0,
+            start_col: 9,
+            children: vec![],
+            range_start_line: Some(0),
+            detail: None,
+        }],
+    ));
+
+    EditCode
+        .call(
+            json!({
+                "action": "insert",
+                "position": "after",
+                "path": "overloads.ts",
+                "symbol": "foo",
+                "body": "export const AFTER = 1;",
+            }),
+            &ctx,
+        )
+        .await
+        .expect("insert after overload set starting at line 0");
+    let got = std::fs::read_to_string(&file).unwrap();
+    assert_eq!(
+        got,
+        format!("{src}\nexport const AFTER = 1;\n"),
+        "insert after must land after the implementation, never between signatures: {got}"
+    );
+}
+
+/// Covers M1 (`for (const x of xs)` right below `const x = 1;` must not fall back ±1 line) and
+/// M7 (one-line object literal `{ a: 1, b: 2 }`, trailing code after block comment
+/// `const sum = 1; /* ok */ foo();`, nested destructuring `{ a: { b } }`, and `[x, ...rest]`).
+#[tokio::test]
+async fn edit_code_js_ts_adjacent_for_of_block_comment_object_and_nested_destructuring() {
+    use crate::lsp::{mock::MockLspClient, mock::MockLspProvider};
+    use crate::symbol_model::SymbolKind;
+
+    let dir = tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join(".codescout")).unwrap();
+    let root = std::fs::canonicalize(dir.path()).unwrap();
+
+    // 1. M1: `const x = 1;\nfor (const x of xs) {}` — insert after loop's `x` must refuse.
+    let for_of_src =
+        "test(\"for-of\", () => {\n  const x = 1;\n  for (const x of xs) {\n    work(x);\n  }\n});\n";
+    let for_of_file = root.join("for_of.test.ts");
+    std::fs::write(&for_of_file, for_of_src).unwrap();
+    let mut cb = callback_symbol(
+        "test(\"for-of\") callback",
+        "test(\"for-of\") callback",
+        0,
+        5,
+    );
+    cb.file = for_of_file.clone();
+    cb.children = vec![SymbolInfo {
+        name: "x".to_string(),
+        name_path: "test(\"for-of\") callback/x".to_string(),
+        kind: SymbolKind::Constant,
+        file: for_of_file.clone(),
+        start_line: 2,
+        end_line: 2,
+        start_col: 13,
+        children: vec![],
+        range_start_line: Some(2),
+        detail: None,
+    }];
+    let mut ctx = test_ctx_with_agent(Agent::new(Some(root.clone())).await.unwrap());
+    ctx.lsp =
+        MockLspProvider::with_client(MockLspClient::new().with_symbols(&for_of_file, vec![cb]));
+    let err = EditCode
+        .call(
+            json!({
+                "action": "insert",
+                "position": "after",
+                "path": "for_of.test.ts",
+                "symbol": "test(\"for-of\") callback/x",
+                "body": "const bad = 1;",
+            }),
+            &ctx,
+        )
+        .await
+        .expect_err("for-of loop binding must refuse instead of falling back ±1 to `const x = 1;`");
+    assert!(err.to_string().contains("cannot determine end"), "{err}");
+    assert_eq!(std::fs::read_to_string(&for_of_file).unwrap(), for_of_src);
+
+    // 2. M7: One-line object literal `{ a: 1, b: 2 }` and trailing code after `/* ok */`.
+    let obj_src = "const cfg = { a: 1, b: 2 };\n";
+    let obj_file = root.join("obj.ts");
+    std::fs::write(&obj_file, obj_src).unwrap();
+    let mut ctx_obj = test_ctx_with_agent(Agent::new(Some(root.clone())).await.unwrap());
+    ctx_obj.lsp = MockLspProvider::with_client(MockLspClient::new().with_symbols(
+        &obj_file,
+        vec![SymbolInfo {
+            name: "a".to_string(),
+            name_path: "cfg/a".to_string(),
+            kind: SymbolKind::Property,
+            file: obj_file.clone(),
+            start_line: 0,
+            end_line: 0,
+            start_col: 14,
+            children: vec![],
+            range_start_line: Some(0),
+            detail: None,
+        }],
+    ));
+    let err = EditCode
+        .call(
+            json!({
+                "action": "insert",
+                "position": "after",
+                "path": "obj.ts",
+                "symbol": "cfg/a",
+                "body": "c: 3,",
+            }),
+            &ctx_obj,
+        )
+        .await
+        .expect_err("one-line object literal property must refuse insert-after");
+    assert!(err.to_string().contains("cannot determine end"), "{err}");
+    assert_eq!(std::fs::read_to_string(&obj_file).unwrap(), obj_src);
+
+    let blk_src = "test(\"blk\", () => {\n  const sum = 1; /* ok */ foo();\n});\n";
+    let blk_file = root.join("blk.test.ts");
+    std::fs::write(&blk_file, blk_src).unwrap();
+    let mut blk_cb = callback_symbol("test(\"blk\") callback", "test(\"blk\") callback", 0, 2);
+    blk_cb.file = blk_file.clone();
+    blk_cb.children = vec![SymbolInfo {
+        name: "sum".to_string(),
+        name_path: "test(\"blk\") callback/sum".to_string(),
+        kind: SymbolKind::Constant,
+        file: blk_file.clone(),
+        start_line: 1,
+        end_line: 1,
+        start_col: 8,
+        children: vec![],
+        range_start_line: Some(1),
+        detail: None,
+    }];
+    let mut ctx_blk = test_ctx_with_agent(Agent::new(Some(root.clone())).await.unwrap());
+    ctx_blk.lsp =
+        MockLspProvider::with_client(MockLspClient::new().with_symbols(&blk_file, vec![blk_cb]));
+    let err = EditCode
+        .call(
+            json!({
+                "action": "insert",
+                "position": "after",
+                "path": "blk.test.ts",
+                "symbol": "test(\"blk\") callback/sum",
+                "body": "const next = 2;",
+            }),
+            &ctx_blk,
+        )
+        .await
+        .expect_err("trailing code after /* ok */ must refuse insert-after");
+    assert!(err.to_string().contains("cannot determine end"), "{err}");
+    assert_eq!(std::fs::read_to_string(&blk_file).unwrap(), blk_src);
+
+    // 3. M7: Nested destructuring `{ a: { b } } = obj` and array/rest `[x, ...rest] = arr`.
+    let destr_src = "test(\"nested-destr\", () => {\n\
+                     \x20\x20const {\n\
+                     \x20\x20\x20\x20a: {\n\
+                     \x20\x20\x20\x20\x20\x20b,\n\
+                     \x20\x20\x20\x20},\n\
+                     \x20\x20} = obj;\n\
+                     \x20\x20const [\n\
+                     \x20\x20\x20\x20x,\n\
+                     \x20\x20\x20\x20...rest\n\
+                     \x20\x20] = arr;\n\
+                     });\n";
+    let destr_file = root.join("nested_destr.test.ts");
+    std::fs::write(&destr_file, destr_src).unwrap();
+    let cb_name = "test(\"nested-destr\") callback";
+    let mk = |name: &str, line: u32| SymbolInfo {
+        name: name.to_string(),
+        name_path: format!("{cb_name}/{name}"),
+        kind: SymbolKind::Constant,
+        file: destr_file.clone(),
+        start_line: line,
+        end_line: line,
+        start_col: 4,
+        children: vec![],
+        range_start_line: Some(line),
+        detail: None,
+    };
+    for (name, line) in [("b", 3), ("x", 7), ("rest", 8)] {
+        let mut sym = mk(name, line);
+        assert!(
+            crate::symbol::query::repair_symbol_range(&mut sym).is_none(),
+            "`{name}` must keep its own line {line}"
+        );
+    }
+    let mut destr_cb = callback_symbol(cb_name, cb_name, 0, 10);
+    destr_cb.file = destr_file.clone();
+    destr_cb.children = vec![mk("b", 3), mk("x", 7), mk("rest", 8)];
+    let mut ctx_d = test_ctx_with_agent(Agent::new(Some(root.clone())).await.unwrap());
+    ctx_d.lsp = MockLspProvider::with_client(
+        MockLspClient::new().with_symbols(&destr_file, vec![destr_cb]),
+    );
+    EditCode
+        .call(
+            json!({
+                "action": "insert",
+                "position": "after",
+                "path": "nested_destr.test.ts",
+                "symbol": format!("{cb_name}/b"),
+                "body": "const afterB = b;",
+            }),
+            &ctx_d,
+        )
+        .await
+        .expect("insert after nested destructuring `b`");
+    assert!(std::fs::read_to_string(&destr_file)
+        .unwrap()
+        .contains("  } = obj;\n\n      const afterB = b;\n\n  const ["));
+
+    std::fs::write(&destr_file, destr_src).unwrap();
+    EditCode
+        .call(
+            json!({
+                "action": "insert",
+                "position": "after",
+                "path": "nested_destr.test.ts",
+                "symbol": format!("{cb_name}/rest"),
+                "body": "const afterRest = rest.length;",
+            }),
+            &ctx_d,
+        )
+        .await
+        .expect("insert after array rest destructuring `rest`");
+    assert!(std::fs::read_to_string(&destr_file)
+        .unwrap()
+        .contains("  ] = arr;\n\n    const afterRest = rest.length;\n});\n"));
 }

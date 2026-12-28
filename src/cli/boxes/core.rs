@@ -40,8 +40,8 @@ pub const CORE: &[CoreVerb] = &[
     },
     CoreVerb {
         name: "close",
-        usage: "codescout box <key> close <entry> <status> [--text FIELD SOURCE] [JSON]",
-        summary: "move the entry to a terminal status of the box, with the reason (--text reason -, raw text) as its Closed section; a status the readme does not declare terminal, or an entry closed already, refuses; commits nothing and prints the git commit line to run",
+        usage: "codescout box <key> close <entry> <status> [WORDS|-] [--text FIELD SOURCE] [JSON]",
+        summary: "move the entry to a terminal status of the box, with the reason (WORDS, or `-` or --text reason - for raw text on stdin) as its Closed section; a status the readme does not declare terminal, or an entry closed already, refuses; commits nothing and prints the git commit line to run",
     },
     CoreVerb {
         name: "decisions",
@@ -80,8 +80,8 @@ pub const CORE: &[CoreVerb] = &[
     },
     CoreVerb {
         name: "now",
-        usage: "codescout box <key> now <entry> [--text body -] [JSON]",
-        summary: "replace the Now section of the entry with raw text (--text body -, not JSON), or add one; commits nothing and prints the git commit line to run",
+        usage: "codescout box <key> now <entry> [WORDS|-] [--text body -] [JSON]",
+        summary: "replace the Now section of the entry with raw text (WORDS, or `-` or --text body - for stdin; not JSON), or add one; commits nothing and prints the git commit line to run",
     },
     CoreVerb {
         name: "promote",
