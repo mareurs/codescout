@@ -13,4 +13,4 @@ Merged on 2026-12-28 without the gate, by order of the operator: `fa45711ef` (`b
 
 - [ ] The older tests of `now`, `close` and the scratch verbs, and clippy on `ab662d337` and `9f35db982`, at the next wide run. A failure there may be a test that pins the old behaviour.
 - [ ] Run `add`, `promote`, `supersede`, `reaffirm`, `end`, `scratch add` and `scratch promote` with text on stdin beside flags: does one drop it in silence, as quality/bugs 2026-12-28-box-now-box-close-and-box-scratch-edit-close-drop-the-text did?
-- [ ] After the next install: replay the two frictions with status `fixing`, 2026-12-27-box-edit-refuses-a-title-status-or-field-next-to-a-body and 2026-12-28-run-command-the-refusal-of-a-cwd-in-another-repository-does, and close them.
+- [x] Done on 2026-12-29 with the installed build `68421008c`. After the next install: replay the two frictions with status `fixing`, 2026-12-27-box-edit-refuses-a-title-status-or-field-next-to-a-body and 2026-12-28-run-command-the-refusal-of-a-cwd-in-another-repository-does, and close them.
