@@ -220,7 +220,7 @@ pub fn shell_command_configured(cmd: &str) -> tokio::process::Command {
 /// Shared by both platforms because both now execute through a POSIX shell
 /// (`sh -c` on Unix, Git Bash `bash -c` on Windows).
 ///
-/// **This is on the security path.** Two callers in
+/// **This is on the security path.** Three helpers in
 /// `src/util/path_security.rs` consume it, and they consume it differently:
 ///
 /// * `shell_normalized` — rejoins the tokens and runs the dangerous-pattern
@@ -232,6 +232,13 @@ pub fn shell_command_configured(cmd: &str) -> tokio::process::Command {
 ///   head tokens and flags, so quote-awareness changes their answers. It swallows
 ///   the `Err` below and falls back to `split_whitespace` — an unclosed quote must
 ///   never let a check be skipped entirely.
+/// * `unquote_shell_word` — removes shell quotes and escapes from individual
+///   command words inspected by `self_matching_pgrep_loop`, falling back to the
+///   raw word on an unclosed quote.
+///
+/// Other callers outside `path_security.rs`: `concept_search::parse`,
+/// `tools::command_summary`, `tools::run_command::inner`, and the platform
+/// `shell_tokenize` wrappers.
 ///
 /// What still does NOT agree with the shell: `is_dangerous_command`'s raw-string
 /// pass (deliberate — it is the other half of the union) and `OutputBuffer`'s
@@ -251,7 +258,7 @@ pub fn shell_command_configured(cmd: &str) -> tokio::process::Command {
 /// See `docs/issues/archive/2026-08-08-security-layer-tokenizes-unlike-the-shell.md`.
 ///
 /// Note `shell_tokenize` — the per-platform wrapper below — still has no
-/// production callers; both consumers reach for this function directly.
+/// production callers; consumers reach for this function directly.
 ///
 /// Pure + cross-platform so its tests run on every CI target, not just Windows.
 pub fn posix_tokenize(cmd: &str) -> Result<Vec<String>, String> {
