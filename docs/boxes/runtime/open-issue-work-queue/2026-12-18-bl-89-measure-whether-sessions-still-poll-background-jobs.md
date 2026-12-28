@@ -21,4 +21,6 @@ status_since: 2026-12-18
 
 **2026-12-28, by model** (same file, 1,952 jobs from Nov 28 to Dec 27): a job was polled before its wake in 120 of 1,756 starts of the 5.5 models (7%) and in 68 of 189 of the 5.6 models (36%, 9 of 11 sessions). Claude Code changed version with the model, so the cause is not separated. Only a paid controlled run could do that.
 
+**2026-12-28, cost** (same file): requests that held a poll were 0.3% of all requests of main sessions in Dec 14..19 and 3.6% in Dec 21..26, with 4.2% of the cache reads and 4.7% of the output tokens. Recommendation, not decided: no paid trial and no new line now; count again after about 200 more jobs on the 5.6 models, and act if polls take more than 5% of the tokens.
+
 **Also open:** two older texts still treat the missing wakes as unexplained: `docs/reviews/2026-12-28-background-polling-proposal.md` (summary point 3, sections 4 and 7) and the script entries of [[promoting-the-background-job-wake-hook-and-how-to-measure-it]]. Add one line to each that cites the result above.
