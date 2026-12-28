@@ -14204,11 +14204,12 @@ fn agent_caller(key: &str, is_subagent: bool) -> Option<crate::session_key::Call
 #[tokio::test]
 async fn a_subagents_background_start_names_a_foreground_wait_that_works() {
     let (_p, _r, ctx) = record_ctx().await;
-    // The job runs until the test makes this file, so no machine load can end it early.
+    // The job runs until the test makes this file, so no machine load can end it early. Its loop is
+    // bounded, so a failed assert leaves no process behind for good.
     let gate_dir = tempdir().unwrap();
     let gate = gate_dir.path().join("go");
     let command = format!(
-        "until [ -e '{}' ]; do sleep 0.1; done; echo job-output; exit 3",
+        "for _ in $(seq 600); do [ -e '{}' ] && break; sleep 0.1; done; echo job-output; exit 3",
         gate.display()
     );
     let result = background_start_as(agent_caller("session/agent", true), &command, &ctx).await;
@@ -14238,7 +14239,10 @@ async fn a_subagents_background_start_names_a_foreground_wait_that_works() {
         .map(|(command, _)| command)
         .unwrap_or_else(|| panic!("no foreground wait in the hint: {hint}"));
     // A wait that times out ends only itself, so the hint can say to send it again.
-    assert!(hint.contains("send the same wait again"), "{hint}");
+    assert!(
+        hint.contains("the job still runs: send the same wait again"),
+        "{hint}"
+    );
     let cut = RunCommand
         .call(json!({ "command": wait, "timeout_secs": 1 }), &ctx)
         .await
