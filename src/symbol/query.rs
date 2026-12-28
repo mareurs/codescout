@@ -266,7 +266,7 @@ pub fn repair_symbol_range(sym: &mut SymbolInfo) -> Option<RangeRepair> {
     let ast_end = if crate::symbol::callback::is_callback_symbol(sym) {
         return None;
     } else if lang.is_some_and(|l| crate::ast::language_family(l) == "typescript") {
-        crate::symbol::callback::find_js_ts_declaration_end_line(sym, &source)?
+        crate::symbol::callback::find_js_ts_own_end_line(sym, &source)?
     } else {
         let ast_syms =
             crate::ast::parser::extract_symbols_from_source(&source, lang, &sym.file).ok()?;

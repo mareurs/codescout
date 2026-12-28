@@ -33,7 +33,11 @@ pub(crate) fn is_callback_symbol_name(s: &str) -> bool {
         return is_callee(callee);
     }
     if let Some(open) = prefix.find('(') {
-        return prefix.ends_with(')') && is_callee(&prefix[..open]);
+        if !prefix.ends_with(')') || !is_callee(&prefix[..open]) {
+            return false;
+        }
+        let inner = &prefix[open + 1..prefix.len() - 1];
+        return inner.is_empty() || inner.starts_with(['"', '\'', '`']);
     }
     false
 }

@@ -558,6 +558,7 @@ fn is_regex_like_rejects_brackets_without_range() {
 #[test]
 fn is_regex_like_allows_js_ts_callback_symbol_names() {
     assert!(!is_regex_like(r#"test("adds") callback"#));
+    assert!(!is_regex_like("test('adds') callback"));
     assert!(!is_regex_like(r#"test.only("only one") callback"#));
     assert!(!is_regex_like("beforeEach() callback"));
     assert!(!is_regex_like("t.test(`tmpl ${1 + 1}`) callback"));
@@ -573,6 +574,9 @@ fn is_regex_like_allows_js_ts_callback_symbol_names() {
 fn is_regex_like_still_catches_regex_patterns_ending_in_callback() {
     assert!(is_regex_like("(foo|bar) callback"));
     assert!(is_regex_like("foo.*bar callback"));
+    assert!(is_regex_like("test(.*) callback"));
+    assert!(is_regex_like("foo(bar|baz) callback"));
+    assert!(is_regex_like("some(thing) callback"));
     assert!(is_regex_like(r#"foo|bar("a") callback"#));
     assert!(is_regex_like(r#"foo.*bar("a") callback"#));
     assert!(is_regex_like(r#"[a-z]("a") callback"#));

@@ -224,7 +224,7 @@ pub fn skip_lead_region(lines: &[&str], start: usize, end: usize, class: LeadCla
 /// When AST and LSP disagree by more than a small threshold, logs a warning
 /// so large mismatches are visible under `RUST_LOG=warn`.
 pub fn editing_end_line(sym: &crate::symbol_model::SymbolInfo) -> u32 {
-    if let Some(ast_end) = ast_confirmed_end_line(sym) {
+    if let Some(ast_end) = ast_confirmed_end_line(sym, false) {
         // cap-class: NOT_A_CAP — logging threshold only; the end line returned is identical either side of it
         const DISAGREE_THRESHOLD: u32 = 64;
         if ast_end.abs_diff(sym.end_line) > DISAGREE_THRESHOLD {
@@ -254,13 +254,16 @@ pub fn editing_end_line(sym: &crate::symbol_model::SymbolInfo) -> u32 {
 ///   from the AST entirely (severe syntax errors broke the parse tree) or
 ///   ambiguous (multiple same-name siblings without a `name_path` tiebreaker).
 pub fn editing_end_line_strict(sym: &crate::symbol_model::SymbolInfo) -> Option<u32> {
-    ast_confirmed_end_line(sym)
+    ast_confirmed_end_line(sym, true)
 }
 
 /// Internal: returns the AST-confirmed end line for `sym`, or `None` if any
 /// step of the AST resolution fails. Shared by [`editing_end_line`] (lenient
 /// — falls back to LSP) and [`editing_end_line_strict`] (refuses).
-fn ast_confirmed_end_line(sym: &crate::symbol_model::SymbolInfo) -> Option<u32> {
+fn ast_confirmed_end_line(
+    sym: &crate::symbol_model::SymbolInfo,
+    strict_insert_after: bool,
+) -> Option<u32> {
     let source = match std::fs::read_to_string(&sym.file) {
         Ok(s) => s,
         Err(err) => {
@@ -281,7 +284,11 @@ fn ast_confirmed_end_line(sym: &crate::symbol_model::SymbolInfo) -> Option<u32> 
     }
     let lang = crate::ast::detect_language(&sym.file);
     if lang.is_some_and(|l| crate::ast::language_family(l) == "typescript") {
-        return crate::symbol::callback::find_js_ts_declaration_end_line(sym, &source);
+        return if strict_insert_after {
+            crate::symbol::callback::find_js_ts_insert_after_end_line(sym, &source)
+        } else {
+            crate::symbol::callback::find_js_ts_own_end_line(sym, &source)
+        };
     }
     let ast_syms = match crate::ast::parser::extract_symbols_from_source(&source, lang, &sym.file) {
         Ok(syms) => syms,
