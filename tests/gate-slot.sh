@@ -1790,7 +1790,7 @@ X_ARGV=()
 x_run() {
     local tag="$1"; shift
     scrub_ram_env
-    ( cd "$WORK/repo" && exec env "${SCRUB[@]}" HOME="$WORK/home" PATH="$T_PATH" CODESCOUT_GATE_RAM_SWAP_MB=0 "$@" timeout 30 bash "$EVICT" "${X_ARGV[@]}" ) \
+    ( cd "$WORK/repo" && exec env "${SCRUB[@]}" HOME="$WORK/home" PATH="$T_PATH" "$@" timeout 30 bash "$EVICT" "${X_ARGV[@]}" ) \
         > "$WORK/out-$tag" 2> "$WORK/err-$tag"
 }
 x_fresh() { rm -rf "$RAM_X" "$POOL"; mkdir -p "$RAM_X"; }
@@ -2995,8 +2995,7 @@ rm -f "$WORK/hold-ap5c"; wait_free "$RAM_P/slot-0.lock"
 eq "AP5 INCR_SLOTS=0: no incremental slot" "$(ap_run ap5d CODESCOUT_GATE_RAM_INCR_SLOTS=0 -- cargo test --lib)" "$AN_PLAIN"
 ram_cfg
 
-echo "AQ. the RAM tier follows the real memory: idle slots go first, a busy tier is waited for, and disk swap that grows is pressure"
-# 2026-12-29: swap grew by 30 GiB, 15 GiB of it on the SSD, with MemAvailable at 59 GiB or more the whole time.
+echo "AQ. the RAM tier follows the real memory: idle slots go first, and a busy tier is waited for"
 RAM_X="$WORK/ram-aq"; RAM_U="$RAM_X"; POOL="$WORK/pool-aq"; x_fresh; ram_src /dev/zram1; rm -f "$WORK/df-cap"
 ram_cfg "CODESCOUT_GATE_RAM_POOL=$RAM_X"
 # A meminfo that rises by 2 GiB for each slot that is gone, from <base> MiB with slots 1 to 3 in place.
@@ -3040,23 +3039,6 @@ start=$SECONDS; ram_src /dev/nvme0n1p2; rm -rf "$POOL"
 t_run aq4b "${AQ3[@]}" CODESCOUT_GATE_RAM_WAIT_S=30 bash "$WITH" sh -c 'echo "$CARGO_TARGET_DIR" > "$1"' _ "$WORK/tdir-aq4b"
 eq "AQ4 a tier that is broken, not busy, is not waited for" "$(s_target aq4b):$([ $((SECONDS - start)) -lt 15 ] && echo soon || echo late)" "$POOL/slot-0:soon"
 ram_src /dev/zram1
-# AQ5: swap in use on disk. zram swap does not count.
-aq_swaps() { printf 'Filename Type Size Used Priority\n/dev/zram0 partition 1 %s 100\n/swap/a file 1 %s 10\n' "$1" "$2" > "$WORK/swaps-aq"; }
-aq5_run() { x_run "$1" "${X_OK[@]}" CODESCOUT_GATE_RAM_SWAPS="$WORK/swaps-aq" CODESCOUT_GATE_RAM_SWAP_MB=256 CODESCOUT_GATE_RAM_SLOTS=4; }
-x_fresh; aq_slots; aq_swaps 0 1048576
-aq5_run aq5a; eq "AQ5 the first run has nothing to compare with" "$(aq_left)" "1 2 3 "
-aq_swaps 9999999 1100000; aq5_run aq5b
-eq "AQ5 growth under the limit, or on zram, is not pressure" "$(aq_left)" "1 2 3 "
-aq_swaps 0 1400000; aq5_run aq5c
-eq "AQ5 disk swap that grew empties one slot, the oldest" "$(aq_left)" "1 3 "
-eq "AQ5 naming the cause" "$(x_has aq5c 'the swap in use on disk grew by')" "1"
-rm -rf "$POOL"
-t_run aq5d "${T_OK[@]}" bash "$WITH" sh -c 'echo "$CARGO_TARGET_DIR" > "$1"' _ "$WORK/tdir-aq5d"
-eq "AQ5 meanwhile a lease does not take the RAM tier" "$(s_target aq5d)" "$POOL/slot-0"
-touch -d '-3 minutes' "$RAM_X/.disk-swap-growing"
-t_run aq5e "${T_OK[@]}" CODESCOUT_GATE_RAM_SLOTS=4 bash "$WITH" sh -c 'echo "$CARGO_TARGET_DIR" > "$1"' _ "$WORK/tdir-aq5e"
-eq "AQ5 an old mark blocks nothing" "$(s_target aq5e)" "$RAM_X/slot-0"
-aq5_run aq5f; eq "AQ5 swap that stands still clears the mark" "$(state "$RAM_X/.disk-swap-growing")" "gone"
 ram_cfg
 
 echo "AO. CODESCOUT_GATE_ONE_BUILD=1 lets one build run at a time on the machine, and keeps both slots"

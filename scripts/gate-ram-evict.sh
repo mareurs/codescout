@@ -13,10 +13,9 @@
 #     the mtime of <slot>/.codescout-lessee, which every lease rewrites. Lock-file mtimes are NOT
 #     usable: every scan reopens the lock files.
 #   - it has no stamp (a slot nobody has leased since the stamp was lost counts as the oldest);
-#   - memory is short. Then the slot leased longest ago goes first, one at a time:
-#       - MemAvailable is under CODESCOUT_GATE_RAM_MEM_FLOOR_MB: until it is not, or no idle slot is left;
-#       - the swap in use on disk grew by CODESCOUT_GATE_RAM_SWAP_MB or more since the last run, if that run was
-#         at most 5 minutes ago: one slot per run (scripts/slot-pool.sh, ram_disk_swap_mb).
+#   - MemAvailable is under CODESCOUT_GATE_RAM_MEM_FLOOR_MB. Then the slot leased longest ago goes first, one at a
+#     time, until it is not, or no idle slot is left. Swap is not a signal: on 2026-12-29 the swap in use on disk grew
+#     by 1 to 3 GiB in 30 s with 48 GiB or more of memory free, and a rule on it emptied five slots for nothing.
 # The removal happens while the lock is held. The slot DIRECTORY goes; the lock file stays (lock
 # files are never unlinked, and never created here). Only slot-0 ... slot-(RAM_SLOTS-1) are touched,
 # and only a real directory: a symlink is never followed.
@@ -71,17 +70,6 @@ empty_slot() {
 # age_min <file> — whole minutes since <file> was written; nothing when it does not exist.
 age_min() { local m; m=$(stat -c %Y -- "$1" 2>/dev/null) && echo $(((now - m) / 60)); }
 
-swap=$(ram_disk_swap_mb)
-last_file="$RAM_POOL/.disk-swap-mb"
-grown=0
-if [ "$RAM_SWAP_MB" -gt 0 ] && [[ "$swap" =~ ^[0-9]+$ ]] && [ -d "$RAM_POOL" ]; then
-    last_age=$(age_min "$last_file"); last=""
-    [ -z "$last_age" ] || IFS= read -r last < "$last_file"
-    if [[ "$last" =~ ^[0-9]+$ ]] && [ "$last_age" -le 5 ] && [ $((swap - last)) -ge "$RAM_SWAP_MB" ]; then grown=$((swap - last)); fi
-    printf '%s\n' "$swap" > "$last_file"
-fi
-if [ "$grown" -gt 0 ]; then : > "$RAM_POOL/.disk-swap-growing"; else rm -f -- "$RAM_POOL/.disk-swap-growing"; fi
-
 # One `evict_scan` line per 10 minutes, and one per run under pressure: a line every 30 seconds would fill the pool log.
 scan_file="$RAM_POOL/.evict-scan-logged"
 scan_age=$(age_min "$scan_file")
@@ -128,27 +116,23 @@ if [[ "$avail" =~ ^[0-9]+$ ]]; then
 else
     echo "$who: cannot read MemAvailable from ${CODESCOUT_GATE_RAM_MEMINFO:-/proc/meminfo}; the memory-pressure rule is skipped" >&2
 fi
-if [ "$pressure" -eq 1 ] || [ "$grown" -gt 0 ]; then
+if [ "$pressure" -eq 1 ]; then
     while read -r _ n; do
         dir="$RAM_POOL/slot-$n"
         [ -d "$dir" ] && [ ! -L "$dir" ] || continue
         exec {fd}>"$dir.lock" || continue
         if flock -n "$fd"; then
-            if [ "$pressure" -eq 1 ]; then why="MemAvailable ${avail}M is below the ${RAM_MEM_FLOOR_MB}M floor"
-            else why="the swap in use on disk grew by ${grown}M since the last run"; fi
-            if empty_slot "$n" "memory pressure: $why"; then
-                grown=0
+            if empty_slot "$n" "memory pressure: MemAvailable ${avail}M is below the ${RAM_MEM_FLOOR_MB}M floor"; then
                 ram_settle
                 avail=$(ram_mem_available_mb)
                 [[ "$avail" =~ ^[0-9]+$ ]] && [ "$avail" -lt "$RAM_MEM_FLOOR_MB" ] || { exec {fd}>&-; break; }
-                pressure=1
             fi
         fi
         exec {fd}>&-
     done < <(ram_slots_by_age)
 fi
 if [ "$log_scan" -eq 1 ] || [ "$pressure" -eq 1 ]; then
-    gate_pool_event evict_scan who="$who" slots="$scan" mem_available_mb="${avail:-}" pressure="$pressure" idle_min="$RAM_IDLE_MIN" disk_swap_mb="${swap:-}"
+    gate_pool_event evict_scan who="$who" slots="$scan" mem_available_mb="${avail:-}" pressure="$pressure" idle_min="$RAM_IDLE_MIN"
     [ ! -d "$RAM_POOL" ] || : > "$scan_file"
 fi
 exit "$rc"
