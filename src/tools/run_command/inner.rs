@@ -328,9 +328,10 @@ async fn spawn_background_command(
     let is_subagent =
         crate::session_key::current_agent_caller().is_some_and(|caller| caller.is_subagent);
     let mut hint = if is_subagent {
-        // `tail --pid` ends with the job; the handle in the same command puts the job's state in `jobs`.
+        // `tail --pid` ends with the job; the handle in the same command puts the job's state in
+        // `jobs`. `&&`: a `tail` without `--pid` (BSD) then fails in sight, and does not read as a wait.
         let wait = job_pid
-            .map(|pid| format!("tail --pid={pid} -f /dev/null; "))
+            .map(|pid| format!("tail --pid={pid} -f /dev/null && "))
             .unwrap_or_default();
         format!(
             "Started; outcome not yet observed. No wake message reaches a subagent: do not end your \

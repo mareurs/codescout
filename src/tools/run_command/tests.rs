@@ -14204,12 +14204,14 @@ fn agent_caller(key: &str, is_subagent: bool) -> Option<crate::session_key::Call
 #[tokio::test]
 async fn a_subagents_background_start_names_a_foreground_wait_that_works() {
     let (_p, _r, ctx) = record_ctx().await;
-    let result = background_start_as(
-        agent_caller("session/agent", true),
-        "sleep 0.5; echo job-output; exit 3",
-        &ctx,
-    )
-    .await;
+    // The job runs until the test makes this file, so no machine load can end it early.
+    let gate_dir = tempdir().unwrap();
+    let gate = gate_dir.path().join("go");
+    let command = format!(
+        "until [ -e '{}' ]; do sleep 0.1; done; echo job-output; exit 3",
+        gate.display()
+    );
+    let result = background_start_as(agent_caller("session/agent", true), &command, &ctx).await;
     let hint = result["hint"].as_str().unwrap();
     assert!(
         hint.contains("No wake message reaches a subagent")
@@ -14235,6 +14237,15 @@ async fn a_subagents_background_start_names_a_foreground_wait_that_works() {
         .and_then(|(_, rest)| rest.split_once("\", timeout_secs="))
         .map(|(command, _)| command)
         .unwrap_or_else(|| panic!("no foreground wait in the hint: {hint}"));
+    // A wait that times out ends only itself, so the hint can say to send it again.
+    assert!(hint.contains("send the same wait again"), "{hint}");
+    let cut = RunCommand
+        .call(json!({ "command": wait, "timeout_secs": 1 }), &ctx)
+        .await
+        .unwrap();
+    assert_eq!(cut["timed_out"], true, "{cut}");
+    assert_eq!(cut["jobs"][0]["state"], "running", "{cut}");
+    std::fs::write(&gate, "").unwrap();
     let waited = RunCommand
         .call(json!({ "command": wait, "timeout_secs": 30 }), &ctx)
         .await
@@ -14260,7 +14271,9 @@ async fn a_main_or_unnamed_callers_background_start_keeps_the_wake_text() {
         assert!(
             hint.contains("end your turn: a wake message arrives when the job ends")
                 && hint.contains("past 120 minutes")
-                && hint.contains(&format!("then run one run_command that names {id}")),
+                && hint.contains(&format!("then run one run_command that names {id}"))
+                && hint.contains("Without a wake, use your harness's timer if available")
+                && hint.contains("To be woken at a time or on a condition"),
             "named={named}: {hint}"
         );
         assert!(!hint.contains("subagent"), "named={named}: {hint}");
