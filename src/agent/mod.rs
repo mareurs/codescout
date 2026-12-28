@@ -61,6 +61,14 @@ pub enum LibraryIndexState {
     Failed(String),
 }
 
+/// Root-aware test factory for [`Agent::code_search`].
+#[cfg(test)]
+pub type CodeSearchFactory = Arc<
+    dyn Fn(Option<&std::path::Path>) -> Arc<dyn crate::retrieval::search::CodeChunkSearch>
+        + Send
+        + Sync,
+>;
+
 #[derive(Clone)]
 pub struct Agent {
     pub inner: Arc<RwLock<AgentInner>>,
@@ -153,8 +161,7 @@ pub struct Agent {
     /// the first caller's root for every later one. Test-gated so the production
     /// struct is unchanged.
     #[cfg(test)]
-    pub(crate) code_search_override:
-        Arc<std::sync::Mutex<Option<Arc<dyn crate::retrieval::search::CodeChunkSearch>>>>,
+    pub(crate) code_search_override: Arc<std::sync::Mutex<Option<CodeSearchFactory>>>,
     /// Test-only replacement for [`Agent::CONCURRENT_ACTIVATION_WINDOW`]. The guard decides on
     /// wall-clock time between two activations, which a test cannot control; a test that needs
     /// the "rapid" verdict installs a window no loaded host can outlast instead of racing the
@@ -3356,8 +3363,8 @@ impl Agent {
             // Cloned out and the guard dropped before any await: a std Mutex must
             // not be held across one.
             let installed = self.code_search_override.lock().unwrap().clone();
-            if let Some(stub) = installed {
-                return Ok(stub);
+            if let Some(factory) = installed {
+                return Ok(factory(root));
             }
         }
         let client = crate::retrieval::client::RetrievalClient::from_env(root).await?;
@@ -3377,7 +3384,15 @@ impl Agent {
         &self,
         search: Arc<dyn crate::retrieval::search::CodeChunkSearch>,
     ) {
-        *self.code_search_override.lock().unwrap() = Some(search);
+        self.set_code_search_factory_for_test(Arc::new(move |_| search.clone()));
+    }
+
+    /// Test seam: install a root-aware factory for [`Agent::code_search`], so per-root
+    /// `sqlite-vec` tests can return a real client opened against each requested root's
+    /// `.codescout/embeddings` directory without a live embedder.
+    #[cfg(test)]
+    pub fn set_code_search_factory_for_test(&self, factory: CodeSearchFactory) {
+        *self.code_search_override.lock().unwrap() = Some(factory);
     }
 
     /// Replace the concurrent-activation window for this agent (see
