@@ -1,12 +1,14 @@
 ---
 kind: entry
-status: open
+status: held
 title: 'A-57: tools/list cut: parameters with no call in 36 days, call_graph, the library scope and the box half of memory'
+closed: 2026-12-28
 created: 2026-12-13
 entry_kind: audit
 log:
 - '2026-12-13 open created codescout:5096a360-12a5-4ffd-b225-3ed00704000f'
-status_since: 2026-12-13
+- '2026-12-28 open -> held codescout:9bb52739-139c-415c-b94d-93334dcc2d2c'
+status_since: 2026-12-28
 ---
 
 **Date:** 2026-12-14
@@ -21,8 +23,19 @@ status_since: 2026-12-13
 
 **Outcome (2026-12-14, built; the 14-day prediction is not yet observed):** Steps 1, 2, 4 and 5 shipped as written; step 3 shrank to `run_command.interactive`. `tree` stayed by the operator's ruling. Of the 13 zero-call parameters, 12 stay: a parameter with no call can still be taught by a hint, a guide or a prompt, and removing it leaves the text lying. `project_id` is taught by the workspace onboarding prompt, the memory templates and the project status block; `archived` by the `search_by_description` hint; `include_memories` by the `context-miner` guide; `offset` by the `next_offset` pagination contract. `tools/list`: 24,322 to 20,495 chars (14 tools), budget 24,359 to 21,000. Commits on branch `tools-surface-cut`: `ff34ac6fd`, `17196096f`, `88ad0935e`, `6120089e6`, `3bb26bb70`. The librarian guard did not refuse the frontmatter edits it was credited with: the 4 refusals were 2026-11-20..24 and the guard was relaxed after. Companion text in `claude-plugins` named `call_graph` in the reconnaissance skill, `cs_rules.md`, `.codescout/system-prompt.md`, the hook matchers and the pika skill; commits `9900773a`, `3957f5ff` and `b645daa3` (local, not pushed) removed it. Two places keep the name on purpose or by decision: the observed-name list of `observation-contract.mjs` (it validates events recorded before the removal, so `call_graph` is matched by call form in `RETIRED_TOOL_NAMES`, `171c66b20`) and the `codescout-display` card. After the restart of 2026-12-14 the live surface was checked call by call: `scope` and `interactive` answer "not applied", `edit_file(frontmatter=…)` is refused with a pointer. That check found two leftovers, both fixed on `experiments` (`bba362401`, 2,326 lines deleted): the call-edge cache had no writer left but 11 write-tool sites still invalidated it on every write, and `memory` said "not applied" about the box keys it still read.
 
+**14-day measurement (2026-12-28, `.codescout/usage.db`, benchmark clients excluded; clean pre-A-76 window `2026-12-14 .. 2026-12-27 21:20:25` before `c182a8295` installed `41ea5c253`, full `2026-12-14 .. 2026-12-28` in parentheses):**
+- **(a) `tools/list`:** 20,495 chars on 2026-12-14, 20,784 on 2026-12-27 before A-76, 17,831 on 2026-12-28 (`python3 scripts/probe_tool_surface.py`) — all well under the 21,322 threshold (-3,000 from 24,322). **Held.**
+- **(b) Error rates (`<= baseline + 1.5pp`):** `edit_file` 3.63% (70/1,931; full 3.57%, +0.79pp vs 2.84%), `symbols` 1.58% (20/1,264; full 1.56%, +1.18pp vs 0.40%), `references` 1.89% (1/53, -0.84pp vs 2.73%), `workspace` 0.40% (3/755; full 0.39%, -1.48pp vs 1.88%), `run_command` 0.19% (45/23,198; full 0.20%, +0.06pp vs 0.13%), `tree` 0.00% (0/85, -5.00pp vs 5.00%) — all **within limit**. The two numerical spikes are unrelated to A-57: `search_by_description` 30.47% (163/535) was 163/163 `include_memories` Qdrant errors on 2026-12-14..15 (`include_memories` was kept by A-57; fixed 2026-12-15; 0/17 errors from 2026-12-16 onward); `memory` 12.18% (43/353) broke down into 33 missing-topic errors after repo memories moved to `docs/boxes/memories/` on 2026-12-21, 6 author smoke-test / topic-cap calls on 2026-12-14, 3 title-as-section errors, and 1 invalid `project_id` (`project_id` was kept) — 0 errors caused by A-57 removals.
+- **(c) Removed-key rate (`< 1 in 500`):** Raw counts include the A-57 author live post-restart smoke test in session `5096a360` on 2026-12-14 08:50..10:18 (`edit_file.frontmatter` 1, `memory.box` 3, `symbols.scope` 1, `run_command.interactive` 1). Excluding those smoke-test calls, organic counts are: `edit_file` 0/1,930, `memory` 0/350, `symbols` 0/1,263, `run_command` 0/23,197, `references` 0/53, `workspace` 0/755, `search_by_description.scope` 1/535 (0.93/500, 1 call on 2026-12-20 with `scope="project"`, `outcome=success`). **Held** across every tool (the 2026-12-27 interim note counted the 3 author smoke-test `memory.box` calls as a break).
+- **(d) `references` `call_graph` refusal -> `grep`:** 0 `references` errors mentioning `call_graph`; holds by construction. **Held.**
+- **Action:** no parameter restored.
+
 **Prediction:** After the change, over the first 14 days of use: (a) `tools/list` falls by at least 3,000 chars; (b) the error rate of each touched tool stays within +1.5 points of its 14-day baseline (2026-11-30 to 2026-12-13): `edit_file` 2.84%, `memory` 2.93%, `symbols` 0.40%, `references` 2.73%, `workspace` 1.88%, `run_command` 0.13%, `search_by_description` 0.00%, `tree` 5.00%; (c) fewer than 1 call in 500 of a tool carries a removed key; (d) no session calls `grep` right after a `references` refusal that named `call_graph`. A tool that breaks (b) or (c) has that one parameter restored.
 
 **Eval status:** absent. This is the A-arm of A-55 stage 2: inspection plus `usage.db` before and after. `usage.db` sees MCP calls only and keeps 30 days, so every count is a floor, and a low count may mean "not discovered" (trap 3 of the surface probe).
 
 **Confidence:** medium. The window is 36 days, one maintainer's habits dominate it, and the 14-day rates move with the tasks that ran.
+
+## Closed
+
+14-day measurement completed on 2026-12-28 across clean pre-A-76 (2026-12-14..2026-12-27 21:20) and full (2026-12-14..2026-12-28) windows. (a) tools/list held (20,495 -> 20,784 pre-A-76 -> 17,831 post-A-76 vs <=21,322); (b) all 6 unaffected tools stayed within +1.5pp and the memory / search_by_description spikes had 0 errors from A-57 removals; (c) organic removed-key rate was 0/N across every tool except search_by_description.scope at 1/535 (0.93/500 < 1/500) once the 2026-12-14 author smoke-test session 5096a360 is separated; (d) 0 references errors named call_graph. No parameter restored.
