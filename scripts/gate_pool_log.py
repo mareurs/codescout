@@ -19,7 +19,7 @@ takes a lock itself: held slots are read from /proc/locks.
 
 The log is one line per event, `key=value` pairs, values with a space, quote or `=` JSON-quoted. A line is
 cut under 3400 bytes so one O_APPEND write stays atomic. The log is not rotated: it grows by about two lines a
-minute for each running lease (one `sample` every 30 s), plus one `evict_scan` every 10 minutes, so empty it
+minute for each running lease (one `sample` every 30 s), plus one `evict_scan` every 10 minutes and one per evictor run under memory pressure, so empty it
 with `: > file` when it is not needed. The file is
 `$XDG_STATE_HOME/codescout/gate-pool.log` (else `~/.local/state/...`); CODESCOUT_GATE_POOL_LOG names another
 file, or `off` for none.
