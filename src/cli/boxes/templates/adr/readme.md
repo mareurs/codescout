@@ -28,6 +28,7 @@ The verbs below follow `codescout box <key>`.
 - A decision that replaces one: `supersede <old> --title "..."`.
 - Anchor a decision that code implements: `--anchor <path>` or `<path>#<symbol>`. After you checked that it still holds: `reaffirm <entry>`.
 - A premise that is an entry is a `**Rests on:** [[key]]` line.
+- Your change conflicts with an accepted entry: do not pick a side. Propose to keep it and change the work, amend it or supersede it, and show the user before you edit either.
 
 ## Entry template
 
