@@ -2665,6 +2665,75 @@ fn run_command_cwd_hint_of_a_folder_in_no_repository_is_a_leading_cd() {
     );
 }
 
+/// The hint of a folder that is no `workspace`: a leading `cd` to it.
+fn assert_hint_is_a_cd(dir: &std::path::Path) {
+    let hint = super::inner::outside_project_hint(dir);
+    let quoted = crate::util::text::shell_quote(&crate::util::fs::to_forward_slash(dir)).unwrap();
+    assert!(
+        hint.contains(&format!("`cd {quoted} &&`")) && !hint.contains("workspace="),
+        "{}: {hint}",
+        dir.display()
+    );
+}
+
+// A repository at the home folder is no `workspace`: a pin would make a project of the home folder.
+// The child has a `$HOME` of its own, a symlink, so this also pins that the two are compared as
+// canonical paths. mutation: the home folder or a folder below it gets the pin, or a repository
+// below the home folder loses it.
+#[cfg(unix)]
+#[test]
+fn run_command_cwd_hint_never_names_the_home_folder_as_a_workspace() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().canonicalize().unwrap().join("home");
+    std::fs::create_dir(&home).unwrap();
+    let link = tmp.path().join("home-link");
+    std::os::unix::fs::symlink(&home, &link).unwrap();
+    crate::platform::test_child::run(
+        module_path!(),
+        "run_command_cwd_hint_never_names_the_home_folder_as_a_workspace",
+        &[("HOME", link.to_str())],
+        || {
+            let home = crate::platform::resolved_home_dir()
+                .unwrap()
+                .canonicalize()
+                .unwrap();
+            git2::Repository::init(&home).unwrap();
+            assert_hint_is_a_cd(&home);
+            let plain = home.join("plain");
+            std::fs::create_dir(&plain).unwrap();
+            assert_hint_is_a_cd(&plain);
+            let nested = home.join("work/repo");
+            git2::Repository::init(&nested).unwrap();
+            assert_eq!(
+                hinted_call(&nested),
+                (crate::util::fs::to_forward_slash(&nested), None)
+            );
+        },
+    );
+}
+
+// mutation: only the home folder itself is kept from being a `workspace`, not a repository above it.
+#[cfg(unix)]
+#[test]
+fn run_command_cwd_hint_never_names_a_folder_above_home_as_a_workspace() {
+    let tmp = tempfile::tempdir().unwrap();
+    let above = tmp.path().canonicalize().unwrap();
+    let home = above.join("home");
+    std::fs::create_dir(&home).unwrap();
+    crate::platform::test_child::run(
+        module_path!(),
+        "run_command_cwd_hint_never_names_a_folder_above_home_as_a_workspace",
+        &[("HOME", home.to_str())],
+        || {
+            let home = crate::platform::resolved_home_dir().unwrap();
+            let above = home.parent().unwrap();
+            git2::Repository::init(above).unwrap();
+            assert_hint_is_a_cd(above);
+            assert_hint_is_a_cd(&home);
+        },
+    );
+}
+
 #[tokio::test]
 async fn run_command_buffer_only_skips_speed_bump() {
     let (_dir, ctx) = project_ctx().await;

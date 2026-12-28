@@ -144,15 +144,18 @@ const CWD_WITHIN: &str = "The cwd must be a subdirectory within the project, or 
                           platform temp directory.";
 
 /// The hint for a `cwd` at `dir`, outside the project: the call that runs there. In a repository
-/// that is a `workspace` pin on its top level. Outside one it is a leading `cd`, because a pin makes
-/// a project of its folder. A `--locked-project` server ignores the pin and gets neither.
+/// that is a `workspace` pin on its top level. Outside one, or when that top holds the home folder,
+/// it is a leading `cd`, because a pin makes a project of its folder. A `--locked-project` server
+/// ignores the pin and gets neither.
 pub(super) fn outside_project_hint(dir: &Path) -> String {
     if crate::tools::invocation_context::locked_project_root().is_some() || !dir.is_dir() {
         return CWD_WITHIN.to_string();
     }
+    let home = crate::platform::resolved_home_dir().and_then(|h| h.canonicalize().ok());
     let top = git2::Repository::discover(dir)
         .ok()
-        .and_then(|repo| repo.workdir().and_then(|w| w.canonicalize().ok()));
+        .and_then(|repo| repo.workdir().and_then(|w| w.canonicalize().ok()))
+        .filter(|top| !home.as_ref().is_some_and(|home| home.starts_with(top)));
     let quoted = |path: &Path| json!(crate::util::fs::to_forward_slash(path)).to_string();
     if let Some((top, below)) = top
         .as_deref()
@@ -166,9 +169,7 @@ pub(super) fn outside_project_hint(dir: &Path) -> String {
         return format!("Run it there: pass workspace={} and {cwd}.", quoted(top));
     }
     match crate::util::text::shell_quote(&crate::util::fs::to_forward_slash(dir)) {
-        Some(word) => format!(
-            "It is in no git repository: start the command with `cd {word} &&` and pass no cwd."
-        ),
+        Some(word) => format!("Start the command with `cd {word} &&` and pass no cwd."),
         None => CWD_WITHIN.to_string(),
     }
 }
