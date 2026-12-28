@@ -580,7 +580,7 @@ mod tests {
         // A collection's status, an alias of it, an entry key: none is a word of a scratch box
         // here (an entry key of the session's box is read where the session is known). After the
         // entry of `done`, anything but the forms above: scratch `close` takes no JSON object, and
-        // drops every word after the status, flags it does not know included.
+        // words left over could be its reason or more of a title.
         for (verb, rest) in [
             ("fixed", &["x"][..]),
             ("open", &["x"]),

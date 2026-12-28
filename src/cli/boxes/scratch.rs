@@ -7153,7 +7153,7 @@ mod tests {
         }
         // No entry where the entry belongs, or more words after it: the call stays the refusal of
         // a verb the box lacks. `close` would read a part of a key as that entry and drop the rest.
-        // Scratch `close` refuses no flag it does not know and drops every word after the status.
+        // Scratch `close` reads words after the status as the reason, too.
         let part = &d[..d.len() - 2];
         for words in [
             &["done"][..],
