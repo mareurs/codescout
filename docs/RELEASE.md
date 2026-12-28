@@ -166,7 +166,9 @@ is an extractor regression wearing the costume of a docs improvement.
 ### Before cherry-pick: read the live output of any tool-facing change (required)
 
 `./scripts/rb.sh` puts the new code in place: a Claude Code, Antigravity or Codex session with a
-launcher takes the release by itself; without one, type `/mcp` once (or restart the client). It is
+launcher takes the release by itself; without one, type `/mcp` once (or restart the client).
+Already-running Antigravity or Codex launchers started before this change keep their older
+`swaps_under` allowlist until that session restarts once. It is
 held back while another project is active or a job runs (`workspace(action="status")` shows
 `blocked_by`), and given up after the build failed twice: if it stays, type `/mcp` (or restart the
 client). In Codex `0.180.0`, existing tools run on the new binary immediately after the swap while

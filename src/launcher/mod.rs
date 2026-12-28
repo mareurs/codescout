@@ -144,15 +144,20 @@ pub(crate) fn tell_to_take(pid: u32) -> bool {
 /// a hard depth bound.
 #[cfg(unix)]
 pub(crate) fn ancestors_of(start: u32) -> Vec<u32> {
+    ancestors_with(start, parent_of)
+}
+
+#[cfg(unix)]
+fn ancestors_with(start: u32, mut parent_fn: impl FnMut(u32) -> Option<u32>) -> Vec<u32> {
     // cap-class: NOT_A_CAP — cycle and runaway guard for a process-tree walk, never shapes a tool result
     const MAX_ANCESTOR_DEPTH: usize = 64;
     let mut chain = Vec::new();
     let mut pid = start;
     while pid > 1 && chain.len() < MAX_ANCESTOR_DEPTH {
-        let Some(parent) = parent_of(pid) else {
+        let Some(parent) = parent_fn(pid) else {
             break;
         };
-        if parent <= 1 || parent == pid || chain.contains(&parent) {
+        if parent <= 1 || parent == pid || parent == start || chain.contains(&parent) {
             break;
         }
         chain.push(parent);
@@ -315,5 +320,39 @@ mod tests {
         }
         assert!(!chain.contains(&0));
         assert!(!chain.contains(&1));
+    }
+
+    #[test]
+    fn ancestors_with_stops_on_cycles_and_depth_bound() {
+        // Normal chain terminating at pid 1.
+        let normal = ancestors_with(10, |pid| match pid {
+            10 => Some(20),
+            20 => Some(30),
+            30 => Some(1),
+            _ => None,
+        });
+        assert_eq!(normal, vec![20, 30]);
+
+        // Self-loop, 2-cycle back to start, and inner cycle all terminate without duplicating.
+        assert_eq!(ancestors_with(10, |_| Some(10)), Vec::<u32>::new());
+        let two_cycle = ancestors_with(10, |pid| match pid {
+            10 => Some(20),
+            20 => Some(10),
+            _ => None,
+        });
+        assert_eq!(two_cycle, vec![20]);
+        let inner_cycle = ancestors_with(10, |pid| match pid {
+            10 => Some(20),
+            20 => Some(30),
+            30 => Some(20),
+            _ => None,
+        });
+        assert_eq!(inner_cycle, vec![20, 30]);
+
+        // Unbounded chain is truncated at MAX_ANCESTOR_DEPTH (64).
+        let deep = ancestors_with(10, |pid| Some(pid + 1));
+        assert_eq!(deep.len(), 64);
+        assert_eq!(deep.first().copied(), Some(11));
+        assert_eq!(deep.last().copied(), Some(74));
     }
 }

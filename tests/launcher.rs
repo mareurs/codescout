@@ -1122,6 +1122,41 @@ fn antigravity_and_codex_clients_swap_without_injecting_claude_session_id() {
 }
 
 #[test]
+fn antigravity_and_codex_restart_after_death_does_not_inject_claude_session_id() {
+    for client_name in ["codex-mcp-client", "antigravity-client"] {
+        let place = Place::new();
+        place.release("ok", "a");
+        std::fs::write(
+            place.dir.path().join("log.session"),
+            "leaked-claude-session",
+        )
+        .unwrap();
+        let mut client = Client::greeted_as(client_name, &place, times());
+        let first = client.pid();
+        // Even if the dead child's slot holds a session string, restart must not inject
+        // CLAUDE_CODE_SESSION_ID into non-Claude children.
+        place.note_in_slot(&first, json!({"session": "leaked-claude-session"}));
+        let open = client.ask("die", json!({"signal": 9}));
+        assert_eq!(client.next(), died(open));
+        client.expect_list_changed();
+        let second = client.pid();
+        assert_ne!(second, first, "{client_name} did not restart");
+
+        let starts = place.starts();
+        assert_eq!(starts.len(), 2, "{client_name}");
+        assert_ne!(
+            starts[1]["session"], "leaked-claude-session",
+            "{client_name} must not receive launcher-injected CLAUDE_CODE_SESSION_ID on restart"
+        );
+        assert_eq!(
+            starts[1]["session"], starts[0]["session"],
+            "{client_name} child env must not gain CLAUDE_CODE_SESSION_ID on restart"
+        );
+        assert_eq!(client.close(&place), 0);
+    }
+}
+
+#[test]
 fn take_skips_the_quiet_time() {
     let place = Place::new();
     place.release("ok", "a");

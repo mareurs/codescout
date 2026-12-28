@@ -215,6 +215,7 @@ mark_superseded() {
                     else if (st[i] > st[served[pp[i]]]) c = "waiting"
                     else if (par[up] == "session") c = "launched"
                     else if (par[up] == "other") c = "launched-other"
+                    else if (par[up] == "gone") c = "NO-PARENT"
                 } else if (kd[i] != "mux") {
                     if (par[i] == "gone") c = "NO-PARENT"
                     else if (par[i] == "session" && st[i] < newest[pp[i]]) c = "SUPERSEDED"
@@ -266,7 +267,7 @@ sessions_report() {
                         (ame[i] == "self" ? "   <-- you" : "")
             }
             if (sup)            printf "%d superseded server(s) will not be reaped by /mcp: scripts/stale-servers.sh lists them.\n", sup
-            if (other_launched) printf "%d stale server(s) under a non-Claude launcher (agy/codex take the release by itself once marked).\n", other_launched
+            if (other_launched) printf "%d stale server(s) under a non-Claude launcher (Antigravity and Codex take the release by themselves once on a launcher with this change).\n", other_launched
             if (other)          printf "%d stale server(s) under a non-Claude parent without a launcher are beyond /mcp.\n", other
             if (orphan)         printf "%d server(s) have no parent process left.\n", orphan
         }'
@@ -358,7 +359,7 @@ table_report() {
                 note="takes the release by itself"
             elif [ "$stale" -eq 1 ] && [ "$conn" = launched-other ]; then
                 by_itself=$((by_itself + 1))
-                note="under a non-Claude launcher (agy/codex take the release by itself)"
+                note="under a non-Claude launcher (Antigravity/Codex take the release by themselves once on a current launcher)"
             elif [ "$conn" != SUPERSEDED ]; then
                 stale_live=$((stale_live + stale))
             fi

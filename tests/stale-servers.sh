@@ -219,6 +219,9 @@ eq "and a plain server beside a newer launcher is SUPERSEDED" \
    "$(conn '94|500|100|server|session' '95|500|300|server|session' '96|95|310|launched|other')"
 eq "a launched server whose launcher is gone is NO-PARENT" "97|NO-PARENT" \
    "$(conn '97|999999|100|launched|gone')"
+eq "a served server under an orphaned launcher is NO-PARENT" \
+   "98|NO-PARENT 99|NO-PARENT" \
+   "$(conn '98|999999|100|server|gone' '99|98|110|launched|other')"
 
 # A new server that has not taken over waits with no time limit, and the older one answers. A
 # launcher ends its old server 60 s after a change, so beside an older one a newest server of
@@ -264,7 +267,7 @@ eq "a kept old server alone lists nothing and counts nowhere" \
    "$(fleet '55|504|server|STALE|kept|/w/e|-')"
 F7="$(fleet '60|700|server|STALE|launched-other|/w/f|-' '61|701|server|STALE|-|/w/g|-')"
 eq "a non-Claude launched server is reported distinctly from one without a launcher" "yes" \
-   "$(has '1 stale server(s) under a non-Claude launcher (agy/codex take the release by itself once marked).' "$F7")"
+   "$(has '1 stale server(s) under a non-Claude launcher (Antigravity and Codex take the release by themselves once on a launcher with this change).' "$F7")"
 eq "and the non-launched non-Claude server stays beyond /mcp" "yes" \
    "$(has '1 stale server(s) under a non-Claude parent without a launcher are beyond /mcp.' "$F7")"
 eq "and neither is listed as a Claude Code session" "yes" \
@@ -304,7 +307,7 @@ eq "a stale server under a non-Claude launcher counts as a server and launcher" 
    "$(summary "$T4")"
 eq "and gets the LAUNCHERS remedy, not SERVERS" "yes no" "$(has 'LAUNCHERS:' "$T4") $(has 'SERVERS:' "$T4")"
 eq "and carries the non-Claude launcher note" "yes" \
-   "$(has 'under a non-Claude launcher (agy/codex take the release by itself)' "$T4")"
+   "$(has 'under a non-Claude launcher (Antigravity/Codex take the release by themselves once on a current launcher)' "$T4")"
 
 echo
 echo "== the live loop, over a session with a launcher =="
