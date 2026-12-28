@@ -1426,9 +1426,11 @@ async fn a_submodule_workspace_never_adopts_its_superprojects_index() {
     .unwrap();
     std::fs::write(sub_root.join("worker/app.py"), "def f(): pass\n").unwrap();
 
-    // Superproject is indexed under `"super"`, and `project_sync` wrote the submodule's own
-    // chunks under `"super@sub"` with `.codescout/index-state.json`; `"sub"` and `"worker"` have
-    // no separate index.
+    // Superproject is indexed under `"super"` (owned by `super_root`, as Qdrant records), and
+    // `project_sync` wrote the submodule's own chunks under `"super@sub"` with
+    // `.codescout/index-state.json`; `"sub"` and `"worker"` have no separate index.
+    let owners = dir.path().join("owners");
+    crate::retrieval::index_owner::claim(&owners, "super", &super_root).unwrap();
     let store = Arc::new(SqliteVecCodeStore::at(dir.path().join("store")));
     seed_project(
         &store,
@@ -1456,8 +1458,11 @@ async fn a_submodule_workspace_never_adopts_its_superprojects_index() {
 
     let ctx = ctx_for(&sub_root).await;
 
-    // `search_by_description(project_id="worker")` still finds the submodule's `super@sub` chunk.
-    let client = client_with_store_and_embedder(store.clone(), Arc::new(ConstEmbedder), Some(3));
+    // `search_by_description(project_id="worker")` still finds the submodule's `super@sub` chunk
+    // even with index ownership enabled and `"super"` recorded as owned by `super_root`.
+    let mut client =
+        client_with_store_and_embedder(store.clone(), Arc::new(ConstEmbedder), Some(3));
+    client.index_owner_dir = Some(owners.clone());
     let input = json!({ "query": "anything", "project_id": "worker" });
     let prepared = prepare(&input, &ctx).await.unwrap();
     let out = execute(&input, &ctx, &client, prepared).await.unwrap();
@@ -1469,7 +1474,8 @@ async fn a_submodule_workspace_never_adopts_its_superprojects_index() {
 
     // Memory write in the submodule's `worker` member never adopts `"super"` or leaks
     // `worker/super_secret.py`.
-    let client = client_with_store_and_embedder(store, Arc::new(ConstEmbedder), Some(3));
+    let mut client = client_with_store_and_embedder(store, Arc::new(ConstEmbedder), Some(3));
+    client.index_owner_dir = Some(owners);
     let (out, anchors) = write_topic_in(
         client,
         &ctx,

@@ -1216,10 +1216,8 @@ pub(crate) async fn root_index_scope_for(
         };
     let root_client: &dyn crate::retrieval::search::CodeChunkSearch =
         owned_root_client.as_deref().unwrap_or(client);
-    if root_client
-        .other_index_owner(&root_id, &workspace_root)
-        .is_some()
-    {
+    let owner_dir = main_repo.as_deref().unwrap_or(&workspace_root);
+    if root_client.other_index_owner(&root_id, owner_dir).is_some() {
         return Ok(None);
     }
     // In `search_by_description`, the index of a linked worktree is main's plus a delta, under
