@@ -712,10 +712,7 @@ fn add_args(
             }
             "-" => {
                 if a.json_from_stdin || a.json.is_some() {
-                    return Err(
-                        "duplicate JSON input: give one JSON object, `@file`, or `-` on stdin"
-                            .into(),
-                    );
+                    return Err(DUPLICATE_JSON.into());
                 }
                 a.json_from_stdin = true;
                 i += 1;
@@ -795,9 +792,7 @@ fn add_args(
     }
     if rest.first().is_some_and(|r| is_json_arg(r)) {
         if a.json_from_stdin {
-            return Err(
-                "duplicate JSON input: give one JSON object, `@file`, or `-` on stdin".into(),
-            );
+            return Err(DUPLICATE_JSON.into());
         }
         a.json = Some(rest.remove(0).to_string());
     }
@@ -818,6 +813,9 @@ fn add_args(
     }
     Ok(a)
 }
+
+/// The refusal of a second JSON input of `add` or `edit`.
+const DUPLICATE_JSON: &str = "duplicate JSON input: give one JSON object, `@file`, or `-` on stdin";
 
 /// One JSON object from `raw`, which came from `origin` (`"stdin"` or the first argument).
 fn parse_object(raw: &str, origin: &str) -> Result<Map<String, Value>, Refusal> {

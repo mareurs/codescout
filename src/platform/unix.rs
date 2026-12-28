@@ -185,6 +185,46 @@ unsafe fn lookup_account_home_with(
     }
 }
 
+/// Whether `fd` holds bytes that nothing has read, asked without reading any: a file past its
+/// offset, or a pipe or socket with bytes waiting. A writer that is late gets `wait`, and an open
+/// idle pipe costs no more than that. A terminal and `/dev/null` hold none.
+fn fd_has_unread(fd: std::os::fd::RawFd, wait: std::time::Duration) -> bool {
+    // SAFETY: `stat` is plain data that `fstat` fills, and `polled` and `waiting` outlive their
+    // calls; `fd` is only asked about.
+    unsafe {
+        let mut stat: libc::stat = std::mem::zeroed();
+        if libc::fstat(fd, &mut stat) != 0 {
+            return false;
+        }
+        match stat.st_mode & libc::S_IFMT {
+            libc::S_IFREG => {
+                let at = libc::lseek(fd, 0, libc::SEEK_CUR);
+                at >= 0 && stat.st_size > at
+            }
+            libc::S_IFIFO | libc::S_IFSOCK => {
+                let mut polled = libc::pollfd {
+                    fd,
+                    events: libc::POLLIN,
+                    revents: 0,
+                };
+                let millis = libc::c_int::try_from(wait.as_millis()).unwrap_or(libc::c_int::MAX);
+                if libc::poll(&mut polled, 1, millis) <= 0 {
+                    return false;
+                }
+                // The end of a closed pipe wakes `poll` too: ask how much is there.
+                let mut waiting: libc::c_int = 0;
+                libc::ioctl(fd, libc::FIONREAD, &mut waiting) == 0 && waiting > 0
+            }
+            _ => false,
+        }
+    }
+}
+
+/// [`fd_has_unread`] of stdin, with 100 ms for a late writer.
+pub fn stdin_has_unread() -> bool {
+    fd_has_unread(libc::STDIN_FILENO, std::time::Duration::from_millis(100))
+}
+
 pub fn temp_dir() -> PathBuf {
     std::env::temp_dir()
 }
@@ -460,6 +500,42 @@ pub unsafe fn close_inherited_fds_now() {
 
 #[cfg(test)]
 mod tests {
+    // mutation: the probe reads, blocks on an idle pipe, ignores the offset of a file, or counts the
+    // end of a closed pipe as bytes.
+    #[test]
+    fn fd_has_unread_sees_waiting_bytes_and_reads_none() {
+        use std::io::{Read, Seek, SeekFrom, Write};
+        use std::os::fd::AsRawFd;
+        use std::time::Duration;
+        let has = |fd: &dyn AsRawFd, ms: u64| {
+            super::fd_has_unread(fd.as_raw_fd(), Duration::from_millis(ms))
+        };
+
+        let (mut rx, mut tx) = std::io::pipe().unwrap();
+        assert!(!has(&rx, 10), "an open idle pipe");
+        let late = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(50));
+            tx.write_all(b"ab").unwrap();
+            tx
+        });
+        assert!(has(&rx, 30_000), "a writer that is late");
+        let tx = late.join().unwrap();
+        assert!(has(&rx, 10), "the probe read nothing");
+        rx.read_exact(&mut [0; 2]).unwrap();
+        drop(tx);
+        assert!(!has(&rx, 10), "a closed pipe with nothing left");
+
+        let mut file = tempfile::tempfile().unwrap();
+        assert!(!has(&file, 10), "an empty file");
+        file.write_all(b"ab").unwrap();
+        file.rewind().unwrap();
+        assert!(has(&file, 10), "a file before its end");
+        file.seek(SeekFrom::End(0)).unwrap();
+        assert!(!has(&file, 10), "a file at its end");
+
+        assert!(!has(&std::fs::File::open("/dev/null").unwrap(), 10));
+    }
+
     use super::*;
 
     #[test]

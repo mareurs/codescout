@@ -61,6 +61,12 @@ pub fn resolved_home_dir() -> Option<PathBuf> {
     resolve_home(home_dir(), account_home_dir)
 }
 
+/// Whether stdin holds bytes that nothing has read, asked without reading them. `false` where that
+/// cannot be asked.
+pub fn stdin_has_unread() -> bool {
+    imp::stdin_has_unread()
+}
+
 /// Return the system temporary directory.
 pub fn temp_dir() -> PathBuf {
     imp::temp_dir()

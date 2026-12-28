@@ -1509,10 +1509,35 @@ async fn write(
         "end" => end::end(root, key, &rest, json, &rec).await,
         other => Ok(not_done(json, &format!("`{other}` is not a write verb"))),
     }?;
+    // An `edit` whose flags give the change leaves stdin alone: a loop may be reading it.
+    let out = match verb {
+        "edit" => note_unread_stdin(
+            out,
+            rec.has_read_stdin(),
+            crate::platform::stdin_has_unread,
+            json,
+        ),
+        _ => out,
+    };
     Ok(match note {
         Some(note) => read::with_notes(out, &[note], json),
         None => out,
     })
+}
+
+/// `out` of an `edit`, with a note when it succeeded, did not read stdin and `waiting` finds bytes
+/// there: a change sent on stdin beside the flags was not made.
+fn note_unread_stdin(
+    out: Outcome,
+    was_read: bool,
+    waiting: impl FnOnce() -> bool,
+    json: bool,
+) -> Outcome {
+    if out.code != 0 || was_read || !waiting() {
+        return out;
+    }
+    let note = "stdin was not read, so a change on it was not made; pass `-` to read it";
+    read::with_notes(out, &[note.to_string()], json)
 }
 
 /// The reason of a refusal in `stdout` (a `NOT DONE — …` or `NOT SHOWN — …` line, or the object

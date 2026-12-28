@@ -17,6 +17,11 @@ pub fn account_home_dir() -> Option<PathBuf> {
     std::env::home_dir().filter(|h| h.is_absolute())
 }
 
+/// Not asked on Windows: see [`crate::platform::stdin_has_unread`].
+pub fn stdin_has_unread() -> bool {
+    false
+}
+
 pub fn temp_dir() -> PathBuf {
     std::env::temp_dir()
 }

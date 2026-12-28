@@ -137,6 +137,13 @@ impl Recorder {
         (rec, Noted { inner: stdin, read })
     }
 
+    /// Whether the call of [`Recorder::of_call`] has read its stdin.
+    pub(super) fn has_read_stdin(&self) -> bool {
+        self.call
+            .as_ref()
+            .is_some_and(|c| c.read_stdin.load(Ordering::Relaxed))
+    }
+
     /// What makes the change of this call again: the verb `verb` of the box `key` on the entry
     /// `entry`, typed as `typed`. The line holds the whole call, or there is none: a text from stdin or
     /// from a file, or the file of `--attach`, is not on it.

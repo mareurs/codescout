@@ -156,6 +156,8 @@ struct RewriteArgs {
     encoded: bool,
     /// The argument that starts with `{`.
     json: Option<String>,
+    /// A lone `-` (`edit`): read the JSON object on stdin, beside what the flags give.
+    json_from_stdin: bool,
     /// The words after the entry (`now`: the text) or after the status (`close`: the reason).
     words: Option<String>,
     /// Each `--attach <file>` (`edit`), in the order given.
@@ -275,6 +277,14 @@ fn rewrite_flags(
                 i += 1;
             }
             "--project" => return Err(project_flag(name)),
+            "-" if verb == RewriteVerb::Edit => {
+                if a.json_from_stdin {
+                    return Err(super::DUPLICATE_JSON.into());
+                }
+                a.json_from_stdin = true;
+                notes.push("read `-` as the JSON object on stdin".to_string());
+                i += 1;
+            }
             flag if flag.starts_with("--") => {
                 if verb == RewriteVerb::Edit {
                     if let Some((bare_key, used)) =
@@ -319,6 +329,9 @@ fn rewrite_flags(
         ));
     }
     if let Some(at) = rest.iter().position(|r| is_json_arg(r)) {
+        if a.json_from_stdin {
+            return Err(super::DUPLICATE_JSON.into());
+        }
         a.json = Some(rest.remove(at).to_string());
     }
     if !rest.is_empty() {
@@ -346,23 +359,6 @@ fn rewrite_flags(
             RewriteVerb::Close => {
                 a.words = Some(rest.join(" "));
                 notes.push("read the words after the status as the reason".to_string());
-            }
-            RewriteVerb::Edit
-                if rest == ["-"]
-                    && a.json.is_none()
-                    && a.texts.is_empty()
-                    && a.tag.is_empty()
-                    && a.untag.is_empty()
-                    && a.rel_add.is_empty()
-                    && a.rel_remove.is_empty()
-                    && a.distinct_from.is_empty()
-                    && [&a.old, &a.new, &a.status, &a.title]
-                        .iter()
-                        .all(|v| v.is_none()) =>
-            {
-                // `-` is stdin in the whole box CLI, and with no other change given `edit`
-                // reads its JSON object from there.
-                notes.push("read `-` as the JSON object on stdin".to_string());
             }
             RewriteVerb::Edit => notes.push(ignored_note(
                 &rest,
@@ -758,12 +754,17 @@ pub(super) fn rewrite_args(
     };
     let nothing_to_change =
         a.json.is_none() && a.texts.is_empty() && flags.iter().all(|f| f.value.is_none());
+    let none_given = if a.json_from_stdin {
+        "`-` reads the JSON object on stdin, and stdin is empty; send one, or drop `-`"
+    } else {
+        none_given
+    };
     let src = Source {
         json: a.json.as_deref(),
         flags,
         texts: &a.texts,
         encoded: a.encoded,
-        json_on_stdin: nothing_to_change,
+        json_on_stdin: a.json_from_stdin || nothing_to_change,
         none_given,
     };
     // Nothing else is given: stdin is read as a plain `edit` reads it, and with `--attach` an empty
@@ -774,7 +775,7 @@ pub(super) fn rewrite_args(
     let extra_set = tag_edit || rel_edit;
     let mut all_distinct = a.distinct_from.clone();
     let mut force = a.force;
-    let change = if (extra_set || distinct_edit) && nothing_to_change {
+    let change = if (extra_set || distinct_edit) && nothing_to_change && !a.json_from_stdin {
         // `--tag` / `--untag` / `--rel` / `--unrel` / `--distinct-from` alone are the whole change: stdin is not read.
         None
     } else {
@@ -812,7 +813,15 @@ pub(super) fn rewrite_args(
                 };
                 Some(change_of(verb, &obj, &declared, notes)?)
             }
-            Err(r) if !a.attach.is_empty() && nothing_to_change && r.reason == none_given => None,
+            // With `-` an empty stdin is no "files alone": the refusal says it is empty.
+            Err(r)
+                if !a.attach.is_empty()
+                    && nothing_to_change
+                    && !a.json_from_stdin
+                    && r.reason == none_given =>
+            {
+                None
+            }
             Err(r) => return Err(r),
         }
     };
@@ -4915,17 +4924,176 @@ mod tests {
             notes_of(&["cache", "-"]),
             ["read `-` as the JSON object on stdin"]
         );
-        // With the change given another way, stdin is not read: the `-` is ignored, and says so.
-        for args in [
-            &["cache", "--old", "a", "--new", "b", "-"][..],
-            &["cache", "{\"title\": \"T\"}", "-"],
-            &["cache", "--tag", "x", "-"],
+        // A JSON argument is the input already: a `-` beside it is a second one.
+        let refused = rewrite_flags(
+            RewriteVerb::Edit,
+            &strings(&["cache", "{\"title\": \"T\"}", "-"]),
+            &mut Vec::new(),
+        )
+        .unwrap_err();
+        assert!(refused.starts_with("duplicate JSON input"), "{refused}");
+    }
+
+    /// The title, the status, the tags (`+` added, `-` removed) and the body change of `change`.
+    fn parts(change: &Change) -> (Option<&str>, Option<&str>, Vec<String>, Option<BodyChange>) {
+        match change {
+            Change::Set {
+                title,
+                status,
+                tag_add,
+                tag_remove,
+                body,
+                ..
+            } => (
+                title.as_deref(),
+                status.as_deref(),
+                tag_add
+                    .iter()
+                    .map(|t| format!("+{t}"))
+                    .chain(tag_remove.iter().map(|t| format!("-{t}")))
+                    .collect(),
+                body.clone(),
+            ),
+            Change::Edit { edits } => (
+                None,
+                None,
+                Vec::new(),
+                Some(BodyChange::Pairs(edits.clone())),
+            ),
+            Change::ReplaceBody { body } => (
+                None,
+                None,
+                Vec::new(),
+                Some(BodyChange::Whole(body.clone())),
+            ),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    // mutation: a `-` next to a flag is ignored, or the JSON on stdin replaces the flags.
+    #[test]
+    fn edit_with_a_lone_dash_merges_the_json_on_stdin_with_each_flag() {
+        let r = box_with_cache(GOAL_AND_NOW);
+        let (_d, src) = outside_file("a.pdf", "A");
+        let parse = |args: &[&str], stdin: &str| {
+            rewrite_args(
+                r.path(),
+                "k",
+                RewriteVerb::Edit,
+                &strings(args),
+                &mut stdin.as_bytes(),
+                &mut Vec::new(),
+            )
+            .unwrap_or_else(|e| panic!("{args:?} {stdin}: {e:?}"))
+        };
+        let pairs = || Some(BodyChange::Pairs(vec![("a".to_string(), "b".to_string())]));
+        let whole = || Some(BodyChange::Whole("w".to_string()));
+        let tags = |t: &[&str]| strings(t);
+        const PAIR: &str = r#"{"old": "a", "new": "b"}"#;
+        const BODY: &str = r#"{"body": "w"}"#;
+
+        let rw = parse(&["cache", "-", "--title", "T"], BODY);
+        assert_eq!(
+            parts(&rw.change.unwrap()),
+            (Some("T"), None, tags(&[]), whole())
+        );
+        let rw = parse(&["cache", "--status", "zombie", "-"], PAIR);
+        assert_eq!(
+            parts(&rw.change.unwrap()),
+            (None, Some("zombie"), tags(&[]), pairs())
+        );
+        let rw = parse(
+            &["cache", "--old", "a", "--new", "b", "-"],
+            r#"{"title": "T"}"#,
+        );
+        assert_eq!(
+            parts(&rw.change.unwrap()),
+            (Some("T"), None, tags(&[]), pairs())
+        );
+        let rw = parse(&["cache", "--tag", "x", "-"], r#"{"title": "T"}"#);
+        assert_eq!(
+            parts(&rw.change.unwrap()),
+            (Some("T"), None, tags(&["+x"]), None)
+        );
+        let rw = parse(&["cache", "--untag", "x", "-"], BODY);
+        assert_eq!(
+            parts(&rw.change.unwrap()),
+            (None, None, tags(&["-x"]), whole())
+        );
+        let rw = parse(&["cache", "--distinct-from", "o", "-"], PAIR);
+        assert_eq!(rw.distinct_from, ["o"]);
+        assert_eq!(parts(&rw.change.unwrap()), (None, None, tags(&[]), pairs()));
+        let rw = parse(&["cache", "--force", "-"], r#"{"status": "zombie"}"#);
+        assert!(rw.force);
+        assert_eq!(
+            parts(&rw.change.unwrap()),
+            (None, Some("zombie"), tags(&[]), None)
+        );
+        let rw = parse(&["cache", "--attach", &src, "-"], PAIR);
+        assert_eq!(rw.attach.len(), 1);
+        assert_eq!(parts(&rw.change.unwrap()), (None, None, tags(&[]), pairs()));
+    }
+
+    // mutation: a `-` next to a flag lets a key be given twice, takes an empty stdin for the flags
+    // alone, or drops a refusal of the change it merges.
+    #[test]
+    fn edit_with_a_lone_dash_refuses_what_it_cannot_merge() {
+        let r = box_with_cache(GOAL_AND_NOW);
+        let (_d, src) = outside_file("a.pdf", "A");
+        for (args, stdin, words) in [
+            (
+                &["cache", "--title", "T", "-"][..],
+                r#"{"title": "U"}"#,
+                "both give the title",
+            ),
+            (
+                &["cache", "--status", "open", "-"],
+                r#"{"status": "open"}"#,
+                "give it once",
+            ),
+            (
+                &["cache", "--old", "a", "--new", "b", "-"],
+                r#"{"old": "c", "new": "d"}"#,
+                "give it once",
+            ),
+            (&["cache", "-"], "", "stdin is empty"),
+            (&["cache", "--title", "T", "-"], "", "stdin is empty"),
+            (&["cache", "--tag", "x", "-"], "  \n", "stdin is empty"),
+            (&["cache", "--attach", &src, "-"], "", "stdin is empty"),
+            (&["cache", "--title", "T", "-"], "not json", "not JSON"),
+            (
+                &["cache", "--text", "body", "-", "-"],
+                "x",
+                "both read stdin",
+            ),
+            (
+                &["cache", "--rel", "relates_to=o", "-"],
+                r#"{"body": "w"}"#,
+                "cannot be combined with `body`",
+            ),
+            (
+                &["cache", "--tag", "x", "-"],
+                r#"{"tags": ["a"]}"#,
+                "`tags` is not a key",
+            ),
+            (
+                &["cache", "{\"title\": \"T\"}", "-"],
+                "{}",
+                "duplicate JSON input",
+            ),
+            (&["cache", "-", "-"], "{}", "duplicate JSON input"),
         ] {
-            let notes = notes_of(args);
-            assert!(
-                notes.len() == 1 && notes[0].starts_with("ignored -:"),
-                "{args:?}: {notes:?}"
-            );
+            let err = rewrite_args(
+                r.path(),
+                "k",
+                RewriteVerb::Edit,
+                &strings(args),
+                &mut stdin.as_bytes(),
+                &mut Vec::new(),
+            )
+            .err()
+            .unwrap_or_else(|| panic!("{args:?} {stdin:?}: not refused"));
+            assert!(err.reason.contains(words), "{args:?} {stdin:?}: {err:?}");
         }
     }
 
