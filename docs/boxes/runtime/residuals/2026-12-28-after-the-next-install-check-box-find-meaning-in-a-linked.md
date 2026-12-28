@@ -1,12 +1,13 @@
 ---
 kind: entry
-status: blocked
+status: done
 title: 'After the next install: check box find --meaning in a linked worktree, and time it with no index'
+closed: 2026-12-28
 created: 2026-12-28
 entry_kind: residual
 log:
 - '2026-12-28 blocked created codescout:f107b58b-4936-41db-8729-b751fdff8f1e'
-revisit_when: the next ./scripts/rb.sh
+- '2026-12-28 blocked -> done codescout:f107b58b-4936-41db-8729-b751fdff8f1e'
 status_since: 2026-12-28
 ---
 
@@ -19,3 +20,7 @@ status_since: 2026-12-28
 - Time the same call in a project with no semantic index. The debug build took 14 to 27 s over 50 boxes. If the release build takes more than a few seconds, make it faster: every project with no index uses it at the start of a task.
 
 **Not run:** clippy, the gate and the full suites on this change.
+
+## Closed
+
+Checked with the installed 68421008c: linked worktree 1.3 KB in 0.9 to 2.5 s; a copy of the 50 boxes with no index 1541 bytes in 1.6 to 2.0 s (release build).
