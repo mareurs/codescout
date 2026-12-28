@@ -1,13 +1,15 @@
 ---
 kind: entry
-status: open
+status: adopted
 title: The root box is the runtime box, with verbs from the binary and verbs the repository commits
+closed: 2026-12-28
 created: 2026-11-18
 entry_kind: idea
 log:
 - '2026-11-18 open created codescout:65d9443f-3f79-48a6-b3a9-0aaf1d44c2d2'
+- '2026-12-28 open -> adopted codescout:943dc9ff-948c-463a-98de-8b5947a7b15b'
 source: conversation with the operator, 2026-11-18, session 65d9443f
-status_since: 2026-11-18
+status_since: 2026-12-28
 when: next
 ---
 
@@ -33,3 +35,9 @@ when: next
 - A verb that makes a box from a template (see the idea on templates).
 
 **Open for the operator:** which utilities the binary carries and which the repository commits. A carried verb changes only with a release; a committed verb changes with a commit and is under each repository's review.
+
+## Closed
+
+Built. The core verbs come with the binary, `codescout box new` makes a box from a template, `add` takes a markdown body, and `.codescout/harness.md`, section "Add a verb", says where a root, box or collection verb lives and that it needs a test.
+
+**Promoted to:** [[2026-11-22-default-box-design]]

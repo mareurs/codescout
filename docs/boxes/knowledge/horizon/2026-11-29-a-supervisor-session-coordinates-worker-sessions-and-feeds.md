@@ -1,13 +1,15 @@
 ---
 kind: entry
-status: open
+status: adopted
 title: A supervisor session coordinates worker sessions and feeds them tasks from the boxes
+closed: 2026-12-28
 created: 2026-11-29
 entry_kind: idea
 log:
 - '2026-11-29 open created codescout:8c541498-0714-4837-82e3-307dbc08b5d7'
+- '2026-12-28 open -> adopted codescout:943dc9ff-948c-463a-98de-8b5947a7b15b'
 source: operator, 2026-11-29, after one session coordinated three codescout sessions by hand
-status_since: 2026-11-29
+status_since: 2026-12-28
 when: next
 ---
 
@@ -59,3 +61,7 @@ Each step was mechanical once the plan existed. The operator's comment: "this is
 - What stops a runaway: daily cost bound per profile, maximum parallel workers, a kill switch.
 
 **What would show it wrong:** a measured week where the consumer's coordination cost (tokens and operator interruptions) exceeds what the operator spends doing it by hand, or where workers more often stall on the external consumer than on their own work.
+
+## Closed
+
+The work moved to the external consumer, which holds the sensor half ([[2026-11-29-a-session-watcher-reads-every-live-session-and-tells-the]]) and starts, tracks and merges helper sessions in worktrees. Not checked one by one: its points 4 (a commit wakes the task that waits for it) and 5 (a merge queue). If one is still wanted, it is filed in the consumer.

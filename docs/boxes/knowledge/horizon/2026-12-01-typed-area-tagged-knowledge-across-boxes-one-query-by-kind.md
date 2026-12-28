@@ -1,13 +1,15 @@
 ---
 kind: entry
-status: open
+status: adopted
 title: 'Typed, area-tagged knowledge across boxes: one query by kind, tag and meaning over every box, tags that are declared and carried by promote, and a verb to move or freeze a collection'
+closed: 2026-12-28
 created: 2026-12-01
 entry_kind: idea
 log:
 - '2026-12-01 open created codescout:46818b49-32a9-4f9e-bb0f-b1836ac08020'
+- '2026-12-28 open -> adopted codescout:943dc9ff-948c-463a-98de-8b5947a7b15b'
 source: report-poc box reorganization, 2026-12-01 (tested in a throwaway clone)
-status_since: 2026-12-01
+status_since: 2026-12-28
 when: next
 ---
 
@@ -60,3 +62,9 @@ Items 1 and 2 are small: they extend verbs that exist. Item 3 reuses the rewrite
 ## First user
 
 report-poc: 23 collections, about 274 live entries, 254 session-log findings typed only `finding`. Its reorganization (type-first boxes, harvest by `promote`, one `codescout` box) is designed in `docs/superpowers/specs/2026-12-01-box-reorganization-design.md` of that repository and is limited by items 2, 3 and 5.
+
+## Closed
+
+The query this entry asked for exists. Read in the installed binary on 2026-12-28, by item: (1) `box find` with no key takes `--kind`, `--tag`, `--status` and `--meaning` over every live box; (2) `entry_tags` declares the tags, `edit` takes `--tag` and `--untag`, `promote` keeps them; (3) `box mv` moves a collection and repoints its citations; (4) `.codescout/box/roles.toml` maps a role to an address; (6) `box check` reports layout notes ([[2026-12-09-box-default-layout-design]]).
+
+Item 5, `freeze`, is not built and stays in [[2026-12-07-box-v2-is-deferred-kind-traits-leaf-and-composite-boxes]]. Not measured: whether agents use the filters.

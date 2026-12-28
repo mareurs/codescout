@@ -1,15 +1,17 @@
 ---
 kind: entry
-status: exploring
+status: adopted
 title: A session watcher reads every live session and tells the operator only what needs a person
+closed: 2026-12-28
 created: 2026-11-29
 entry_kind: idea
 log:
 - '2026-11-29 open created codescout:d81e4594-6bf9-4133-a41a-9db16f08af9f'
 - '2026-11-29 edited:when codescout:d81e4594-6bf9-4133-a41a-9db16f08af9f'
 - '2026-11-29 open -> exploring codescout:d81e4594-6bf9-4133-a41a-9db16f08af9f'
+- '2026-12-28 exploring -> adopted codescout:943dc9ff-948c-463a-98de-8b5947a7b15b'
 source: 'operator, 2026-11-29: an orchestrator that watches all sessions'
-status_since: 2026-11-29
+status_since: 2026-12-28
 when: next
 ---
 
@@ -65,3 +67,7 @@ One line per finding, in a hot view the operator already reads, or a pushed summ
 ## What would show it wrong
 
 A measured week where more than half of the findings need no action, or where the operator already saw each real problem first, by hand or from a session's own report. Also: if `status` plus one clock field closes the stall gap, the rest of the watcher adds little.
+
+## Closed
+
+The work moved to the external consumer on 2026-11-29, as this entry says. The design, its decisions and its progress live there, and nothing of it is left to decide in this repository.

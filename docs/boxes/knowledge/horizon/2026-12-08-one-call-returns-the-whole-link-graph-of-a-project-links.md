@@ -20,3 +20,7 @@ when: next
 2. A `**Spec:**` or `**Rests on:**` value written as a backticked file path makes no edge. Example in external consumer: the plan `2026-12-08-plan-investigate-a-session-from-the-page-session` names its spec that way and has no edge at all; 3 such links in consumer's boxes that day. A markdown link to another document makes no edge either (external consumer `docs/superpowers/plans/2026-12-03-consumer-claude-code-terminal.md`: it links its spec that way and has 0 edges).
 
 **Would show it wrong:** external consumer builds the graph view from per-document calls fast enough, or the operator drops the view.
+
+## Now
+
+Partly built, read on 2026-12-28. `codescout box graph --json` returns nodes (key, title, kind, status, collection) and typed edges in one call. Two gaps to point 1: only entries with a typed edge are nodes, and the answer of this repository says `truncated: true` (111 nodes, 145 edges). Point 2, a relation written as a file path, was not checked again.

@@ -1,13 +1,15 @@
 ---
 kind: entry
-status: open
+status: adopted
 title: 'One call for a whole-file question: symbols that carry each symbol''s reference count (or its callers), so a script stops fetching the second lookup symbol by symbol'
+closed: 2026-12-28
 created: 2026-11-30
 entry_kind: idea
 log:
 - '2026-11-30 open created codescout:4aeeff76-6307-4a32-9bea-c0cf4ee12151'
+- '2026-12-28 open -> adopted codescout:943dc9ff-948c-463a-98de-8b5947a7b15b'
 source: claude-plugins session claude-plugins-b9; measurements in claude-plugins docs/boxes/codemode/codemode (facts of 2026-11-30)
-status_since: 2026-11-30
+status_since: 2026-12-28
 when: next
 ---
 
@@ -108,3 +110,7 @@ Reading: the tail belongs to rust-analyzer, not to the tool. Medians are 6 to 41
 **Measured A/B of the spawn and the cancel flag (2026-12-02, commits cd7a84e17 and 5040b0faa).** Two release builds in separate worktrees and target directories: base `e49aa7f1f` and new `5040b0faa`. Rust: both binaries ran in alternation (4 rounds each, order flipped per round) against a project path with its own mux and rust-analyzer, so peer sessions did not add to the CPU. Each run made 20 `symbols` calls on `types.rs` and 20 on `server.rs`. The rust-analyzer CPU per run was 144–157 s for base and 145–148 s for new (about 83 s of wall time); the counted rows were 51 of 52 and 47 of 48 for both, except one base run with 34 on `server.rs` (the known 34 case). The medians were 2.04–2.08 s for both. So detached work adds no measurable load in this steady-state, warm, sequential case. Not measured: concurrent callers, a cold server, other tools holding the same server. Python with real pyright: see the bug entry, 3 of 3 poisoned on base, 0 of 3 on new, and the counts rise over four calls. Side finding: rust-analyzer is shared across sessions through `codescout mux`, so a "fresh process" on the same path meets a warm server; a measurement of load needs its own project path.
 
 **Concurrent callers and a cold server (2026-12-02, same two binaries, same isolated project path).** Concurrent: 6 processes at once, 10 `symbols` calls each (60 calls, alternating `types.rs` and `server.rs`), 3 runs per binary, then 60 s of drain with the rust-analyzer CPU sampled every 5 s. CPU during the calls: 236.5, 230.5 and 234.6 s for new, 238.9, 236.7 and 236.3 s for base. Drain: in 5 of 6 runs the first 5 s step held 3.5 to 4.6 s of CPU (new: 3 of 3, base: 2 of 3), every later step 0.0 to 0.1, so no work outlived the calls by more than one step. Median latency 2.08 s for both; the maximum 2.76–3.08 s for new and 2.91–4.17 s for base. Counted rows: new gave 51 of 52 and 47 of 48 in every run; base gave 51 and 47 in two runs and a mix of 42/51 and 7/34/47 in the first (one run, so a warm-up effect or a variance case, not shown). Cold: the mux and rust-analyzer were killed before each run, then `types.rs` and `server.rs` alternately for 150 s (71 calls). CPU: 320–328 s for base, 328–336 s for new. First call 3.6–3.7 s and the first row with numbers at 25–26 s for both; the end state 51 of 52 and 47 of 48 for both; no drain tail. So the open item "nothing bounds detached work" shows no cost in these cases: no extra CPU, no tail, no slower calls. Still not measured: pyright under concurrent callers, a file with many slow rows, and more callers than 6. The 30 s inner timeout bounds each detached request, so the worst case is the number of rows times the number of calls inside 30 s; no limit exists for that.
+
+## Closed
+
+Built: the overview of one file carries `uses` for each top-level symbol, with `with_uses` on by default (`src/tools/symbol/overview_uses.rs`, first commit `ee3f79832`). What is left is filed in `runtime/residuals`: "symbols use counts: a Python row can read 0, and what agents do with uses=? is not measured".

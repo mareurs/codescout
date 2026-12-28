@@ -1,13 +1,15 @@
 ---
 kind: entry
-status: open
+status: adopted
 title: An auto-created box is a stream with a mechanical end
+closed: 2026-12-28
 created: 2026-11-18
 entry_kind: direction
 log:
 - '2026-11-18 open created codescout:65d9443f-3f79-48a6-b3a9-0aaf1d44c2d2'
+- '2026-12-28 open -> adopted codescout:943dc9ff-948c-463a-98de-8b5947a7b15b'
 source: conversation with the operator, 2026-11-18, session 65d9443f
-status_since: 2026-11-18
+status_since: 2026-12-28
 when: later
 ---
 
@@ -32,3 +34,11 @@ when: later
 **Safety:** a verb runs with the user's full rights (`.codescout/harness.md`, section "Safety"). Automatic creation may copy only verbs that were reviewed. It must never write new code.
 
 **What would show it is wrong:** a useful end condition that cannot be stated as a check on the entries of the box.
+
+## Closed
+
+The rule is recorded and in use: a mechanism may create a box only when the same mechanism can end it.
+
+**Promoted to:** [[2026-11-21-box-lifetimes-templates-promotion-design]]
+
+[[2026-11-22-default-box-design]] and [[2026-11-24-box-template-bundles-design]] rest on it too. The steps of the lifetimes spec with no plan stay in [[2026-11-21-build-steps-1-3-4-and-5-of-the-box-lifetimes-spec-have-no]].

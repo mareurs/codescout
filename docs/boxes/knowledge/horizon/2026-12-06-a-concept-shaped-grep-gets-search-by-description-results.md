@@ -1,13 +1,15 @@
 ---
 kind: entry
-status: open
+status: adopted
 title: A concept-shaped grep gets search_by_description results attached, and says so
+closed: 2026-12-28
 created: 2026-12-06
 entry_kind: idea
 log:
 - '2026-12-06 open created codescout:e3a26c2d-0ae0-44fb-8117-42e084102d9f'
+- '2026-12-28 open -> adopted codescout:943dc9ff-948c-463a-98de-8b5947a7b15b'
 source: operator, 2026-12-06, after the Harbor smoke
-status_since: 2026-12-06
+status_since: 2026-12-28
 when: next
 ---
 
@@ -32,3 +34,11 @@ when: next
 ## Now
 
 Spec docs/superpowers/specs/2026-12-07-concept-grep-search-design.md is implemented (Tasks 1-9; the probe has simulate and live modes). Open follow-ups: retire the other concept advice (the prompt and hook text the attachment replaces), and the Harbor plugins arm A/B that tests whether the attachment changes an agent's next opens.
+
+## Closed
+
+Built.
+
+**Promoted to:** [[2026-12-07-concept-grep-search-design]] (status Implemented)
+
+What is left is filed in `runtime/residuals`: "Concept grep: retire the older concept advice, and test the attachment with the Harbor plugins arm".
