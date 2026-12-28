@@ -14172,6 +14172,101 @@ async fn a_background_command_without_a_pipe_names_no_unfiltered_output() {
     }
 }
 
+/// Start `command` in the background as `caller` and return the start result.
+async fn background_start_as(
+    caller: Option<crate::session_key::Caller>,
+    command: &str,
+    ctx: &ToolContext,
+) -> Value {
+    crate::session_key::scope_agent_caller(
+        caller,
+        RunCommand.call(
+            json!({ "command": command, "run_in_background": true }),
+            ctx,
+        ),
+    )
+    .await
+    .unwrap()
+}
+
+fn agent_caller(key: &str, is_subagent: bool) -> Option<crate::session_key::Caller> {
+    Some(crate::session_key::Caller {
+        key: key.to_string(),
+        is_subagent,
+        root: None,
+    })
+}
+
+/// No wake reaches a subagent: the companion's wake hooks exit when their input names an agent. So
+/// its start hint must not send it to wait for one, and the wait it names must work as written on
+/// the job that already runs.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_subagents_background_start_names_a_foreground_wait_that_works() {
+    let (_p, _r, ctx) = record_ctx().await;
+    let result = background_start_as(
+        agent_caller("session/agent", true),
+        "sleep 0.5; echo job-output; exit 3",
+        &ctx,
+    )
+    .await;
+    let hint = result["hint"].as_str().unwrap();
+    assert!(
+        hint.contains("No wake message reaches a subagent")
+            && hint.contains("do not end your turn to wait")
+            && hint.contains("do not start it again"),
+        "{hint}"
+    );
+    assert!(
+        hint.contains("Next time") && hint.contains("without run_in_background"),
+        "the hint must say how to run the next long command: {hint}"
+    );
+    for main_agent_text in [
+        "a wake message arrives",
+        "120 minutes",
+        "To be woken",
+        "harness's timer",
+    ] {
+        assert!(!hint.contains(main_agent_text), "{main_agent_text}: {hint}");
+    }
+
+    let wait = hint
+        .split_once("run_command(\"")
+        .and_then(|(_, rest)| rest.split_once("\", timeout_secs="))
+        .map(|(command, _)| command)
+        .unwrap_or_else(|| panic!("no foreground wait in the hint: {hint}"));
+    let waited = RunCommand
+        .call(json!({ "command": wait, "timeout_secs": 30 }), &ctx)
+        .await
+        .unwrap();
+    assert!(
+        waited["stdout"].as_str().unwrap().contains("job-output"),
+        "{waited}"
+    );
+    assert_eq!(waited["jobs"][0]["handle"], result["output_id"], "{waited}");
+    assert_eq!(waited["jobs"][0]["state"], "exited 3", "{waited}");
+}
+
+/// A main agent and a caller the harness does not name keep the wake text, 120-minute limit
+/// included: an absent identity is not evidence of a subagent.
+#[tokio::test]
+async fn a_main_or_unnamed_callers_background_start_keeps_the_wake_text() {
+    let (_p, _r, ctx) = record_ctx().await;
+    for caller in [None, agent_caller("session", false)] {
+        let named = caller.is_some();
+        let result = background_start_as(caller, "true", &ctx).await;
+        let id = result["output_id"].as_str().unwrap();
+        let hint = result["hint"].as_str().unwrap();
+        assert!(
+            hint.contains("end your turn: a wake message arrives when the job ends")
+                && hint.contains("past 120 minutes")
+                && hint.contains(&format!("then run one run_command that names {id}")),
+            "named={named}: {hint}"
+        );
+        assert!(!hint.contains("subagent"), "named={named}: {hint}");
+    }
+}
+
 #[tokio::test]
 async fn an_evicted_live_job_still_finalises_its_record() {
     let (_p, rec_dir, ctx) = record_ctx().await;

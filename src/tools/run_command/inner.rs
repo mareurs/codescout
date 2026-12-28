@@ -321,17 +321,38 @@ async fn spawn_background_command(
     // report. `format_run_command`'s three-state match reads that absence as
     // "running", which is correct here precisely because this response is
     // emitted at spawn time rather than five seconds later.
-    let mut hint = format!(
-        "Started; outcome not yet observed. If the codescout-companion hook is active, end your \
-         turn: a wake message arrives when the job ends. If the job runs past 120 minutes, a \
-         \"still running\" wake ends that watcher: then run one run_command that names {} \
-         (for example tail -1), or no end wake arrives. Without a wake, use your harness's \
-         timer if available and read the job with run_command(\"tail -50 {}\") for its state. \
-         To be woken at a time or on a condition, start `sleep 300` or `timeout 600 sh -c 'until \
-         <test>; do sleep 5; done'` the same way (exit 124 means the time ran out); do not loop \
-         inside a script.",
-        ref_id, ref_id
-    );
+
+    // No wake reaches a subagent (the companion's wake hooks exit when their input names an agent), so
+    // it gets a wait that blocks on the job already running. Only a caller the harness names as a
+    // subagent takes this branch; an unnamed one keeps the main agent's text.
+    let is_subagent =
+        crate::session_key::current_agent_caller().is_some_and(|caller| caller.is_subagent);
+    let mut hint = if is_subagent {
+        // `tail --pid` ends with the job; the handle in the same command puts the job's state in `jobs`.
+        let wait = job_pid
+            .map(|pid| format!("tail --pid={pid} -f /dev/null; "))
+            .unwrap_or_default();
+        format!(
+            "Started; outcome not yet observed. No wake message reaches a subagent: do not end your \
+             turn to wait for this job, and do not start it again. When you need its result, wait in \
+             the foreground: run_command(\"{wait}tail -50 {ref_id}\", timeout_secs=<more than the job \
+             still needs>) returns the end of its output, and its state in `jobs`. If that wait times \
+             out, the job still runs: send the same wait again. Next time, run a long command in the \
+             foreground with timeout_secs, without run_in_background."
+        )
+    } else {
+        format!(
+            "Started; outcome not yet observed. If the codescout-companion hook is active, end your \
+             turn: a wake message arrives when the job ends. If the job runs past 120 minutes, a \
+             \"still running\" wake ends that watcher: then run one run_command that names {} \
+             (for example tail -1), or no end wake arrives. Without a wake, use your harness's \
+             timer if available and read the job with run_command(\"tail -50 {}\") for its state. \
+             To be woken at a time or on a condition, start `sleep 300` or `timeout 600 sh -c 'until \
+             <test>; do sleep 5; done'` the same way (exit 124 means the time ran out); do not loop \
+             inside a script.",
+            ref_id, ref_id
+        )
+    };
     if captured {
         hint.push_str(
             " The log holds the filter's output; the producer's stream, up to where the filter \
