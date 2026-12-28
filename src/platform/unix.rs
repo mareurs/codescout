@@ -534,6 +534,11 @@ mod tests {
         assert!(!has(&file, 10), "a file at its end");
 
         assert!(!has(&std::fs::File::open("/dev/null").unwrap(), 10));
+
+        let (near, mut far) = std::os::unix::net::UnixStream::pair().unwrap();
+        assert!(!has(&near, 10), "an idle socket");
+        far.write_all(b"ab").unwrap();
+        assert!(has(&near, 10), "a socket with bytes waiting");
     }
 
     use super::*;

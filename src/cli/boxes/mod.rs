@@ -1536,7 +1536,10 @@ fn note_unread_stdin(
     if out.code != 0 || was_read || !waiting() {
         return out;
     }
-    let note = "stdin was not read, so a change on it was not made; pass `-` to read it";
+    // A loop or a script may own these bytes: `-` there would take the next row for this entry.
+    let note =
+        "stdin was not read; that is right when a loop or a script feeds it, but if it holds a \
+                JSON change for this entry, that change was not made: send it with `-`";
     read::with_notes(out, &[note.to_string()], json)
 }
 
@@ -1751,6 +1754,24 @@ fn should_sync_after_box_run(
 mod tests {
     use super::*;
     use serde_json::Value;
+
+    // mutation: a refused call gets the note too, or the note breaks the object of `--json`.
+    #[test]
+    fn the_note_of_an_unread_stdin_is_for_a_call_that_succeeded_and_keeps_the_json() {
+        let out = |code: i32, stdout: &str| Outcome {
+            code,
+            stdout: stdout.to_string(),
+        };
+        let refused = note_unread_stdin(out(2, "NOT DONE — x\n"), false, || true, false);
+        assert_eq!(refused.stdout, "NOT DONE — x\n");
+        let read = note_unread_stdin(out(0, "k\n"), true, || true, false);
+        assert_eq!(read.stdout, "k\n");
+        let noted = note_unread_stdin(out(0, "{\"done\":true}\n"), false, || true, true);
+        let v: Value = serde_json::from_str(&noted.stdout).unwrap();
+        assert_eq!(v["done"], true);
+        let note = v["notes"][0].as_str().unwrap();
+        assert!(note.contains("a loop or a script feeds it"), "{note}");
+    }
 
     fn today() -> NaiveDate {
         NaiveDate::from_ymd_opt(2026, 11, 15).unwrap()

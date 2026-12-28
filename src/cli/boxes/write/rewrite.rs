@@ -696,7 +696,8 @@ pub(super) struct Rewrite {
 
 /// The entry argument, the change of `verb` and the files of `--attach` that `args` and `stdin` give,
 /// or the refusal of the input. The entry is named before any input is read. An `edit` with
-/// `--attach` and no other change is valid, and its stdin is not read. The files are checked against
+/// `--attach` and no other change is valid; its stdin is read for a JSON change, and an empty one
+/// means the files alone. The files are checked against
 /// the checkout `root` ([`check_sources`]), and `--attach --hidden` is refused in a linked worktree
 /// of `key`'s repository ([`hidden_in_worktree`]); nothing is written here.
 pub(super) fn rewrite_args(
@@ -781,6 +782,14 @@ pub(super) fn rewrite_args(
     } else {
         match input_of(&src, stdin) {
             Ok(obj) => {
+                if a.json_from_stdin
+                    && nothing_to_change
+                    && obj.iter().all(|(k, v)| k == "force" || v.is_null())
+                {
+                    return Err(Refusal::new(
+                        "the JSON object on stdin holds no change; send one, or drop `-`",
+                    ));
+                }
                 match obj.get("force") {
                     None | Some(Value::Null) => {}
                     Some(Value::Bool(b)) => force |= *b,
@@ -5061,6 +5070,12 @@ mod tests {
             (&["cache", "--tag", "x", "-"], "  \n", "stdin is empty"),
             (&["cache", "--attach", &src, "-"], "", "stdin is empty"),
             (&["cache", "--title", "T", "-"], "not json", "not JSON"),
+            (&["cache", "--tag", "x", "-"], "{}", "holds no change"),
+            (
+                &["cache", "--tag", "x", "-"],
+                r#"{"force": true}"#,
+                "holds no change",
+            ),
             (
                 &["cache", "--text", "body", "-", "-"],
                 "x",

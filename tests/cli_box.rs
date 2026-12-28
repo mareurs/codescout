@@ -20156,7 +20156,7 @@ fn box_edit_notes_only_a_stdin_that_holds_unread_bytes() {
     let started = std::time::Instant::now();
     while idle.try_wait().unwrap().is_none() {
         assert!(
-            started.elapsed().as_secs() < 60,
+            started.elapsed().as_secs() < 15,
             "an idle stdin blocks the call"
         );
         std::thread::sleep(std::time::Duration::from_millis(50));
