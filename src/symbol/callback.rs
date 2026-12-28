@@ -123,24 +123,309 @@ fn parse(path: &Path, source: &str) -> Option<tree_sitter::Tree> {
     parser.parse(source, None)
 }
 
-/// True when `body` holds one function and nothing else. The lines of a callback symbol hold
-/// the whole call, so replacing them with such a body deletes the call.
-pub(crate) fn is_bare_function(path: &Path, body: &str) -> bool {
+/// True when `body` holds at least one top-level call statement (such as `test("…", () => {…});`
+/// or `await t.test(…);`). The lines of a callback symbol hold the whole call, so replacing them
+/// with a body that has no call statement deletes the call.
+pub(crate) fn has_call_statement(path: &Path, body: &str) -> bool {
     let Some(tree) = parse(path, body) else {
         return false;
     };
-    let mut node = tree.root_node();
-    while let "program" | "expression_statement" | "parenthesized_expression" = node.kind() {
-        let mut cursor = node.walk();
-        let mut items = node
-            .named_children(&mut cursor)
-            .filter(|n| !matches!(n.kind(), "comment" | "empty_statement"));
-        let (Some(only), None) = (items.next(), items.next()) else {
-            return false;
-        };
-        node = only;
+    let root = tree.root_node();
+    let mut cursor = root.walk();
+    for stmt in root.named_children(&mut cursor) {
+        if stmt.kind() != "expression_statement" {
+            continue;
+        }
+        let mut expr = stmt;
+        let mut ok = true;
+        while let "expression_statement" | "parenthesized_expression" | "await_expression" =
+            expr.kind()
+        {
+            let mut c = expr.walk();
+            let mut items = expr
+                .named_children(&mut c)
+                .filter(|n| !matches!(n.kind(), "comment" | "empty_statement"));
+            let (Some(only), None) = (items.next(), items.next()) else {
+                ok = false;
+                break;
+            };
+            expr = only;
+        }
+        if ok && expr.kind() == "call_expression" {
+            return true;
+        }
     }
-    node.kind().contains("function")
+    false
+}
+
+/// Resolve the AST end line (0-indexed, inclusive) of a non-callback JS/TS declaration `sym`
+/// in `source`, including plain data `const`/`let`/`var` bindings and declarations nested inside
+/// functions or test callbacks (`test("…", () => { const sum = …; })`).
+///
+/// Matches by symbol name, enclosing callback chain (so a nested `const sum` inside a test
+/// callback cannot collide with a top-level `sum` or with a sibling test's `sum`), and line
+/// proximity (exact start line first, then ±1). Returns `None` when no unambiguous, error-free
+/// declaration matches.
+pub(crate) fn find_js_ts_declaration_end_line(sym: &SymbolInfo, source: &str) -> Option<u32> {
+    let tree = parse(&sym.file, source)?;
+    let mut decls = Vec::new();
+    let mut callbacks = Vec::new();
+    collect_js_ts_decls(tree.root_node(), source, &mut callbacks, &mut decls);
+
+    let matches: Vec<&JsTsDecl> = decls
+        .iter()
+        .filter(|d| {
+            decl_name_matches(&d.name, &sym.name)
+                && enclosing_callbacks_match(&sym.name_path, &sym.name, &d.enclosing_callbacks)
+        })
+        .collect();
+
+    if matches.is_empty() {
+        return None;
+    }
+
+    let exact: Vec<&JsTsDecl> = matches
+        .iter()
+        .copied()
+        .filter(|d| d.name_start_line == sym.start_line || d.decl_start_line == sym.start_line)
+        .collect();
+    if let Some(end) = unique_end_line(&exact) {
+        return Some(end);
+    }
+
+    let near: Vec<&JsTsDecl> = matches
+        .iter()
+        .copied()
+        .filter(|d| {
+            d.name_start_line.abs_diff(sym.start_line) <= 1
+                || d.decl_start_line.abs_diff(sym.start_line) <= 1
+        })
+        .collect();
+    unique_end_line(&near)
+}
+
+struct JsTsDecl {
+    name: String,
+    decl_start_line: u32,
+    name_start_line: u32,
+    end_line: u32,
+    enclosing_callbacks: Vec<String>,
+}
+
+fn decl_name_matches(ast_name: &str, sym_name: &str) -> bool {
+    ast_name == sym_name || ast_name.trim_matches(['"', '\'']) == sym_name
+}
+
+fn unique_end_line(candidates: &[&JsTsDecl]) -> Option<u32> {
+    let first = candidates.first()?;
+    candidates
+        .iter()
+        .all(|c| c.end_line == first.end_line)
+        .then_some(first.end_line)
+}
+
+/// True when the callback segments in `name_path` (everything before `own_name`) are exactly
+/// `ancestors`, in order. Non-callback segments (classes, methods, functions, namespaces) are
+/// ignored, matching [`name_path_holds`].
+fn enclosing_callbacks_match(name_path: &str, own_name: &str, ancestors: &[String]) -> bool {
+    let prefix = if name_path == own_name {
+        ""
+    } else if let Some(head) = name_path.strip_suffix(own_name) {
+        if head.ends_with('/') {
+            head
+        } else {
+            return false;
+        }
+    } else {
+        match name_path.rfind('/') {
+            Some(at) => &name_path[..=at],
+            None => "",
+        }
+    };
+    let in_ancestors: usize = ancestors
+        .iter()
+        .map(|a| format!("{a}/").matches(" callback/").count())
+        .sum();
+    if prefix.matches(" callback/").count() != in_ancestors {
+        return false;
+    }
+    let mut rest = prefix;
+    ancestors.iter().all(|ancestor| {
+        let segment = format!("{ancestor}/");
+        match rest.find(&segment) {
+            Some(at) => {
+                rest = &rest[at + segment.len()..];
+                true
+            }
+            None => false,
+        }
+    })
+}
+
+fn collect_js_ts_decls(
+    node: Node,
+    source: &str,
+    callbacks: &mut Vec<String>,
+    out: &mut Vec<JsTsDecl>,
+) {
+    if !node.has_error() {
+        record_js_ts_decl(node, source, callbacks, out);
+    }
+
+    let pushed_callback = callback_name(node, source);
+    if let Some(cb) = pushed_callback {
+        callbacks.push(cb);
+        let mut cursor = node.walk();
+        for child in node.named_children(&mut cursor) {
+            collect_js_ts_decls(child, source, callbacks, out);
+        }
+        callbacks.pop();
+    } else {
+        let mut cursor = node.walk();
+        for child in node.named_children(&mut cursor) {
+            collect_js_ts_decls(child, source, callbacks, out);
+        }
+    }
+}
+
+fn record_js_ts_decl(node: Node, source: &str, callbacks: &[String], out: &mut Vec<JsTsDecl>) {
+    let mut push = |name_node: Node, decl_start: u32, end_line: u32| {
+        out.push(JsTsDecl {
+            name: source[name_node.byte_range()].to_string(),
+            decl_start_line: decl_start,
+            name_start_line: name_node.start_position().row as u32,
+            end_line,
+            enclosing_callbacks: callbacks.to_vec(),
+        });
+    };
+
+    match node.kind() {
+        "function_declaration"
+        | "generator_function_declaration"
+        | "function_signature"
+        | "class_declaration"
+        | "abstract_class_declaration"
+        | "interface_declaration"
+        | "type_alias_declaration"
+        | "enum_declaration"
+        | "method_definition"
+        | "abstract_method_signature"
+        | "method_signature"
+        | "public_field_definition"
+        | "property_signature"
+        | "enum_assignment"
+        | "function_expression"
+        | "generator_function"
+        | "class" => {
+            if let Some(name_node) = node.child_by_field_name("name") {
+                push(
+                    name_node,
+                    node.start_position().row as u32,
+                    node.end_position().row as u32,
+                );
+            }
+        }
+        "internal_module" | "module" => {
+            let name_node = node.child_by_field_name("name").or_else(|| {
+                let mut c = node.walk();
+                for child in node.children(&mut c) {
+                    if matches!(child.kind(), "identifier" | "string") {
+                        return Some(child);
+                    }
+                }
+                None
+            });
+            if let Some(name_node) = name_node {
+                push(
+                    name_node,
+                    node.start_position().row as u32,
+                    node.end_position().row as u32,
+                );
+            }
+        }
+        "property_identifier" if node.parent().is_some_and(|p| p.kind() == "enum_body") => {
+            push(
+                node,
+                node.start_position().row as u32,
+                node.end_position().row as u32,
+            );
+        }
+        "pair" => {
+            if let Some(key_node) = node.child_by_field_name("key") {
+                push(
+                    key_node,
+                    node.start_position().row as u32,
+                    node.end_position().row as u32,
+                );
+            }
+        }
+        "lexical_declaration" | "variable_declaration" => {
+            let mut cursor = node.walk();
+            let declarators: Vec<Node> = node
+                .named_children(&mut cursor)
+                .filter(|c| c.kind() == "variable_declarator")
+                .collect();
+            let single = declarators.len() == 1;
+            for (idx, decl) in declarators.iter().enumerate() {
+                let decl_start = if single {
+                    node.start_position().row as u32
+                } else {
+                    decl.start_position().row as u32
+                };
+                let end_line = if single || idx + 1 == declarators.len() {
+                    node.end_position().row as u32
+                } else {
+                    decl.end_position().row as u32
+                };
+                if let Some(name_node) = decl.child_by_field_name("name") {
+                    collect_pattern_bindings(
+                        name_node, decl_start, end_line, source, callbacks, out,
+                    );
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Extract identifier bindings from a `variable_declarator`'s left-hand side (`sum`, `{ a, b }`,
+/// `[x, ...rest]`, `{ a: alias = 1 }`).
+fn collect_pattern_bindings(
+    node: Node,
+    decl_start: u32,
+    end_line: u32,
+    source: &str,
+    callbacks: &[String],
+    out: &mut Vec<JsTsDecl>,
+) {
+    match node.kind() {
+        "identifier" | "shorthand_property_identifier_pattern" => {
+            out.push(JsTsDecl {
+                name: source[node.byte_range()].to_string(),
+                decl_start_line: decl_start,
+                name_start_line: node.start_position().row as u32,
+                end_line,
+                enclosing_callbacks: callbacks.to_vec(),
+            });
+        }
+        "pair_pattern" => {
+            if let Some(val) = node.child_by_field_name("value") {
+                collect_pattern_bindings(val, decl_start, end_line, source, callbacks, out);
+            }
+        }
+        "assignment_pattern" | "object_assignment_pattern" => {
+            if let Some(left) = node.child_by_field_name("left") {
+                collect_pattern_bindings(left, decl_start, end_line, source, callbacks, out);
+            }
+        }
+        "object_pattern" | "array_pattern" | "rest_pattern" => {
+            let mut cursor = node.walk();
+            for child in node.named_children(&mut cursor) {
+                collect_pattern_bindings(child, decl_start, end_line, source, callbacks, out);
+            }
+        }
+        _ => {}
+    }
 }
 
 /// Every function in the tree that the server would name `… callback`, with that name.

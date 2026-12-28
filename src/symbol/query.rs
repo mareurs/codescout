@@ -263,9 +263,15 @@ pub fn repair_symbol_range(sym: &mut SymbolInfo) -> Option<RangeRepair> {
             return None;
         }
     }
-    let ast_syms =
-        crate::ast::parser::extract_symbols_from_source(&source, lang, &sym.file).ok()?;
-    let ast_end = find_ast_end_line_in(&ast_syms, &sym.name, sym.start_line, Some(&sym.name_path))?;
+    let ast_end = if crate::symbol::callback::is_callback_symbol(sym) {
+        return None;
+    } else if lang.is_some_and(|l| crate::ast::language_family(l) == "typescript") {
+        crate::symbol::callback::find_js_ts_declaration_end_line(sym, &source)?
+    } else {
+        let ast_syms =
+            crate::ast::parser::extract_symbols_from_source(&source, lang, &sym.file).ok()?;
+        find_ast_end_line_in(&ast_syms, &sym.name, sym.start_line, Some(&sym.name_path))?
+    };
     if ast_end <= sym.end_line {
         return None;
     }

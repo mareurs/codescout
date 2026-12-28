@@ -280,6 +280,9 @@ fn ast_confirmed_end_line(sym: &crate::symbol_model::SymbolInfo) -> Option<u32> 
             .map(|()| sym.end_line);
     }
     let lang = crate::ast::detect_language(&sym.file);
+    if lang.is_some_and(|l| crate::ast::language_family(l) == "typescript") {
+        return crate::symbol::callback::find_js_ts_declaration_end_line(sym, &source);
+    }
     let ast_syms = match crate::ast::parser::extract_symbols_from_source(&source, lang, &sym.file) {
         Ok(syms) => syms,
         Err(err) => {
