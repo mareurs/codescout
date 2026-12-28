@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use serde_json::{json, Value};
 
 use crate::error::RecoverableError;
+use crate::symbol::callback::{is_bare_function, is_callback_symbol};
 use crate::tools::write_report::{annotate, changed_lines, syntax_checked, Check};
 use crate::tools::{optional_bool_param, Tool, ToolContext};
 use crate::usage::completeness_cause::Cause;
@@ -1799,6 +1800,14 @@ impl EditCode {
                 ),
                 "The LSP may have stale data. Try symbols(path) to refresh.",
             )
+            .into());
+        }
+
+        if is_callback_symbol(&sym) && is_bare_function(&full_path, new_body) {
+            let callee = sym.name.split(['(', ' ']).next().unwrap_or_default();
+            return Err(RecoverableError::new(format!(
+                "this edit replaces the whole call: send `{callee}(…, () => {{…}})`, not only the function"
+            ))
             .into());
         }
 

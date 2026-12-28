@@ -14454,3 +14454,164 @@ async fn edit_code_refuses_a_callback_whose_lines_hold_another_test() {
         assert_eq!(after, stale, "{args}: the file must not change");
     }
 }
+
+/// The rows of (source, name path, first line, last line) that the position check judges
+/// otherwise than `accept`. A refusal counts only when it is the "not one whole statement" one.
+fn wrong_verdicts(accept: bool, rows: &[(&str, &str, u32, u32)]) -> Vec<String> {
+    rows.iter()
+        .filter(
+            |(source, name, start, end)| match check_callback(source, name, *start, *end) {
+                Ok(()) => !accept,
+                Err(e) => accept || !e.to_string().contains("not one whole call statement"),
+            },
+        )
+        .map(|(source, ..)| source.to_string())
+        .collect()
+}
+
+/// A braceless body is a statement too, but its lines cannot be edited without the header:
+/// removing them would give the header the next statement.
+#[test]
+fn validate_symbol_position_callback_refuses_a_braceless_body() {
+    let name = "test(\"a\") callback";
+    let rows = [
+        (
+            "for (const n of xs)\n  test(\"a\", () => {\n  });\n",
+            name,
+            1,
+            2,
+        ),
+        ("for (;;)\n  test(\"a\", () => {\n  });\n", name, 1, 2),
+        ("if (x)\n  test(\"a\", () => {\n  });\n", name, 1, 2),
+        (
+            "if (x) {\n} else\n  test(\"a\", () => {\n  });\n",
+            name,
+            2,
+            3,
+        ),
+        ("while (x)\n  test(\"a\", () => {\n  });\n", name, 1, 2),
+        ("do\n  test(\"a\", () => {\n  });\nwhile (x);\n", name, 1, 2),
+        ("label:\n  test(\"a\", () => {\n  });\n", name, 1, 2),
+    ];
+    assert_eq!(wrong_verdicts(false, &rows), Vec::<String>::new());
+}
+
+#[test]
+fn validate_symbol_position_callback_accepts_a_statement_of_a_block() {
+    let name = "test(\"a\") callback";
+    let rows = [
+        (
+            "for (const n of xs) {\n  test(\"a\", () => {\n  });\n}\n",
+            name,
+            1,
+            2,
+        ),
+        (
+            "switch (x) {\n  case 1:\n    test(\"a\", () => {\n    });\n}\n",
+            name,
+            2,
+            3,
+        ),
+        (
+            "switch (x) {\n  default:\n    test(\"a\", () => {\n    });\n}\n",
+            name,
+            2,
+            3,
+        ),
+    ];
+    assert_eq!(wrong_verdicts(true, &rows), Vec::<String>::new());
+}
+
+/// Each statement here sits where a statement may be edited, so only the text before it on its
+/// first line refuses it. (The `if` row is also a braceless body.)
+#[test]
+fn validate_symbol_position_callback_refuses_code_before_the_statement() {
+    let name = "test(\"a\") callback";
+    let rows = [
+        ("f(); test(\"a\", () => {\n});\n", name, 0, 1),
+        ("{ test(\"a\", () => {\n});\n}\n", name, 0, 1),
+        (
+            "switch (x) {\n  case 1: test(\"a\", () => {\n  });\n}\n",
+            name,
+            1,
+            2,
+        ),
+        ("if (x) test(\"a\", () => {\n});\n", name, 0, 1),
+    ];
+    assert_eq!(wrong_verdicts(false, &rows), Vec::<String>::new());
+}
+
+/// The call may sit in a method chain or inside another call, as long as the statement is
+/// the callback's lines.
+#[test]
+fn validate_symbol_position_callback_accepts_a_chain_and_a_wrapping_call() {
+    let rows = [
+        (
+            "test(\"a\", () => {\n}).timeout(5000);\n",
+            "test(\"a\") callback",
+            0,
+            1,
+        ),
+        (
+            "app.get(\"/x\", auth(async (req) => {\n}));\n",
+            "auth() callback",
+            0,
+            1,
+        ),
+        (
+            "await new Foo().run(\"a\", () => {\n}).then(done);\n",
+            "run(\"a\") callback",
+            0,
+            1,
+        ),
+    ];
+    assert_eq!(wrong_verdicts(true, &rows), Vec::<String>::new());
+}
+
+/// A test name may hold the text that separates the segments of a name path.
+#[test]
+fn validate_symbol_position_callback_reads_an_enclosing_name_that_holds_the_separator() {
+    let rows = [(
+        "describe(\"a callback/b\", () => {\n  it(\"x\", () => {});\n});\n",
+        "describe(\"a callback/b\") callback/it(\"x\") callback",
+        1,
+        1,
+    )];
+    assert_eq!(wrong_verdicts(true, &rows), Vec::<String>::new());
+}
+
+/// The lines of a callback hold the whole call, so a body that is only a function would
+/// delete the call. A body that is another call is an ordinary replace.
+#[tokio::test]
+async fn edit_code_refuses_a_callback_replaced_by_a_bare_function() {
+    let block = "{\n  const sum = 2 + 2;\n}";
+    let bare = [
+        format!("() => {block}"),
+        format!("async () => {block};"),
+        format!("(x) => {block}"),
+        format!("(() => {block});"),
+        format!("function () {block}"),
+        format!("async function () {block}"),
+        format!("function f() {block};"),
+        format!("function* f() {block}"),
+        format!("// why\n() => {block}"),
+    ];
+    let mut wrong = Vec::new();
+    for body in bare {
+        let args = json!({"action": "replace", "body": body});
+        let (out, after) = edit_callback(args, CALLBACK_FILE).await;
+        let refused = out.is_err_and(|e| e.to_string().contains("send `test(…, () => {…})`"));
+        if !refused || after != CALLBACK_FILE {
+            wrong.push(body);
+        }
+    }
+    for callee in ["test.skip", "it"] {
+        let body = format!("{callee}(\"adds two numbers\", () => {block});");
+        let args = json!({"action": "replace", "body": body});
+        let (out, after) = edit_callback(args, CALLBACK_FILE).await;
+        if out.is_err() || !after.contains(&format!("  {callee}(")) {
+            wrong.push(body);
+        }
+    }
+    assert_eq!(wrong, Vec::<String>::new());
+}

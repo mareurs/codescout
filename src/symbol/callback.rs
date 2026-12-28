@@ -6,6 +6,7 @@
 
 use crate::error::RecoverableError;
 use crate::symbol_model::SymbolInfo;
+use std::path::Path;
 use tree_sitter::Node;
 
 /// TypeScript's `maxLength` for a navigation item name, in UTF-16 units.
@@ -24,7 +25,8 @@ pub(crate) fn is_callback_symbol(sym: &SymbolInfo) -> bool {
 ///
 /// Every `edit_code` write replaces whole lines, so all four must hold:
 /// 1. a function with this made-up name starts and ends on the symbol's lines;
-/// 2. its call is an expression statement, and that statement is exactly those lines;
+/// 2. its call is an expression statement of the file, a block or a `case`, and that statement
+///    is exactly those lines;
 /// 3. no other function in the file has the same name under the same enclosing callbacks;
 /// 4. the enclosing callbacks are the ones in the symbol's `name_path`.
 ///
@@ -46,15 +48,7 @@ pub(crate) fn validate_callback_position(sym: &SymbolInfo, lines: &[&str]) -> an
     };
 
     let source = lines.join("\n");
-    // The TSX grammar also reads the JSX that a `.js` file may hold.
-    let grammar = match crate::ast::detect_language(&sym.file) {
-        Some("typescript") => "typescript",
-        _ => "tsx",
-    };
-    let mut parser = tree_sitter::Parser::new();
-    let language = crate::ast::get_ts_language(grammar).ok_or_else(stale)?;
-    parser.set_language(&language)?;
-    let tree = parser.parse(&source, None).ok_or_else(stale)?;
+    let tree = parse(&sym.file, &source).ok_or_else(stale)?;
 
     let functions = call_argument_functions(tree.root_node(), &source);
     let here = functions.iter().find(|(node, name)| {
@@ -76,7 +70,7 @@ pub(crate) fn validate_callback_position(sym: &SymbolInfo, lines: &[&str]) -> an
                  be told from a current one",
                 sym.name,
             ),
-            "Give the calls different names, or use edit_file.",
+            "Use edit_file, or give the calls different names.",
         )
         .into());
     }
@@ -112,6 +106,40 @@ pub(crate) fn validate_callback_position(sym: &SymbolInfo, lines: &[&str]) -> an
         .into());
     }
     Ok(())
+}
+
+/// `source` parsed with the grammar of `path`.
+fn parse(path: &Path, source: &str) -> Option<tree_sitter::Tree> {
+    // The TSX grammar also reads the JSX that a `.js` file may hold.
+    let grammar = match crate::ast::detect_language(path) {
+        Some("typescript") => "typescript",
+        _ => "tsx",
+    };
+    let mut parser = tree_sitter::Parser::new();
+    parser
+        .set_language(&crate::ast::get_ts_language(grammar)?)
+        .ok()?;
+    parser.parse(source, None)
+}
+
+/// True when `body` holds one function and nothing else. The lines of a callback symbol hold
+/// the whole call, so replacing them with such a body deletes the call.
+pub(crate) fn is_bare_function(path: &Path, body: &str) -> bool {
+    let Some(tree) = parse(path, body) else {
+        return false;
+    };
+    let mut node = tree.root_node();
+    while let "program" | "expression_statement" | "parenthesized_expression" = node.kind() {
+        let mut cursor = node.walk();
+        let mut items = node
+            .named_children(&mut cursor)
+            .filter(|n| !matches!(n.kind(), "comment" | "empty_statement"));
+        let (Some(only), None) = (items.next(), items.next()) else {
+            return false;
+        };
+        node = only;
+    }
+    node.kind().contains("function")
 }
 
 /// Every function in the tree that the server would name `… callback`, with that name.
@@ -210,8 +238,12 @@ fn name_path_holds(name_path: &str, path: &[String]) -> bool {
     let Some(mut rest) = name_path.strip_suffix(own.as_str()) else {
         return false;
     };
-    // A test name may hold `/`, so whole names are matched rather than split segments.
-    if rest.matches(" callback/").count() != ancestors.len() {
+    // A test name may hold `/`, even ` callback/`, so whole names are matched, not segments.
+    let in_ancestors: usize = ancestors
+        .iter()
+        .map(|a| format!("{a}/").matches(" callback/").count())
+        .sum();
+    if rest.matches(" callback/").count() != in_ancestors {
         return false;
     }
     ancestors.iter().all(|ancestor| {
@@ -234,7 +266,19 @@ fn call_statement(function: Node) -> Option<Node> {
     loop {
         node = node.parent()?;
         match node.kind() {
-            "expression_statement" => return Some(node),
+            // A braceless body (`for (…)` then `test(…)`) is a statement too, but its lines
+            // cannot be edited without the header.
+            "expression_statement" => {
+                return node
+                    .parent()
+                    .is_some_and(|p| {
+                        matches!(
+                            p.kind(),
+                            "program" | "statement_block" | "switch_case" | "switch_default"
+                        )
+                    })
+                    .then_some(node)
+            }
             "call_expression" | "arguments" | "await_expression" | "member_expression" => {}
             _ => return None,
         }
