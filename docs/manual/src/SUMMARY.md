@@ -117,7 +117,6 @@
   - [Memory](tools/memory.md)
   - [`get_guide`](tools/get-guide.md)
   - [Workflow & Config](tools/workflow-and-config.md)
-    - [Read-Only `workspace`](tools/activate-project-read-only.md)
     - [Tool Workflows](tools/tool-workflows.md)
     - [Onboarding Improvements](concepts/onboarding-improvements.md)
 

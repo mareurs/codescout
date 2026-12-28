@@ -234,8 +234,7 @@ Dispatched by `action`: `activate`, `status`, or `list_projects`.
 | Name | Type | Required | Default | Description |
 |------|------|----------|---------|-------------|
 | `action` | string | yes | — | `"activate"` |
-| `path` | string | yes | — | Absolute path to the project root directory |
-| `read_only` | boolean | no | `true` for non-home projects | Block write tools on this project |
+| `path` | string | yes | — | Path to the project root directory, or the id of a project of the current workspace |
 
 **Example:**
 
@@ -243,34 +242,21 @@ Dispatched by `action`: `activate`, `status`, or `list_projects`.
 { "action": "activate", "path": "/home/user/projects/my-service" }
 ```
 
-**Output:**
+**Output:** a short text, not JSON:
 
-```json
-{
-  "status": "ok",
-  "activated": {
-    "project_root": "/home/user/projects/my-service",
-    "config": {
-      "project": {
-        "name": "my-service",
-        "languages": ["rust", "toml"],
-        "encoding": "utf-8",
-        "tool_timeout_secs": 60
-      },
-      "embeddings": { "model": "..." },
-      "ignored_paths": { "patterns": ["target/", "*.lock"] },
-      "security": { "shell_command_mode": "warn", "file_write_enabled": true, "indexing_enabled": true }
-    }
-  }
-}
+```text
+activated my-service (rw) at /home/user/projects/my-service · moved: every caller
+index: up_to_date
+languages: rust
 ```
+
+See [`workspace` Output](../concepts/activate-project-output-optimization.md) for each line.
 
 The tool returns an error if the path does not exist or is not a directory.
 
-**Read-only default:** Non-home projects activate in read-only mode by default — all write
-tools are blocked until you pass `read_only: false`. This prevents accidental edits when
-browsing another project for reference. See
-[Read-Only `workspace`](activate-project-read-only.md) for the full behavior matrix.
+**Writes:** An activated project is open for writing, whichever project it is. To look at another
+project without moving there, pass `workspace: "<absolute path>"` on the call. See
+[Compact Schemas & `workspace` Safety](../concepts/compact-schemas-and-activate-project-safety.md).
 
 **Tips:** When working across multiple projects in a single session, call `workspace(action: activate)` to switch between them. After activating, run `codescout onboard` to see whether the new project has been set up. The server starts with no active project — you must call `workspace(action: activate)` (or have it activated via the `--project` CLI flag) before using any tool that requires a project context.
 
