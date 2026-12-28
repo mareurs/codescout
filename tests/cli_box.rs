@@ -8708,7 +8708,7 @@ fn find_reads_a_meaning_equals_and_ignores_a_limit_without_meaning_and_says_so()
             "{args:?}: the note names what was ignored: {stdout}"
         );
     }
-    // `--meaning=retries` is the query of `--meaning`: with no index here, the text is searched.
+    // `--meaning=retries` is the query of `--meaning`.
     let out = boxed(&fx, &["l", "find", "--meaning=retries"]);
     let stdout = text(&out.stdout);
     assert_eq!(out.status.code(), Some(0), "{stdout}");
@@ -11529,14 +11529,18 @@ fn keyless_find_meaning_searches_every_box_and_says_when_no_index_answered() {
     let out = boxed(&fx, &["find", "--meaning", "lock wait"]);
     let shown = text(&out.stdout);
     assert_eq!(out.status.code(), Some(0), "{shown}{}", text(&out.stderr));
-    // No embedder here, so the text of the boxes is searched and a note says that no index answered.
+    // No embedder here, so the entries are ranked by their words and a note says that no index
+    // answered.
     assert!(
         shown.contains(
             "note: the semantic query \"lock wait\" did not run, so no semantic index answered"
         ),
         "{shown}"
     );
-    assert!(shown.contains("hold \"lock\""), "{shown}");
+    assert!(
+        shown.contains("ranked for \"lock wait\" (BM25 + KG fallback over 1 box"),
+        "{shown}"
+    );
 }
 
 // Key-less `find` searches every live box and never reads the root ledger: a repository with boxes
@@ -11562,8 +11566,8 @@ fn keyless_find_searches_the_boxes_of_a_repository_with_no_root_ledger() {
     let out = boxed(&fx, &["find", "--meaning", "lock"]);
     let shown = text(&out.stdout);
     assert_eq!(out.status.code(), Some(0), "{shown}");
-    // The key-less meaning search needs no root ledger either: with no index to answer, the text
-    // of the boxes is searched and a note says so.
+    // The key-less meaning search needs no root ledger either: with no index to answer, the
+    // entries are ranked by their words and a note says so.
     assert!(
         shown
             .lines()
