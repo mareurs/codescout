@@ -195,7 +195,7 @@ run_gate() {
     ( echo "$BASHPID" > "$WORK/gatepid-$tag"; cd "$WORK/repo" && exec env -u CARGO_TARGET_DIR -u CARGO_HOME "${SCRUB[@]}" \
         -u CLAUDE_CODE_SESSION_ID -u CODEX_SESSION_ID -u CODEX_THREAD_ID -u CODESCOUT_CONTEXT_FILE \
         -u ANTIGRAVITY_CONVERSATION_ID -u ANTIGRAVITY_SOURCE_METADATA \
-        HOME="$WORK/home" PATH="$WORK/bin:$PATH" "${session_env[@]}" CODESCOUT_GATE_POOL="$POOL" CODESCOUT_GATE_TMPFS_BASE=off CODESCOUT_GATE_TMP_PREFLIGHT=off \
+        HOME="$WORK/home" PATH="$WORK/bin:$PATH" "${session_env[@]}" CODESCOUT_GATE_POOL="$POOL" CODESCOUT_GATE_TMPFS_BASE=off CODESCOUT_GATE_TMP_PREFLIGHT=off CODESCOUT_GATE_RAM_WAIT_S=0 \
         GATE_TEST_TAG="$tag" GATE_TEST_WORK="$WORK" "$@" bash "$GATE" "${mode[@]}" ) \
         > "$WORK/out-$tag" 2>&1
 }
@@ -469,7 +469,7 @@ run_with() { # run_with <tag> [VAR=value ...] bash "$WITH" <command...>
     # have a `.git` above it on a machine that has the hazard (bug 171ecb0b8c6ffdf8), and with-slot.sh would
     # then move TMPDIR and add a line to the output these cases read. K2 passes =on after it, which wins.
     ( cd "${WITH_CWD:-$WORK/repo}" && exec env -u CARGO_TARGET_DIR -u CARGO_HOME "${SCRUB[@]}" HOME="$WORK/home" PATH="$WORK/bin:$PATH" \
-        CODESCOUT_GATE_POOL="$POOL" CODESCOUT_GATE_TMP_PREFLIGHT=off "$@" ) > "$WORK/out-$tag" 2>&1
+        CODESCOUT_GATE_POOL="$POOL" CODESCOUT_GATE_TMP_PREFLIGHT=off CODESCOUT_GATE_RAM_WAIT_S=0 "$@" ) > "$WORK/out-$tag" 2>&1
 }
 POOL="$WORK/pool-k"
 run_with k1 bash "$WITH" sh -c 'echo "$CARGO_TARGET_DIR" > "$1"' _ "$WORK/tdir-k1"
@@ -1223,12 +1223,14 @@ s_run s9 "${S_OK[@]}"
 eq "S9 a capped zram with memory to spare is admitted without a word" "$(grep -c 'RAM tier' "$WORK/out-s9")" "0"
 eq "S9 and the RAM slot is the one leased" "$(s_target s9)" "$WORK/ram/slot-0"
 rm -rf "$POOL"
-s_run s9b CODESCOUT_GATE_RAM_MEMINFO="$WORK/meminfo-edge" CODESCOUT_GATE_RAM_MMSTAT="$WORK/mmstat-capped"
-eq "S9 MemAvailable exactly at the floor is admitted" "$(grep -c 'RAM tier' "$WORK/out-s9b")" "0"
+# A need of 22 MiB logical is 10 MiB of RAM at the ratio 2.2, so the floor is 12288 - 10.
+S9_EDGE=(CODESCOUT_GATE_RAM_MMSTAT="$WORK/mmstat-capped" CODESCOUT_GATE_RAM_COLD_MB=22 CODESCOUT_GATE_RAM_GROWTH_MB=22 CODESCOUT_GATE_RAM_MEM_FLOOR_MB=12278)
+s_run s9b CODESCOUT_GATE_RAM_MEMINFO="$WORK/meminfo-edge" "${S9_EDGE[@]}"
+eq "S9 MemAvailable exactly at the floor plus the need is admitted" "$(grep -c 'RAM tier' "$WORK/out-s9b")" "0"
 printf '%s\n' "MemAvailable:   12582911 kB" > "$WORK/meminfo-edge-1"
 rm -rf "$POOL"
-s_run s9c CODESCOUT_GATE_RAM_MEMINFO="$WORK/meminfo-edge-1" CODESCOUT_GATE_RAM_MMSTAT="$WORK/mmstat-capped"
-eq "S9 and one kB under it is not (the floor is in whole MiB, rounded down)" "$(grep -c 'is below the 12288M floor' "$WORK/out-s9c")" "1"
+s_run s9c CODESCOUT_GATE_RAM_MEMINFO="$WORK/meminfo-edge-1" "${S9_EDGE[@]}"
+eq "S9 and one kB under it is not (the floor is in whole MiB, rounded down)" "$(grep -c 'MemAvailable 12287M less the 10M that 1 held RAM slot(s) may still take is below the 12278M floor' "$WORK/out-s9c")" "1"
 
 # An environment value overrides the file; the file alone may carry the whole config.
 ram_cfg "CODESCOUT_GATE_RAM_POOL=$WORK/ram" "CODESCOUT_GATE_RAM_MEM_FLOOR_MB=99999999"; rm -rf "$POOL"
@@ -1788,7 +1790,7 @@ X_ARGV=()
 x_run() {
     local tag="$1"; shift
     scrub_ram_env
-    ( cd "$WORK/repo" && exec env "${SCRUB[@]}" HOME="$WORK/home" PATH="$T_PATH" "$@" timeout 30 bash "$EVICT" "${X_ARGV[@]}" ) \
+    ( cd "$WORK/repo" && exec env "${SCRUB[@]}" HOME="$WORK/home" PATH="$T_PATH" CODESCOUT_GATE_RAM_SWAP_MB=0 "$@" timeout 30 bash "$EVICT" "${X_ARGV[@]}" ) \
         > "$WORK/out-$tag" 2> "$WORK/err-$tag"
 }
 x_fresh() { rm -rf "$RAM_X" "$POOL"; mkdir -p "$RAM_X"; }
@@ -2991,6 +2993,70 @@ else
 fi
 rm -f "$WORK/hold-ap5c"; wait_free "$RAM_P/slot-0.lock"
 eq "AP5 INCR_SLOTS=0: no incremental slot" "$(ap_run ap5d CODESCOUT_GATE_RAM_INCR_SLOTS=0 -- cargo test --lib)" "$AN_PLAIN"
+ram_cfg
+
+echo "AQ. the RAM tier follows the real memory: idle slots go first, a busy tier is waited for, and disk swap that grows is pressure"
+# 2026-12-29: swap grew by 30 GiB, 15 GiB of it on the SSD, with MemAvailable at 59 GiB or more the whole time.
+RAM_X="$WORK/ram-aq"; RAM_U="$RAM_X"; POOL="$WORK/pool-aq"; x_fresh; ram_src /dev/zram1; rm -f "$WORK/df-cap"
+ram_cfg "CODESCOUT_GATE_RAM_POOL=$RAM_X"
+# A meminfo that rises by 2 GiB for each slot that is gone, from <base> MiB with slots 1 to 3 in place.
+aq_mem() { # aq_mem <base MiB>: a sync stub writes the file again, as the kernel would after the discard
+    mkdir -p "$WORK/bin-aq"
+    cat > "$WORK/bin-aq/sync" <<AQ
+#!/usr/bin/env bash
+gone=0; for n in 1 2 3; do [ -d "$RAM_X/slot-\$n" ] || gone=\$((gone + 1)); done
+echo "MemAvailable: \$((($1 + gone * 2048) * 1024)) kB" > "$WORK/meminfo-aq"
+AQ
+    chmod +x "$WORK/bin-aq/sync"; "$WORK/bin-aq/sync"
+}
+AQ=(PATH="$WORK/bin-aq:$T_PATH" CODESCOUT_GATE_RAM_MEMINFO="$WORK/meminfo-aq" CODESCOUT_GATE_RAM_MMSTAT="$WORK/mmstat-20g" CODESCOUT_GATE_RAM_SLOTS=4)
+aq_slots() { x_slot 1 '-30 minutes'; x_slot 2 '-40 minutes'; x_slot 3 '-20 minutes'; }
+aq_left()  { local n; for n in 0 1 2 3; do [ ! -d "$RAM_X/slot-$n" ] || printf '%s ' "$n"; done; }
+aq_slots; aq_mem 9000
+x_run aq1 "${AQ[@]}"
+eq "AQ1 under the floor the evictor empties the oldest slots, and stops above it" "$(aq_left)" "3 "
+eq "AQ1 with one line for each" "$(x_lines aq1)" "2"
+x_fresh; aq_slots; aq_mem 11000
+t_run aq2 "${AQ[@]}" "${U_KNOBS[@]}" CODESCOUT_GATE_RAM_INCR_SLOTS=0 bash "$WITH" sh -c 'echo "$CARGO_TARGET_DIR" > "$1"' _ "$WORK/tdir-aq2"
+eq "AQ2 a lease under the floor empties the oldest idle slot and takes a RAM slot" "$(s_target aq2)" "$RAM_X/slot-0"
+eq "AQ2 and leaves the others" "$(aq_left)" "0 1 3 "
+# AQ3: the tier is busy, then free: the run waits and stays in RAM.
+x_fresh; mkdir -p "$RAM_X/slot-0"
+AQ3=("${T_OK[@]}" CODESCOUT_GATE_RAM_SLOTS=1 CODESCOUT_GATE_POOL_POLL_S=1)
+if hold_lock aq3 "$RAM_X/slot-0.lock"; then
+    ( sleep 2; rm -f "$WORK/hold-aq3" ) &
+    t_run aq3 "${AQ3[@]}" CODESCOUT_GATE_RAM_WAIT_S=30 bash "$WITH" sh -c 'echo "$CARGO_TARGET_DIR" > "$1"' _ "$WORK/tdir-aq3"
+    eq "AQ3 a run that finds every RAM slot held waits for one" "$(s_target aq3)" "$RAM_X/slot-0"
+    eq "AQ3 and says so once" "$(grep -c 'RAM tier busy: all 1 RAM slots are held.*waiting up to 30s' "$WORK/out-aq3")" "1"
+    wait_free "$RAM_X/slot-0.lock"
+fi
+if hold_lock aq4 "$RAM_X/slot-0.lock"; then
+    t_run aq4 "${AQ3[@]}" CODESCOUT_GATE_RAM_WAIT_S=2 bash "$WITH" sh -c 'echo "$CARGO_TARGET_DIR" > "$1"' _ "$WORK/tdir-aq4"
+    eq "AQ4 when the wait ends the run takes the disk pool" "$(s_target aq4)" "$POOL/slot-0"
+    eq "AQ4 and says why" "$(grep -c 'RAM tier skipped: all 1 RAM slots are held' "$WORK/out-aq4")" "1"
+    t_release aq4 "$RAM_X/slot-0.lock"
+fi
+start=$SECONDS; ram_src /dev/nvme0n1p2; rm -rf "$POOL"
+t_run aq4b "${AQ3[@]}" CODESCOUT_GATE_RAM_WAIT_S=30 bash "$WITH" sh -c 'echo "$CARGO_TARGET_DIR" > "$1"' _ "$WORK/tdir-aq4b"
+eq "AQ4 a tier that is broken, not busy, is not waited for" "$(s_target aq4b):$([ $((SECONDS - start)) -lt 15 ] && echo soon || echo late)" "$POOL/slot-0:soon"
+ram_src /dev/zram1
+# AQ5: swap in use on disk. zram swap does not count.
+aq_swaps() { printf 'Filename Type Size Used Priority\n/dev/zram0 partition 1 %s 100\n/swap/a file 1 %s 10\n' "$1" "$2" > "$WORK/swaps-aq"; }
+aq5_run() { x_run "$1" "${X_OK[@]}" CODESCOUT_GATE_RAM_SWAPS="$WORK/swaps-aq" CODESCOUT_GATE_RAM_SWAP_MB=256 CODESCOUT_GATE_RAM_SLOTS=4; }
+x_fresh; aq_slots; aq_swaps 0 1048576
+aq5_run aq5a; eq "AQ5 the first run has nothing to compare with" "$(aq_left)" "1 2 3 "
+aq_swaps 9999999 1100000; aq5_run aq5b
+eq "AQ5 growth under the limit, or on zram, is not pressure" "$(aq_left)" "1 2 3 "
+aq_swaps 0 1400000; aq5_run aq5c
+eq "AQ5 disk swap that grew empties one slot, the oldest" "$(aq_left)" "1 3 "
+eq "AQ5 naming the cause" "$(x_has aq5c 'the swap in use on disk grew by')" "1"
+rm -rf "$POOL"
+t_run aq5d "${T_OK[@]}" bash "$WITH" sh -c 'echo "$CARGO_TARGET_DIR" > "$1"' _ "$WORK/tdir-aq5d"
+eq "AQ5 meanwhile a lease does not take the RAM tier" "$(s_target aq5d)" "$POOL/slot-0"
+touch -d '-3 minutes' "$RAM_X/.disk-swap-growing"
+t_run aq5e "${T_OK[@]}" CODESCOUT_GATE_RAM_SLOTS=4 bash "$WITH" sh -c 'echo "$CARGO_TARGET_DIR" > "$1"' _ "$WORK/tdir-aq5e"
+eq "AQ5 an old mark blocks nothing" "$(s_target aq5e)" "$RAM_X/slot-0"
+aq5_run aq5f; eq "AQ5 swap that stands still clears the mark" "$(state "$RAM_X/.disk-swap-growing")" "gone"
 ram_cfg
 
 echo "AO. CODESCOUT_GATE_ONE_BUILD=1 lets one build run at a time on the machine, and keeps both slots"
