@@ -796,7 +796,11 @@ async fn run_main() -> Result<()> {
                 tracing::info!(
                     "migrate-memories --in-place: project_id={project_id} dry_run={dry_run}"
                 );
+                let disk = codescout::memory::MemoryStore::from_dir_readonly(
+                    codescout::agent::project_memory_dir(&root).await,
+                );
                 let mut r = codescout::migrate::memories::reembed_memories_in_place(
+                    Some(&disk),
                     store.as_ref(),
                     &embedder,
                     &project_id,
@@ -810,7 +814,6 @@ async fn run_main() -> Result<()> {
                 // --in-place runs both passes and finally does what its name claims:
                 // every memory's vector re-derived from current config.
                 // docs/issues/archive/2026-08-26-dense-embedder-slot-context-drops-large-embeds.md
-                let disk = codescout::memory::MemoryStore::open(&root)?;
                 let missing = codescout::migrate::memories::embed_missing_memories(
                     &disk,
                     store.as_ref(),
@@ -820,8 +823,9 @@ async fn run_main() -> Result<()> {
                 )
                 .await?;
                 tracing::info!(
-                    "migrate-memories --in-place: {} re-derived, {} newly embedded from disk",
+                    "migrate-memories --in-place: {} re-derived ({} from a newer file), {} newly embedded from disk",
                     r.upserted,
+                    r.refreshed,
                     missing.upserted
                 );
                 r.read += missing.read;
@@ -852,6 +856,7 @@ async fn run_main() -> Result<()> {
                     "upserted": report.upserted,
                     "skipped": report.skipped,
                     "anchors_attached": report.anchors_attached,
+                    "refreshed": report.refreshed,
                     "dry_run": report.dry_run,
                     "mode": if in_place { "in-place-reembed" } else { "legacy-import" },
                     "next_step": match (report.dry_run, in_place) {

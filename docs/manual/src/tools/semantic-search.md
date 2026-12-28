@@ -405,9 +405,15 @@ Two details worth knowing before reading the numbers:
   is this tool's primary subject, and an outage in the secondary one must not turn its
   report into an error.
 
+`stale_count` counts the topics whose point holds another text than their file. A point is
+written only by a `memory` write, so a file that git changes (a merge, a pull, a checkout)
+leaves the old text in the store, and a read by `query` answers with it.
+
 For a single checkout, the hint points to `codescout migrate-memories --in-place`
-for missing points and `memory(action='delete', topic=<name>)` for orphaned topics.
+for missing points and old texts, and `memory(action='delete', topic=<name>)` for orphaned
+topics. The command reads the files and keeps the anchors of a refreshed topic.
 
 In a linked worktree, the report covers both checkouts. Run `codescout index --verify`
 from the main checkout to check its memory index separately. Apply repairs in the
-checkout that owns the affected topics.
+checkout that owns the affected topics. The texts are not compared there: `stale_count`
+is `null`.

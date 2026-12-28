@@ -190,3 +190,28 @@ async fn a_workspace_root_has_no_member_id() {
 
     assert_eq!(workspace_member_id(&root).await, None);
 }
+
+/// The memory tool files a member's topics under the workspace, not in the member's own
+/// `.codescout`. A command that opens the member by its directory must read the same files:
+/// a leftover `<member>/.codescout/memories` holds texts nobody maintains.
+#[tokio::test]
+async fn a_member_opened_by_its_directory_reads_the_memory_files_of_its_workspace() {
+    let (_host, root) = workspace_declaring_a_manifestless_member();
+    let member = root.join("remote-fixes/addon");
+
+    assert_eq!(
+        project_memory_dir(&member).await,
+        root.join(".codescout/projects/thecrew-module/memories")
+    );
+    assert_eq!(
+        project_memory_dir(&root).await,
+        root.join(".codescout/memories")
+    );
+
+    std::fs::create_dir_all(member.join(".git")).unwrap();
+    assert_eq!(
+        project_memory_dir(&member).await,
+        member.join(".codescout/memories"),
+        "a member with its own history keeps its own memory"
+    );
+}

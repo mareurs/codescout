@@ -99,6 +99,8 @@ pub struct MigrationReport {
     pub skipped: usize,
     /// Anchor rows attached to upserted memories.
     pub anchors_attached: usize,
+    /// Of `upserted`: topics whose text was taken from their file, because the store held an older one.
+    pub refreshed: usize,
     /// True if `dry_run` was requested — no writes were performed.
     pub dry_run: bool,
 }
@@ -212,7 +214,9 @@ pub async fn migrate_memories(
 ///
 /// **Safety properties**, each covered by a test below:
 /// - **Logical metadata retained.** The `SemanticMemory` is passed back
-///   unchanged, and ordinary upsert derives its UUIDv5 from project/bucket/title.
+///   unchanged, except a topic whose file in `disk` holds another text
+///   ([`crate::memory::newer_file_text`]): it takes that text and a new `updated_at`,
+///   and keeps its anchors. Ordinary upsert derives the UUIDv5 from project/bucket/title.
 ///   It may serialize raw JSON again and regenerate a stored literal ID. Use
 ///   `rebuild-memory-vectors` for exact SQLite row/JSON/ID preservation.
 /// - **Failure is non-destructive.** An embed or upsert error skips that row and
@@ -229,6 +233,7 @@ pub async fn migrate_memories(
 /// anchors **carried through unchanged** — nothing is newly derived here, unlike
 /// in [`migrate_memories`].
 pub async fn reembed_memories_in_place(
+    disk: Option<&crate::memory::MemoryStore>,
     store: &dyn SemanticMemoryStore,
     embedder: &dyn MigrationEmbedder,
     project_id: &str,
@@ -249,38 +254,47 @@ pub async fn reembed_memories_in_place(
     report.read = hits.len();
 
     for hit in hits {
-        report.anchors_attached += hit.memory.anchors.len();
+        let mut memory = hit.memory;
+        report.anchors_attached += memory.anchors.len();
+        let newer = disk.and_then(|disk| crate::memory::newer_file_text(disk, &memory));
+        let refreshed = usize::from(newer.is_some());
 
         if dry_run {
             report.upserted += 1;
+            report.refreshed += refreshed;
             continue;
         }
 
-        let dense = match embedder.embed(&hit.memory.content).await {
+        if let Some(text) = newer {
+            memory.content = text;
+            memory.updated_at = chrono::Utc::now().to_rfc3339();
+        }
+
+        let dense = match embedder.embed(&memory.content).await {
             Ok(v) => v,
             Err(e) => {
                 tracing::warn!(
-                    "reembed-memories: embed failed for {}/{}: {e} (existing vector left in place)",
-                    hit.memory.bucket,
-                    hit.memory.title
+                    "reembed-memories: embed failed for {}/{}: {e} (existing row left in place)",
+                    memory.bucket,
+                    memory.title
                 );
                 report.skipped += 1;
                 continue;
             }
         };
 
-        // `&hit.memory` verbatim: same point_id, same content, same anchors and
-        // timestamps. Only the vector is new.
-        if let Err(e) = store.upsert(&hit.memory, &dense).await {
+        // Same point id, anchors and `created_at`. The text changes only when its file is newer.
+        if let Err(e) = store.upsert(&memory, &dense).await {
             tracing::warn!(
-                "reembed-memories: upsert failed for {}/{}: {e} (existing vector left in place)",
-                hit.memory.bucket,
-                hit.memory.title
+                "reembed-memories: upsert failed for {}/{}: {e} (existing row left in place)",
+                memory.bucket,
+                memory.title
             );
             report.skipped += 1;
             continue;
         }
         report.upserted += 1;
+        report.refreshed += refreshed;
     }
 
     Ok(report)
@@ -686,6 +700,7 @@ mod tests {
         let (store, mem) = seeded_store(seed.clone()).await;
 
         let report = reembed_memories_in_place(
+            None,
             store.as_ref(),
             &FixedEmbedder { vec: fresh.clone() },
             "p",
@@ -727,7 +742,7 @@ mod tests {
         let seed = vec![1.0_f32, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
         let (store, _mem) = seeded_store(seed.clone()).await;
 
-        let report = reembed_memories_in_place(store.as_ref(), &ErrEmbedder, "p", false)
+        let report = reembed_memories_in_place(None, store.as_ref(), &ErrEmbedder, "p", false)
             .await
             .unwrap();
         assert_eq!(report.read, 1);
@@ -748,7 +763,7 @@ mod tests {
         let seed = vec![1.0_f32, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
         let (store, _mem) = seeded_store(seed.clone()).await;
 
-        let report = reembed_memories_in_place(store.as_ref(), &ErrEmbedder, "p", true)
+        let report = reembed_memories_in_place(None, store.as_ref(), &ErrEmbedder, "p", true)
             .await
             .unwrap();
         assert_eq!(report.read, 1);
@@ -775,10 +790,15 @@ mod tests {
         other.project_id = "other".into();
         store.upsert(&other, &seed).await.unwrap();
 
-        let report =
-            reembed_memories_in_place(store.as_ref(), &FixedEmbedder { vec: fresh }, "p", false)
-                .await
-                .unwrap();
+        let report = reembed_memories_in_place(
+            None,
+            store.as_ref(),
+            &FixedEmbedder { vec: fresh },
+            "p",
+            false,
+        )
+        .await
+        .unwrap();
         assert_eq!(report.read, 1, "only project p's memory is in scope");
 
         let other_hits = store.search("other", &seed, 1, None).await.unwrap();
@@ -793,7 +813,7 @@ mod tests {
     #[tokio::test]
     async fn reembed_in_place_on_an_empty_store_is_a_no_op() {
         let store = InMemorySemanticMemoryStore::new();
-        let report = reembed_memories_in_place(&store, &ErrEmbedder, "p", false)
+        let report = reembed_memories_in_place(None, &store, &ErrEmbedder, "p", false)
             .await
             .unwrap();
         assert_eq!(report, MigrationReport::default());
@@ -826,7 +846,7 @@ mod tests {
             vec: vec![0.5, 0.5],
         };
 
-        let store_driven = reembed_memories_in_place(&store, &emb, "p", false)
+        let store_driven = reembed_memories_in_place(None, &store, &emb, "p", false)
             .await
             .unwrap();
         assert_eq!(
@@ -995,6 +1015,133 @@ mod tests {
             second.upserted, 0,
             "a nested topic must match its stored title, or it re-embeds forever: {second:?}"
         );
+    }
+
+    // --- reembed_memories_in_place: a topic whose file changed outside the memory tool ---
+
+    fn topic_point(title: &str, bucket: &str, content: &str) -> SemanticMemory {
+        SemanticMemory {
+            project_id: "p".into(),
+            bucket: bucket.into(),
+            title: title.into(),
+            content: content.into(),
+            anchors: vec![MemoryAnchor {
+                path: "src/lib.rs".into(),
+            }],
+            created_at: "2026-01-01".into(),
+            updated_at: "2026-01-01".into(),
+        }
+    }
+
+    /// A git merge or pull changes the file and never the point, so recall answers with the old
+    /// text. The refreshed row keeps its identity: same id, same anchors, same `created_at`.
+    #[tokio::test]
+    async fn reembed_in_place_takes_the_text_of_a_file_that_changed_through_git() {
+        let (_d, disk) = disk_with(&[("gotchas", "the merged text")]);
+        let store = InMemorySemanticMemoryStore::new();
+        let old = topic_point("gotchas", crate::memory::TOPIC_BUCKET, "the old text");
+        store.upsert(&old, &[1.0, 0.0]).await.unwrap();
+
+        let r = reembed_memories_in_place(
+            Some(&disk),
+            &store,
+            &FixedEmbedder {
+                vec: vec![0.0, 1.0],
+            },
+            "p",
+            false,
+        )
+        .await
+        .unwrap();
+
+        assert_eq!((r.read, r.upserted, r.refreshed), (1, 1, 1), "{r:?}");
+        let all = store.list("p", MemoryFilter::default()).await.unwrap();
+        assert_eq!(all.len(), 1);
+        assert_eq!(all[0].id, old.point_id());
+        assert_eq!(all[0].memory.content.trim_end(), "the merged text");
+        assert_eq!(all[0].memory.anchors.len(), 1, "anchors are kept");
+        assert_eq!(all[0].memory.created_at, "2026-01-01");
+        assert_ne!(all[0].memory.updated_at, "2026-01-01");
+    }
+
+    /// The dry run is how an operator learns how many texts are old, so it counts them and
+    /// writes nothing.
+    #[tokio::test]
+    async fn reembed_in_place_dry_run_counts_the_old_texts_and_keeps_them() {
+        let (_d, disk) = disk_with(&[("gotchas", "the merged text"), ("same", "equal")]);
+        let store = InMemorySemanticMemoryStore::new();
+        for (t, c) in [("gotchas", "the old text"), ("same", "equal")] {
+            let p = topic_point(t, crate::memory::TOPIC_BUCKET, c);
+            store.upsert(&p, &[1.0, 0.0]).await.unwrap();
+        }
+
+        let r = reembed_memories_in_place(Some(&disk), &store, &ErrEmbedder, "p", true)
+            .await
+            .unwrap();
+
+        assert_eq!((r.read, r.upserted, r.refreshed), (2, 2, 1), "{r:?}");
+        let all = store.list("p", MemoryFilter::default()).await.unwrap();
+        assert!(all.iter().any(|h| h.memory.content == "the old text"));
+    }
+
+    /// Three rows that no file may overwrite: a memory of another bucket that shares a topic's
+    /// name, a topic whose file is gone, and a topic whose only difference is the end-of-file
+    /// newline.
+    #[tokio::test]
+    async fn reembed_in_place_keeps_a_text_that_no_newer_file_holds() {
+        let (_d, disk) = disk_with(&[("gotchas", "file text"), ("newline", "equal\n")]);
+        let store = InMemorySemanticMemoryStore::new();
+        for (t, b, c) in [
+            ("gotchas", "preferences", "a preference"),
+            ("deleted", crate::memory::TOPIC_BUCKET, "no file"),
+            ("newline", crate::memory::TOPIC_BUCKET, "equal"),
+        ] {
+            store
+                .upsert(&topic_point(t, b, c), &[1.0, 0.0])
+                .await
+                .unwrap();
+        }
+
+        let r = reembed_memories_in_place(
+            Some(&disk),
+            &store,
+            &FixedEmbedder {
+                vec: vec![0.0, 1.0],
+            },
+            "p",
+            false,
+        )
+        .await
+        .unwrap();
+
+        assert_eq!((r.upserted, r.refreshed), (3, 0), "{r:?}");
+        let mut texts: Vec<String> = store
+            .list("p", MemoryFilter::default())
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|h| h.memory.content)
+            .collect();
+        texts.sort();
+        assert_eq!(texts, ["a preference", "equal", "no file"]);
+    }
+
+    /// A failed embed keeps the whole old row. New text beside the old vector would match the
+    /// wrong queries and no longer look old.
+    #[tokio::test]
+    async fn reembed_in_place_keeps_the_old_text_when_the_new_one_cannot_be_embedded() {
+        let (_d, disk) = disk_with(&[("gotchas", "the merged text")]);
+        let store = InMemorySemanticMemoryStore::new();
+        let old = topic_point("gotchas", crate::memory::TOPIC_BUCKET, "the old text");
+        store.upsert(&old, &[1.0, 0.0]).await.unwrap();
+
+        let r = reembed_memories_in_place(Some(&disk), &store, &ErrEmbedder, "p", false)
+            .await
+            .unwrap();
+
+        assert_eq!((r.upserted, r.skipped, r.refreshed), (0, 1, 0), "{r:?}");
+        let all = store.list("p", MemoryFilter::default()).await.unwrap();
+        assert_eq!(all[0].memory.content, "the old text");
     }
 
     // --- HttpMigrationEmbedder segments, like the tool path does ---

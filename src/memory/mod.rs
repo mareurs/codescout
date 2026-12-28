@@ -615,6 +615,10 @@ pub struct MemoryIntegrity {
     /// A point whose markdown is gone — a stale row `recall` can still return.
     pub orphan_count: usize,
     pub orphan_sample: Vec<String>,
+    /// A point that holds another text than its file, so recall answers with the old one. `None`:
+    /// not compared.
+    pub stale_count: Option<usize>,
+    pub stale_sample: Vec<String>,
 }
 
 /// How many names to name. Enough to act on, short enough to read.
@@ -635,7 +639,27 @@ const MEMORY_INTEGRITY_SAMPLE: usize = 20;
 /// could ever clear, on a report meant to be checked routinely.
 pub const TOPIC_BUCKET: &str = "structured";
 
+/// The text of a topic's file when its point `stored` holds another one; `None` when they agree,
+/// when the topic has no readable file, and for a memory of another bucket, which has no file.
+///
+/// `cross_embed_memory` writes the point only on a `memory` write. A file that git changes (a
+/// merge, a pull, a checkout) leaves the point with the old text, and the names still agree. The
+/// end of the file is not compared: an editor may add a newline there.
+pub fn newer_file_text(
+    disk: &MemoryStore,
+    stored: &crate::retrieval::memory_payload::SemanticMemory,
+) -> Option<String> {
+    if stored.bucket != TOPIC_BUCKET {
+        return None;
+    }
+    let text = disk.read(&stored.title).ok().flatten()?;
+    (text.trim_end() != stored.content.trim_end()).then_some(text)
+}
+
 /// Compare the memories on disk against the points in the semantic store.
+///
+/// `disk` holds the files of `topics` and turns on the comparison of the texts
+/// ([`newer_file_text`]). Pass `None` where one name can have two files (a linked worktree).
 ///
 /// **Why the store alone cannot answer this.** `cross_embed_memory` is best-effort and
 /// non-fatal (`src/tools/memory/mod.rs:871-877`): a failed embed logs a warning, the
@@ -663,6 +687,7 @@ pub const TOPIC_BUCKET: &str = "structured";
 pub async fn verify_memory_coverage(
     topics: &[String],
     memory: &checkout::CheckoutMemory,
+    disk: Option<&MemoryStore>,
 ) -> Result<MemoryIntegrity> {
     use std::collections::BTreeSet;
 
@@ -684,6 +709,15 @@ pub async fn verify_memory_coverage(
         .map(|s| (*s).to_string())
         .collect();
 
+    let stale: Option<Vec<String>> = disk.map(|disk| {
+        hits.iter()
+            .filter(|h| newer_file_text(disk, &h.memory).is_some())
+            .map(|h| h.memory.title.clone())
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect()
+    });
+
     Ok(MemoryIntegrity {
         on_disk: expected.len(),
         in_store: stored.len(),
@@ -691,6 +725,12 @@ pub async fn verify_memory_coverage(
         missing_sample: missing.into_iter().take(MEMORY_INTEGRITY_SAMPLE).collect(),
         orphan_count: orphans.len(),
         orphan_sample: orphans.into_iter().take(MEMORY_INTEGRITY_SAMPLE).collect(),
+        stale_count: stale.as_ref().map(Vec::len),
+        stale_sample: stale
+            .unwrap_or_default()
+            .into_iter()
+            .take(MEMORY_INTEGRITY_SAMPLE)
+            .collect(),
     })
 }
 
@@ -1906,7 +1946,7 @@ mod tests {
         let store = store_with("p", &["shared", "orphaned"]).await;
         let topics = vec!["shared".to_string(), "lost".to_string()];
 
-        let m = verify_memory_coverage(&topics, &view(&store))
+        let m = verify_memory_coverage(&topics, &view(&store), None)
             .await
             .unwrap();
 
@@ -1929,7 +1969,7 @@ mod tests {
         let store = store_with("p", &["infra/friction-measurement"]).await;
         let topics = vec!["infra/friction-measurement".to_string()];
 
-        let m = verify_memory_coverage(&topics, &view(&store))
+        let m = verify_memory_coverage(&topics, &view(&store), None)
             .await
             .unwrap();
 
@@ -1946,7 +1986,7 @@ mod tests {
         let store = store_with("other-project", &["gotchas"]).await;
         let topics = vec!["gotchas".to_string()];
 
-        let m = verify_memory_coverage(&topics, &view(&store))
+        let m = verify_memory_coverage(&topics, &view(&store), None)
             .await
             .unwrap();
 
@@ -1959,7 +1999,7 @@ mod tests {
         let store = store_with("p", &["a", "b"]).await;
         let topics = vec!["a".to_string(), "b".to_string()];
 
-        let m = verify_memory_coverage(&topics, &view(&store))
+        let m = verify_memory_coverage(&topics, &view(&store), None)
             .await
             .unwrap();
 
@@ -1974,7 +2014,7 @@ mod tests {
         let store = store_with("p", &[]).await;
         let topics: Vec<String> = (0..35).map(|i| format!("topic-{i:02}")).collect();
 
-        let m = verify_memory_coverage(&topics, &view(&store))
+        let m = verify_memory_coverage(&topics, &view(&store), None)
             .await
             .unwrap();
 
@@ -2011,7 +2051,7 @@ mod tests {
             store.upsert(&m, &[0.1, 0.2, 0.3]).await.unwrap();
         }
 
-        let m = verify_memory_coverage(&["gotchas".to_string()], &view(&store))
+        let m = verify_memory_coverage(&["gotchas".to_string()], &view(&store), None)
             .await
             .unwrap();
 
@@ -2021,5 +2061,29 @@ mod tests {
             "a store-only memory in another bucket is not an orphan: {m:?}"
         );
         assert_eq!(m.missing_count, 0);
+    }
+
+    /// The names agree on both sides after a git merge changed a file, so only a comparison of
+    /// the texts sees that recall answers with the old one.
+    #[tokio::test]
+    async fn coverage_names_the_topics_whose_point_holds_another_text_than_the_file() {
+        let store = store_with("p", &["merged", "same"]).await;
+        let (_dir, disk) = make_store();
+        disk.write("merged", "newer text").unwrap();
+        disk.write("same", "content of same\n").unwrap();
+        let topics = disk.list().unwrap();
+
+        let m = verify_memory_coverage(&topics, &view(&store), Some(&disk))
+            .await
+            .unwrap();
+
+        assert_eq!((m.missing_count, m.orphan_count), (0, 0), "{m:?}");
+        assert_eq!(m.stale_count, Some(1), "{m:?}");
+        assert_eq!(m.stale_sample, ["merged"]);
+
+        let not_compared = verify_memory_coverage(&topics, &view(&store), None)
+            .await
+            .unwrap();
+        assert_eq!(not_compared.stale_count, None);
     }
 }

@@ -1059,6 +1059,7 @@ mod tests {
         let old_vectors = f.vectors();
         let store = SqliteVecSemanticMemoryStore::at(f.dir.path().to_path_buf());
         let report = crate::migrate::memories::reembed_memories_in_place(
+            None,
             &store,
             &Model::good(),
             "fixture",
