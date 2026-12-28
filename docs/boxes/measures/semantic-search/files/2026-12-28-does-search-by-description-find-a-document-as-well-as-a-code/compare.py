@@ -36,6 +36,9 @@ def ask(m, q, pid, docs, limit):
     text = r["content"][0]["text"]
     body = json.loads(text)
     size = len(text.encode())
+    if "No chunks are indexed" in text:
+        # A build without `--features server-stack` reads the sqlite store, not the Qdrant index.
+        sys.exit(f"NOT A MEASURE: {pid or 'the project'} has no index in the store of this build: {text[:300]}")
     if "results" in body:
         return [(x["file_path"], x["start_line"]) for x in body["results"]], ms, size, size
     if not body.get("output_id"):
