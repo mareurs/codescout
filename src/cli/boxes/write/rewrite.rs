@@ -6276,6 +6276,130 @@ mod tests {
         );
     }
 
+    /// A door of the caller session `me`, where every session is live: a claim of another session
+    /// holds.
+    struct AsMe<'a>(LibrarianDoor<'a>);
+
+    #[async_trait::async_trait]
+    impl DocDoor for AsMe<'_> {
+        async fn call(&self, input: Value) -> Result<Value> {
+            self.0.call(input).await
+        }
+        fn root(&self) -> &std::path::Path {
+            self.0.root()
+        }
+        fn overlay_context(&self) -> Option<crate::librarian::kg::overlay::OverlayContext> {
+            Some(caller("me"))
+        }
+    }
+
+    fn caller(session: &str) -> crate::librarian::kg::overlay::OverlayContext {
+        use crate::librarian::kg::overlay::{OverlayContext, OverlayLiveness};
+        OverlayContext::new(
+            None,
+            Some(session.to_string()),
+            std::sync::Arc::new(|_: &str| OverlayLiveness::Live),
+            chrono::Utc::now().timestamp(),
+        )
+    }
+
+    /// The session and the title of the claim on `lock-wait`, if one is held.
+    fn lock_wait_claim(door: &AsMe) -> Option<(String, String)> {
+        crate::librarian::kg::overlay::find_active_claim_readonly(
+            door.root(),
+            "2026-11-01-lock-wait",
+            &caller("me"),
+        )
+        .map(|c| (c.session_id, c.title))
+    }
+
+    /// The readme of the box `k` with the status `taken`.
+    fn taken_readme() -> String {
+        working_readme("").replace("working: open", "working: open, taken: open")
+    }
+
+    const TAKE: [&str; 9] = [
+        "lock", "--status", "taken", "--title", "Held", "--old", "main", "--new", "new",
+    ];
+
+    // mutation: a call that holds both halves does not ask who holds the claim.
+    #[tokio::test]
+    async fn edit_of_both_halves_does_not_take_an_entry_that_a_peer_holds() {
+        use super::super::super::door::worktree_testkit::snapshot;
+        let s = two_entries(&taken_readme(), &[]);
+        let door = AsMe(LibrarianDoor::new(&s.ctx).unwrap());
+        crate::librarian::kg::overlay::upsert_claim(
+            door.root(),
+            "2026-11-01-lock-wait",
+            "k/k",
+            "Lock wait",
+            &caller("peer"),
+        )
+        .unwrap();
+        let held = Some(("peer".to_string(), "Lock wait".to_string()));
+        assert_eq!(lock_wait_claim(&door), held);
+        let before = snapshot(door.root());
+
+        let out = noted_through(&door, RewriteVerb::Edit, &TAKE, "", false).await;
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(
+            out.stdout.contains("is already taken by live session"),
+            "{out:?}"
+        );
+        assert_eq!(snapshot(door.root()), before, "nothing written");
+        assert_eq!(lock_wait_claim(&door), held);
+    }
+
+    // mutation: a call that holds both halves writes no claim for a take, or keeps the claim of a
+    // release.
+    #[tokio::test]
+    async fn edit_of_both_halves_writes_and_removes_the_claim() {
+        let s = two_entries(&taken_readme(), &[]);
+        let door = AsMe(LibrarianDoor::new(&s.ctx).unwrap());
+
+        let out = noted_through(&door, RewriteVerb::Edit, &TAKE, "", false).await;
+        assert_eq!(out.code, 0, "{out:?}");
+        assert_eq!(
+            lock_wait_claim(&door),
+            Some(("me".to_string(), "Held".to_string()))
+        );
+
+        let release = ["held", "--status", "open", "--old", "new", "--new", "freed"];
+        let out = noted_through(&door, RewriteVerb::Edit, &release, "", false).await;
+        assert_eq!(out.code, 0, "{out:?}");
+        assert_eq!(lock_wait_claim(&door), None);
+    }
+
+    // mutation: the body of a call that holds both halves is taken from a read that was cut, and the
+    // lines past the cut are lost.
+    #[tokio::test]
+    async fn edit_of_both_halves_of_a_long_entry_is_refused_and_loses_no_line() {
+        use super::super::super::door::worktree_testkit::LOCK_WAIT_TEXT;
+        let s = two_entries(&working_readme(""), &[]);
+        let door = LibrarianDoor::new(&s.ctx).unwrap();
+        let lines: String = (1..=600).map(|n| format!("line {n}\n")).collect();
+        let at = door
+            .root()
+            .join(super::super::super::door::worktree_testkit::LOCK_WAIT);
+        std::fs::write(&at, LOCK_WAIT_TEXT.replace("main body\n", &lines)).unwrap();
+
+        assert_edit_refused_unchanged(
+            &door,
+            &[
+                "lock",
+                "--title",
+                "T",
+                "--old",
+                "line 3\n",
+                "--new",
+                "line three\n",
+            ],
+            "",
+            "is longer than `doc` returns in one read",
+        )
+        .await;
+    }
+
     // mutation: a git-ignored entry takes only one half of a call that holds both, or writes one
     // half before the other is refused.
     #[tokio::test]
