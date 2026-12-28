@@ -1,0 +1,69 @@
+2026-11-28..2026-12-27 Europe/Bucharest: 1952 jobs; polled 188/1952 = 10% in 87 s.
+
+By model
+   5.5: claude-opus-5-5 28/261 = 11% in 19 s.; claude-sonnet-5-5 92/1495 = 6% in 70 s.
+   5.6: claude-opus-5-6 53/146 = 36% in 7 s.; claude-sonnet-5-6 15/43 = 35% in 4 s.
+   other: claude-fable-5-2 0/7 = 0% in 1 s.
+
+By week (Monday)
+   2026-11-23: 5.5 18/269 = 7% in 17 s.
+   2026-11-30: 5.5 17/326 = 5% in 18 s.
+   2026-12-07: 5.5 25/278 = 9% in 22 s.; other 0/4 = 0% in 1 s.
+   2026-12-14: 5.5 49/798 = 6% in 27 s.; other 0/3 = 0% in 1 s.
+   2026-12-21: 5.5 11/85 = 13% in 6 s.; 5.6 68/189 = 36% in 11 s.
+
+Whole period, a comparison added after the first results: 5.6 minus 5.5: +29 points, 95% over sessions +18 to +44
+   5.5: 120/1756 = 7% in 77 s.
+      waited 28/1756 = 1.6%; only read 92/1756 = 5.2%; made another call before the wake 297/1756 = 16.9%
+      sessions that polled 45/77; polled share without any one session 6.3 to 7.0%; 95% over sessions 5.3 to 8.4%
+   5.6: 68/189 = 36% in 11 s.
+      waited 33/189 = 17.5%; only read 35/189 = 18.5%; made another call before the wake 110/189 = 58.2%
+      sessions that polled 9/11; polled share without any one session 33.3 to 39.7%; 95% over sessions 25.3 to 49.4%
+
+Since the first 5.6 start (2026-12-21): 5.6 minus 5.5: +23 points, 95% over sessions -11 to +45
+   5.5: 2/16 = 12% in 2 s.
+   5.6: 68/189 = 36% in 11 s.
+
+   by model
+   5.5: claude-opus-5-5 2/5 = 40% in 1 s.; claude-sonnet-5-5 0/11 = 0% in 1 s.
+   5.6: claude-opus-5-6 53/146 = 36% in 7 s.; claude-sonnet-5-6 15/43 = 35% in 4 s.
+
+   by version
+   2.1.353: 5.5 2/16 = 12% in 2 s.
+   2.1.354: 5.6 0/1 = 0% in 1 s.
+   2.1.355: 5.6 13/26 = 50% in 2 s.
+   2.1.357: 5.6 7/22 = 32% in 2 s.
+   2.1.358: 5.6 48/140 = 34% in 6 s.
+
+   by time to the first wake
+   1 to 5 min: 5.5 1/3 = 33% in 2 s.; 5.6 12/32 = 38% in 9 s.
+   15 min or more: 5.5 1/7 = 14% in 2 s.; 5.6 34/89 = 38% in 11 s.
+   5 to 15 min: 5.5 0/2 = 0% in 2 s.; 5.6 20/53 = 38% in 8 s.
+   no wake: 5.6 1/1 = 100% in 1 s.
+   under 1 min: 5.5 0/4 = 0% in 1 s.; 5.6 1/14 = 7% in 6 s.
+
+   sessions that started jobs with both, whole period: 1
+   all: 5.5 1/14 = 7% in 1 s.; 5.6 0/1 = 0% in 1 s.
+
+Versions, 5.5 models, whole period
+   2.1.332: 5.5 23/344 = 7% in 19 s.
+   2.1.333: 5.5 3/52 = 6% in 3 s.
+   2.1.334: 5.5 3/36 = 8% in 3 s.
+   2.1.335: 5.5 1/105 = 1% in 3 s.
+   2.1.336: 5.5 0/5 = 0% in 2 s.
+   2.1.337: 5.5 15/91 = 16% in 6 s.
+   2.1.339: 5.5 5/88 = 6% in 5 s.
+   2.1.340: 5.5 0/17 = 0% in 2 s.
+   2.1.345: 5.5 1/13 = 8% in 3 s.
+   2.1.346: 5.5 24/417 = 6% in 21 s.
+   2.1.347: 5.5 9/93 = 10% in 5 s.
+   2.1.348: 5.5 0/28 = 0% in 2 s.
+   2.1.351: 5.5 5/154 = 3% in 4 s.
+   2.1.352: 5.5 6/80 = 8% in 3 s.
+   2.1.353: 5.5 25/233 = 11% in 7 s.
+
+After "still running": 106 jobs, 220 such wakes
+   all: end wake came 93/106 = 87.7%; per wake: no read 9, one 190, more 21; a wait after it 18/220 = 8.2%; jobs with a second read or a wait 33/106 = 31.1%
+   5.5: end wake came 50/62 = 80.6%; per wake: no read 9, one 124, more 8; a wait after it 12/141 = 8.5%; jobs with a second read or a wait 18/62 = 29.0%
+   5.6: end wake came 43/44 = 97.7%; per wake: no read 0, one 66, more 13; a wait after it 6/79 = 7.6%; jobs with a second read or a wait 15/44 = 34.1%
+   jobs with a "still running" wake that no read followed: 9; end wake came all the same: 0

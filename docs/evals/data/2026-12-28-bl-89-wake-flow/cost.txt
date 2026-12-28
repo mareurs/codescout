@@ -1,0 +1,10 @@
+
+== 2026-12-14..2026-12-19 Europe/Bucharest, main sessions; sleep written in the polls: 7 min
+   all: requests 12808/12808 = 100.0%; output 8656713/8656713 = 100.0%; cache read 2541877388/2541877388 = 100.0%; cache write 34037244/34037244 = 100.0%
+   any poll: requests 42/12808 = 0.3%; output 16748/8656713 = 0.2%; cache read 9082196/2541877388 = 0.4%; cache write 43474/34037244 = 0.1%
+   only polls: requests 36/12808 = 0.3%; output 11541/8656713 = 0.1%; cache read 7841206/2541877388 = 0.3%; cache write 30652/34037244 = 0.1%
+
+== 2026-12-21..2026-12-26 Europe/Bucharest, main sessions; sleep written in the polls: 19 min
+   all: requests 3057/3057 = 100.0%; output 2155690/2155690 = 100.0%; cache read 535710901/535710901 = 100.0%; cache write 11697259/11697259 = 100.0%
+   any poll: requests 109/3057 = 3.6%; output 102142/2155690 = 4.7%; cache read 22434106/535710901 = 4.2%; cache write 278471/11697259 = 2.4%
+   only polls: requests 62/3057 = 2.0%; output 47820/2155690 = 2.2%; cache read 12931120/535710901 = 2.4%; cache write 110718/11697259 = 0.9%

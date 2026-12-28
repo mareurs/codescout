@@ -90,6 +90,23 @@ What the measurement does not show:
 
 I closed the entry as `mitigated`, not `fixed`, for these reasons: the polling rate fell and did not reach zero, no test guards the behaviour, and the cause of the no-wake starts is open.
 
+## Measurement 2026-12-28 — the close rule is not met for Dec 21..26
+
+Method, tables and limits: `docs/evals/2026-12-28-bl-89-wake-flow.md`. Main sessions, paired starts, days in Europe/Bucharest.
+
+| | Dec 14..19 | Dec 21..26 |
+|---|---|---|
+| Paired starts | 727 | 208 |
+| Clean flow, original measure | 89.3% | 61.1% |
+| First read within 3 calls, per 523 starts | 22.3 | 52.8 |
+| Clean flow, all wakes counted | 92.7% | 69.2% |
+| No wake, original measure | 7.2% | 21.6% |
+| No wake, all wakes counted | 2.1% | 0.5% |
+
+- **Most starts "with no wake" had one.** A wake that reaches a working agent is stored as a `queued_command` attachment, which the old scripts do not read: 37 of 52 and 44 of 45. This corrects "the no-wake cause is still unknown" above for these windows. The older windows were not read again.
+- **Polling rose again in the second window.** The cause is not known, and 13 sessions are too few to call it worse than the November baseline.
+- The status stays `mitigated`. The open work is the queue entry BL-89.
+
 ## Closed
 
 Re-measured 2026-12-20 with the baseline scripts: clean flow 71.7% to 87.4% (3155 starts) and 85.8% (1089 starts); first reads within 3 calls 47 to 28 and 25 per 523 starts. The close rule of this entry is met. Mitigated, not fixed: about 7% of starts are still read before the wake, no test guards it, the no-wake cause is open. See the Measurement section.
