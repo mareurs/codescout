@@ -1,0 +1,45 @@
+{
+  "version": "docs-1",
+  "note": "Each question is answered by one Markdown file. The files were fixed from the file tree and their own text before any search ran with these questions. A question avoids the words of the title and of the file name. Never edit a question after a result; add one.",
+  "workspaces": [
+    {
+      "name": "codescout",
+      "root": "{repo}",
+      "project_id": null,
+      "questions": [
+        {"q": "git says the directory is not empty because a language server still holds it", "expected": ["docs/conventions/removing-a-worktree.md"]},
+        {"q": "what to restore after pulling the repository onto a laptop that never built it", "expected": ["docs/conventions/cross-machine-catalog-resume.md"]},
+        {"q": "build the text embedding server from source so that SPLADE uses a Radeon card", "expected": ["docs/manual/src/concepts/sparse-amd.md"]},
+        {"q": "why a long command result comes back as a short summary and an @ handle", "expected": ["docs/manual/src/concepts/output-buffers.md"]},
+        {"q": "how long an unused language server stays alive before it is shut down to free memory", "expected": ["docs/manual/src/concepts/lsp-idle-ttl.md"]},
+        {"q": "recompute stored memory embeddings after a change of model, working on a backup first", "expected": ["docs/conventions/sqlite-memory-vector-rebuild.md"]}
+      ]
+    },
+    {
+      "name": "eduplanner-ui",
+      "root": "{mirela}",
+      "project_id": "eduplanner-ui",
+      "questions": [
+        {"q": "does the automatic planner move a class that I dragged by hand to another hour", "expected": ["eduplanner-ui/docs/content/help/scheduling/pinned-lessons.md"]},
+        {"q": "classes that run past closing time disappeared from the grid without notice", "expected": ["eduplanner-ui/docs/adr/calendar/ADR-0017-overflow-lesson-warning-indicators.md"]},
+        {"q": "which initial password does a teacher get for the phone app", "expected": ["eduplanner-ui/docs/guides/admin-mobile-account-creation.md"]},
+        {"q": "why we left HSL for a perceptually uniform way to give each discipline its own hue", "expected": ["eduplanner-ui/docs/adr/design-system/ADR-0010-oklch-subject-color-system.md"]},
+        {"q": "how many students fit: desks, lab workstations and fire safety limits", "expected": ["eduplanner-ui/docs/content/help/rooms/capacity-types.md"]},
+        {"q": "two hook instances in React strict mode each believed that they owned the running optimization", "expected": ["eduplanner-ui/docs/adr/architecture/ADR-0022-single-solver-lock.md"]}
+      ]
+    },
+    {
+      "name": "eduplanner-mobile",
+      "root": "{mirela}",
+      "project_id": "eduplanner-mobile",
+      "questions": [
+        {"q": "which vibration strength to use for a tap on an arrow or a list item", "expected": ["eduplanner-mobile/docs/haptic-feedback-guide.md"]},
+        {"q": "url formats that open a given screen from a push notification", "expected": ["eduplanner-mobile/docs/deep-linking-guide.md"]},
+        {"q": "steps to publish a new version on Google Play and in TestFlight", "expected": ["eduplanner-mobile/docs/runbooks/store-release.md"]},
+        {"q": "students see only what was published while teachers also see what they must approve", "expected": ["eduplanner-mobile/docs/lesson-visibility-guide.md"]},
+        {"q": "inactive tab icons were nearly invisible and failed WCAG AA", "expected": ["eduplanner-mobile/agents/ui-ux-expert/contrast-audit-report.md"]},
+        {"q": "try the app on a real phone with a throwaway copy of the school database", "expected": ["eduplanner-mobile/docs/runbooks/local-backend-device-test.md"]}
+      ]
+    }
+  ]
+}
