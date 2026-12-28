@@ -2334,52 +2334,169 @@ fn leading_name(text: &str) -> &str {
 ///
 /// **Scoped by what is wrong, not by what looks similar:**
 ///
-/// - The loop keyword must START a command (`while`/`until` after `;`, `&`, `|`, `(`, `{` or a
-///   newline), so `echo while; pgrep -f x` is not a loop.
+/// - The `pgrep` invocation must sit INSIDE the condition or body of a `while` or `until`
+///   statement (parsed via `tree-sitter-bash`). A `pgrep` before a `while`, after its matching
+///   `done`, piped into or out of a `while`, redirected into a `while` (`done < <(pgrep …)`),
+///   inside a finite `for` loop, or inside a heredoc, comment, or quoted string is not flagged.
+///   Nested `for`/`select`/`while`/`until` … `done` loops keep an enclosing `while`/`until`
+///   open until its own `done`.
 /// - Only a full-command-line match is flagged: `-f`, a flag cluster holding `f` (`-af`), or
 ///   `--full`. Plain `pgrep name` matches process names and does not see the shell.
 /// - `-x` / `--exact` is skipped: the shell's line is the whole command, so an exact match
 ///   against a shorter pattern cannot hit it.
-/// - A clause with a bracket class, a variable or a substitution is skipped: the pattern text
+/// - A pattern with a bracket class, a variable or a substitution is skipped: the pattern text
 ///   is then not what the shell's command line holds.
-/// - Heredoc bodies are stripped first: a script written to a file is not run here.
 ///
 /// 29 `run_command` calls in `usage.db` ran such a loop; 15 ran 25 s or longer, the mean was
 /// 615 s and the longest 3,000 s (FR-14, `docs/trackers/frictions/`).
 pub fn self_matching_pgrep_loop(command: &str) -> Option<String> {
-    static LOOP_START: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
-    static PGREP: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
-    let loop_start = LOOP_START.get_or_init(|| {
-        Regex::new(r"(?:^|[;&|({\n])\s*(?:while|until)\s").expect("LOOP_START regex compiles")
-    });
-    let pgrep = PGREP.get_or_init(|| Regex::new(r"\bpgrep\b").expect("PGREP regex compiles"));
+    if !command.contains("pgrep") || (!command.contains("while") && !command.contains("until")) {
+        return None;
+    }
 
-    let stripped = strip_heredoc_bodies(command);
-    let s: &str = stripped.as_ref();
-    let loop_at = loop_start.find(s)?.start();
+    let mut parser = tree_sitter::Parser::new();
+    parser
+        .set_language(&tree_sitter_bash::LANGUAGE.into())
+        .ok()?;
+    let tree = parser.parse(command, None)?;
 
-    for found in pgrep.find_iter(s) {
-        if found.start() < loop_at {
-            continue;
+    let mut stack = vec![(tree.root_node(), false)];
+    while let Some((node, in_wait_loop)) = stack.pop() {
+        if in_wait_loop && node.kind() == "command" {
+            if let Some(clause) = self_matching_pgrep_command(node, command) {
+                return Some(clause);
+            }
         }
-        let rest = &s[found.start()..];
-        let end = rest.find([';', '&', '|', '\n', ')']).unwrap_or(rest.len());
-        let clause = rest[..end].trim();
-        if clause.contains(['[', '$', '`']) {
-            continue;
-        }
-        let tokens: Vec<&str> = clause.split_whitespace().skip(1).collect();
-        let short = |t: &&str, letter: char| {
-            t.starts_with('-') && !t.starts_with("--") && t.contains(letter)
-        };
-        let full = tokens.iter().any(|t| *t == "--full" || short(t, 'f'));
-        let exact = tokens.iter().any(|t| *t == "--exact" || short(t, 'x'));
-        let has_pattern = tokens.iter().any(|t| !t.starts_with('-'));
-        if full && !exact && has_pattern {
-            return Some(clause.chars().take(60).collect());
+        let child_in_wait_loop = in_wait_loop || node.kind() == "while_statement";
+        let mut cursor = node.walk();
+        let children: Vec<_> = node.children(&mut cursor).collect();
+        for child in children.into_iter().rev() {
+            stack.push((child, child_in_wait_loop));
         }
     }
     None
+}
+
+/// If `node` (a `tree-sitter-bash` `command` node inside a `while`/`until` loop) invokes `pgrep`
+/// with `-f`/`--full` (and not `-x`/`--exact`) on a literal pattern with no bracket class,
+/// variable or command substitution, returns the `pgrep …` clause (up to 60 chars).
+fn self_matching_pgrep_command(node: tree_sitter::Node<'_>, src: &str) -> Option<String> {
+    let name = node.child_by_field_name("name")?;
+    let mut words = vec![name];
+    let mut cursor = node.walk();
+    for arg in node.children_by_field_name("argument", &mut cursor) {
+        words.push(arg);
+    }
+
+    let unquoted: Vec<String> = words
+        .iter()
+        .map(|w| unquote_shell_word(&src[w.byte_range()]))
+        .collect();
+    let head_idx = producer_index(&unquoted);
+    let head = unquoted.get(head_idx)?;
+    if head.rsplit(['/', '\\']).next() != Some("pgrep") {
+        return None;
+    }
+
+    let mut full = false;
+    let mut exact = false;
+    let mut has_pattern = false;
+    let mut pattern_escaped_or_dynamic = false;
+    let mut after_double_dash = false;
+    let mut i = head_idx + 1;
+    while i < words.len() {
+        let raw = &src[words[i].byte_range()];
+        let tok = unquoted[i].as_str();
+        if !after_double_dash && tok == "--" {
+            after_double_dash = true;
+            i += 1;
+            continue;
+        }
+        if !after_double_dash && tok.starts_with("--") {
+            if tok == "--full" {
+                full = true;
+            } else if tok == "--exact" {
+                exact = true;
+            } else if pgrep_long_option_takes_value(tok) {
+                i += 2;
+                continue;
+            }
+            i += 1;
+            continue;
+        }
+        if !after_double_dash && tok.starts_with('-') && tok.len() > 1 {
+            let mut takes_next = false;
+            let mut chars = tok[1..].chars();
+            while let Some(ch) = chars.next() {
+                match ch {
+                    'f' => full = true,
+                    'x' => exact = true,
+                    c if pgrep_short_option_takes_value(c) => {
+                        if chars.as_str().is_empty() {
+                            takes_next = true;
+                        }
+                        break;
+                    }
+                    _ => {}
+                }
+            }
+            i += if takes_next { 2 } else { 1 };
+            continue;
+        }
+        has_pattern = true;
+        if raw.contains(['[', '$', '`']) {
+            pattern_escaped_or_dynamic = true;
+        }
+        i += 1;
+    }
+
+    if full && !exact && has_pattern && !pattern_escaped_or_dynamic {
+        let start = words[head_idx].start_byte();
+        let end = words.last().map_or(start, |w| w.end_byte());
+        return Some(src[start..end].trim().chars().take(60).collect());
+    }
+    None
+}
+
+/// Remove shell quotes/escapes from a single `tree-sitter-bash` word slice.
+fn unquote_shell_word(raw: &str) -> String {
+    match crate::platform::posix_tokenize(raw) {
+        Ok(mut parts) if parts.len() == 1 => parts.remove(0),
+        Ok(parts) if parts.is_empty() => String::new(),
+        _ => raw.to_string(),
+    }
+}
+
+/// Short `pgrep` options that consume the remainder of the cluster or the next argument as a value.
+fn pgrep_short_option_takes_value(ch: char) -> bool {
+    matches!(
+        ch,
+        'd' | 'F' | 'g' | 'G' | 'O' | 'p' | 'P' | 'r' | 's' | 't' | 'u' | 'U'
+    )
+}
+
+/// Long `pgrep` options (without `=`) that consume the next argument as a value.
+fn pgrep_long_option_takes_value(opt: &str) -> bool {
+    matches!(
+        opt,
+        "--delimiter"
+            | "--pidfile"
+            | "--pgroup"
+            | "--group"
+            | "--older"
+            | "--pid"
+            | "--parent"
+            | "--runstates"
+            | "--session"
+            | "--signal"
+            | "--terminal"
+            | "--euid"
+            | "--uid"
+            | "--cgroup"
+            | "--ns"
+            | "--nslist"
+            | "--env"
+    )
 }
 
 /// Split a command into independently-piped segments at top-level `;`, `&&`, `||`.
@@ -5761,9 +5878,42 @@ mod tests {
             "while pgrep -f \"cargo test --lib\"; do sleep 10; done",
             "until ! pgrep -af eval_run >/dev/null 2>&1; do sleep 5; done",
             "while [ -n \"$(pgrep -f foo)\" ]; do sleep 1; done",
+            "while [[ -n $(pgrep -f foo) ]]; do sleep 1; done",
+            "while [ -n \"`pgrep -f foo`\" ]; do sleep 1; done",
             "sleep 1; while pgrep -fl foo; do sleep 1; done",
             "while pgrep --full foo; do sleep 1; done",
+            "while pgrep -fa foo; do sleep 1; done",
             "false && while pgrep -f foo; do sleep 1; done",
+            // `pgrep` in the body of a `while` or `until` loop.
+            "while true; do pgrep -f foo || break; sleep 1; done",
+            "until false; do pgrep -af foo && break; sleep 1; done",
+            // Nested inside `if`, subshell, brace group, pipeline, or `case` within `while`.
+            "while sleep 1; do if pgrep -f foo; then break; fi; done",
+            "while true; do (pgrep -f foo) || break; sleep 1; done",
+            "while true; do { pgrep -f foo; } || break; sleep 1; done",
+            "while pgrep -f foo | grep -q bar; do sleep 1; done",
+            "while true; do case x in x) pgrep -f foo;; esac; sleep 1; done",
+            // Nested `for`, `select`, or inner `while` closed before `pgrep`: outer `while` is
+            // still open, so the inner `done` must not clear wait-loop state.
+            "while true; do for x in a b; do echo $x; done; pgrep -f foo; done",
+            "while true; do select x in a b; do break; done; pgrep -f foo; done",
+            "while true; do while read f; do echo \"$f\"; done < file; pgrep -f foo; done",
+            "for x in a b; do while pgrep -f foo; do sleep 1; done; done",
+            // Quoted, commented, or heredoc `done` inside the body does not close the loop.
+            "while true; do echo 'done'; pgrep -f foo; done",
+            "while true; do echo \"done\"; pgrep -f foo; done",
+            "while true; do # done\npgrep -f foo; done",
+            "while true; do cat <<'EOF'\ndone\nEOF\npgrep -f foo; done",
+            "while true; do done_flag=1; pgrep -f foo; done",
+            // `while` inside command substitution still inherits the outer shell's cmdline.
+            "echo \"$(while pgrep -f foo; do sleep 1; done)\"",
+            // Wrapper commands, full paths, value-taking flags, `--`, redirects with `$`.
+            "while /usr/bin/pgrep -f foo; do sleep 1; done",
+            "while env pgrep -f foo; do sleep 1; done",
+            "while pgrep -u \"$USER\" -f foo; do sleep 1; done",
+            "while pgrep -f -- -weird; do sleep 1; done",
+            "while pgrep -f \"a;b\"; do sleep 1; done",
+            "while pgrep -f foo >/tmp/$OUT; do sleep 1; done",
         ] {
             assert!(
                 self_matching_pgrep_loop(cmd).is_some(),
@@ -5773,7 +5923,7 @@ mod tests {
     }
 
     /// The controls that make the test above discriminate: each is a loop or a `pgrep` that
-    /// works, and flagging any of them would punish the documented remedy.
+    /// works, and flagging any of them would punish the documented remedy or a one-shot `pgrep`.
     #[test]
     fn a_pgrep_loop_that_can_end_or_is_not_run_here_is_not_flagged() {
         for cmd in [
@@ -5781,20 +5931,52 @@ mod tests {
             "while pgrep -f \"[e]val_run\"; do sleep 1; done",
             // A variable or substitution: the text in the shell's line is not the pattern.
             "while pgrep -f \"$PAT\"; do sleep 1; done",
+            "while pgrep -f \"$(echo foo)\"; do sleep 1; done",
             // Process-name match, not the full command line.
             "while pgrep eval_run; do sleep 1; done",
+            // Glued value for `-u` containing `f` is not `-f`.
+            "while pgrep -ufoo bar; do sleep 1; done",
             // An exact match against the whole line cannot hit the longer shell line.
             "while pgrep -fx 'eval_run --flag'; do sleep 1; done",
+            "while pgrep --full --exact 'eval_run --flag'; do sleep 1; done",
             // Waiting on a pid.
             "while kill -0 1234; do sleep 1; done",
             // `pgrep -f` outside a loop returns at once.
             "pgrep -f foo",
-            // `while` is an argument here, not a loop.
+            // Exact friction repro: unrelated `for` and closed `while read` before one-shot `pgrep`.
+            "for r in a b; do git -C $r status; done\nls foo | while read f; do echo \"$f\"; done\npgrep -af \"scripts/release.sh codescout-companion 1.30.3\"",
+            // `pgrep` after a closed `while` or `until` loop is one-shot.
+            "while read f; do echo \"$f\"; done; pgrep -f foo",
+            "until test -f /tmp/x; do sleep 1; done; pgrep -af foo",
+            "while IFS= read -r f; do echo \"$f\"; done < <(ls); pgrep -af foo",
+            // `pgrep` before a `while` loop is one-shot.
+            "pgrep -f foo; while true; do sleep 1; done",
+            // `pgrep` piped into or out of a `while` loop runs once, not per iteration.
+            "pgrep -af foo | while read f; do echo \"$f\"; done",
+            "while read f; do echo \"$f\"; done | pgrep -f foo",
+            "while read f; do echo \"$f\"; done < <(pgrep -f foo)",
+            // Finite `for` loops terminate regardless of `pgrep`.
+            "for x in a b; do pgrep -f foo; done",
+            "for ((i=0; i<3; i++)); do pgrep -f foo; done",
+            // `while` in non-keyword positions, quotes, comments, identifiers, or heredocs.
             "echo while; pgrep -f foo",
+            "echo 'while true; do'; pgrep -f foo",
+            "echo \"while true; do\"; pgrep -f foo",
+            "# while true; do\npgrep -f foo",
+            "while_x=1; pgrep -f foo",
+            "my_until=1; pgrep -f foo",
+            "cat <<'EOF'\nwhile true; do\nEOF\npgrep -f foo",
+            // `pgrep` only mentioned in a string or comment inside a `while` loop.
+            "while true; do echo \"pgrep -f foo\"; sleep 1; done",
+            "while true; do # pgrep -f foo\nsleep 1; done",
+            "while true; do cat <<'EOF'\npgrep -f foo\nEOF\nsleep 1; done",
             // A script written to a file is not run by this call.
             "cat > w.sh <<'EOF'\nwhile pgrep -f foo; do sleep 1; done\nEOF",
+            "cat > w.sh <<EOF\nwhile pgrep -f foo; do sleep 1; done\nEOF",
             // A loop with no `pgrep`.
             "while true; do sleep 1; done",
+            // Unclosed `while` (syntax error: bash will not run it).
+            "while pgrep -f foo; do sleep 1",
         ] {
             assert_eq!(
                 self_matching_pgrep_loop(cmd),
