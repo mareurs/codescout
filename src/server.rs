@@ -2173,6 +2173,9 @@ impl CodeScoutServer {
         }
         let root = match inherited {
             Some(root) => Some(root.to_path_buf()),
+            // While the default project is lost after a server death, the start workspace is not
+            // the project the session was in — do not pin the subagent to it.
+            None if self.agent.default_is_lost() => None,
             None => self.agent.default_workspace_root().await,
         };
         if let Some(root) = root {
@@ -2464,7 +2467,7 @@ impl CodeScoutServer {
         // After a server died, a call with no root would run in another project than the agent
         // thinks, until it has chosen one. `workspace` is how it looks and chooses.
         if workspace_override.is_none() && req.name != "workspace" {
-            if let Some(refusal) = self.agent.lost_default().await {
+            if let Some(refusal) = self.agent.lost_default_for(is_subagent).await {
                 return Exit::Recorded(
                     self.refuse_pin(
                         &req.name,
@@ -2932,6 +2935,42 @@ impl CodeScoutServer {
         };
 
         Exit::Recorded(call_result)
+    }
+
+    /// Reads an MCP resource by URI, refusing while the server's default project is lost after a
+    /// crash so callers never silently read the start project's summary or memories.
+    pub(crate) async fn read_resource_inner(
+        &self,
+        uri: &str,
+    ) -> std::result::Result<rmcp::model::ReadResourceResult, McpError> {
+        use crate::mcp_resources::{ResourceBytes, ResourceError};
+        use rmcp::model::{ReadResourceResult, ResourceContents};
+        if let Some(refusal) = self.agent.lost_default().await {
+            let text = match &refusal.guidance {
+                Some(guidance) => format!("{} {}", refusal.message, guidance.text()),
+                None => refusal.message,
+            };
+            return Err(McpError::new(rmcp::model::ErrorCode(-32000), text, None));
+        }
+        let rr = self.resources.read().await.clone();
+        match rr.read(uri).await {
+            Ok(ResourceBytes::Text(t)) => {
+                Ok(ReadResourceResult::new(vec![ResourceContents::text(
+                    t, uri,
+                )]))
+            }
+            // Blob resources are not yet produced by any current provider;
+            // callers should not encounter this in practice.
+            Ok(ResourceBytes::Blob(_)) => Err(McpError::internal_error(
+                "blob resource encoding not supported in this build",
+                None,
+            )),
+            Err(ResourceError::NotFound(u)) => Err(McpError::resource_not_found(
+                format!("resource not found: {u}"),
+                None,
+            )),
+            Err(e) => Err(McpError::internal_error(e.to_string(), None)),
+        }
     }
 }
 
@@ -3447,27 +3486,7 @@ impl ServerHandler for CodeScoutServer {
         req: rmcp::model::ReadResourceRequestParams,
         _ctx: RequestContext<RoleServer>,
     ) -> std::result::Result<rmcp::model::ReadResourceResult, McpError> {
-        use crate::mcp_resources::{ResourceBytes, ResourceError};
-        use rmcp::model::{ReadResourceResult, ResourceContents};
-        let rr = self.resources.read().await.clone();
-        match rr.read(&req.uri).await {
-            Ok(ResourceBytes::Text(t)) => {
-                Ok(ReadResourceResult::new(vec![ResourceContents::text(
-                    t, &req.uri,
-                )]))
-            }
-            // Blob resources are not yet produced by any current provider;
-            // callers should not encounter this in practice.
-            Ok(ResourceBytes::Blob(_)) => Err(McpError::internal_error(
-                "blob resource encoding not supported in this build",
-                None,
-            )),
-            Err(ResourceError::NotFound(u)) => Err(McpError::resource_not_found(
-                format!("resource not found: {u}"),
-                None,
-            )),
-            Err(e) => Err(McpError::internal_error(e.to_string(), None)),
-        }
+        self.read_resource_inner(&req.uri).await
     }
 
     async fn call_tool(
@@ -13952,6 +13971,24 @@ pub(crate) mod test_support {
         let env = test_env(dir.path());
         let server = CodeScoutServer::new_with_env(agent, env).await;
         (dir, server)
+    }
+
+    pub(crate) async fn make_server_at(root: &std::path::Path) -> CodeScoutServer {
+        let codescout_dir = root.join(".codescout");
+        std::fs::create_dir_all(&codescout_dir).unwrap();
+        let ws_path = codescout_dir.join("librarian-workspace.toml");
+        std::fs::write(&ws_path, "").unwrap();
+        let env = ServerEnv {
+            librarian: crate::librarian::LibrarianEnv {
+                workspace: Some(ws_path),
+                db: Some(codescout_dir.join("librarian.db")),
+                ..Default::default()
+            },
+            ..test_env(root)
+        };
+        let agent = Agent::new(Some(root.to_path_buf())).await.unwrap();
+        let lsp = LspManager::new_arc();
+        CodeScoutServer::from_parts_with_env(agent, lsp, false, env).await
     }
 
     pub(crate) fn shared_ctx(server: &CodeScoutServer) -> crate::tools::ToolContext {

@@ -1279,6 +1279,108 @@ impl Agent {
         }
         Ok(())
     }
+
+    /// Activate `workspace_root` and focus its non-root member at `member_root` in one atomic step
+    /// (clearing any lost-default state and writing the member + workspace to the slot once).
+    /// Returns `Ok(false)` without mutating state if `member_root` is not a discovered non-root
+    /// member of `workspace_root`.
+    pub async fn activate_member_in_workspace(
+        &self,
+        workspace_root: PathBuf,
+        member_root: &Path,
+    ) -> Result<bool> {
+        let workspace_root = existing_project_dir(workspace_root, "project root")?;
+        let res = Self::load_project_resources(&workspace_root).await?;
+        let member = res.discovered.iter().find_map(|dp| {
+            if dp.relative_root == Path::new(".") {
+                return None;
+            }
+            let abs = workspace_root.join(&dp.relative_root);
+            let canonical = std::fs::canonicalize(&abs).ok()?;
+            (canonical == member_root).then(|| (dp.id.clone(), dp.relative_root.clone(), abs))
+        });
+        let Some((member_id, relative_root, abs_root)) = member else {
+            return Ok(false);
+        };
+
+        // Load member resources outside any lock, mirroring `activate_within_workspace`.
+        existing_project_dir(abs_root.clone(), "sub-project root")?;
+        let fresh_member_lock = write_guard::open_lock_file(&abs_root)
+            .with_context(|| format!("failed to open write.lock for {}", abs_root.display()))?;
+        let config_stamp = ConfigStamp::of(&abs_root);
+        let mut config = ProjectConfig::load_or_default(&abs_root)?;
+        config.project.name = member_id.clone();
+        let mem_dir =
+            crate::workspace::member_memory_dir(&workspace_root, &member_id, Some(&relative_root));
+        let memory = MemoryStore::from_dir(mem_dir)?;
+        let private_memory = MemoryStore::open_private(&abs_root)?;
+        let registry_path = abs_root.join(".codescout").join("libraries.json");
+        let library_registry = LibraryRegistry::load(&registry_path).unwrap_or_default();
+        let head_sha = resolve_head_sha(&abs_root);
+        let has_git_remote = probe_has_git_remote(&abs_root);
+
+        {
+            let mut inner = self.inner.write().await;
+            let existing_member_locks = inner.workspaces.values().find_map(|ws| {
+                ws.projects.iter().find_map(|p| match &p.state {
+                    ProjectState::Activated(ap) if ap.root.as_path() == abs_root.as_path() => {
+                        Some((
+                            ap.write_lock.clone(),
+                            ap.file_lock.clone(),
+                            ap.dirty_files.clone(),
+                        ))
+                    }
+                    _ => None,
+                })
+            });
+            let (write_lock, file_lock, dirty_files) = existing_member_locks.unwrap_or_else(|| {
+                (
+                    Arc::new(tokio::sync::Mutex::new(())),
+                    fresh_member_lock,
+                    Arc::new(std::sync::Mutex::new(std::collections::HashSet::new())),
+                )
+            });
+
+            let mut ws = inner.build_workspace(&workspace_root, res);
+            let active = ActiveProject {
+                root: abs_root,
+                config,
+                config_stamp,
+                config_load_error: None,
+                memory,
+                private_memory,
+                library_registry,
+                dirty_files,
+                read_only: false,
+                head_sha,
+                has_git_remote,
+                write_lock,
+                file_lock,
+                session_write_roots: Arc::new(std::sync::Mutex::new(Vec::new())),
+                member_id: Some(member_id.clone()),
+            };
+            if let Some(project_mut) = ws
+                .projects
+                .iter_mut()
+                .find(|p| p.discovered.id == member_id)
+            {
+                project_mut.state = ProjectState::Activated(Box::new(active));
+                ws.focused = Some(member_id);
+            } else {
+                return Ok(false);
+            }
+
+            if inner.home_root.is_none() {
+                inner.home_root = Some(workspace_root.clone());
+            }
+            inner.workspaces.clear();
+            inner.workspaces.insert(workspace_root.clone(), ws);
+            inner.default_workspace_root = Some(workspace_root);
+            inner.project_explicitly_activated = true;
+            self.default_chosen(&inner.downgrade());
+        }
+        Ok(true)
+    }
     /// Load all lock-free I/O for a project root (config, memory, library
     /// registry, sub-project discovery, write-lock file). Shared by `activate`
     /// and `ensure_resident`; the products are assembled into a `Workspace`

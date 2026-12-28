@@ -244,6 +244,16 @@ impl Tool for ActivateProject {
             return activate_for_subagent(path, caller, ctx).await;
         }
 
+        // While the default project is lost after a server death, a bare id would resolve
+        // against the start workspace instead of the workspace the agent worked in (or against
+        // cwd on the full-activation fallback). Refuse it and name the full path.
+        let by_id = !path.contains('/') && !path.contains('\\');
+        if by_id {
+            if let Some(refusal) = ctx.agent.lost_default_bare_id(path).await {
+                return Err(refusal.into());
+            }
+        }
+
         // Focus-switch path: a member of the CURRENT workspace, named either by bare
         // project id or by a path that resolves to that project's root. Returns
         // early — never reaches root resolution below, so the guide ledger stays
@@ -272,7 +282,6 @@ impl Tool for ActivateProject {
         let focus_target: Option<String> = {
             let inner = ctx.agent.inner.read().await;
             inner.default_workspace().and_then(|ws| {
-                let by_id = !path.contains('/') && !path.contains('\\');
                 let target = if by_id {
                     None
                 } else {
@@ -388,7 +397,20 @@ impl Tool for ActivateProject {
         let had_home = ctx.agent.home_root().await.is_some();
         let mut timer = crate::perf::PhaseTimer::start("activate_project");
 
-        ctx.agent.activate(root.clone()).await?;
+        // When recovering a lost non-root workspace member by its full path, restore the parent
+        // workspace with focus on that member so workspace-scoped memories stay intact.
+        let restore_ws = ctx.agent.lost_member_workspace(&root);
+        let restored_member = match restore_ws {
+            Some(ws_root) => ctx
+                .agent
+                .activate_member_in_workspace(ws_root, &root)
+                .await
+                .unwrap_or(false),
+            None => false,
+        };
+        if !restored_member {
+            ctx.agent.activate(root.clone()).await?;
+        }
         timer.lap("agent_activate");
 
         let prewarm_langs = ctx

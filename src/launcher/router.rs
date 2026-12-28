@@ -189,12 +189,15 @@ impl Router {
         self.word_taken
     }
 
-    /// A line of the client whose tool calls are not run: each gets an error with this text. The
-    /// rest goes to the current child.
+    /// A line of the client whose tool calls and resource reads are not run: each gets an error
+    /// with this text. The rest goes to the current child.
     pub fn refuse_calls(&mut self, line: Vec<u8>, text: &str) -> Vec<Out> {
         let mut out = Vec::new();
         let line = relay(line, |message| {
-            if message["method"] == "tools/call" {
+            if matches!(
+                message["method"].as_str(),
+                Some("tools/call" | "resources/read")
+            ) {
                 if let Some(id) = id_of(message) {
                     out.push(error(id, text));
                     return Verdict::Dropped;
@@ -1154,6 +1157,7 @@ mod tests {
             died_at: 7,
             served_before: false,
             moved: None,
+            moved_workspace: None,
         };
         let request = router.tell(&word);
         assert_eq!(request.len(), 1);
@@ -1207,8 +1211,10 @@ mod tests {
             )
         };
         let ping = r#"{"jsonrpc":"2.0","id":2,"method":"ping"}"#;
+        let read_res = r#"{"jsonrpc":"2.0","id":5,"method":"resources/read","params":{"uri":"project://summary"}}"#;
         let lines = [
             (call("1"), vec![refused("1")]),
+            (read_res.to_string(), vec![refused("5")]),
             (ping.to_string(), vec![out(To::Current, ping)]),
             (
                 format!("[{},{ping},{}]", call("3"), call("4")),

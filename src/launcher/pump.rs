@@ -140,9 +140,9 @@ struct Child {
     /// `Next`: the greeting must be done by then. `Old`: it stays until then. `Taking`: it serves
     /// from then on without its answer.
     until: Instant,
-    /// What this child was told of the default project and did not take in, so that its slot does
-    /// not say it either.
-    not_taken: Option<Moved>,
+    /// What this child was told of the default project (and its workspace, if a member) and did
+    /// not take in, so that its slot does not say it either.
+    not_taken: Option<(Moved, Option<String>)>,
     /// When it loses its stdin, after a stop signal.
     close_at: Option<Instant>,
     kill_at: Option<Instant>,
@@ -297,6 +297,7 @@ impl Pump {
                 died_at: chrono::Utc::now().timestamp(),
                 served_before: false,
                 moved: Some(Moved::NotKnown),
+                moved_workspace: None,
             },
             restart_at: None,
             end: None,
@@ -644,14 +645,24 @@ impl Pump {
     fn read_slot(&mut self, at: usize) {
         let child = &self.children[at];
         let left = rendezvous::left_by(&self.cfg.slots, child.process.id());
-        let (session, moved) = match left {
-            Some(left) => (left.session, left.moved.or(child.not_taken.clone())),
-            None => (None, Some(Moved::NotKnown)),
+        let (session, moved, moved_workspace) = match left {
+            Some(left) => {
+                let (moved, workspace) = match left.moved {
+                    Some(moved) => (Some(moved), left.moved_workspace),
+                    None => match &child.not_taken {
+                        Some((moved, workspace)) => (Some(moved.clone()), workspace.clone()),
+                        None => (None, None),
+                    },
+                };
+                (left.session, moved, workspace)
+            }
+            None => (None, Some(Moved::NotKnown), None),
         };
         self.word = TookOver {
             died_at: chrono::Utc::now().timestamp(),
             served_before: false,
             moved,
+            moved_workspace,
         };
         if self.passes_claude_session() && session.is_some() {
             self.session = session;
@@ -708,7 +719,11 @@ impl Pump {
         self.children[at].role = Role::Current;
         let mut refusal = None;
         if self.router.word_taken() != Some(true) {
-            self.children[at].not_taken = self.word.moved.clone();
+            self.children[at].not_taken = self
+                .word
+                .moved
+                .clone()
+                .map(|moved| (moved, self.word.moved_workspace.clone()));
             refusal = self.word.refusal(None);
         }
         for line in std::mem::take(&mut self.held) {
@@ -1359,6 +1374,141 @@ mod tests {
             assert_eq!(pump.children[1].role, Role::Current);
             assert_eq!(pump.children[1].to.queue, b"held\n");
         }
+    }
+
+    /// A server killed in `Taking` before it answers `codescout/tookOver` does not overwrite
+    /// `word` and does not lose or duplicate held calls: the third server receives the same
+    /// `moved` (and `moved_workspace`) and gets each held line once.
+    #[test]
+    fn a_server_killed_while_taking_over_hands_the_same_word_and_held_calls_to_the_third() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut pump, _to, _from, _signal) = pump(program(dir.path(), READS));
+        let initialize = br#"{"jsonrpc":"2.0","id":0,"method":"initialize","params":{}}"#;
+        pump.router.from_client(initialize.to_vec());
+        let answer = br#"{"jsonrpc":"2.0","id":0,"result":{}}"#;
+        pump.router.from_current(answer.to_vec());
+        let now = Instant::now();
+
+        // First server recorded a moved workspace member in its slot, then died.
+        std::fs::create_dir_all(&pump.cfg.slots).unwrap();
+        let first_pid = pump.children[0].process.id();
+        std::fs::write(
+            pump.cfg.slots.join(format!("{first_pid}.json")),
+            r#"{"pid":1,"session":"s","moved":{"to":"/b/api"},"moved_workspace":"/b"}"#,
+        )
+        .unwrap();
+        pump.children[0].process.kill().unwrap();
+        wait_for_the_end(&pump.children[0]);
+        pump.collect_ended(now);
+        assert!(pump.children.is_empty());
+        assert_eq!(pump.word.moved, Some(Moved::To("/b/api".into())));
+        assert_eq!(pump.word.moved_workspace.as_deref(), Some("/b"));
+
+        // Client sends two calls while no server is current.
+        pump.take_client_line(b"call-one".to_vec());
+        pump.take_client_line(b"call-two".to_vec());
+
+        // Second server starts, proves itself, enters `Taking`, and is killed before answering.
+        pump.restart(now);
+        prove_next(&mut pump.router);
+        pump.consider_a_swap(now);
+        assert_eq!(pump.children[0].role, Role::Taking);
+        pump.children[0].process.kill().unwrap();
+        wait_for_the_end(&pump.children[0]);
+        pump.collect_ended(now);
+        assert!(pump.children.is_empty());
+        assert!(pump.restart_at.is_some());
+        assert_eq!(pump.held.len(), 2);
+
+        // Third server starts, proves itself, receives the SAME word, answers it, and gets each
+        // held line once.
+        pump.restart(now);
+        prove_next(&mut pump.router);
+        pump.children[0].to.queue.clear();
+        pump.consider_a_swap(now);
+        assert_eq!(pump.children[0].role, Role::Taking);
+        let word: serde_json::Value =
+            serde_json::from_slice(pump.children[0].to.queue.make_contiguous()).unwrap();
+        assert_eq!(word["method"], "codescout/tookOver");
+        assert_eq!(word["params"]["moved"], serde_json::json!({"to": "/b/api"}));
+        assert_eq!(word["params"]["moved_workspace"], "/b");
+        pump.children[0].to.queue.clear();
+
+        let ok = serde_json::json!({"id": word["id"], "result": {}});
+        pump.take_child_lines(Role::Taking, vec![ok.to_string().into_bytes()]);
+        pump.consider_a_swap(now);
+        assert_eq!(pump.children[0].role, Role::Current);
+        assert_eq!(pump.children[0].to.queue, b"call-one\ncall-two\n");
+        assert!(pump.held.is_empty());
+
+        for child in &mut pump.children {
+            child.process.kill().unwrap();
+            child.process.wait().unwrap();
+        }
+    }
+
+    /// `collect_ended` reads the slot of a dead `Current` child BEFORE `try_wait` collects its
+    /// process: until then `process_alive(pid)` is still true so no other server's `gc` removes
+    /// the slot. Uses a FIFO at `{pid}.json` so the writer thread unblocks at the exact instant
+    /// `read_slot` opens the file and observes `process_alive(pid)` deterministically.
+    #[test]
+    fn the_slot_of_a_dead_server_is_read_before_its_process_is_collected() {
+        use std::ffi::CString;
+        use std::os::unix::ffi::OsStrExt;
+        use std::os::unix::fs::OpenOptionsExt;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::Arc;
+
+        let dir = tempfile::tempdir().unwrap();
+        let (mut pump, _to, _from, _signal) = pump(program(dir.path(), "exit 5"));
+        wait_for_the_end(&pump.children[0]);
+        let pid = pump.children[0].process.id();
+        assert!(
+            crate::platform::process_alive(pid),
+            "precondition: an uncollected zombie is still alive to kill(pid, 0)"
+        );
+
+        std::fs::create_dir_all(&pump.cfg.slots).unwrap();
+        let fifo = pump.cfg.slots.join(format!("{pid}.json"));
+        let c_fifo = CString::new(fifo.as_os_str().as_bytes()).unwrap();
+        // SAFETY: `c_fifo` is a NUL-terminated path with mode 0600.
+        assert_eq!(unsafe { libc::mkfifo(c_fifo.as_ptr(), 0o600) }, 0);
+
+        let after_collect = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&after_collect);
+        let fifo_writer = fifo.clone();
+        let writer = std::thread::spawn(move || {
+            // Blocks until `read_slot` opens the FIFO for reading (or the fallback non-blocking
+            // reader opens it after `collect_ended` if a mutant skipped `read_slot`).
+            let mut file = File::create(&fifo_writer).unwrap();
+            let during_collect = !flag.load(Ordering::SeqCst);
+            let alive_during_read = crate::platform::process_alive(pid);
+            let payload =
+                br#"{"pid":1,"session":"s","moved":{"to":"/b/api"},"moved_workspace":"/b"}"#;
+            let _ = file.write_all(payload);
+            (during_collect, alive_during_read)
+        });
+
+        pump.collect_ended(Instant::now());
+        after_collect.store(true, Ordering::SeqCst);
+        // Unblock the writer thread if a mutant removed `read_slot` altogether.
+        let _unblock = std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(&fifo);
+
+        let (during_collect, alive_during_read) = writer.join().unwrap();
+        assert!(during_collect, "read_slot must run during collect_ended");
+        assert!(
+            alive_during_read,
+            "the child process was collected before read_slot opened its slot"
+        );
+        assert!(
+            !crate::platform::process_alive(pid),
+            "collect_ended must collect the child after reading its slot"
+        );
+        assert_eq!(pump.word.moved, Some(Moved::To("/b/api".into())));
+        assert_eq!(pump.word.moved_workspace.as_deref(), Some("/b"));
     }
 
     /// A server that failed beside one that takes over is no death of the session's server.

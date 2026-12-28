@@ -39,6 +39,10 @@ pub struct TookOver {
     /// Where the default project of the agent was. `None`: the one that each server starts with.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub moved: Option<Moved>,
+    /// The workspace root of `moved`, when the active project was a non-root member of a
+    /// workspace. Additive: older releases omit or ignore it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub moved_workspace: Option<String>,
 }
 
 impl TookOver {
@@ -61,38 +65,99 @@ impl TookOver {
         )
     }
 
+    fn projects_phrase(&self, now: Option<&Path>) -> Option<(&Moved, Option<String>, String)> {
+        let moved = self.moved.as_ref()?;
+        let now = now.map(|root| root.display().to_string());
+        let projects = match (moved, &now) {
+            (Moved::To(was), Some(now)) => format!("was {was} and is {now} now"),
+            (Moved::To(was), None) => format!("was {was} and can be another one now"),
+            (Moved::NotKnown, Some(now)) => format!("can have been another one and is {now} now"),
+            (Moved::NotKnown, None) => "can be another one now".to_string(),
+        };
+        Some((moved, now, projects))
+    }
+
     /// Why a call in the default project is not run, and the way on. `None`: the default project
     /// is where the agent left it. `now` is that of the server that took over; the launcher does
     /// not know it.
     pub(crate) fn refusal(&self, now: Option<&Path>) -> Option<(String, String)> {
-        let now = now.map(|root| root.display().to_string());
-        let (projects, way) = match (self.moved.as_ref()?, now) {
-            (Moved::To(was), Some(now)) => (
-                format!("was {was} and is {now} now"),
-                format!(
-                    "path=\"{was}\") to go on there, or path=\"{now}\" to stay, then repeat the \
-                     call."
-                ),
+        let (moved, now, projects) = self.projects_phrase(now)?;
+        let way = match (moved, now) {
+            (Moved::To(was), Some(now)) => format!(
+                "path=\"{was}\") to go on there, or path=\"{now}\" to stay, then repeat the \
+                 call."
             ),
-            (Moved::To(was), None) => (
-                format!("was {was} and can be another one now"),
-                format!("path=\"{was}\") to go on there, then repeat the call."),
+            (Moved::To(was), None) => {
+                format!("path=\"{was}\") to go on there, then repeat the call.")
+            }
+            (Moved::NotKnown, Some(now)) => format!(
+                "path=\"{now}\") to stay, or with the path of the project you worked in, then \
+                 repeat the call."
             ),
-            (Moved::NotKnown, Some(now)) => (
-                format!("can have been another one and is {now} now"),
-                format!(
-                    "path=\"{now}\") to stay, or with the path of the project you worked in, then \
-                     repeat the call."
-                ),
-            ),
-            (Moved::NotKnown, None) => (
-                "can be another one now".to_string(),
-                "path=\"<the project you worked in>\"), then repeat the call.".to_string(),
-            ),
+            (Moved::NotKnown, None) => {
+                "path=\"<the project you worked in>\"), then repeat the call.".to_string()
+            }
         };
         Some((
             format!(
                 "{}. The active project {projects}, so this call was not run.",
+                self.what_happened()
+            ),
+            format!("Call workspace(action=\"activate\", {way}"),
+        ))
+    }
+
+    /// [`Self::refusal`] for a subagent without its own root: tells it to pin with `workspace=`
+    /// instead of calling `workspace(action="activate", ...)`, which cannot focus a workspace
+    /// member and must not move the server's default project.
+    pub(crate) fn subagent_refusal(&self, now: Option<&Path>) -> Option<(String, String)> {
+        let (moved, now, projects) = self.projects_phrase(now)?;
+        let way = match (moved, now) {
+            (Moved::To(was), Some(now)) => format!(
+                "Repeat the call with workspace=\"{was}\" to go on there, or workspace=\"{now}\" \
+                 to use the start project."
+            ),
+            (Moved::To(was), None) => {
+                format!("Repeat the call with workspace=\"{was}\" to go on there.")
+            }
+            (Moved::NotKnown, Some(now)) => format!(
+                "Repeat the call with workspace=\"{now}\" to use it, or with workspace=\"<the \
+                 project you worked in>\"."
+            ),
+            (Moved::NotKnown, None) => {
+                "Repeat the call with workspace=\"<the project you worked in>\".".to_string()
+            }
+        };
+        Some((
+            format!(
+                "{}. The active project {projects}, so this call was not run.",
+                self.what_happened()
+            ),
+            way,
+        ))
+    }
+
+    /// Why activating by a bare project id is refused while the default project is lost: the id
+    /// would resolve against the start workspace instead of the one the agent worked in.
+    pub(crate) fn bare_id_refusal(&self, id: &str, now: Option<&Path>) -> Option<(String, String)> {
+        let (moved, now, projects) = self.projects_phrase(now)?;
+        let shown = crate::agent::bounded_for_message(id);
+        let way = match (moved, now) {
+            (Moved::To(was), Some(now)) => {
+                format!("path=\"{was}\") to go on there, or path=\"{now}\" to stay.")
+            }
+            (Moved::To(was), None) => format!("path=\"{was}\") to go on there."),
+            (Moved::NotKnown, Some(now)) => format!(
+                "path=\"{now}\") to stay, or pass the full path of the project you worked in."
+            ),
+            (Moved::NotKnown, None) => {
+                "path=\"<the full path of the project you worked in>\").".to_string()
+            }
+        };
+        Some((
+            format!(
+                "{}. The active project {projects}, so activating by bare id \"{shown}\" was \
+                 refused.",
                 self.what_happened()
             ),
             format!("Call workspace(action=\"activate\", {way}"),
@@ -117,6 +182,7 @@ mod tests {
             died_at: DIED_AT,
             served_before,
             moved,
+            moved_workspace: None,
         }
     }
 
@@ -131,6 +197,20 @@ mod tests {
             (
                 after(true, Some(Moved::to(Path::new("/b")))),
                 json!({"died_at": DIED_AT, "served_before": true, "moved": {"to": "/b"}}),
+            ),
+            (
+                TookOver {
+                    died_at: DIED_AT,
+                    served_before: false,
+                    moved: Some(Moved::to(Path::new("/b/api"))),
+                    moved_workspace: Some("/b".to_string()),
+                },
+                json!({
+                    "died_at": DIED_AT,
+                    "served_before": false,
+                    "moved": {"to": "/b/api"},
+                    "moved_workspace": "/b"
+                }),
             ),
             (
                 after(false, Some(Moved::NotKnown)),
@@ -176,5 +256,72 @@ mod tests {
         assert!(not_known.contains("is /a now"), "{not_known}");
         assert!(not_known.contains("path=\"/a\") to stay"), "{not_known}");
         assert_eq!(after(false, None).refusal(Some(Path::new("/a"))), None);
+    }
+
+    #[test]
+    fn a_subagent_refusal_names_workspace_pin_instead_of_activate() {
+        let was = Some(Moved::To("/a/sub".into()));
+        for (word, now, expected) in [
+            (
+                after(false, was.clone()),
+                Some("/a"),
+                "Repeat the call with workspace=\"/a/sub\" to go on there, or workspace=\"/a\" \
+                 to use the start project.",
+            ),
+            (
+                after(false, was),
+                None,
+                "Repeat the call with workspace=\"/a/sub\" to go on there.",
+            ),
+            (
+                after(false, Some(Moved::NotKnown)),
+                Some("/a"),
+                "Repeat the call with workspace=\"/a\" to use it, or with workspace=\"<the \
+                 project you worked in>\".",
+            ),
+            (
+                after(false, Some(Moved::NotKnown)),
+                None,
+                "Repeat the call with workspace=\"<the project you worked in>\".",
+            ),
+        ] {
+            let (error, hint) = word.subagent_refusal(now.map(Path::new)).unwrap();
+            assert!(error.contains("so this call was not run."), "{error}");
+            assert_eq!(hint, expected);
+            assert!(!hint.contains("action=\"activate\""), "{hint}");
+        }
+        assert_eq!(
+            after(false, None).subagent_refusal(Some(Path::new("/a"))),
+            None
+        );
+    }
+
+    #[test]
+    fn a_bare_id_refusal_names_the_id_and_the_full_path() {
+        let was = Some(Moved::To("/b/api".into()));
+        let (error, hint) = after(false, was.clone())
+            .bare_id_refusal("api", Some(Path::new("/a")))
+            .unwrap();
+        assert!(
+            error.contains("activating by bare id \"api\" was refused."),
+            "{error}"
+        );
+        assert_eq!(
+            hint,
+            "Call workspace(action=\"activate\", path=\"/b/api\") to go on there, or \
+             path=\"/a\" to stay."
+        );
+        let (_, not_known_hint) = after(false, Some(Moved::NotKnown))
+            .bare_id_refusal("api", Some(Path::new("/a")))
+            .unwrap();
+        assert!(
+            not_known_hint.contains("path=\"/a\") to stay"),
+            "{not_known_hint}"
+        );
+        assert!(not_known_hint.contains("full path"), "{not_known_hint}");
+        assert_eq!(
+            after(false, None).bare_id_refusal("api", Some(Path::new("/a"))),
+            None
+        );
     }
 }
