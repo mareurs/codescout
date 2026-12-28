@@ -280,6 +280,15 @@ struct Source<'a> {
 /// `promote` is `body`, that of `close` and `reaffirm` is `reason`.
 pub(super) const TEXT_FIELD_NAMES: [&str; 3] = ["body", "reason", "text"];
 
+/// The refusal of words followed by a lone `-`, which both give the `what` of a verb. `form` is
+/// the call up to its text.
+pub(super) fn words_and_dash(form: &str, what: &str) -> String {
+    format!(
+        "the words and the `-` both give the {what}; give it once: `{form} <words>`, or \
+         `{form} -` with the {what} on stdin"
+    )
+}
+
 /// The `--text` at `args[i]`, read by one grammar for every verb, and how many arguments it took.
 /// `single` is the one text field of the verb, when it has one. The forms, in this order, with
 /// `next` = `args[i + 2]` and "a source" = present, no flag and no JSON argument:

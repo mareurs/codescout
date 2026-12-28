@@ -143,7 +143,7 @@ enum Target {
 /// `--session <id>` (or `--session=<id>`), which the scratch box takes out wherever it stands.
 /// Anything else fits more than one reading: `close` reads words left over as its reason
 /// (`fixed alpha --json lexer bug`), takes `--encoded` and `--hidden` with no value, and the
-/// scratch `close` drops every word after the status, flags it does not know included.
+/// scratch `close` reads words left over as its reason too.
 fn one_form(after: &[String], of: Target) -> bool {
     let mut rest: Vec<&str> = Vec::new();
     let mut i = 0;

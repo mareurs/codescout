@@ -20273,3 +20273,434 @@ fn box_edit_notes_only_a_stdin_that_holds_unread_bytes() {
     let file = std::fs::File::open(&path).unwrap();
     assert!(said(edit("unread", Stdio::from(file))).contains(NOT_READ));
 }
+
+// The other verbs that take a text: `now`, `close`, `scratch edit` and `scratch close`.
+
+const REASON_ON_STDIN: &str = "read `-` as the reason on stdin";
+
+/// The output of `out` as one text.
+fn said_by(out: &Output) -> String {
+    format!("{}{}", text(&out.stdout), text(&out.stderr))
+}
+
+const SCRATCH_SESSION: &str = "stdin-verbs";
+
+/// `codescout box <args>` of the session [`SCRATCH_SESSION`], whose scratch box lives under the
+/// fixture's state folder, ready to spawn.
+fn session_command(fx: &Fixture, args: &[&str]) -> Command {
+    let resident = fx.state.path().join("resident");
+    box_command_with(
+        fx,
+        &fx.root,
+        Some(SCRATCH_SESSION),
+        args,
+        &[("CODESCOUT_RESIDENT_ROOT", &resident)],
+    )
+}
+
+/// [`session_command`] with `input` on stdin.
+fn session_stdin(fx: &Fixture, args: &[&str], input: &str) -> Output {
+    use std::io::Write;
+    use std::process::Stdio;
+    let mut child = session_command(fx, args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(input.as_bytes())
+        .unwrap();
+    child.wait_with_output().unwrap()
+}
+
+/// A new entry of the scratch box of [`SCRATCH_SESSION`], and its key.
+fn scratch_entry(fx: &Fixture, title: &str) -> String {
+    let out = session_stdin(
+        fx,
+        &[
+            "scratch", "add", "--title", title, "--json", "--text", "body", "-",
+        ],
+        "Alpha beta.\n",
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", said_by(&out));
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    v["key"].as_str().unwrap().to_string()
+}
+
+/// The whole text of the entry `key`, as `scratch show --full` prints it.
+fn scratch_text(fx: &Fixture, key: &str) -> String {
+    let out = session_stdin(fx, &["scratch", "show", key, "--full"], "");
+    assert_eq!(out.status.code(), Some(0), "{}", said_by(&out));
+    text(&out.stdout)
+}
+
+// A lone `-` after the status of `close` is stdin, and an empty one is refused.
+// mutation: `-` is written as the reason, or an empty stdin closes the entry.
+#[test]
+fn box_close_reads_the_reason_from_stdin_after_a_lone_dash() {
+    let fx = flow_box(&["First"]);
+    let before = flow_entries(&fx);
+    for empty in ["", "  \n"] {
+        let out = boxed_stdin(&fx, &["l", "close", "First", "fixed", "-"], empty);
+        assert_eq!(out.status.code(), Some(2), "{empty:?}: {}", said_by(&out));
+        assert!(!said_by(&out).contains(NOT_READ), "{}", said_by(&out));
+        assert_eq!(flow_entries(&fx), before, "{empty:?}");
+    }
+    let out = boxed_stdin(
+        &fx,
+        &["l", "close", "First", "fixed", "-"],
+        "WHY it closed\n",
+    );
+    let said = said_by(&out);
+    assert_eq!(out.status.code(), Some(0), "{said}");
+    assert!(said.contains(REASON_ON_STDIN), "{said}");
+    assert!(!said.contains(NOT_READ), "{said}");
+    let file = flow_entries(&fx);
+    assert!(file.contains("## Closed\n\nWHY it closed\n"), "{file}");
+}
+
+// Words and a trailing `-` give the text twice; a `-` elsewhere is part of the text.
+// mutation: the trailing `-` is written as text, or a `-` in the middle is refused.
+#[test]
+fn box_now_and_close_refuse_words_with_a_trailing_dash() {
+    let fx = flow_box(&["First", "Second"]);
+    let before = flow_entries(&fx);
+    for (args, forms) in [
+        (
+            &["l", "now", "First", "some", "words", "-"][..],
+            ["`now <entry> <words>`", "`now <entry> -`"],
+        ),
+        (
+            &["l", "close", "First", "fixed", "some", "words", "-"],
+            [
+                "`close <entry> <status> <words>`",
+                "`close <entry> <status> -`",
+            ],
+        ),
+    ] {
+        let out = boxed_stdin(&fx, args, "STDINTEXT\n");
+        let said = said_by(&out);
+        assert_eq!(out.status.code(), Some(2), "{args:?}: {said}");
+        for form in forms {
+            assert!(said.contains(form), "{args:?} {form}: {said}");
+        }
+        assert!(!said.contains(NOT_READ), "{args:?}: {said}");
+        assert_eq!(flow_entries(&fx), before, "{args:?}");
+    }
+    for (args, written) in [
+        (
+            &["l", "now", "First", "fix", "a", "-", "b"][..],
+            "fix a - b",
+        ),
+        (&["l", "now", "First", "ends in a -"], "ends in a -"),
+        (
+            &["l", "close", "Second", "fixed", "-", "c", "d"],
+            "## Closed\n\n- c d",
+        ),
+    ] {
+        let out = boxed_stdin(&fx, args, "");
+        assert_eq!(out.status.code(), Some(0), "{args:?}: {}", said_by(&out));
+        let file = flow_entries(&fx);
+        assert!(file.contains(written), "{args:?}: {file}");
+    }
+}
+
+// The words after the status of `scratch close` are its reason, and a lone `-` there is stdin.
+// mutation: the words are dropped, `-` is not read, or a text given twice is written.
+#[test]
+fn box_scratch_close_takes_the_words_or_a_dash_as_the_reason() {
+    let fx = flow_box(&[]);
+    let words = scratch_entry(&fx, "Words");
+    let dash = scratch_entry(&fx, "Dash");
+    let kept = scratch_entry(&fx, "Kept");
+
+    for (args, stdin) in [
+        (
+            &["scratch", "close", &kept, "done", "some", "words", "-"][..],
+            "STDINREASON",
+        ),
+        (
+            &[
+                "scratch", "close", &kept, "done", "words", "--text", "reason", "-",
+            ],
+            "STDINREASON",
+        ),
+        (&["scratch", "close", &kept, "done", "-"], ""),
+        (&["scratch", "close", &kept, "done", "-"], " \n"),
+        (&["scratch", "close", &kept, "done", ""], ""),
+        (&["scratch", "close", &kept, "done", "--reason", "x"], ""),
+    ] {
+        let out = session_stdin(&fx, args, stdin);
+        let said = said_by(&out);
+        assert_eq!(out.status.code(), Some(2), "{args:?} {stdin:?}: {said}");
+        assert!(!said.contains(NOT_READ), "{args:?}: {said}");
+        let entry = scratch_text(&fx, &kept);
+        assert!(!entry.contains("## Closed"), "{args:?}: {entry}");
+        assert!(entry.contains("[open"), "{args:?}: {entry}");
+    }
+
+    let out = session_stdin(
+        &fx,
+        &["scratch", "close", &words, "done", "WORDREASON", "here"],
+        "",
+    );
+    let said = said_by(&out);
+    assert_eq!(out.status.code(), Some(0), "{said}");
+    assert!(
+        said.contains("read the words after the status as the reason"),
+        "{said}"
+    );
+    let entry = scratch_text(&fx, &words);
+    assert!(entry.contains("## Closed\n\nWORDREASON here"), "{entry}");
+
+    let out = session_stdin(
+        &fx,
+        &["scratch", "close", &dash, "dropped", "-"],
+        "STDINREASON\n",
+    );
+    let said = said_by(&out);
+    assert_eq!(out.status.code(), Some(0), "{said}");
+    assert!(said.contains(REASON_ON_STDIN), "{said}");
+    assert!(!said.contains(NOT_READ), "{said}");
+    let entry = scratch_text(&fx, &dash);
+    assert!(entry.contains("## Closed\n\nSTDINREASON"), "{entry}");
+}
+
+// mutation: a stray `-` of `scratch edit` is ignored, and the rest of the call is written.
+#[test]
+fn box_scratch_edit_refuses_a_stray_dash() {
+    let fx = flow_box(&[]);
+    let key = scratch_entry(&fx, "First");
+    let before = scratch_text(&fx, &key);
+    for args in [
+        &["scratch", "edit", &key, "--title", "Second", "-"][..],
+        &["scratch", "edit", &key, "-"],
+        &["scratch", "edit", "-", &key, "--title", "Second"],
+    ] {
+        let out = session_stdin(&fx, args, "{\"old\": \"Alpha\", \"new\": \"Gamma\"}");
+        let said = said_by(&out);
+        assert_eq!(out.status.code(), Some(2), "{args:?}: {said}");
+        assert!(said.contains("`--text body -`"), "{args:?}: {said}");
+        assert!(!said.contains(NOT_READ), "{args:?}: {said}");
+        assert_eq!(scratch_text(&fx, &key), before, "{args:?}");
+    }
+}
+
+/// The calls of `now`, `close`, `scratch edit` and `scratch close` that do not read stdin, each
+/// with the words of its note that name the form that works.
+fn calls_that_leave_stdin(scratch: &[String; 3]) -> Vec<(Vec<&str>, &'static str)> {
+    let [a, b, c] = scratch;
+    vec![
+        (
+            vec!["l", "now", "First", "some", "words"],
+            "`now <entry> -`",
+        ),
+        (
+            vec!["l", "now", "First", "{\"text\": \"by argument\"}"],
+            "`now <entry> -`",
+        ),
+        (vec!["l", "close", "First", "fixed"], "`now <entry> -`"),
+        (
+            vec!["l", "close", "Second", "fixed", "because"],
+            "`now <entry> -`",
+        ),
+        (
+            vec!["scratch", "edit", a, "--title", "Retitled"],
+            "`--text body -`",
+        ),
+        (
+            vec!["scratch", "close", b, "done"],
+            "`close <entry> done|dropped -`",
+        ),
+        (
+            vec!["scratch", "close", c, "done", "because"],
+            "`close <entry> done|dropped -`",
+        ),
+    ]
+}
+
+// A call that succeeds and leaves bytes on stdin says so once, and writes none of them.
+// mutation: no note, a second note, or the bytes are read without `-`.
+#[test]
+fn box_verbs_note_the_bytes_they_leave_on_stdin() {
+    for json in [false, true] {
+        let fx = flow_box(&["First", "Second"]);
+        let scratch = ["A", "B", "C"].map(|t| scratch_entry(&fx, t));
+        for (mut args, form) in calls_that_leave_stdin(&scratch) {
+            if json {
+                args.push("--json");
+            }
+            let out = session_stdin(&fx, &args, "STDINTEXT\n");
+            let said = said_by(&out);
+            assert_eq!(out.status.code(), Some(0), "{args:?}: {said}");
+            assert_eq!(said.matches(NOT_READ).count(), 1, "{args:?}: {said}");
+            assert!(
+                said.contains("a loop or a script feeds it"),
+                "{args:?}: {said}"
+            );
+            assert!(said.contains(form), "{args:?} {form}: {said}");
+            if json {
+                let v: serde_json::Value = serde_json::from_slice(&out.stdout)
+                    .unwrap_or_else(|e| panic!("{args:?}: {e}: {said}"));
+                let notes = v["notes"].as_array().unwrap();
+                assert!(
+                    notes.iter().any(|n| n.as_str().unwrap().contains(NOT_READ)),
+                    "{args:?}: {said}"
+                );
+            }
+        }
+        let mut written = flow_entries(&fx);
+        for key in &scratch {
+            written.push_str(&scratch_text(&fx, key));
+        }
+        assert!(!written.contains("STDINTEXT"), "{written}");
+    }
+}
+
+// A call that read stdin, a call that is refused and a call for help get no note, and neither does
+// a call with nothing on stdin.
+// mutation: the note is given without bytes, on a refusal, or on a call that read them.
+#[test]
+fn box_verbs_give_no_note_when_nothing_waits_or_nothing_was_done() {
+    let fx = flow_box(&["First", "Second"]);
+    let a = scratch_entry(&fx, "A");
+    let b = scratch_entry(&fx, "B");
+    for (args, stdin, code) in [
+        (&["l", "now", "First", "-"][..], "STDINTEXT", 0),
+        (&["l", "now", "First"], "{\"text\": \"by stdin\"}", 0),
+        (
+            &["l", "now", "First", "--text", "body", "-"],
+            "STDINTEXT",
+            0,
+        ),
+        (&["l", "close", "First"], "{\"status\": \"fixed\"}", 0),
+        (
+            &["l", "close", "Second", "fixed", "--text", "reason", "-"],
+            "STDINTEXT",
+            0,
+        ),
+        (&["l", "close", "Second", "fixed"], "STDINTEXT", 2),
+        (&["l", "now", "nothing-here", "words"], "STDINTEXT", 2),
+        (&["l", "close", "--help"], "STDINTEXT", 0),
+        (
+            &["scratch", "edit", &a, "--text", "body", "-"],
+            "new body",
+            0,
+        ),
+        (&["scratch", "close", &a, "done", "-"], "because", 0),
+        (&["scratch", "close", &a, "done"], "STDINTEXT", 2),
+        (&["scratch", "edit", &a, "--title", "T"], "STDINTEXT", 2),
+        (&["scratch", "close", "--help"], "STDINTEXT", 0),
+        (&["scratch", "edit", &b, "--title", "T"], "", 0),
+        (&["scratch", "close", &b, "done", "words"], "", 0),
+    ] {
+        let out = session_stdin(&fx, args, stdin);
+        let said = said_by(&out);
+        assert_eq!(out.status.code(), Some(code), "{args:?}: {said}");
+        assert!(!said.contains(NOT_READ), "{args:?}: {said}");
+    }
+}
+
+// A loop that reads its rows from a file runs each verb with stdin on that file, and keeps them.
+// mutation: a verb reads stdin without `-`, and the loop loses rows.
+#[cfg(unix)]
+#[test]
+fn box_close_and_scratch_close_leave_the_rows_of_the_loop_that_runs_them() {
+    let fx = flow_box(&["Row one", "Row two", "Row three"]);
+    let keys = ["One", "Two", "Three"].map(|t| scratch_entry(&fx, t));
+    let run = |line: &str, rows: &str| {
+        let file = fx.state.path().join("rows");
+        std::fs::write(&file, rows).unwrap();
+        let mut sh = Command::new("sh");
+        sh.arg("-c")
+            .arg(format!(
+                "while read -r row; do echo \"row $row\"; {line} || exit 1; done < \"$1\""
+            ))
+            .arg(env!("CARGO_BIN_EXE_codescout"))
+            .arg(&file)
+            .current_dir(&fx.root);
+        for (name, value) in session_command(&fx, &[]).get_envs() {
+            match value {
+                Some(value) => sh.env(name, value),
+                None => sh.env_remove(name),
+            };
+        }
+        let out = sh.output().unwrap();
+        let said = said_by(&out);
+        assert!(out.status.success(), "{line}: {said}");
+        assert_eq!(said.matches("row ").count(), 3, "{line}: {said}");
+        // Rows wait after the first and the second call, and none after the third.
+        assert_eq!(said.matches(NOT_READ).count(), 2, "{line}: {said}");
+    };
+    let rows = "Row one\nRow two\nRow three\n";
+    run("\"$0\" box l now \"$row\" checked", rows);
+    run("\"$0\" box l close \"$row\" fixed", rows);
+    assert_eq!(flow_entries(&fx).matches("status: fixed").count(), 3);
+    let rows = format!("{}\n", keys.join("\n"));
+    run("\"$0\" box scratch edit \"$row\" --title checked", &rows);
+    run("\"$0\" box scratch close \"$row\" done", &rows);
+    for key in &keys {
+        assert!(scratch_text(&fx, key).contains("[done"), "{key}");
+    }
+}
+
+// A stdin that stays open and idle costs seconds at most.
+// mutation: a verb that does not read stdin waits for its end.
+#[cfg(unix)]
+#[test]
+fn box_verbs_do_not_wait_for_an_idle_stdin() {
+    use std::process::Stdio;
+    let fx = flow_box(&["First"]);
+    let a = scratch_entry(&fx, "A");
+    for args in [
+        &["l", "now", "First", "words"][..],
+        &["l", "close", "First", "fixed", "because"],
+        &["scratch", "edit", &a, "--title", "T"],
+        &["scratch", "close", &a, "done"],
+    ] {
+        let mut child = session_command(&fx, args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let held = child.stdin.take().unwrap();
+        let started = std::time::Instant::now();
+        while child.try_wait().unwrap().is_none() {
+            assert!(
+                started.elapsed().as_secs() < 15,
+                "{args:?}: an idle stdin blocks the call"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        drop(held);
+        let out = child.wait_with_output().unwrap();
+        let said = said_by(&out);
+        assert_eq!(out.status.code(), Some(0), "{args:?}: {said}");
+        assert!(!said.contains(NOT_READ), "{args:?}: {said}");
+    }
+}
+
+// The help of each changed verb shows its new forms.
+#[test]
+fn box_help_shows_the_forms_that_read_the_words_and_the_dash() {
+    let fx = flow_box(&["First"]);
+    for (args, form) in [
+        (
+            &["l", "help", "close"][..],
+            "close <entry> <status> [WORDS|-]",
+        ),
+        (&["l", "help", "now"], "now <entry> [WORDS|-]"),
+        (
+            &["scratch", "--help"],
+            "close <entry> done|dropped [WORDS|-]",
+        ),
+    ] {
+        let out = boxed_stdin(&fx, args, "");
+        assert!(said_by(&out).contains(form), "{args:?}: {}", said_by(&out));
+    }
+}

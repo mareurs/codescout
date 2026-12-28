@@ -28,7 +28,7 @@ use super::record::Recorder;
 use super::templates;
 use super::{not_done, write, BoxArgs, Session};
 use crate::cli::hot_view::{one_line, Outcome};
-use crate::cli::text_fields::read_text;
+use crate::cli::text_fields::{read_source, read_text};
 use crate::librarian::current_project::lookup_git_root;
 use crate::librarian::identity::key::Key;
 use crate::librarian::lifecycle::box_folder::box_keys;
@@ -102,7 +102,7 @@ const USAGE: &str = concat!(
     "  list            the open entries (--all: every entry); also with no verb\n",
     "  show <entry> [--full]\n",
     "  edit <entry> [--old T --new T]... [--title T] [--anchor TARGET]... [--unanchor TARGET]... [--rel R=K]... [--unrel R=K]... [--text body|old|new -]  update a live entry\n",
-    "  close <entry> done|dropped [--text reason -]\n",
+    "  close <entry> done|dropped [WORDS|-] [--text reason -]\n",
     "  promote <entry> [--to BOX/COLL] [--kind K] [--<field> V]  file it in a box of the checkout; friction, residual, question and ruling have a default target; a ruling goes as decision where the target declares that and no ruling; --<field> V goes to the destination\n",
     "  handoff --to <session> [--to-project <dir>] [--label <text>]  move the open entries, plans excepted, to that session's box\n",
     "  end             remove the box; every entry closed or promoted first\n",
@@ -153,6 +153,30 @@ fn words_of(args: &BoxArgs) -> (Vec<String>, bool) {
 /// Whether a `codescout box scratch …` call asks for JSON.
 pub(super) fn wants_json(args: &BoxArgs) -> bool {
     words_of(args).1
+}
+
+/// What the scratch verb of `args` says about a stdin it left unread, in the shape of
+/// [`super::unread_note`]; `None` for a verb that says nothing and for a call for help.
+pub(super) fn unread_note(args: &BoxArgs) -> Option<&'static str> {
+    let (words, _) = words_of(args);
+    if args.help || words.iter().any(|w| super::is_help_word(w) || w == "help") {
+        return None;
+    }
+    let (_, rest) = take_session(&words).ok()?;
+    match rest.first()?.as_str() {
+        "edit" => Some(
+            "stdin was not read; that is right when a loop or a script feeds it, but if it holds \
+             a change for this entry, that change was not made: this verb takes no JSON, send a \
+             new body with `--text body -`",
+        ),
+        // A closed scratch entry takes no more text: only the next close can give one.
+        "close" => Some(
+            "stdin was not read; that is right when a loop or a script feeds it, but if it holds \
+             the reason for this entry, that reason was not written and a closed scratch entry \
+             takes none: next time `close <entry> done|dropped -`",
+        ),
+        _ => None,
+    }
 }
 
 /// Rule 4 of the verb slot ([`super::verb_slot`]) for `codescout box scratch`: the exact key of an
@@ -1288,6 +1312,13 @@ impl Scratch<'_> {
                         ),
                     ));
                 }
+                // Never ignored: the caller sent something on stdin that no other word names.
+                "-" => {
+                    return Ok(not_done(
+                        self.json,
+                        "a lone `-` is not read by `scratch edit`; to replace the body with stdin, give `--text body -`",
+                    ));
+                }
                 _ if wanted.is_none() => {
                     wanted = Some(arg.to_string());
                     i += 1;
@@ -1542,7 +1573,7 @@ impl Scratch<'_> {
         ))
     }
 
-    /// `close <entry> done|dropped [--text reason SOURCE]`.
+    /// `close <entry> done|dropped [WORDS|-] [--text reason SOURCE]`.
     fn close(
         &self,
         args: &[String],
@@ -1562,6 +1593,17 @@ impl Scratch<'_> {
                     }
                     Err(why) => return Ok(not_done(self.json, &why)),
                 }
+            } else if args[i] == "--encoded" {
+                i += 1;
+            } else if args[i].starts_with("--") {
+                // A word after the status is the reason: an unknown flag would be written as text.
+                return Ok(not_done(
+                    self.json,
+                    &format!(
+                        "`{}` is not a flag of `scratch close`; give the reason as words after the status, or `--text reason -`",
+                        args[i]
+                    ),
+                ));
             } else {
                 words.push(args[i].as_str());
                 i += 1;
@@ -1576,6 +1618,40 @@ impl Scratch<'_> {
                 ),
             ));
         };
+        // The words after the status are the reason, and a lone `-` there is stdin, as in the
+        // `close` of a box.
+        let after = &words[2..];
+        if !after.is_empty() {
+            if after.len() > 1 && after.last() == Some(&"-") {
+                return Ok(not_done(
+                    self.json,
+                    &write::words_and_dash("close <entry> <status>", "reason"),
+                ));
+            }
+            if reason.is_some() {
+                return Ok(not_done(
+                    self.json,
+                    "the words after the status and `--text reason` both give the reason; give the reason once",
+                ));
+            }
+            let text = if after == ["-"] {
+                notes.push("read `-` as the reason on stdin".to_string());
+                match read_source("-", stdin) {
+                    Ok(text) => text,
+                    Err(why) => return Ok(not_done(self.json, &why)),
+                }
+            } else {
+                notes.push("read the words after the status as the reason".to_string());
+                after.join(" ")
+            };
+            if text.trim().is_empty() {
+                return Ok(not_done(
+                    self.json,
+                    "the reason is empty; give the text of the reason, or leave it out",
+                ));
+            }
+            reason = Some(text);
+        }
         let loaded = self.load()?;
         if *status == PROMOTED {
             return Ok(not_done(
