@@ -8534,7 +8534,7 @@ fn docs_files(fx: &Fixture) -> Vec<(String, Vec<u8>)> {
 // mutation: leave `meaning_run` out of `run`; the synchronous refusal of `--meaning` prints.
 // mutation: skip `record_box_run` for a `--meaning` call; the second assertion on the rows is red.
 #[test]
-fn find_meaning_with_no_semantic_index_searches_the_text_and_names_what_was_searched() {
+fn find_meaning_with_no_semantic_index_ranks_the_folder_and_names_what_was_searched() {
     let fx = fixture();
     box_with_verb(&fx, "note", "print('RAN note')\n");
     std::fs::write(
@@ -8549,12 +8549,15 @@ fn find_meaning_with_no_semantic_index_searches_the_text_and_names_what_was_sear
     let out = boxed(&fx, &["l", "find", "--meaning", "how do retries end"]);
     drop(lock);
     let stdout = text(&out.stdout);
-    // Nothing here has an embedding service or a semantic index: the text is searched, and the notes
-    // say what was searched and that no index answered, never a bare "no results".
+    // Nothing here has an embedding service or a semantic index: the entries are ranked by their
+    // words, and the answer says what was searched and that no index answered.
     assert_eq!(out.status.code(), Some(0), "{stdout}{}", text(&out.stderr));
     assert!(
-        stdout.contains("2026-11-05-retries  open  Retries end late"),
-        "the text search answers: {stdout}"
+        stdout.contains(
+            "2026-11-05-retries  open  Retries end late\n1 entry of l ranked for \"how do retries \
+             end\" (BM25 + KG fallback over docs/boxes/l/l"
+        ),
+        "the local ranking answers: {stdout}"
     );
     let notes: Vec<&str> = stdout
         .lines()
@@ -8563,11 +8566,8 @@ fn find_meaning_with_no_semantic_index_searches_the_text_and_names_what_was_sear
     let notes = notes.join("\n");
     for scope in [
         "\"how do retries end\"",
-        "docs/boxes/l/l",
-        "semantic",
         "no semantic index answered",
-        "searched in the box folder",
-        "searched the longest word of the query, \"retries\"",
+        "ranked by their words",
     ] {
         assert!(notes.contains(scope), "{scope:?} missing: {notes}");
     }
@@ -8643,26 +8643,40 @@ fn a_plain_find_needs_no_librarian_context_and_find_meaning_in_the_same_setup_do
         ),
         "{stdout}"
     );
-    // The same setup, `--meaning`: the context is needed, and when it cannot open the text is
-    // searched and a note says why.
+    // The same setup, `--meaning`: the context is needed, and when it cannot open the entries are
+    // ranked by their words and a note says why. The key-less form does the same over every box.
     let out = boxed_at_with(
         &fx,
         &fx.root,
         None,
-        &["l", "find", "--meaning", "retry"],
+        &["l", "find", "--meaning", "retry budget"],
         &env,
     );
-    let stdout = text(&out.stdout);
-    assert_eq!(out.status.code(), Some(0), "{stdout}{}", text(&out.stderr));
-    assert!(
-        stdout.contains("2026-11-05-retries  open  Retries end late"),
-        "the text search answers: {stdout}"
+    let one = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{one}{}", text(&out.stderr));
+    let out = boxed_at_with(
+        &fx,
+        &fx.root,
+        None,
+        &["find", "--meaning", "retry budget"],
+        &env,
     );
-    assert!(stdout.contains("note: the semantic query"), "{stdout}");
-    assert!(
-        stdout.contains("opening librarian tool context"),
-        "{stdout}"
-    );
+    let every = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{every}{}", text(&out.stderr));
+    for stdout in [one, every] {
+        assert!(
+            stdout.contains("2026-11-05-retries  open  Retries end late\n1 entry"),
+            "the local ranking answers: {stdout}"
+        );
+        assert!(
+            stdout.contains("note: the semantic query \"retry budget\" could not start, so"),
+            "{stdout}"
+        );
+        assert!(
+            stdout.contains("opening librarian tool context"),
+            "{stdout}"
+        );
+    }
 }
 
 // mutation: make `read::find_args` take `--limit` and its number as words of the text; the text
@@ -8688,7 +8702,7 @@ fn find_reads_a_meaning_equals_and_ignores_a_limit_without_meaning_and_says_so()
             "{args:?}: the note names what was ignored: {stdout}"
         );
     }
-    // `--meaning=retries` is the query of `--meaning`: with no index here, the text is searched.
+    // `--meaning=retries` is the query of `--meaning`.
     let out = boxed(&fx, &["l", "find", "--meaning=retries"]);
     let stdout = text(&out.stdout);
     assert_eq!(out.status.code(), Some(0), "{stdout}");
@@ -8698,17 +8712,109 @@ fn find_reads_a_meaning_equals_and_ignores_a_limit_without_meaning_and_says_so()
     );
 }
 
-// mutation: remove the `worktree_meaning_note` calls from `read::find_by_meaning` and
-// `read::find_through`; the worktree query then runs the index and its note is another text.
+/// An OpenAI-compatible embeddings endpoint on a loopback port, for the life of the test process:
+/// every text gets the same vector.
+fn embedding_service() -> String {
+    use std::io::{BufRead, BufReader, Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { return };
+            std::thread::spawn(move || {
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut length = 0;
+                let mut line = String::new();
+                while reader.read_line(&mut line).is_ok_and(|n| n > 0) && line != "\r\n" {
+                    let lower = line.to_ascii_lowercase();
+                    if let Some(n) = lower.strip_prefix("content-length:") {
+                        length = n.trim().parse().unwrap();
+                    }
+                    line.clear();
+                }
+                let mut body = vec![0; length];
+                reader.read_exact(&mut body).unwrap();
+                let asked: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
+                let texts = asked["input"].as_array().map_or(1, Vec::len);
+                let data: Vec<_> = (0..texts)
+                    .map(|i| serde_json::json!({"index": i, "embedding": [1.0, 0.0, 0.0, 0.0]}))
+                    .collect();
+                let answer = serde_json::json!({"data": data, "model": "m"}).to_string();
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\
+                     Connection: close\r\n\r\n{answer}",
+                    answer.len()
+                );
+            });
+        }
+    });
+    url
+}
+
+// mutation: make `read::index_context` open the context of `root` in a linked worktree; the entry
+// that only the main checkout holds is then not ranked.
 #[test]
-fn find_meaning_in_a_linked_worktree_searches_the_text_and_names_the_scope() {
-    let fx = fixture();
+fn find_meaning_in_a_linked_worktree_is_answered_by_the_index_of_the_main_checkout() {
+    let fx = bare_repo_fixture();
+    opt_in_with(&fx, "/.codescout/derived.db*\n");
     box_with_an_entry(&fx);
     let wt = fx.state.path().join("wt");
     git(&fx.root, &["worktree", "add", "-q", wt.to_str().unwrap()]);
-    let main = std::fs::canonicalize(&fx.root).unwrap();
-    let main = main.to_str().unwrap();
+    std::fs::write(
+        fx.root.join("docs/boxes/l/l/2026-11-06-later.md"),
+        "---\nentry_kind: f\ntitle: Filed later in main\nstatus: open\nstatus_since: 2026-11-06\ncreated: 2026-11-06\n---\nBody.\n",
+    )
+    .unwrap();
+    let url = embedding_service();
+    let env = [
+        ("CODESCOUT_EMBEDDING_URL", std::path::Path::new(&url)),
+        ("CODESCOUT_EMBEDDING_MODEL", std::path::Path::new("m")),
+    ];
+    let mut reindex = box_command_with(&fx, &fx.root, None, &[], &env);
+    let envs: Vec<_> = reindex
+        .get_envs()
+        .map(|(k, v)| (k.to_owned(), v.map(|v| v.to_owned())))
+        .collect();
+    reindex = Command::new(env!("CARGO_BIN_EXE_codescout"));
+    reindex.current_dir(&fx.root).args([
+        "call",
+        "librarian",
+        r#"{"action":"reindex","scope":"project"}"#,
+    ]);
+    for (name, value) in envs {
+        match value {
+            Some(value) => reindex.env(name, value),
+            None => reindex.env_remove(name),
+        };
+    }
+    let out = reindex.output().unwrap();
+    assert!(
+        out.status.success(),
+        "{}{}",
+        text(&out.stdout),
+        text(&out.stderr)
+    );
 
+    let main = std::fs::canonicalize(&fx.root).unwrap();
+    for args in [
+        &["l", "find", "--meaning", "how do retries end"][..],
+        &["find", "--meaning", "how do retries end"][..],
+    ] {
+        let out = boxed_at_with(&fx, &wt, None, args, &env);
+        let stdout = text(&out.stdout);
+        assert_eq!(out.status.code(), Some(0), "{stdout}{}", text(&out.stderr));
+        for hit in [
+            "2026-11-05-retries  open  Retries end late",
+            "2026-11-06-later  open  Filed later in main",
+            "(semantic index of ",
+            &format!("come from the main checkout {};", main.display()),
+        ] {
+            assert!(stdout.contains(hit), "{hit:?} missing: {stdout}");
+        }
+    }
+
+    // With no embedder the main checkout cannot answer: the worktree's own entries are ranked.
     let out = boxed_at(
         &fx,
         &wt,
@@ -8717,24 +8823,12 @@ fn find_meaning_in_a_linked_worktree_searches_the_text_and_names_the_scope() {
     );
     let stdout = text(&out.stdout);
     assert_eq!(out.status.code(), Some(0), "{stdout}{}", text(&out.stderr));
-    assert!(
-        stdout.contains("hold \"retries\""),
-        "the text search answers: {stdout}"
-    );
-    let note = stdout
-        .lines()
-        .filter_map(|l| l.strip_prefix("note: "))
-        .collect::<Vec<_>>()
-        .join("\n");
     for scope in [
-        "\"how do retries end\"",
-        "searched the longest word of the query, \"retries\"",
-        &format!("main checkout {main}"),
-        "linked worktree ",
-        "searched in this worktree's box folder",
-        &format!("codescout box --project {main} <key> find --meaning"),
+        "2026-11-05-retries  open  Retries end late",
+        "BM25 + KG fallback over docs/boxes/l/l (no semantic index answered)",
+        &format!("in the main checkout {}, so", main.display()),
     ] {
-        assert!(note.contains(scope), "{scope:?} missing: {note}");
+        assert!(stdout.contains(scope), "{scope:?} missing: {stdout}");
     }
 
     // The text search reads the worktree's own box.
@@ -8745,13 +8839,6 @@ fn find_meaning_in_a_linked_worktree_searches_the_text_and_names_the_scope() {
         stdout.contains("2026-11-05-retries  open  Retries end late"),
         "{stdout}"
     );
-
-    // The main checkout is not affected: its query is the one of a project with no index here.
-    let out = boxed(&fx, &["l", "find", "--meaning", "how do retries end"]);
-    let stdout = text(&out.stdout);
-    assert_eq!(out.status.code(), Some(0), "{stdout}");
-    assert!(stdout.contains("no semantic index answered"), "{stdout}");
-    assert!(!stdout.contains("linked worktree"), "{stdout}");
 }
 
 // ---- `supersede`, `reaffirm` and `add --anchor` ------------------------------------------------
@@ -11436,14 +11523,18 @@ fn keyless_find_meaning_searches_every_box_and_says_when_no_index_answered() {
     let out = boxed(&fx, &["find", "--meaning", "lock wait"]);
     let shown = text(&out.stdout);
     assert_eq!(out.status.code(), Some(0), "{shown}{}", text(&out.stderr));
-    // No embedder here, so the text of the boxes is searched and a note says that no index answered.
+    // No embedder here, so the entries are ranked by their words and a note says that no index
+    // answered.
     assert!(
         shown.contains(
             "note: the semantic query \"lock wait\" did not run, so no semantic index answered"
         ),
         "{shown}"
     );
-    assert!(shown.contains("hold \"lock\""), "{shown}");
+    assert!(
+        shown.contains("ranked for \"lock wait\" (BM25 + KG fallback over 1 box"),
+        "{shown}"
+    );
 }
 
 // Key-less `find` searches every live box and never reads the root ledger: a repository with boxes
@@ -11469,8 +11560,8 @@ fn keyless_find_searches_the_boxes_of_a_repository_with_no_root_ledger() {
     let out = boxed(&fx, &["find", "--meaning", "lock"]);
     let shown = text(&out.stdout);
     assert_eq!(out.status.code(), Some(0), "{shown}");
-    // The key-less meaning search needs no root ledger either: with no index to answer, the text
-    // of the boxes is searched and a note says so.
+    // The key-less meaning search needs no root ledger either: with no index to answer, the
+    // entries are ranked by their words and a note says so.
     assert!(
         shown
             .lines()

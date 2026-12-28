@@ -46,9 +46,11 @@ Friction: `docs/boxes/quality/frictions/2026-12-14-box-find-meaning-ranks-0-entr
   `find_many_through`). A hit prints `<box>  <entry key>  <status>  <title>`; the last line is the
   scope: ranked count, boxes searched, closed included, archived not searched, boxes not searched,
   "more may match". `--json` is one object with `hits` (each with `box`).
-- Fallbacks keep the one-box rule: a linked worktree, a context that cannot open, or a query that
-  does not run searches the longest word of the query as text in the same boxes (`find_over`), and a
-  `note:` says that no index answered.
+- Fallbacks keep the one-box rule (corrected 2026-12-28). A query asked in a linked worktree runs on
+  the boxes and the index of the main checkout, its paths are absolute, and a `note:` says where the
+  hits come from. When no semantic index answers (a context that cannot open, a query that does not
+  run, an index with no vector), the entries of the folder the call was made in are ranked by their
+  words (BM25 and authority, at most `--limit`), and a `note:` says why no index answered.
 - Dispatch (`cli::boxes::mod`): `is_meaning` accepts the key-less form; `meaning_run` sends the
   key-less form and a multi-collection box to `find_many_by_meaning`. The two refusals disappear;
   `find_over` still refuses `--meaning` for the synchronous path, where nothing can be searched.
