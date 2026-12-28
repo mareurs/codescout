@@ -20912,3 +20912,83 @@ fn box_edit_attach_hidden_leaves_gitignore_unchanged_when_refused_and_updates_wh
         "{said}"
     );
 }
+
+// `check_hidden`'s scratch `git init` / `git config` must scrub `GIT_COMMON_DIR` (and the rest of
+// `GIT_REDIRECTING_ENV`), so an inherited `GIT_COMMON_DIR` never writes into an outer repo's config.
+#[test]
+fn box_edit_attach_hidden_does_not_leak_git_common_dir_into_outer_repo() {
+    let fx = fixture();
+    opt_in_with(&fx, "/.codescout/derived.db*\n");
+    let config_excludes = Command::new("git")
+        .arg("-C")
+        .arg(&fx.root)
+        .args(["config", "core.excludesFile", "/dev/null"])
+        .status()
+        .unwrap();
+    assert!(config_excludes.success());
+    box_with_verb_in(
+        &fx,
+        "---\ntitle: L\nlifetime: ledger\nentry_kinds: [f]\nstatuses: {open: open, working: open, fixed: terminal}\ninitial_status: open\n---\nReadme.\n",
+        "none",
+        "",
+    );
+    let add = boxed_stdin(
+        &fx,
+        &[
+            "l", "add", "--kind", "f", "--title", "First", "--text", "body", "-",
+        ],
+        "Alpha beta.\n",
+    );
+    assert!(add.status.success(), "{}", said_by(&add));
+    commit_all(&fx);
+
+    // Separate outer git repository whose `.git` is passed via `GIT_COMMON_DIR`.
+    let outer = fx.state.path().join("outer-repo");
+    std::fs::create_dir_all(&outer).unwrap();
+    let init = Command::new("git")
+        .arg("-C")
+        .arg(&outer)
+        .args(["init", "-q"])
+        .status()
+        .unwrap();
+    assert!(init.success());
+    let outer_git = outer.join(".git");
+    let outer_config_path = outer_git.join("config");
+    let outer_config_before = std::fs::read(&outer_config_path).unwrap();
+
+    let ignore_before = std::fs::read_to_string(fx.root.join(".gitignore")).unwrap();
+    let attach = fx.state.path().join("secret.bin");
+    std::fs::write(&attach, "secret bytes\n").unwrap();
+
+    let mut cmd = box_command(
+        &fx,
+        &fx.root,
+        None,
+        &[
+            "l",
+            "edit",
+            "First",
+            "--old",
+            "ABSENT",
+            "--new",
+            "x",
+            "--attach",
+            attach.to_str().unwrap(),
+            "--hidden",
+        ],
+    );
+    cmd.env("GIT_COMMON_DIR", &outer_git);
+    let out = cmd.output().unwrap();
+    let said = said_by(&out);
+    assert_eq!(out.status.code(), Some(2), "{said}");
+    assert_eq!(
+        std::fs::read(&outer_config_path).unwrap(),
+        outer_config_before,
+        "GIT_COMMON_DIR leaked into outer repo's .git/config"
+    );
+    assert_eq!(
+        std::fs::read_to_string(fx.root.join(".gitignore")).unwrap(),
+        ignore_before
+    );
+    assert!(!fx.root.join("docs/boxes/l/l/.hidden").exists());
+}

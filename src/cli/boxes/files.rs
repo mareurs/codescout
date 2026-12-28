@@ -1047,7 +1047,7 @@ fn check_dir_writable(
         use std::os::unix::ffi::OsStrExt;
         if let Ok(c_root) = CString::new(root.as_os_str().as_bytes()) {
             // SAFETY: `c_root` is a valid NUL-terminated path passed to POSIX `access(2)`.
-            if unsafe { libc::access(c_root.as_ptr(), libc::W_OK) } != 0 {
+            if unsafe { libc::access(c_root.as_ptr(), libc::W_OK | libc::X_OK) } != 0 {
                 let e = std::io::Error::last_os_error();
                 return Err(Refusal {
                     reason: format!(
