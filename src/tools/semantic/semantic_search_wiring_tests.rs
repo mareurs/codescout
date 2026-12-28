@@ -1042,6 +1042,16 @@ async fn a_member_gets_no_anchors_when_root_is_unindexed_or_owned_elsewhere() {
     assert!(anchors.is_empty(), "{anchors:?}");
 
     ws.index_another_repository("clone", PROJECT).await;
+    // Seed a path inside `worker/` under the foreign-owned root key so removing the root-owner
+    // check would actually leak `theirs.py` into `worker`'s anchors.
+    seed_project(
+        &ws.store,
+        PROJECT,
+        "worker/theirs.py",
+        "python",
+        vec![1.0, 0.0, 0.0],
+    )
+    .await;
     let (out, anchors) = write_topic(&ws, json!({ "project_id": "worker" })).await;
     assert_eq!(out, json!("ok"), "{out}");
     assert!(
@@ -1096,4 +1106,331 @@ async fn a_member_in_a_linked_worktree_gets_semantic_anchors_from_mains_root_ind
     assert_eq!(out, json!("ok"), "{out}");
     let expected = LIVE.strip_prefix("src/").unwrap();
     assert_eq!(anchors, vec![expected], "{out}");
+}
+
+/// A member that is itself a linked worktree of another repository:
+/// - `search_by_description(project_id="wt")` from the outer workspace still falls back to the
+///   outer workspace root's index narrowed to `wt/` (no regression vs. pre-change behavior);
+/// - a memory write for `wt` (explicit `project_id="wt"` or focused on `wt`) keeps `wt`'s own
+///   main checkout index because `checkout_keys_and_dir` derives main's key.
+#[tokio::test]
+async fn a_linked_worktree_member_keeps_explicit_search_fallback_and_memory_own_index() {
+    let fx = linked_worktree_with_main_index();
+    let ws = fx.main.parent().unwrap().to_path_buf();
+    std::fs::write(fx.wt.join("pyproject.toml"), "[project]\nname = \"wt\"\n").unwrap();
+    std::fs::create_dir_all(ws.join(".codescout")).unwrap();
+    std::fs::write(
+        ws.join(".codescout/project.toml"),
+        "[project]\nname = \"outer\"\nlanguages = [\"python\"]\n",
+    )
+    .unwrap();
+    std::fs::write(
+        ws.join(".codescout/workspace.toml"),
+        "[workspace]\nname = \"outer\"\n\n[[project]]\nid = \"wt\"\nroot = \"wt\"\n",
+    )
+    .unwrap();
+    let store = Arc::new(SqliteVecCodeStore::at(fx.store_dir.clone()));
+    seed(&store, LIVE, "rust").await;
+    seed_project(
+        &store,
+        "outer",
+        "wt/src/outer.rs",
+        "rust",
+        vec![1.0, 0.0, 0.0],
+    )
+    .await;
+
+    // Explicit `project_id="wt"` in `search_by_description` from the outer root falls back to
+    // `outer`'s index narrowed to `wt/`.
+    let ctx = ctx_for(&ws).await;
+    let client = client_with_store_and_embedder(store.clone(), Arc::new(ConstEmbedder), Some(3));
+    let input = json!({ "query": "anything", "project_id": "wt" });
+    let prepared = prepare(&input, &ctx).await.unwrap();
+    let out = execute(&input, &ctx, &client, prepared).await.unwrap();
+    assert_eq!(files(&out), vec!["wt/src/outer.rs"], "{out}");
+    assert!(out["scope_note"].is_string(), "{out}");
+
+    // Memory write with explicit `project_id="wt"` reads `wt`'s own main checkout index (`LIVE`),
+    // not `outer`'s index (`src/outer.rs`).
+    let keys = ctx.agent.checkout_keys(None, Some("wt")).await.unwrap();
+    let client = client_with_store_and_embedder(store.clone(), Arc::new(ConstEmbedder), Some(3));
+    let (out, anchors) = write_topic_in(
+        client,
+        &ctx,
+        &keys.own,
+        json!({
+            "action": "write",
+            "topic": "wt-explicit",
+            "project_id": "wt",
+            "content": "Live behaviour in linked worktree member."
+        }),
+    )
+    .await;
+    assert_eq!(out, json!("ok"), "{out}");
+    assert_eq!(anchors, vec![LIVE], "{out}");
+
+    // Same when focused on `wt` without `project_id`.
+    let ctx_focused = ctx_for(&ws).await;
+    ctx_focused
+        .agent
+        .activate_within_workspace("wt")
+        .await
+        .unwrap();
+    let client = client_with_store_and_embedder(store, Arc::new(ConstEmbedder), Some(3));
+    let (out, anchors) = write_topic_in(
+        client,
+        &ctx_focused,
+        &keys.own,
+        json!({
+            "action": "write",
+            "topic": "wt-focused",
+            "content": "Live behaviour when focused on linked worktree member."
+        }),
+    )
+    .await;
+    assert_eq!(out, json!("ok"), "{out}");
+    assert_eq!(anchors, vec![LIVE], "{out}");
+}
+
+/// On `sqlite-vec` (per-root stores under `<root>/.codescout/embeddings`, no shared
+/// `CODESCOUT_SQLITE_DIR`), a session focused on an unindexed member must open the workspace
+/// root's own `.codescout/embeddings` store to find semantic anchors; once the member has its own
+/// index under `<member>/.codescout/embeddings`, that index takes precedence.
+#[tokio::test]
+async fn a_focused_member_reads_the_workspace_roots_sqlite_vec_store_per_root() {
+    use crate::memory::semantic_store::test_support::InMemorySemanticMemoryStore;
+    use crate::memory::semantic_store::{MemoryFilter, SemanticMemoryStore};
+    use crate::retrieval::config::resolve_code_sqlite_dir;
+    use crate::retrieval::embedder::DenseEmbedder;
+    use crate::retrieval::search::CodeChunkSearch;
+    use crate::tools::Tool;
+
+    struct OneVector;
+    #[async_trait]
+    impl DenseEmbedder for OneVector {
+        async fn embed(&self, _text: &str) -> anyhow::Result<Vec<f32>> {
+            Ok(vec![1.0, 0.0, 0.0])
+        }
+        async fn embed_document(&self, text: &str) -> anyhow::Result<Vec<f32>> {
+            self.embed(text).await
+        }
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(dir.path()).unwrap().join(PROJECT);
+    let write = |file: &str, body: String| {
+        let path = root.join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, body).unwrap();
+    };
+    write(
+        ".codescout/project.toml",
+        format!("[project]\nname = \"{PROJECT}\"\nlanguages = [\"python\"]\n"),
+    );
+    write(
+        "worker/pyproject.toml",
+        "[project]\nname = \"worker\"\n".into(),
+    );
+    write(
+        "worker-old/pyproject.toml",
+        "[project]\nname = \"worker-old\"\n".into(),
+    );
+    for file in [
+        "main.py",
+        "worker/jobs/app.py",
+        "worker/util.py",
+        "worker-old/app.py",
+    ] {
+        write(file, "def f(): pass\n".into());
+    }
+
+    // Index ONLY the workspace root's own per-root sqlite-vec directory (`<root>/.codescout/embeddings`).
+    let root_store_dir = resolve_code_sqlite_dir(None, Some(&root)).unwrap();
+    let root_store = Arc::new(SqliteVecCodeStore::at(root_store_dir));
+    for file in [
+        "main.py",
+        "worker/jobs/app.py",
+        "worker/util.py",
+        "worker-old/app.py",
+    ] {
+        seed(&root_store, file, "python").await;
+    }
+
+    // Root-aware factory matching `RetrievalClient::from_env(req_root)` under `VectorBackend::SqliteVec`:
+    // opens `<req_root>/.codescout/embeddings` with `lite = true`.
+    let per_root_factory: crate::agent::CodeSearchFactory = Arc::new(|req_root| {
+        let store_dir = resolve_code_sqlite_dir(None, req_root).unwrap();
+        let store = Arc::new(SqliteVecCodeStore::at(store_dir));
+        let mut client = client_with_store_and_embedder(store, Arc::new(ConstEmbedder), Some(3));
+        client.lite = true;
+        Arc::new(client) as Arc<dyn CodeChunkSearch>
+    });
+
+    let ctx = ctx_for(&root).await;
+    ctx.agent.activate_within_workspace("worker").await.unwrap();
+    let mem_store = Arc::new(InMemorySemanticMemoryStore::new());
+    ctx.agent.set_code_search_factory_for_test(per_root_factory);
+    ctx.agent
+        .set_memory_embedder_for_test(Arc::new(OneVector) as Arc<dyn DenseEmbedder>)
+        .map_err(|_| ())
+        .unwrap();
+    ctx.agent
+        .set_semantic_memory_store_for_test(mem_store.clone() as Arc<dyn SemanticMemoryStore>)
+        .map_err(|_| ())
+        .unwrap();
+
+    // Member `<root>/worker/.codescout/embeddings` has no chunks: must fall back to
+    // `<root>/.codescout/embeddings` and produce member-relative anchors.
+    let out = crate::tools::memory::Memory
+        .call(
+            json!({
+                "action": "write",
+                "topic": "per-root-fallback",
+                "content": "How worker jobs run."
+            }),
+            &ctx,
+        )
+        .await
+        .unwrap();
+    assert_eq!(out, json!("ok"), "{out}");
+    let filed = mem_store
+        .list("worker", MemoryFilter::default())
+        .await
+        .unwrap();
+    assert_eq!(filed.len(), 1);
+    let anchors: Vec<String> = filed[0]
+        .memory
+        .anchors
+        .iter()
+        .map(|a| a.path.clone())
+        .collect();
+    assert_eq!(anchors, vec!["jobs/app.py", "util.py"], "{out}");
+
+    // Now populate the member's own `<root>/worker/.codescout/embeddings` store: the member's own
+    // index must win without falling back to the workspace root.
+    let member_store_dir = resolve_code_sqlite_dir(None, Some(&root.join("worker"))).unwrap();
+    let member_store = Arc::new(SqliteVecCodeStore::at(member_store_dir));
+    seed_project(
+        &member_store,
+        "worker",
+        "own.py",
+        "python",
+        vec![1.0, 0.0, 0.0],
+    )
+    .await;
+    let out = crate::tools::memory::Memory
+        .call(
+            json!({
+                "action": "write",
+                "topic": "per-root-own",
+                "content": "Member now owns its own index."
+            }),
+            &ctx,
+        )
+        .await
+        .unwrap();
+    assert_eq!(out, json!("ok"), "{out}");
+    let filed = mem_store
+        .list("worker", MemoryFilter::default())
+        .await
+        .unwrap();
+    let own_topic = filed
+        .iter()
+        .find(|m| m.memory.title == "per-root-own")
+        .unwrap();
+    let own_anchors: Vec<String> = own_topic
+        .memory
+        .anchors
+        .iter()
+        .map(|a| a.path.clone())
+        .collect();
+    assert_eq!(own_anchors, vec!["own.py"], "{out}");
+}
+
+/// A git submodule workspace (`.git` file pointing at `../.git/modules/sub`) is its own
+/// repository, not a linked worktree of the superproject: neither `search_by_description` nor
+/// `find_semantic_anchors` may adopt the superproject's index name or leak its chunks.
+#[tokio::test]
+async fn a_submodule_workspace_never_adopts_its_superprojects_index() {
+    let dir = tempfile::tempdir().unwrap();
+    let super_root = std::fs::canonicalize(dir.path()).unwrap().join("super");
+    let sub_root = super_root.join("sub");
+    std::fs::create_dir_all(super_root.join(".git/modules/sub")).unwrap();
+    std::fs::create_dir_all(super_root.join(".codescout")).unwrap();
+    std::fs::write(
+        super_root.join(".codescout/project.toml"),
+        "[project]\nname = \"super\"\nlanguages = [\"python\"]\n",
+    )
+    .unwrap();
+
+    std::fs::create_dir_all(sub_root.join(".codescout")).unwrap();
+    // Use an absolute gitdir pointing into the superproject's `.git/modules/sub` so
+    // `detect_worktree_info` would resolve `main_repo = Some(super_root)` while
+    // `worktree_main_root` rejects it as a submodule.
+    std::fs::write(
+        sub_root.join(".git"),
+        format!(
+            "gitdir: {}\n",
+            super_root.join(".git/modules/sub").display()
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        sub_root.join(".codescout/project.toml"),
+        "[project]\nname = \"sub\"\nlanguages = [\"python\"]\n",
+    )
+    .unwrap();
+    std::fs::create_dir_all(sub_root.join("worker")).unwrap();
+    std::fs::write(
+        sub_root.join("worker/pyproject.toml"),
+        "[project]\nname = \"worker\"\n",
+    )
+    .unwrap();
+    std::fs::write(sub_root.join("worker/app.py"), "def f(): pass\n").unwrap();
+
+    // Superproject is indexed under `"super"` (including a path under `worker/`) with no owner
+    // record (`lite = true` / unowned), while `"sub"` and `"worker"` have no index.
+    let store = Arc::new(SqliteVecCodeStore::at(dir.path().join("store")));
+    seed_project(
+        &store,
+        "super",
+        "worker/super_secret.py",
+        "python",
+        vec![1.0, 0.0, 0.0],
+    )
+    .await;
+
+    let ctx = ctx_for(&sub_root).await;
+
+    let client = client_with_store_and_embedder(store.clone(), Arc::new(ConstEmbedder), Some(3));
+    let input = json!({ "query": "anything", "project_id": "worker" });
+    let prepared = prepare(&input, &ctx).await.unwrap();
+    let out = execute(&input, &ctx, &client, prepared).await.unwrap();
+    assert!(
+        files(&out).is_empty(),
+        "submodule search must never read superproject chunks: {out}"
+    );
+    assert!(out.get("scope_note").is_none(), "{out}");
+
+    let client = client_with_store_and_embedder(store, Arc::new(ConstEmbedder), Some(3));
+    let (out, anchors) = write_topic_in(
+        client,
+        &ctx,
+        "worker",
+        json!({
+            "action": "write",
+            "topic": "sub-member",
+            "project_id": "worker",
+            "content": "Submodule worker notes."
+        }),
+    )
+    .await;
+    assert_eq!(out, json!("ok"), "{out}");
+    assert!(
+        anchors.is_empty(),
+        "submodule memory must never take anchors from superproject's index: {anchors:?}"
+    );
 }

@@ -402,6 +402,13 @@ pub trait CodeChunkSearch: Send + Sync {
         Ok(true)
     }
 
+    /// Whether this backend stores each checkout's index under its own root directory
+    /// (`sqlite-vec`), so falling back from a workspace member to the enclosing workspace root
+    /// must open a client rooted at the workspace root rather than the member.
+    fn is_per_root_store(&self) -> bool {
+        false
+    }
+
     async fn search_code(
         &self,
         project_id: &str,
@@ -423,6 +430,10 @@ impl CodeChunkSearch for RetrievalClient {
     async fn has_code_index(&self, project_id: &str) -> Result<bool> {
         self.project_has_chunks(&self.config.collection("code_chunks"), project_id)
             .await
+    }
+
+    fn is_per_root_store(&self) -> bool {
+        self.lite
     }
 
     async fn search_code(

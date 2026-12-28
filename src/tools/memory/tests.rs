@@ -5423,3 +5423,56 @@ async fn member_memory_write_when_neither_member_nor_root_is_indexed_returns_emp
     assert_eq!(filed.len(), 1);
     assert!(filed[0].memory.anchors.is_empty());
 }
+
+#[tokio::test]
+async fn member_memory_write_surfaces_has_code_index_error_as_warning() {
+    use crate::memory::semantic_store::MemoryFilter;
+    use crate::retrieval::search::{CodeChunkSearch, Hit, SearchOpts};
+    use std::sync::Arc;
+
+    struct FailingHasIndex;
+    #[async_trait::async_trait]
+    impl CodeChunkSearch for FailingHasIndex {
+        async fn has_code_index(&self, _project_id: &str) -> anyhow::Result<bool> {
+            Err(anyhow::anyhow!("index store unavailable"))
+        }
+
+        async fn search_code(
+            &self,
+            _project_id: &str,
+            _query: &str,
+            _opts: SearchOpts,
+        ) -> anyhow::Result<Vec<Hit>> {
+            Ok(Vec::new())
+        }
+    }
+
+    let (_dir, _root, ctx) = workspace_ctx_with_sub_project().await;
+    ctx.agent
+        .set_code_search_for_test(Arc::new(FailingHasIndex) as Arc<dyn CodeChunkSearch>);
+
+    let out = Memory
+        .call(
+            json!({
+                "action": "write",
+                "topic": "store-down",
+                "project_id": "svc",
+                "content": "# Store down\n\nCode index check fails."
+            }),
+            &ctx,
+        )
+        .await
+        .unwrap();
+    assert_eq!(out["status"], json!("ok"), "{out}");
+    let warning = out["warnings"][0]
+        .as_str()
+        .unwrap_or_else(|| panic!("expected warning from failed has_code_index: {out}"));
+    assert!(
+        warning.contains("index store unavailable"),
+        "store error must surface rather than be swallowed: {warning}"
+    );
+    let store = ctx.agent.semantic_memory_store_for(None).await.unwrap();
+    let filed = store.list("svc", MemoryFilter::default()).await.unwrap();
+    assert_eq!(filed.len(), 1);
+    assert!(filed[0].memory.anchors.is_empty());
+}
