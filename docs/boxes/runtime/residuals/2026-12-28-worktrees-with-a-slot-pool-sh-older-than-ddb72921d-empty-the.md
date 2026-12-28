@@ -13,6 +13,8 @@ status_since: 2026-12-28
 
 **Which (checked 2026-12-28, no `ram_slot_order` in the script):** `.worktrees/` box-across-branches, cross-repo-citations, hook-moved-links, loaded-wtr, measures-box, nested-collections, search-hint, search-noise; three Codex worktrees (3782, 3ae2, ccd9); `codescout.worktrees/mutation-slot-0`.
 
+**Also since 2026-12-29 (8a29eca44, 76fdba0d3):** a worktree without `ram_lease_wait` goes to the disk pool at once when the RAM tier is busy, instead of waiting up to 5 minutes, and does not reserve memory for the held slots.
+
 **Fix:** each worktree that still builds takes `experiments`. No notice was sent to the peer sessions.
 
 **Done when:** every worktree that still builds has `ram_slot_order` in `scripts/slot-pool.sh`, or is removed.
