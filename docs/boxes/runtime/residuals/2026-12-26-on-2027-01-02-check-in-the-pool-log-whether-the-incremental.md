@@ -1,12 +1,14 @@
 ---
 kind: entry
-status: open
+status: blocked
 title: On 2027-01-02, check in the pool log whether the incremental slot 1 of the gate pool pays off, else turn it off
 created: 2026-12-26
 entry_kind: residual
 log:
 - '2026-12-26 open created codescout:d7bb952c-854e-4a61-8f9d-89bcca1a06b1'
-status_since: 2026-12-26
+- '2026-12-28 open -> blocked codescout:943dc9ff-948c-463a-98de-8b5947a7b15b'
+revisit_by: 2027-01-02
+status_since: 2026-12-28
 ---
 
 Disk slot 1 is incremental since 91cca1e6d (2026-12-26). Design and numbers before: `docs/superpowers/specs/2026-12-26-one-incremental-slot-design.md`.

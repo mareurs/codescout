@@ -1,14 +1,16 @@
 ---
 kind: entry
-status: open
+status: blocked
 title: 'CAP-19 step 1 falsifier: re-run the symbols cost recipe 30 days after the binary with the path text ships'
 created: 2026-12-14
 direction: box
 entry_kind: residual
 log:
 - '2026-12-14 open created codescout:86d4386c-de67-42ca-938c-e821f3e04ba0'
+- '2026-12-28 open -> blocked codescout:943dc9ff-948c-463a-98de-8b5947a7b15b'
+revisit_by: 2027-01-13
 source: docs/superpowers/specs/2026-12-14-symbols-states-what-its-path-costs-design.md
-status_since: 2026-12-14
+status_since: 2026-12-28
 ---
 
 **What is open.** CAP-19 step 1 (commit `7e9ada94a`) puts the cost of a `symbols` name search in the `path` parameter: under 0.1 s on a file, under 1 s on a directory, 3 to 5 s with no path (medians of the builds that carry the directory-search fix `373adb062`). The text shipped on 2026-12-14 in the binary built from `e5e3295d0`. The clause "give the narrowest path you know" (review minor 6, `c4a87d708`) shipped the same day in the binary built from `4586a018c`, so the 30 days run from 2026-12-14 for both texts; the bounds did not change. Re-run the query on 2027-01-13 or later. Whether agents then choose a file path more often is not measured.

@@ -1,11 +1,13 @@
 ---
 kind: entry
-status: open
+status: blocked
 title: 'A-76 prediction: compare tool error rates 14 days after a codescout with 41ea5c253 is installed'
 created: 2026-12-28
 entry_kind: residual
 log:
 - '2026-12-28 open created codescout:ad5e0942-a8e5-49f6-b478-80972e2b1e72'
+- '2026-12-28 open -> blocked codescout:943dc9ff-948c-463a-98de-8b5947a7b15b'
+revisit_by: 2027-01-11
 status_since: 2026-12-28
 ---
 

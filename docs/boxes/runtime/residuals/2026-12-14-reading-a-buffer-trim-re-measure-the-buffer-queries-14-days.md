@@ -1,12 +1,14 @@
 ---
 kind: entry
-status: open
+status: blocked
 title: 'Reading a buffer trim: re-measure the buffer queries 14 days after a binary with the trimmed text runs'
 created: 2026-12-14
 entry_kind: measurement
 log:
 - '2026-12-14 open created codescout:5096a360-12a5-4ffd-b225-3ed00704000f'
-status_since: 2026-12-14
+- '2026-12-28 open -> blocked codescout:943dc9ff-948c-463a-98de-8b5947a7b15b'
+revisit_by: 2026-12-28
+status_since: 2026-12-28
 ---
 
 **Start:** the day a binary built from `7a3f329dc` or later serves sessions of this repository. The guide text is compiled in, so a merge alone starts nothing; `rb.sh` is on hold (see the `native-delivery` notice of 2026-12-14). **Due:** 14 days after that day.
