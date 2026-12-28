@@ -174,6 +174,52 @@ fn refuse_half_made_worktree(command: &str, work_dir: &Path) -> anyhow::Result<(
     .into())
 }
 
+/// The start hint for a subagent, which no wake reaches: the companion's wake hooks exit when their
+/// input names an agent, its Codex intake takes only a root, and agy has no such hook.
+///
+/// `job_pid` is `None` when a shell cannot wait on the job; the text then offers a timed snapshot
+/// and says so. `limit_secs` is the longest foreground call the client lets finish (`CLIENT_CUTS`).
+pub(super) fn subagent_start_hint(
+    ref_id: &str,
+    job_pid: Option<u32>,
+    limit_secs: Option<u64>,
+) -> String {
+    // `kill -0` and not `tail --pid`, which only GNU has. The handle in the same command puts the
+    // job's state in `jobs`.
+    let read = match job_pid {
+        Some(pid) => {
+            let timeout = limit_secs.map_or_else(
+                || "<more than the job still needs>".to_string(),
+                |limit| limit.to_string(),
+            );
+            format!(
+                "When you need its result, wait in the foreground: run_command(\"while kill -0 {pid} \
+                 2>/dev/null; do sleep 1; done; tail -50 {ref_id}\", timeout_secs={timeout}) returns \
+                 the end of its output, and its state in `jobs`. If that wait times out, the job \
+                 still runs: send the same wait again."
+            )
+        }
+        None => format!(
+            "No command here can wait for its end. run_command(\"sleep 45; tail -50 {ref_id}\") \
+             returns, after 45 s, the output so far, and its state in `jobs`: repeat it while the \
+             state is `running`."
+        ),
+    };
+    let next = match limit_secs {
+        None => "Next time, run a long command in the foreground with timeout_secs, without \
+                 run_in_background."
+            .to_string(),
+        Some(limit) => format!(
+            "Next time, run a command that needs at most {limit} s in the foreground with \
+             timeout_secs, without run_in_background; this client cuts a longer call."
+        ),
+    };
+    format!(
+        "Started; outcome not yet observed. No wake message reaches a subagent: do not end your turn \
+         to wait for this job, and do not start it again. {read} {next}"
+    )
+}
+
 /// Spawn a detached background command and return immediately.
 ///
 /// **The `Child` is handed to a supervisor task rather than dropped, and that is
@@ -322,24 +368,17 @@ async fn spawn_background_command(
     // "running", which is correct here precisely because this response is
     // emitted at spawn time rather than five seconds later.
 
-    // No wake reaches a subagent (the companion's wake hooks exit when their input names an agent), so
-    // it gets a wait that blocks on the job already running. Only a caller the harness names as a
-    // subagent takes this branch; an unnamed one keeps the main agent's text.
-    let is_subagent =
-        crate::session_key::current_agent_caller().is_some_and(|caller| caller.is_subagent);
+    // Only a caller the harness itself names as a subagent gets the subagent's text; an unnamed one
+    // keeps the main agent's. Codex and agy name theirs in the call's own metadata.
+    let native_subagent = crate::tools::invocation_context::current_subagent_client();
+    let is_subagent = native_subagent.is_some()
+        || crate::session_key::current_agent_caller().is_some_and(|caller| caller.is_subagent);
     let mut hint = if is_subagent {
-        // `tail --pid` ends with the job; the handle in the same command puts the job's state in
-        // `jobs`. `&&`: a `tail` without `--pid` (BSD) then fails in sight, and does not read as a wait.
-        let wait = job_pid
-            .map(|pid| format!("tail --pid={pid} -f /dev/null && "))
-            .unwrap_or_default();
-        format!(
-            "Started; outcome not yet observed. No wake message reaches a subagent: do not end your \
-             turn to wait for this job, and do not start it again. When you need its result, wait in \
-             the foreground: run_command(\"{wait}tail -50 {ref_id}\", timeout_secs=<more than the job \
-             still needs>) returns the end of its output, and its state in `jobs`. If that wait times \
-             out, the job still runs: send the same wait again. Next time, run a long command in the \
-             foreground with timeout_secs, without run_in_background."
+        subagent_start_hint(
+            &ref_id,
+            // Windows: Git Bash's `kill` takes its own process ids, not this one.
+            job_pid.filter(|_| cfg!(unix)),
+            super::client_cut(native_subagent).map(|cut| cut.limit_secs),
         )
     } else {
         format!(

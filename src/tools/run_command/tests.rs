@@ -14200,7 +14200,7 @@ fn agent_caller(key: &str, is_subagent: bool) -> Option<crate::session_key::Call
 /// No wake reaches a subagent: the companion's wake hooks exit when their input names an agent. So
 /// its start hint must not send it to wait for one, and the wait it names must work as written on
 /// the job that already runs.
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 #[tokio::test]
 async fn a_subagents_background_start_names_a_foreground_wait_that_works() {
     let (_p, _r, ctx) = record_ctx().await;
@@ -14256,6 +14256,62 @@ async fn a_subagents_background_start_names_a_foreground_wait_that_works() {
     );
     assert_eq!(waited["jobs"][0]["handle"], result["output_id"], "{waited}");
     assert_eq!(waited["jobs"][0]["state"], "exited 3", "{waited}");
+}
+
+/// Codex and agy name a subagent in the call's own metadata, and cut a long foreground call. The wait
+/// must ask for no more than `foreground_cut_refusal` lets run.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_native_subagents_wait_stays_within_its_clients_cut() {
+    use crate::tools::invocation_context::{scope, NativeInvocation, CODEX_CLIENT_NAME};
+    let (_p, _r, ctx) = record_ctx().await;
+    let codex = crate::tools::ClientIdentity {
+        name: CODEX_CLIENT_NAME.to_string(),
+        version: None,
+    };
+    let codex_meta = |source: &str| json!({ "sessionId": "root", "threadId": "t", "x-codex-turn-metadata": { "thread_source": source } });
+    let agy_meta = |id: &str| json!({ "antigravity.google/conversation_id": id, "antigravity.google/root_conversation_id": "root" });
+    for (meta, client, limit) in [
+        (codex_meta("subagent"), Some(&codex), Some(250)),
+        (codex_meta("user"), Some(&codex), None),
+        (agy_meta("child"), None, Some(170)),
+        (agy_meta("root"), None, None),
+    ] {
+        let identity = NativeInvocation::from_meta(meta.as_object(), client);
+        let result = scope(identity, background_start_as(None, "true", &ctx)).await;
+        let hint = result["hint"].as_str().unwrap();
+        match limit {
+            Some(limit) => assert!(
+                hint.contains("No wake message reaches a subagent")
+                    && hint.contains("while kill -0 ")
+                    && hint.contains(&format!("timeout_secs={limit})"))
+                    && hint.contains(&format!("at most {limit} s"))
+                    && !hint.contains("a wake message arrives"),
+                "{meta}: {hint}"
+            ),
+            None => assert!(
+                hint.contains("a wake message arrives when the job ends")
+                    && !hint.contains("subagent"),
+                "{meta}: {hint}"
+            ),
+        }
+    }
+}
+
+/// With no process id to wait on, the hint offers a timed snapshot and does not call it a wait.
+#[test]
+fn a_subagent_start_hint_without_a_pid_promises_only_a_snapshot() {
+    let hint = super::inner::subagent_start_hint("@bg_12345678", None, None);
+    assert!(
+        hint.contains("No command here can wait for its end")
+            && hint.contains("run_command(\"sleep 45; tail -50 @bg_12345678\")")
+            && hint.contains("the output so far")
+            && hint.contains("do not start it again"),
+        "{hint}"
+    );
+    for wait in ["kill -0", "--pid", "send the same wait"] {
+        assert!(!hint.contains(wait), "{wait}: {hint}");
+    }
 }
 
 /// A main agent and a caller the harness does not name keep the wake text, 120-minute limit

@@ -16,10 +16,14 @@ pub(crate) struct CodexFields {
     pub call_id: Option<String>,
     pub turn_id: Option<String>,
     pub version: Option<String>,
+    /// The turn metadata names the calling thread a subagent.
+    pub is_subagent: bool,
 }
 
 /// The MCP client name Codex reports at `initialize`.
 pub(crate) const CODEX_CLIENT_NAME: &str = "codex-mcp-client";
+/// The MCP client name agy reports at `initialize`.
+const AGY_CLIENT_NAME: &str = "antigravity-client";
 
 /// One native validation policy for command context and stock observations.
 /// A nested turn root never substitutes for a missing top-level sessionId.
@@ -82,6 +86,9 @@ pub(crate) fn codex_fields(
         call_id: call_id.or(nested_call),
         turn_id: turn_id.or(nested_turn),
         version,
+        // Measured on codex-cli 0.172.0: `thread_source: "subagent"` beside `parent_thread_id`. Any
+        // other value, or none, is no evidence of a subagent.
+        is_subagent: turn.get("thread_source").and_then(|v| v.as_str()) == Some("subagent"),
     }))
 }
 
@@ -134,6 +141,7 @@ pub(crate) enum NativeInvocation {
         #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
         turn_id: Option<String>,
         version: Option<String>,
+        is_subagent: bool,
     },
     Invalid(&'static str),
 }
@@ -155,6 +163,7 @@ impl NativeInvocation {
                     call_id: fields.call_id,
                     turn_id: fields.turn_id,
                     version: fields.version,
+                    is_subagent: fields.is_subagent,
                 },
                 None => Self::Absent,
             },
@@ -232,6 +241,26 @@ impl NativeInvocation {
             _ => None,
         }
     }
+
+    /// The MCP client name of a Codex or agy call that its own metadata names a subagent's; `None`
+    /// for a root, and for every caller whose metadata does not say.
+    fn subagent_client(&self) -> Option<&'static str> {
+        match self {
+            Self::Codex {
+                is_subagent: true, ..
+            } => Some(CODEX_CLIENT_NAME),
+            Self::Agy(Some(ids)) if ids.conversation_id != ids.root_id => Some(AGY_CLIENT_NAME),
+            _ => None,
+        }
+    }
+}
+
+/// [`NativeInvocation::subagent_client`] of the call being served.
+pub(crate) fn current_subagent_client() -> Option<&'static str> {
+    INVOCATION
+        .try_with(NativeInvocation::subagent_client)
+        .ok()
+        .flatten()
 }
 
 /// [`NativeInvocation::agy_root`] of the call being served.
@@ -402,6 +431,7 @@ mod tests {
                 version: None,
                 call_id: None,
                 turn_id: None,
+                is_subagent: false,
             },
             async {
                 apply_to_shell(&mut command).unwrap();
@@ -577,6 +607,59 @@ mod tests {
             let got = scope(identity, async { crate::session_key::resolve_actor() }).await;
             assert_eq!(got, actor);
         }
+    }
+
+    /// Only metadata that says so names a subagent. A thread id that differs from the session id, a
+    /// missing root and an unreadable id are not such a statement.
+    #[tokio::test]
+    async fn only_a_native_call_that_says_so_is_a_subagents() {
+        let codex = ClientIdentity {
+            name: CODEX_CLIENT_NAME.to_string(),
+            version: None,
+        };
+        let codex_meta = |source: serde_json::Value| {
+            serde_json::json!({
+                "sessionId": "root",
+                "threadId": "thread",
+                "x-codex-turn-metadata": { "thread_source": source },
+            })
+        };
+        let agy_meta = |root: serde_json::Value| {
+            serde_json::json!({
+                "antigravity.google/conversation_id": "conversation",
+                "antigravity.google/root_conversation_id": root,
+            })
+        };
+        for (meta, client, expected) in [
+            (
+                codex_meta("subagent".into()),
+                Some(&codex),
+                Some(CODEX_CLIENT_NAME),
+            ),
+            (codex_meta("user".into()), Some(&codex), None),
+            (codex_meta(true.into()), Some(&codex), None),
+            (
+                serde_json::json!({ "sessionId": "root", "threadId": "thread" }),
+                Some(&codex),
+                None,
+            ),
+            // The Codex keys from another client say nothing.
+            (codex_meta("subagent".into()), None, None),
+            (agy_meta("root".into()), None, Some(AGY_CLIENT_NAME)),
+            (agy_meta("conversation".into()), None, None),
+            (agy_meta("".into()), None, None),
+            (
+                serde_json::json!({ "antigravity.google/conversation_id": "conversation" }),
+                None,
+                None,
+            ),
+            (serde_json::json!({}), None, None),
+        ] {
+            let identity = NativeInvocation::from_meta(meta.as_object(), client);
+            let got = scope(identity, async { current_subagent_client() }).await;
+            assert_eq!(got, expected, "{meta}");
+        }
+        assert_eq!(current_subagent_client(), None, "outside a call");
     }
 
     #[tokio::test]
