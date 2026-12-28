@@ -58,7 +58,7 @@ Before adding or modifying a tool, read [`docs/PROGRESSIVE_DISCOVERABILITY.md`](
 
 ## Decision Conflicts — an Opus subagent proposes
 
-A bug or friction fix, or any change that needs a decision, first runs `codescout box knowledge/adr find "<words>"` for its area (the root `box find` can hide ADRs). When the change conflicts with an accepted ADR or a rule of this file, do not pick a side inline: dispatch a subagent with `model: "opus"`, give it the conflict, the ADR keys and the evidence, and take back a proposal: keep the ADR and change the fix, amend it, or supersede it (`codescout box help supersede`), in the ADR's own fields. Show the proposal to the user before you edit the ADR or land the fix.
+A bug or friction fix, or any change that needs a decision, first runs `codescout box find --meaning "<words>"; codescout box knowledge/adr find --meaning "<words>"` for its area (a closed bug or friction can hold the verdict). When the change conflicts with an accepted ADR or a rule of this file, do not pick a side inline: dispatch a subagent with `model: "opus"`, give it the conflict, the ADR keys and the evidence, and take back a proposal: keep the ADR and change the fix, amend it, or supersede it (`codescout box help supersede`), in the ADR's own fields. Show the proposal to the user before you edit the ADR or land the fix.
 
 ## Prompt Surface Consistency
 
