@@ -15,9 +15,9 @@ Merged on experiments at bef9d0334 (spec `docs/superpowers/specs/2026-12-14-box-
 - M2: the key-less meaning path skips `root::refusal`: a live box keyed by a core verb is refused by the sync key-less `find`, not by `find --meaning`.
 - M3: the many-box note "N files do not parse: codescout box check" does not name the box; the text `find_over` names each box with its count.
 - M4: `ManyDoor` in the `read.rs` tests sends `abs_path` and non-stem keys, which the real door never does, so those tests exercise only the `abs_path` branch of `item_path`.
-- The worktree note says `<key>` for the key-less call.
-- The text fallback leaves out closed entries, as for one box; the scope line says so.
-- A longest word that starts with `-` is read as a flag by `find_args`.
+- The worktree note says `<key>` for the key-less call. Gone 2026-12-28: a worktree asks the main checkout itself.
+- The text fallback leaves out closed entries, as for one box; the scope line says so. Gone 2026-12-28 with the text fallback.
+- A longest word that starts with `-` is read as a flag by `find_args`. Gone 2026-12-28 with the text fallback.
 - Rank quality was not measured: the debug binary has another embedding model identity. The release binary answered in 0.88 s for 48 boxes with 5 hits.
 
 **Done when:** each item is fixed or the operator decides to keep it.
