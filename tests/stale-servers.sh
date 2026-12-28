@@ -309,6 +309,12 @@ eq "and gets the LAUNCHERS remedy, not SERVERS" "yes no" "$(has 'LAUNCHERS:' "$T
 eq "and carries the non-Claude launcher note" "yes" \
    "$(has 'under a non-Claude launcher (Antigravity/Codex take the release by themselves once on a current launcher)' "$T4")"
 
+T5="$(table '100|97|999999|server|STALE|NO-PARENT|x')"
+eq "a stale parentless server is counted as a server" \
+   "servers=1 stale=1 current=0 superseded=0;muxes=0 stale=0 current=0;launchers=0 stale=0 current=0 old_servers_kept=0;" \
+   "$(summary "$T5")"
+eq "and is NOT told to reconnect via /mcp" "no no" "$(has 'SERVERS:' "$T5") $(has 'Reconnect those sessions' "$T5")"
+
 echo
 echo "== the live loop, over a session with a launcher =="
 # Real processes: a stand-in session (a subshell with a socket in a temp folder), its launcher (a

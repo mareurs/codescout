@@ -360,7 +360,7 @@ table_report() {
             elif [ "$stale" -eq 1 ] && [ "$conn" = launched-other ]; then
                 by_itself=$((by_itself + 1))
                 note="under a non-Claude launcher (Antigravity/Codex take the release by themselves once on a current launcher)"
-            elif [ "$conn" != SUPERSEDED ]; then
+            elif [ "$conn" != SUPERSEDED ] && [ "$conn" != NO-PARENT ]; then
                 stale_live=$((stale_live + stale))
             fi
         fi

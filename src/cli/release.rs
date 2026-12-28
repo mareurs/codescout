@@ -5,8 +5,6 @@
 use std::collections::BTreeSet;
 use std::ffi::OsStr;
 use std::path::Path;
-#[cfg(unix)]
-use std::path::PathBuf;
 
 use anyhow::{bail, Context};
 use clap::{Args, Subcommand};
@@ -144,8 +142,7 @@ pub fn run(args: ReleaseArgs) -> anyhow::Result<()> {
                     let ancestors = launcher::ancestors_of(std::process::id());
                     #[cfg(not(unix))]
                     let ancestors: Vec<u32> = Vec::new();
-                    let cwd = std::env::current_dir().ok();
-                    take_by_ancestors(&dir, &ancestors, cwd.as_deref(), &narrow_sessions)?;
+                    take_by_ancestors(&dir, &ancestors, &narrow_sessions)?;
                 }
             }
             println!("told this session's launcher: it changes the server if the marked build is not the running one");
@@ -234,15 +231,14 @@ fn take(servers_dir: &Path, session: &str) -> anyhow::Result<Vec<u32>> {
 ///
 /// Direct launcher matches (`slot.launcher == Some(ancestor)`, e.g. MCP `run_command`) are
 /// unambiguous 1:1. Client-parent matches (`slot.ppid == ancestor`, e.g. native shell tools) may
-/// be shared across several sessions (such as a Codex app-server or shared `agy` daemon); when
-/// more than one distinct launcher shares `ancestor`, narrowing tries `narrow_sessions` first and
-/// then `cwd` (exact canonical match, else deepest enclosing `slot.cwd`), and signals none if
-/// still ambiguous.
+/// be shared across several sessions (such as a Codex app-server or shared `agy` daemon):
+/// `narrow_sessions` is checked first (signalling on a unique match, refusing immediately if >1
+/// match); when no session id matches, a sole live launcher under `ancestor` is signalled and
+/// multiple launchers sharing `ancestor` are refused with [`AMBIGUOUS_LAUNCHER`].
 #[cfg(unix)]
 fn take_by_ancestors(
     servers_dir: &Path,
     ancestors: &[u32],
-    cwd: Option<&Path>,
     narrow_sessions: &[String],
 ) -> anyhow::Result<Vec<u32>> {
     let slots = read_slots(servers_dir);
@@ -274,15 +270,17 @@ fn take_by_ancestors(
             continue;
         }
 
+        let session_launchers = matching_session_launchers(&matched, narrow_sessions);
+        if session_launchers.len() == 1 {
+            return signal_launchers(session_launchers, NO_LAUNCHER_ANCESTOR);
+        }
+        if session_launchers.len() > 1 {
+            bail!(AMBIGUOUS_LAUNCHER);
+        }
+
         let all_launchers: BTreeSet<u32> = matched.iter().map(|&(_, l)| l).collect();
         if all_launchers.len() == 1 {
             return signal_launchers(all_launchers, NO_LAUNCHER_ANCESTOR);
-        }
-
-        if let Some(one) =
-            narrow_by_session(&matched, narrow_sessions).or_else(|| narrow_by_cwd(&matched, cwd))
-        {
-            return signal_launchers(BTreeSet::from([one]), NO_LAUNCHER_ANCESTOR);
         }
 
         bail!(AMBIGUOUS_LAUNCHER);
@@ -291,60 +289,20 @@ fn take_by_ancestors(
 }
 
 #[cfg(unix)]
-fn narrow_by_session(matched: &[(&rendezvous::Entry, u32)], sessions: &[String]) -> Option<u32> {
+fn matching_session_launchers(
+    matched: &[(&rendezvous::Entry, u32)],
+    sessions: &[String],
+) -> BTreeSet<u32> {
     if sessions.is_empty() {
-        return None;
+        return BTreeSet::new();
     }
-    let narrowed: BTreeSet<u32> = matched
+    matched
         .iter()
         .filter_map(|&(slot, l)| {
             let sid = slot.session.as_deref()?;
             sessions.iter().any(|s| s == sid).then_some(l)
         })
-        .collect();
-    (narrowed.len() == 1).then(|| *narrowed.iter().next().unwrap())
-}
-
-#[cfg(unix)]
-fn canonical_or_raw(path: &Path) -> PathBuf {
-    path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
-}
-
-#[cfg(unix)]
-fn narrow_by_cwd(matched: &[(&rendezvous::Entry, u32)], cwd: Option<&Path>) -> Option<u32> {
-    let caller = canonical_or_raw(cwd?);
-    let candidates: Vec<(PathBuf, u32)> = matched
-        .iter()
-        .map(|&(slot, l)| (canonical_or_raw(Path::new(&slot.cwd)), l))
-        .collect();
-
-    // Exact canonical cwd match first.
-    let exact: BTreeSet<u32> = candidates
-        .iter()
-        .filter_map(|(slot_cwd, l)| (*slot_cwd == caller).then_some(*l))
-        .collect();
-    if exact.len() == 1 {
-        return exact.into_iter().next();
-    }
-    if exact.len() > 1 {
-        return None;
-    }
-
-    // Otherwise, caller cwd inside slot.cwd; prefer the deepest enclosing slot.cwd.
-    let enclosing: Vec<(usize, u32)> = candidates
-        .iter()
-        .filter_map(|(slot_cwd, l)| {
-            caller
-                .starts_with(slot_cwd)
-                .then_some((slot_cwd.components().count(), *l))
-        })
-        .collect();
-    let deepest = enclosing.iter().map(|&(depth, _)| depth).max()?;
-    let narrowed: BTreeSet<u32> = enclosing
-        .into_iter()
-        .filter_map(|(depth, l)| (depth == deepest).then_some(l))
-        .collect();
-    (narrowed.len() == 1).then(|| *narrowed.iter().next().unwrap())
+        .collect()
 }
 
 /// The launcher is for Unix only.
@@ -355,12 +313,7 @@ fn take(_: &Path, _: &str) -> anyhow::Result<Vec<u32>> {
 
 /// The launcher is for Unix only.
 #[cfg(not(unix))]
-fn take_by_ancestors(
-    _: &Path,
-    _: &[u32],
-    _: Option<&Path>,
-    _: &[String],
-) -> anyhow::Result<Vec<u32>> {
+fn take_by_ancestors(_: &Path, _: &[u32], _: &[String]) -> anyhow::Result<Vec<u32>> {
     bail!(NO_LAUNCHER_ANCESTOR)
 }
 
@@ -369,6 +322,7 @@ mod tests {
     use super::*;
     use std::io::Write;
     use std::os::unix::process::ExitStatusExt;
+    use std::path::PathBuf;
     use std::process::{Child, Command};
     use std::time::{Duration, Instant};
 
@@ -652,7 +606,7 @@ while :; do sleep 0.05; done
         // Ancestor chain nearest-first: shell (250) -> inner client (200) -> outer client (100).
         // Must signal ONLY inner, never outer or unrelated.
         assert_eq!(
-            take_by_ancestors(&servers, &[250, 200, 100], None, &[]).unwrap(),
+            take_by_ancestors(&servers, &[250, 200, 100], &[]).unwrap(),
             vec![inner.parent.id()]
         );
         wait_for(&inner.dir.path().join("signalled"));
@@ -673,11 +627,11 @@ while :; do sleep 0.05; done
         // A slot with ppid 1 must never match ancestor 1.
         slot_with(&servers, orphan.child, 1, None, orphan.parent.id());
 
-        let err = take_by_ancestors(&servers, &[999, 1], None, &[]).unwrap_err();
+        let err = take_by_ancestors(&servers, &[999, 1], &[]).unwrap_err();
         assert_eq!(err.to_string(), NO_LAUNCHER_ANCESTOR);
 
         assert_eq!(
-            take_by_ancestors(&servers, &[999, direct.parent.id(), 500], None, &[]).unwrap(),
+            take_by_ancestors(&servers, &[999, direct.parent.id(), 500], &[]).unwrap(),
             vec![direct.parent.id()]
         );
         wait_for(&direct.dir.path().join("signalled"));
@@ -686,80 +640,57 @@ while :; do sleep 0.05; done
     }
 
     #[test]
-    fn take_by_ancestors_narrows_shared_parent_by_cwd_and_refuses_when_ambiguous() {
-        let (root, servers) = servers();
-        let repo_a = root.path().join("repo-a");
-        let repo_a_sub = repo_a.join("src");
-        let repo_b = root.path().join("repo-b");
-        std::fs::create_dir_all(&repo_a_sub).unwrap();
-        std::fs::create_dir_all(&repo_b).unwrap();
+    fn take_by_ancestors_refuses_shared_parent_without_unique_session_match() {
+        let (_dir, servers) = servers();
 
-        // Two launchers under one shared parent pid (777) in different checkouts.
-        let a = Fake::launcher(true);
+        // Two launchers under one shared parent pid (777), even in different checkouts, with no
+        // matching session id: must signal 0 launchers and bail with AMBIGUOUS_LAUNCHER.
+        let a = Fake::launcher(false);
         let b = Fake::launcher(false);
-        slot_full(
-            &servers,
-            a.child,
-            777,
-            repo_a.to_str().unwrap(),
-            None,
-            a.parent.id(),
-        );
-        slot_full(
-            &servers,
-            b.child,
-            777,
-            repo_b.to_str().unwrap(),
-            None,
-            b.parent.id(),
-        );
+        slot_full(&servers, a.child, 777, "/repo-a", None, a.parent.id());
+        slot_full(&servers, b.child, 777, "/repo-b", None, b.parent.id());
 
-        // Caller inside repo_a/src narrows cleanly to `a` and does not touch `b`.
-        assert_eq!(
-            take_by_ancestors(&servers, &[888, 777], Some(&repo_a_sub), &[]).unwrap(),
-            vec![a.parent.id()]
-        );
-        wait_for(&a.dir.path().join("signalled"));
+        let err = take_by_ancestors(&servers, &[888, 777], &[]).unwrap_err();
+        assert_eq!(err.to_string(), AMBIGUOUS_LAUNCHER);
+        assert_eq!(a.ended_by(), Some(libc::SIGTERM));
         assert_eq!(b.ended_by(), Some(libc::SIGTERM));
 
-        // Two launchers under one shared parent pid (778) in the SAME checkout -> ambiguous:
-        // must signal 0 launchers and bail with AMBIGUOUS_LAUNCHER.
+        // Two launchers under one shared parent pid (778) BOTH matching the caller's session id:
+        // must bail immediately with AMBIGUOUS_LAUNCHER and signal 0 launchers.
         let c1 = Fake::launcher(false);
         let c2 = Fake::launcher(false);
         slot_full(
             &servers,
             c1.child,
             778,
-            repo_a.to_str().unwrap(),
-            None,
+            "/repo-a",
+            Some("dup-session"),
             c1.parent.id(),
         );
         slot_full(
             &servers,
             c2.child,
             778,
-            repo_a.to_str().unwrap(),
-            None,
+            "/repo-b",
+            Some("dup-session"),
             c2.parent.id(),
         );
-        let err = take_by_ancestors(&servers, &[888, 778], Some(&repo_a), &[]).unwrap_err();
+        let err = take_by_ancestors(&servers, &[888, 778], &["dup-session".into()]).unwrap_err();
         assert_eq!(err.to_string(), AMBIGUOUS_LAUNCHER);
         assert_eq!(c1.ended_by(), Some(libc::SIGTERM));
         assert_eq!(c2.ended_by(), Some(libc::SIGTERM));
     }
 
     #[test]
-    fn take_by_ancestors_narrows_shared_parent_by_session_id_before_cwd() {
-        let (root, servers) = servers();
-        let repo = root.path().join("shared-repo");
-        std::fs::create_dir_all(&repo).unwrap();
+    fn take_by_ancestors_narrows_shared_parent_by_unique_session_id() {
+        let (_dir, servers) = servers();
         let s1 = Fake::launcher(true);
         let s2 = Fake::launcher(false);
         slot_full(
             &servers,
             s1.child,
             779,
-            repo.to_str().unwrap(),
+            "/shared-repo",
             Some("conv-1"),
             s1.parent.id(),
         );
@@ -767,13 +698,13 @@ while :; do sleep 0.05; done
             &servers,
             s2.child,
             779,
-            repo.to_str().unwrap(),
+            "/shared-repo",
             Some("conv-2"),
             s2.parent.id(),
         );
 
         assert_eq!(
-            take_by_ancestors(&servers, &[779], Some(&repo), &["conv-1".into()]).unwrap(),
+            take_by_ancestors(&servers, &[779], &["conv-1".into()]).unwrap(),
             vec![s1.parent.id()]
         );
         wait_for(&s1.dir.path().join("signalled"));
@@ -788,7 +719,7 @@ while :; do sleep 0.05; done
         slot_with(&servers, live.child, client_pid, None, live.parent.id());
 
         // Spawn a real sibling shell under this test process (simulating a native shell tool
-        // sharing the client parent pid with the launcher).
+        // sharing the client parent pid with the sole launcher).
         let mut sibling_shell = Command::new("/bin/sh")
             .args(["-c", "sleep 30"])
             .spawn()
@@ -799,7 +730,7 @@ while :; do sleep 0.05; done
 
         assert_eq!(shell_ancestors.first().copied(), Some(client_pid));
         assert_eq!(
-            take_by_ancestors(&servers, &shell_ancestors, None, &[]).unwrap(),
+            take_by_ancestors(&servers, &shell_ancestors, &[]).unwrap(),
             vec![live.parent.id()]
         );
         wait_for(&live.dir.path().join("signalled"));
@@ -808,7 +739,7 @@ while :; do sleep 0.05; done
         let child_ancestors = launcher::ancestors_of(live.child);
         assert_eq!(child_ancestors.first().copied(), Some(live.parent.id()));
         assert_eq!(
-            take_by_ancestors(&servers, &child_ancestors, None, &[]).unwrap(),
+            take_by_ancestors(&servers, &child_ancestors, &[]).unwrap(),
             vec![live.parent.id()]
         );
     }
