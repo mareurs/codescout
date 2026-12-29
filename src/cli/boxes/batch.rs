@@ -483,8 +483,10 @@ pub fn judge(chain: &Chain, head: &Blob, work: &Blob, held: &dyn Fn(&str) -> boo
                  `scripts/hold-publish.sh release`, and no other session may commit it"
         ));
     }
-    let advice = |known: &Blob| read_then_commit(path, &diff_start(known, head, work));
     let since = chain.since(head);
+    // The diff starts at the last blob the records explain. When HEAD is no point of the chain, a write
+    // before the first record or a commit is unexplained too, so it starts at what HEAD holds.
+    let advice = |known| read_then_commit(path, since.map_or(head, |_| known), work);
     for pair in since.unwrap_or(&chain.records).windows(2) {
         if pair[1].pre != pair[0].post {
             return Verdict::Stuck(format!(
@@ -495,15 +497,13 @@ pub fn judge(chain: &Chain, head: &Blob, work: &Blob, held: &dyn Fn(&str) -> boo
         }
     }
     if since.is_none() {
-        // The first record started from a version that no record and no commit explains, or a commit
-        // changed HEAD: no recorded blob is a safe start for the diff.
         let what = match head {
             Blob::Id(_) => format!("HEAD holds a version of {path} this chain did not start from"),
             Blob::Absent => {
                 format!("HEAD does not hold {path}, but this chain started from a version of it")
             }
         };
-        return Verdict::Stuck(format!("{what}{}", advice(&Blob::Absent)));
+        return Verdict::Stuck(format!("{what}{}", advice(head)));
     }
     if *work != last.post {
         return Verdict::Stuck(match (work, &last.post) {
@@ -520,41 +520,42 @@ pub fn judge(chain: &Chain, head: &Blob, work: &Blob, held: &dyn Fn(&str) -> boo
     Verdict::Eligible
 }
 
-/// The one line that commits `path` alone: `git add -- <path> && git commit -m <message> -- <path>`.
-fn commit_by_hand(path: &str) -> String {
+/// The one line that commits `path` alone: `git add -- <path> && git commit -m <message> -- <path>`,
+/// or the `git commit` alone for a file that is `gone`: `git add` fails when the deletion is staged.
+fn commit_by_hand(path: &str, gone: bool) -> String {
     let file = super::promote::quoted(path);
     let message = super::promote::quoted(&format!("docs: {path}"));
-    format!("git add -- {file} && git commit -m {message} -- {file}")
+    let commit = format!("git commit -m {message} -- {file}");
+    match gone {
+        true => commit,
+        false => format!("git add -- {file} && {commit}"),
+    }
 }
 
 /// Where the advice of [`read_then_commit`] starts in a reason.
 const READ_DIFF: &str = "; read `git diff ";
-
-/// The end of that advice: what follows the diff.
-fn then_commit(path: &str) -> String {
-    format!(
-        ", then commit the path by hand to settle it: {}",
-        commit_by_hand(path)
-    )
-}
+/// What stands between its diff and its hand commit.
+const THEN_COMMIT: &str = ", then commit the path by hand to settle it: ";
 
 /// The way out of a stuck chain, to follow what is wrong: the working file may hold a write the
-/// records do not explain (a peer's), so the diff is read before the hand commit. `start` is what
-/// `git diff` compares the file with ([`diff_start`]).
-fn read_then_commit(path: &str, start: &str) -> String {
+/// records do not explain (a peer's), so the diff is read before the hand commit. The diff starts
+/// where [`diff_start`] says.
+fn read_then_commit(path: &str, known: &Blob, work: &Blob) -> String {
     let file = super::promote::quoted(path);
-    format!("{READ_DIFF}{start}-- {file}`{}", then_commit(path))
+    let start = diff_start(known, work);
+    let commit = commit_by_hand(path, *work == Blob::Absent);
+    format!("{READ_DIFF}{start}-- {file}`{THEN_COMMIT}{commit}")
 }
 
 /// What `git diff` must compare the working file with to show the unexplained write, with a space
-/// after it: `known`, the last blob the records explain, else HEAD, else nothing (the whole file). No
-/// start is the index, as a plain `git diff` has it: that diff is empty for a new entry and for a
-/// staged edit. A file that is gone is compared with HEAD: `git diff <blob>` of it is an error.
-fn diff_start(known: &Blob, head: &Blob, work: &Blob) -> String {
-    match (known, head, work) {
-        (Blob::Id(blob), _, Blob::Id(_)) => format!("{blob} "),
-        (_, Blob::Id(_), _) => "HEAD ".to_string(),
-        (_, Blob::Absent, _) => "--no-index /dev/null ".to_string(),
+/// after it: the blob `known`, or nothing (the whole file) when that is `Absent`. A plain `git diff`
+/// compares with the index, so it is empty for a new entry and for a staged edit. A file that is gone
+/// is compared with HEAD: `git diff <blob>` of it is an error.
+fn diff_start(known: &Blob, work: &Blob) -> String {
+    match (known, work) {
+        (_, Blob::Absent) => "HEAD ".to_string(),
+        (Blob::Id(blob), _) => format!("{blob} "),
+        (Blob::Absent, _) => "--no-index /dev/null ".to_string(),
     }
 }
 
@@ -569,12 +570,11 @@ fn short_diff(start: &str) -> String {
 
 /// `why` as `(what is wrong, the short diff, the hand commit)` when it ends with the advice of
 /// [`read_then_commit`], for a view that has no room for the whole reason.
-pub(super) fn split_advice<'w>(why: &'w str, path: &str) -> Option<(&'w str, String, String)> {
-    let (what, diff) = why
-        .strip_suffix(&then_commit(path))?
-        .rsplit_once(READ_DIFF)?;
+pub(super) fn split_advice<'w>(why: &'w str, path: &str) -> Option<(&'w str, String, &'w str)> {
+    let (before, commit) = why.rsplit_once(THEN_COMMIT)?;
+    let (what, diff) = before.rsplit_once(READ_DIFF)?;
     let start = diff.strip_suffix(&format!("-- {}`", super::promote::quoted(path)))?;
-    Some((what, short_diff(start), commit_by_hand(path)))
+    Some((what, short_diff(start), commit))
 }
 
 /// `why` with its `git diff` command in the short form, for a line that names the path already.
@@ -849,7 +849,7 @@ mod tests {
         let gone = chain(vec![rec("d/a.md", id("h0"), Blob::Absent, "s1", &at(1))]);
         let why = stuck(judge(&gone, &id("h0"), &id("edited"), &never));
         assert!(
-            why.contains("read `git diff HEAD -- d/a.md`, then commit"),
+            why.contains("read `git diff --no-index /dev/null -- d/a.md`, then commit"),
             "{why}"
         );
     }
@@ -933,7 +933,7 @@ mod tests {
         assert!(
             named.contains(
                 "did not start from; the last commit of d/a.md is abc1234 2026-12-10 docs: scrub; \
-                 read `git diff HEAD -- "
+                 read `git diff peer -- "
             ),
             "{named}"
         );
@@ -995,35 +995,44 @@ mod tests {
         let removed = chain(vec![rec("d/a.md", id("v0"), id("a1"), "s1", &at(1))]);
         // The diff of a gap starts at the last post before the first gap: the entry may be new, and
         // the index does not hold it.
-        for (reason, diff) in [
+        for (reason, diff, gone) in [
             (
                 stuck(judge(&peer, &id("peer"), &id("a1"), &never)),
-                "read `git diff HEAD -- d/a.md`",
+                "read `git diff peer -- d/a.md`",
+                false,
             ),
             (
                 stuck(judge(&gap, &Blob::Absent, &id("a3"), &never)),
                 "read `git diff a1 -- d/a.md`",
+                false,
             ),
             (
                 stuck(judge(&gaps, &Blob::Absent, &id("a3"), &never)),
                 "read `git diff a1 -- d/a.md`",
+                false,
             ),
             // A blob is not compared with a file that is gone.
             (
                 stuck(judge(&gap, &id("a1x"), &Blob::Absent, &never)),
                 "read `git diff HEAD -- d/a.md`",
+                true,
             ),
             // A peer's commit removed the path.
             (
                 stuck(judge(&removed, &Blob::Absent, &id("edited"), &never)),
                 "HEAD does not hold d/a.md, but this chain started from a version of it; \
                  read `git diff --no-index /dev/null -- d/a.md`",
+                false,
             ),
         ] {
             assert!(reason.contains(diff), "{reason}");
+            // `git add` of a file that is gone fails when the deletion is staged.
+            let commit = match gone {
+                true => "settle it: git commit -m 'docs: d/a.md' -- d/a.md",
+                false => "settle it: git add -- d/a.md && git commit -m 'docs: d/a.md' -- d/a.md",
+            };
             assert!(
-                reason.contains("git add -- d/a.md && git commit -m")
-                    && reason.ends_with("-- d/a.md"),
+                reason.ends_with(commit),
                 "the reason must print the line to run: {reason}"
             );
         }

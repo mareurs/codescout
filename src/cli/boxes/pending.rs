@@ -561,7 +561,7 @@ mod tests {
                         // The command is left out only where it has no room.
                         let diff = match why.contains("`git diff a") {
                             true => "its `git diff aaaaaaaaaaaa`",
-                            false => "its `git diff HEAD`",
+                            false => "its `git diff pppppppppppp`",
                         };
                         let least = format!("stuck: {path}: read {diff}, then: {commit}");
                         assert!(least.len() > ROOT_LINE_BYTES, "{line}");

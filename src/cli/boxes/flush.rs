@@ -1197,18 +1197,21 @@ mod tests {
     // are run as they stand: the diff shows that write, and the commit settles the path.
     // mutation: diff against the index (empty for a new entry and for a staged edit), against the
     // last record in a gap or off HEAD (hides the write), or against a blob when the file is gone
-    // (git fails).
+    // (git fails); or `git add` a file that is gone from the index too (git fails).
     #[cfg(unix)]
     #[test]
     fn the_diff_a_stuck_reason_prints_shows_the_unrecorded_write() {
         let edit = |t: &T, rel: &str, text: Option<&str>, n: u64| {
             write_as(t, "s1", Some(8), "bugs", "edit", rel, text, n);
         };
-        type State<'a> = (&'a str, &'a str, &'a str, Box<dyn Fn(&T) + 'a>);
+        // Its name, the path, whether the diff shows the unrecorded write alone (it starts at a
+        // recorded blob), what the diff shows, and how to make it.
+        type State<'a> = (&'a str, &'a str, bool, &'a str, Box<dyn Fn(&T) + 'a>);
         let states: Vec<State> = vec![
             (
                 "a new entry, edited",
                 A,
+                true,
                 "\n+a peer's\n",
                 Box::new(|t| {
                     add(t, "s1", A, "recorded\n", 1);
@@ -1218,6 +1221,7 @@ mod tests {
             (
                 "a new entry with a recorded write after the edit",
                 A,
+                true,
                 "\n+a peer's\n+last\n",
                 Box::new(|t| {
                     add(t, "s1", A, "recorded\n", 1);
@@ -1228,6 +1232,7 @@ mod tests {
             (
                 "a committed entry, its edit staged",
                 OLD,
+                true,
                 "\n+a peer's\n",
                 Box::new(|t| {
                     edit(t, OLD, Some("recorded\n"), 1);
@@ -1238,6 +1243,7 @@ mod tests {
             (
                 "a gap, then the file is deleted",
                 OLD,
+                true,
                 "\ndeleted file mode",
                 Box::new(|t| {
                     edit(t, OLD, Some("recorded\n"), 1);
@@ -1247,8 +1253,21 @@ mod tests {
                 }),
             ),
             (
+                "a gap, then the deletion is staged",
+                OLD,
+                true,
+                "\ndeleted file mode",
+                Box::new(|t| {
+                    edit(t, OLD, Some("recorded\n"), 1);
+                    t.write(OLD, "recorded\na peer's\n");
+                    edit(t, OLD, Some("last\n"), 2);
+                    t.g(&["rm", "-q", "-f", "--", OLD]);
+                }),
+            ),
+            (
                 "a new entry removed in a record, then made again",
                 A,
+                true,
                 "\n+a peer's\n",
                 Box::new(|t| {
                     add(t, "s1", A, "recorded\n", 1);
@@ -1259,6 +1278,7 @@ mod tests {
             (
                 "a peer's untracked file, then a recorded write",
                 A,
+                false,
                 "\n+a peer's\n",
                 Box::new(|t| {
                     t.write(A, "a peer's\n");
@@ -1268,6 +1288,7 @@ mod tests {
             (
                 "a version that a peer committed, then a staged edit",
                 OLD,
+                false,
                 "\n+a peer's\n",
                 Box::new(|t| {
                     edit(t, OLD, Some("recorded\n"), 1);
@@ -1280,6 +1301,7 @@ mod tests {
             (
                 "a committed entry removed in a record, then made again and staged",
                 OLD,
+                true,
                 "\n+a peer's\n",
                 Box::new(|t| {
                     edit(t, OLD, None, 1);
@@ -1290,6 +1312,7 @@ mod tests {
             (
                 "a committed entry whose removal a peer committed",
                 OLD,
+                false,
                 "\n+a peer's\n",
                 Box::new(|t| {
                     edit(t, OLD, Some("recorded\n"), 1);
@@ -1298,17 +1321,55 @@ mod tests {
                     t.write(OLD, "recorded\na peer's\n");
                 }),
             ),
+            (
+                "a peer's untracked file, a recorded write, then a gap",
+                A,
+                false,
+                "\n+a peer's\n",
+                Box::new(|t| {
+                    t.write(A, "a peer's\n");
+                    edit(t, A, Some("a peer's\nrecorded\n"), 1);
+                    t.write(A, "a peer's\nrecorded\nmore\n");
+                    edit(t, A, Some("a peer's\nrecorded\nmore\nlast\n"), 2);
+                }),
+            ),
+            (
+                "a version that a peer committed, then a gap",
+                OLD,
+                false,
+                "\n-committed\n",
+                Box::new(|t| {
+                    edit(t, OLD, Some("recorded\n"), 1);
+                    t.write(OLD, "committed\n");
+                    t.g(&["commit", "-q", "-m", "peer", "--", OLD]);
+                    t.write(OLD, "recorded\na peer's\n");
+                    edit(t, OLD, Some("recorded\na peer's\nlast\n"), 2);
+                }),
+            ),
+            (
+                "a version that a peer committed, then an edit of a file the index does not hold",
+                OLD,
+                false,
+                "\n+a peer's\n",
+                Box::new(|t| {
+                    edit(t, OLD, Some("recorded\n"), 1);
+                    t.write(OLD, "committed\n");
+                    t.g(&["commit", "-q", "-m", "peer", "--", OLD]);
+                    t.g(&["rm", "-q", "--cached", "--", OLD]);
+                    t.write(OLD, "recorded\na peer's\n");
+                }),
+            ),
         ];
-        for (state, rel, shows, make) in states {
+        for (state, rel, alone, shows, make) in states {
             let t = repo();
             make(&t);
             let (why, diff, commit) = printed(&t);
             let shown = sh(&t, &diff);
             assert!(shown.contains(shows), "{state}: {diff}: {shown}");
-            // A diff that starts at a recorded blob shows the unrecorded write alone.
-            if !diff.contains("HEAD") && !diff.contains("--no-index") {
-                assert!(!shown.contains("\n+recorded"), "{state}: {diff}: {shown}");
-            }
+            assert!(
+                !alone || !shown.contains("\n+recorded"),
+                "{state}: {diff}: {shown}"
+            );
             // Only a commit that no record explains is named.
             assert_eq!(
                 why.contains("the last commit of"),
@@ -1373,7 +1434,7 @@ mod tests {
         assert_eq!(report.stuck.len(), 1, "{report:?}");
         let why = &report.stuck[0].1;
         assert!(why.starts_with("HEAD holds a version of "), "{why}");
-        assert!(why.contains("read `git diff HEAD -- "), "{why}");
+        assert!(why.contains("read `git diff "), "{why}");
         assert!(why.contains("work is spent: "), "{why}");
         assert!(
             !why.contains("git commit") && !why.contains("commit the path"),
@@ -2328,10 +2389,7 @@ mod tests {
         let at = why
             .find(&format!("the last commit of {OLD} is "))
             .unwrap_or_else(|| panic!("{why}"));
-        assert!(
-            why[at..].contains(" peer; read `git diff HEAD -- "),
-            "{why}"
-        );
+        assert!(why[at..].contains(" peer; read `git diff "), "{why}");
         assert_eq!(show(&t, OLD), "peer");
         assert_eq!(file_text(&t, "s1").as_deref(), Some(records.as_str()));
     }
