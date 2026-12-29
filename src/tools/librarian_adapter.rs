@@ -388,7 +388,7 @@ impl crate::tools::Tool for LibrarianAdapter {
                 .as_object()
                 .and_then(|o| o.get("output_id"))
                 .and_then(|v| v.as_str())
-                .is_some();
+                .is_some_and(|id| !id.starts_with("@bg_"));
         if overflowing {
             return Some("progressive-disclosure");
         }

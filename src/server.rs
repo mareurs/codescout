@@ -6619,6 +6619,7 @@ mod tests {
         ("read_file", 5),
         ("doc", 2),
         ("symbols", 3),
+        ("tree", 1),
     ];
 
     /// The honesty gate, inverted. A name in `param_aliases()` must NOT also be a
@@ -6929,6 +6930,7 @@ mod tests {
         ("symbols", "query", "name"),
         ("symbols", "symbol", "name"),
         ("symbols", "name_path", "name"),
+        ("tree", "depth", "max_depth"),
     ];
 
     #[tokio::test]

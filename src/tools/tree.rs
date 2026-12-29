@@ -50,6 +50,11 @@ impl Tool for Tree {
         })
     }
 
+    /// `symbols` calls the same parameter `depth`, so agents send that name here too.
+    fn param_aliases(&self) -> super::param_alias::AliasMap {
+        &[("depth", "max_depth")]
+    }
+
     /// `max_depth` is the one method the schema names; `list_dir_impl` still reads `recursive`.
     fn accepted_undeclared_params(&self) -> &'static [&'static str] {
         &["recursive"]
@@ -1189,5 +1194,69 @@ mod tests {
             .unwrap();
 
         assert_eq!(result["entries"].as_array().unwrap().len(), 1);
+    }
+
+    /// `level_one/level_two/deep.rs`, listed through `call_content`, where the alias repair runs.
+    async fn listing_of_nested_dirs(depth_params: Value) -> String {
+        let ctx = test_ctx().await;
+        let dir = tempdir().unwrap();
+        let nested = dir.path().join("level_one/level_two");
+        std::fs::create_dir_all(&nested).unwrap();
+        std::fs::write(nested.join("deep.rs"), "").unwrap();
+
+        let mut input = depth_params;
+        input["path"] = json!(dir.path().to_str().unwrap());
+        Tree.call_content(input, &ctx)
+            .await
+            .unwrap()
+            .iter()
+            .filter_map(|c| c.as_text().map(|t| t.text.clone()))
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    /// `symbols` calls this parameter `depth`, so agents send that name here too.
+    #[tokio::test]
+    async fn depth_is_read_as_max_depth_and_the_correction_is_noted() {
+        let said = listing_of_nested_dirs(json!({ "depth": 2 })).await;
+        let canonical = listing_of_nested_dirs(json!({ "max_depth": 2 })).await;
+
+        assert!(said.contains("level_two"), "2 levels are listed: {said}");
+        assert!(!said.contains("deep.rs"), "level 3 is not listed: {said}");
+        assert!(said.contains("corrected to 'max_depth'"), "{said}");
+        assert!(!said.contains("not applied"), "{said}");
+        assert!(
+            !canonical.contains('⚠'),
+            "the declared name needs no note: {canonical}"
+        );
+    }
+
+    /// The declared name wins over its alias, and the note says which value was dropped.
+    #[tokio::test]
+    async fn max_depth_wins_over_a_conflicting_depth_and_the_note_says_so() {
+        let said = listing_of_nested_dirs(json!({ "depth": 3, "max_depth": 1 })).await;
+
+        assert!(said.contains("level_one"), "level 1 is listed: {said}");
+        assert!(!said.contains("level_two"), "max_depth=1 must win: {said}");
+        assert!(
+            said.contains("'max_depth' was also supplied and won")
+                && said.contains("the 'depth' value was ignored"),
+            "{said}"
+        );
+    }
+
+    /// The zero-bound check reads the canonical name, so the alias must not go around it.
+    #[tokio::test]
+    async fn a_zero_depth_is_refused_like_a_zero_max_depth() {
+        let ctx = test_ctx().await;
+        let dir = tempdir().unwrap();
+        let err = Tree
+            .call_content(
+                json!({ "path": dir.path().to_str().unwrap(), "depth": 0 }),
+                &ctx,
+            )
+            .await
+            .expect_err("a zero bound must be refused");
+        assert!(err.to_string().contains("at least 1"), "got: {err}");
     }
 }
