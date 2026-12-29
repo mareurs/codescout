@@ -18,7 +18,7 @@ status_since: 2026-12-29
 **Open:**
 - Sessions and the codex app server that started before the change keep the old folder until they are restarted.
 - Containers in those 15 minutes: ClickHouse of Langfuse 842 MB, `codescout-qdrant` 773 MB, MinIO of Langfuse 327 MB. The cause was not looked for.
-- `rust-analyzer` wrote 1.3 GB in 100 s with its `cargo check` in this checkout: its target folder is on the SSD, outside the RAM tier.
+- `rust-analyzer` wrote 1.3 GB in 100 s with its `cargo check` in this checkout: its target folder is on the SSD, outside the RAM tier. Turned off the same day with `checkOnSave = false`, for servers that start after 12:08; `target/debug` is still written for build scripts and proc macros.
 
 **Method:** `io.stat` per cgroup and `/proc/<pid>/io` before and after. `write_bytes` of a process holds the writes of its ended children, so a codescout server shows the writes of the commands it ran (its own live threads: 7 of 5977 MB in 90 s).
 

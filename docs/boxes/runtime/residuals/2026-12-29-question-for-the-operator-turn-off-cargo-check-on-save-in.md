@@ -1,11 +1,13 @@
 ---
 kind: entry
-status: open
+status: done
 title: 'Question for the operator: turn off cargo check on save in rust-analyzer on the desktop, to spare the SSD'
+closed: 2026-12-29
 created: 2026-12-29
 entry_kind: residual
 log:
 - '2026-12-29 open created codescout:e8ce5bac-be54-4db2-9bf8-308aa94c9c49'
+- '2026-12-29 open -> done codescout:e8ce5bac-be54-4db2-9bf8-308aa94c9c49'
 status_since: 2026-12-29
 ---
 
@@ -17,3 +19,7 @@ status_since: 2026-12-29
 **Their yes starts:** write the file, then check that a new language server makes no `target/flycheck0`.
 
 **What stops it:** only the operator knows whether they use an editor with rust-analyzer on this machine.
+
+## Closed
+
+Answered yes on 2026-12-29 (through the operator's delegate). `checkOnSave = false` is in `~/.config/rust-analyzer/rust-analyzer.toml` of the desktop. Checked with rust-analyzer 1.99.1 on a small crate, with an open and a save: `target/flycheck0` appears without the setting and not with it. The server still writes `target/debug` (build scripts and proc macros). Servers that ran before keep the old behaviour until they start again.
