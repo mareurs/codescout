@@ -7038,6 +7038,208 @@ async fn interactive_run_command_cwd_containment_honors_locked_project_and_works
     assert!(rec.message.contains("escapes project root"), "{rec:?}");
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn interactive_run_command_refuses_when_shell_command_mode_is_disabled_or_unknown() {
+    use std::time::Duration;
+
+    // 1. Default workspace with shell_command_mode = "disabled".
+    let disabled_dir = tempdir().unwrap();
+    std::fs::create_dir_all(disabled_dir.path().join(".codescout")).unwrap();
+    std::fs::write(
+        disabled_dir.path().join(".codescout/project.toml"),
+        "[project]\nname = \"disabled\"\n\n[security]\nshell_command_mode = \"disabled\"\n",
+    )
+    .unwrap();
+    let mut disabled_ctx = project_ctx_at(disabled_dir.path()).await;
+    let ran_default = disabled_dir.path().join("ran_default");
+    let touch_default = format!("touch '{}'", ran_default.display());
+
+    // Even without an elicitation peer, disabled shell mode is refused directly rather than
+    // advising the caller to retry without `interactive: true`.
+    let err = tokio::time::timeout(
+        Duration::from_secs(10),
+        RunCommand.call(
+            json!({ "command": touch_default, "interactive": true }),
+            &disabled_ctx,
+        ),
+    )
+    .await
+    .expect("interactive call timed out")
+    .expect_err("interactive mode must refuse when shell_command_mode = disabled (no peer)");
+    let rec = err
+        .downcast_ref::<crate::error::RecoverableError>()
+        .expect("should be RecoverableError");
+    assert_eq!(rec.message, "shell commands are disabled");
+    let hint = rec.hint().unwrap_or_default();
+    assert!(
+        hint.contains("security.shell_command_mode")
+            && hint.contains(crate::config::project::CONFIG_IS_CACHED_REMEDY),
+        "unexpected disabled hint: {hint}"
+    );
+    assert!(!ran_default.exists(), "command must not execute");
+
+    // With an active elicitation peer, interactive mode still refuses and executes nothing.
+    let _peer_disabled = attach_test_peer(&mut disabled_ctx).await;
+    let err = tokio::time::timeout(
+        Duration::from_secs(10),
+        RunCommand.call(
+            json!({ "command": touch_default, "interactive": true }),
+            &disabled_ctx,
+        ),
+    )
+    .await
+    .expect("interactive call timed out")
+    .expect_err("interactive mode must refuse when shell_command_mode = disabled (with peer)");
+    let rec = err
+        .downcast_ref::<crate::error::RecoverableError>()
+        .expect("should be RecoverableError");
+    assert_eq!(rec.message, "shell commands are disabled");
+    assert!(
+        rec.hint()
+            .unwrap_or_default()
+            .contains("security.shell_command_mode"),
+        "{rec:?}"
+    );
+    assert!(!ran_default.exists(), "command must not execute");
+
+    // 2. Session-default workspace has shell enabled, but `workspace_override` pins a
+    // shell-disabled workspace (bypassing `list_tools` hiding). Must still refuse!
+    let (_enabled_dir, mut pinned_ctx) = project_ctx().await;
+    let _peer_pinned = attach_test_peer(&mut pinned_ctx).await;
+    pinned_ctx.workspace_override = Some(disabled_dir.path().canonicalize().unwrap());
+    let ran_pinned = disabled_dir.path().join("ran_pinned");
+    let touch_pinned = format!("touch '{}'", ran_pinned.display());
+
+    let err = tokio::time::timeout(
+        Duration::from_secs(10),
+        RunCommand.call(
+            json!({ "command": touch_pinned, "interactive": true }),
+            &pinned_ctx,
+        ),
+    )
+    .await
+    .expect("interactive call timed out")
+    .expect_err("workspace-pinned interactive call into shell-disabled repo must be refused");
+    let rec = err
+        .downcast_ref::<crate::error::RecoverableError>()
+        .expect("should be RecoverableError");
+    assert_eq!(rec.message, "shell commands are disabled");
+    assert!(
+        rec.hint()
+            .unwrap_or_default()
+            .contains(crate::config::project::CONFIG_IS_CACHED_REMEDY),
+        "{rec:?}"
+    );
+    assert!(!ran_pinned.exists(), "pinned command must not execute");
+
+    // 3. Unknown shell_command_mode (e.g. "restricted") is refused with the same error & hint
+    // as `run_command_inner`.
+    let unknown_dir = tempdir().unwrap();
+    std::fs::create_dir_all(unknown_dir.path().join(".codescout")).unwrap();
+    std::fs::write(
+        unknown_dir.path().join(".codescout/project.toml"),
+        "[project]\nname = \"unknown\"\n\n[security]\nshell_command_mode = \"restricted\"\n",
+    )
+    .unwrap();
+    let mut unknown_ctx = project_ctx_at(unknown_dir.path()).await;
+    let _peer_unknown = attach_test_peer(&mut unknown_ctx).await;
+    let ran_unknown = unknown_dir.path().join("ran_unknown");
+    let touch_unknown = format!("touch '{}'", ran_unknown.display());
+
+    let err = tokio::time::timeout(
+        Duration::from_secs(10),
+        RunCommand.call(
+            json!({ "command": touch_unknown, "interactive": true }),
+            &unknown_ctx,
+        ),
+    )
+    .await
+    .expect("interactive call timed out")
+    .expect_err("interactive mode must refuse unknown shell_command_mode");
+    let rec = err
+        .downcast_ref::<crate::error::RecoverableError>()
+        .expect("should be RecoverableError");
+    assert_eq!(rec.message, "unknown shell_command_mode: 'restricted'");
+    assert_eq!(
+        rec.hint(),
+        Some("Use \"warn\", \"unrestricted\", or \"disabled\".")
+    );
+    assert!(!ran_unknown.exists(), "command must not execute");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn interactive_run_command_refuses_half_made_worktree() {
+    use std::time::Duration;
+
+    let (dir, mut ctx) = project_ctx().await;
+    let _peer = attach_test_peer(&mut ctx).await;
+    half_made_worktree_in(dir.path());
+    let ran = dir.path().join("ran");
+    let touch = format!("touch '{}'", ran.display());
+    let named = format!(
+        "{} is",
+        std::path::Path::new(".worktrees").join("half").display()
+    );
+
+    for input in [
+        json!({ "command": touch, "cwd": ".worktrees/half", "interactive": true }),
+        json!({ "command": touch, "cwd": ".worktrees/half/src", "interactive": true }),
+        json!({ "command": format!("cd .worktrees/half && {touch}"), "interactive": true }),
+        // Interactive mode ignores `acknowledge_risk`, so passing it still refuses cleanly
+        // and points the caller to the non-interactive path instead of looping.
+        json!({
+            "command": touch,
+            "cwd": ".worktrees/half",
+            "interactive": true,
+            "acknowledge_risk": true
+        }),
+        // Dangerous command inside a half-made worktree surfaces the worktree refusal first,
+        // matching `run_command_inner`.
+        json!({ "command": "git reset --hard", "cwd": ".worktrees/half", "interactive": true }),
+    ] {
+        let err = tokio::time::timeout(
+            Duration::from_secs(10),
+            RunCommand.call(input.clone(), &ctx),
+        )
+        .await
+        .expect("interactive call timed out")
+        .expect_err("interactive mode must refuse half-made worktree");
+        let rec = err
+            .downcast_ref::<crate::error::RecoverableError>()
+            .expect("should be RecoverableError");
+        assert!(
+            rec.message.contains("no working git worktree"),
+            "{input}: {rec:?}"
+        );
+        assert!(rec.message.contains(&named), "{input}: {rec:?}");
+        let hint = rec.hint().unwrap_or_default();
+        assert!(
+            hint.contains("ls -A ")
+                && hint.contains(
+                    "To run the command there as it is, use the non-interactive path with acknowledge_risk=true."
+                )
+                && !hint.contains("acknowledge_risk=true runs the command there as it is."),
+            "{input}: unexpected hint: {hint}"
+        );
+        assert!(!ran.exists(), "{input} must not execute");
+    }
+
+    // Inspecting the half-made worktree from the main checkout is still allowed.
+    let res = tokio::time::timeout(
+        Duration::from_secs(10),
+        RunCommand.call(
+            json!({ "command": "ls -A .worktrees/half", "interactive": true }),
+            &ctx,
+        ),
+    )
+    .await
+    .expect("interactive call timed out")
+    .expect("inspecting a half-made worktree from main checkout should succeed");
+    assert_eq!(res["exit_code"], 0, "{res}");
+}
+
 #[test]
 fn the_compact_summary_names_a_redaction_and_stays_silent_without_one() {
     use super::output::format_run_command;
