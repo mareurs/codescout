@@ -16111,3 +16111,91 @@ async fn edit_code_js_ts_adjacent_for_of_block_comment_object_and_nested_destruc
         .unwrap()
         .contains("  ] = arr;\n\n    const afterRest = rest.length;\n});\n"));
 }
+
+#[tokio::test]
+async fn edit_code_removes_and_replaces_sole_function_inside_js_iife() {
+    use crate::lsp::{mock::MockLspClient, mock::MockLspProvider};
+    use crate::symbol_model::{SymbolInfo, SymbolKind};
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(dir.path()).unwrap();
+    std::fs::create_dir_all(root.join(".codescout")).unwrap();
+    let file = root.join("iife.js");
+    let src = "(() => {\n    function helper() {\n        return 1;\n    }\n})();\n";
+    std::fs::write(&file, src).unwrap();
+
+    let helper_sym = SymbolInfo {
+        name: "helper".to_string(),
+        name_path: "<function>/helper".to_string(),
+        kind: SymbolKind::Function,
+        file: file.clone(),
+        start_line: 1,
+        end_line: 3,
+        start_col: 4,
+        children: vec![],
+        range_start_line: None,
+        detail: None,
+    };
+    let iife_sym = SymbolInfo {
+        name: "<function>".to_string(),
+        name_path: "<function>".to_string(),
+        kind: SymbolKind::Function,
+        file: file.clone(),
+        start_line: 0,
+        end_line: 4,
+        start_col: 1,
+        children: vec![helper_sym],
+        range_start_line: None,
+        detail: None,
+    };
+
+    let mut ctx = test_ctx_with_agent(Agent::new(Some(root.clone())).await.unwrap());
+    ctx.lsp = MockLspProvider::with_client(
+        MockLspClient::new().with_symbols(&file, vec![iife_sym.clone()]),
+    );
+
+    // Removing the sole declaration inside a file-level IIFE must not drop `<function>` and trigger
+    // a false `SiblingsDropped` rollback.
+    EditCode
+        .call(
+            json!({
+                "action": "remove",
+                "path": "iife.js",
+                "symbol": "<function>/helper",
+            }),
+            &ctx,
+        )
+        .await
+        .expect("removing sole function inside IIFE must succeed");
+    let after_remove = std::fs::read_to_string(&file).unwrap();
+    assert!(
+        !after_remove.contains("function helper"),
+        "helper must be removed:\n{after_remove}"
+    );
+    assert!(
+        after_remove.contains("(() => {") && after_remove.contains("})();"),
+        "IIFE wrapper must survive:\n{after_remove}"
+    );
+
+    // Replacing the sole declaration inside a file-level IIFE also succeeds cleanly.
+    std::fs::write(&file, src).unwrap();
+    ctx.lsp =
+        MockLspProvider::with_client(MockLspClient::new().with_symbols(&file, vec![iife_sym]));
+    EditCode
+        .call(
+            json!({
+                "action": "replace",
+                "path": "iife.js",
+                "symbol": "<function>/helper",
+                "body": "function helper() {\n    return 42;\n}",
+            }),
+            &ctx,
+        )
+        .await
+        .expect("replacing sole function inside IIFE must succeed");
+    let after_replace = std::fs::read_to_string(&file).unwrap();
+    assert!(
+        after_replace.contains("return 42;"),
+        "helper body must be updated:\n{after_replace}"
+    );
+}

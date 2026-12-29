@@ -794,4 +794,40 @@ mod tests {
         assert_eq!(out.code, 2);
         assert!(out.stdout.starts_with("NOT CHECKED — "), "{}", out.stdout);
     }
+
+    #[test]
+    fn removing_a_top_level_symbol_warns_even_when_a_nested_method_has_the_same_name() {
+        let dir = repo("draft");
+        write(
+            dir.path(),
+            "src/a.rs",
+            "fn f() {\n    let x = 1;\n}\n\nstruct S;\nimpl S {\n    fn f() {}\n}\n",
+        );
+        commit_all(dir.path(), "add impl S with method f");
+
+        // Now delete top-level `fn f()`, leaving only `S/f`. The gate MUST warn that `src/a.rs#f`
+        // was removed rather than silently rebinding it to `S/f`.
+        write(
+            dir.path(),
+            "src/a.rs",
+            "struct S;\nimpl S {\n    fn f() {}\n}\n",
+        );
+        git(dir.path(), &["add", "src/a.rs"]);
+        let out = evaluate(
+            &AnchorGateArgs {
+                project: None,
+                staged: true,
+                commit: None,
+                json: false,
+            },
+            dir.path(),
+        );
+        assert_eq!(out.code, 1, "{}", out.stdout);
+        assert!(
+            out.stdout.contains("src/a.rs#f")
+                && out.stdout.contains("the symbol is removed or renamed"),
+            "{}",
+            out.stdout
+        );
+    }
 }

@@ -5,7 +5,7 @@
 use std::fmt;
 use std::path::Path;
 
-use super::{hash_text, parse_target, target_text, Anchor, AnchorError};
+use super::{hash_text, parse_target, Anchor, AnchorError, Source};
 use crate::librarian::lifecycle::scan::git;
 use crate::librarian::read_door;
 use crate::util::gitignore::{build_root_gitignore, is_machine_local};
@@ -36,6 +36,19 @@ pub enum PrepareError {
     Unreadable { target: String, why: String },
     /// Git could not answer (no commit yet, not a checkout, `git` missing).
     Git { target: String, why: String },
+}
+
+impl PrepareError {
+    /// True when the refusal is because the file is not committed as it is (`Untracked` or
+    /// `Differs`), so committing the file first fixes it. False when the file already equals
+    /// `HEAD` (e.g. symbol/heading/segment not found or ambiguous) or cannot be committed as an
+    /// anchor (bad target, missing, ignored, outside the root, unwatched, unreadable, git error).
+    pub fn needs_commit(&self) -> bool {
+        matches!(
+            self,
+            PrepareError::Untracked { .. } | PrepareError::Differs { .. }
+        )
+    }
 }
 
 impl fmt::Display for PrepareError {
@@ -83,6 +96,15 @@ impl fmt::Display for PrepareError {
 
 impl std::error::Error for PrepareError {}
 
+/// Anchors prepared at write time alongside any `(given, resolved)` pairs where a bare/suffix
+/// symbol target resolved to a different canonical full `name_path` (e.g. `path/file.js#helper` ->
+/// `path/file.js#<function>/helper`), in order and deduplicated.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PreparedAnchors {
+    pub anchors: Vec<Anchor>,
+    pub resolved: Vec<(String, String)>,
+}
+
 /// Turn `targets` (`path#name_path`, `path.md#heading`, `path.md#@segment` or `path`, relative to `root`, the top of a
 /// git checkout) into anchors, in order, or refuse the whole call at the first target that cannot
 /// be anchored. A target string that repeats an earlier one is dropped (the first stays, order is
@@ -97,18 +119,62 @@ impl std::error::Error for PrepareError {}
 /// git (`GIT_DIR`, `GIT_WORK_TREE`, the pathspec switches), so a caller's environment cannot make
 /// the checks answer for another repository.
 pub fn prepare(root: &Path, targets: &[String]) -> Result<Vec<Anchor>, PrepareError> {
+    prepare_with_notes(root, targets).map(|p| p.anchors)
+}
+
+/// Like [`prepare`], returning both the hashed anchors and every `(given, resolved)` pair where a
+/// bare/suffix symbol target was canonicalized to its full `name_path`, so callers can emit an
+/// `understood` note for each resolved target.
+pub fn prepare_with_notes(
+    root: &Path,
+    targets: &[String],
+) -> Result<PreparedAnchors, PrepareError> {
+    prepare_inner(root, targets, true)
+}
+
+/// Like [`prepare`], but matches symbol targets strictly by exact `name_path` (plus `impl`
+/// qualifier stripping), with no bare/suffix fallback. Used when re-hashing already-stored anchors
+/// (`reaffirm` without `--anchor`, `codescout anchors --reaffirm`) so deleting a top-level symbol
+/// never silently rebinds a stored anchor to a nested method of the same name.
+pub fn prepare_exact(root: &Path, targets: &[String]) -> Result<Vec<Anchor>, PrepareError> {
+    prepare_inner(root, targets, false).map(|p| p.anchors)
+}
+
+fn prepare_inner(
+    root: &Path,
+    targets: &[String],
+    allow_suffix: bool,
+) -> Result<PreparedAnchors, PrepareError> {
     let ignore = build_root_gitignore(root);
     let door = read_door::for_project(root);
     let real_root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
-    let mut seen = std::collections::HashSet::new();
-    targets
-        .iter()
+    let mut seen_raw = std::collections::HashSet::new();
+    let mut seen_resolved = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    let mut resolved = Vec::new();
+    for raw in targets {
         // One file spelled two ways is one anchor: the key is the parsed spelling when it parses.
-        .filter(|raw| {
-            seen.insert(parse_target(raw).map_or_else(|_| (*raw).clone(), |t| t.to_string()))
-        })
-        .map(|raw| prepare_one(root, &real_root, ignore.as_ref(), &door, raw))
-        .collect()
+        let key = parse_target(raw).map_or_else(|_| raw.clone(), |t| t.to_string());
+        if !seen_raw.insert(key) {
+            continue;
+        }
+        let (anchor, resolved_pair) =
+            prepare_one(root, &real_root, ignore.as_ref(), &door, raw, allow_suffix)?;
+        if let Some(pair) = resolved_pair {
+            if !resolved.contains(&pair) {
+                resolved.push(pair);
+            }
+        }
+        // Also deduplicate after canonical resolution (e.g. `file.js#helper` and
+        // `file.js#<function>/helper` resolve to the same canonical target).
+        if seen_resolved.insert(anchor.target.to_string()) {
+            out.push(anchor);
+        }
+    }
+    Ok(PreparedAnchors {
+        anchors: out,
+        resolved,
+    })
 }
 
 fn prepare_one(
@@ -117,7 +183,8 @@ fn prepare_one(
     ignore: Option<&ignore::gitignore::Gitignore>,
     door: &read_door::ReadDoor,
     raw: &str,
-) -> Result<Anchor, PrepareError> {
+    allow_suffix: bool,
+) -> Result<(Anchor, Option<(String, String)>), PrepareError> {
     let target_string = || raw.to_string();
     let anchor_error = |error| PrepareError::Anchor {
         target: target_string(),
@@ -184,11 +251,23 @@ fn prepare_one(
             target: target_string(),
             why: e.to_string(),
         })?;
-    let cut = target_text(&text, &target).map_err(anchor_error)?;
-    Ok(Anchor {
-        target,
-        hash: hash_text(&cut),
-    })
+    let parsed_str = target.to_string();
+    let source = Source::new(&text);
+    let (target, cut) = if allow_suffix {
+        source.resolve_cut(&target).map_err(anchor_error)?
+    } else {
+        let cut = source.cut(&target).map_err(anchor_error)?;
+        (target, cut)
+    };
+    let resolved_str = target.to_string();
+    let resolved_pair = (resolved_str != parsed_str).then_some((parsed_str, resolved_str));
+    Ok((
+        Anchor {
+            target,
+            hash: hash_text(&cut),
+        },
+        resolved_pair,
+    ))
 }
 
 /// A literal pathspec for `path`, so a glob character in a file name is not read as a pattern.
@@ -556,5 +635,131 @@ mod tests {
         for e in variants {
             assert!(e.to_string().contains("`src/a b.rs#S/new`"), "{e}");
         }
+    }
+
+    #[test]
+    fn prepare_error_needs_commit_is_true_only_for_uncommitted_git_state() {
+        let t = || "src/a.rs#f".to_string();
+        assert!(PrepareError::Untracked { target: t() }.needs_commit());
+        assert!(PrepareError::Differs { target: t() }.needs_commit());
+        let clean_or_non_commit = [
+            PrepareError::Anchor {
+                target: t(),
+                error: AnchorError::SymbolNotFound {
+                    name_path: "f".into(),
+                },
+            },
+            PrepareError::Anchor {
+                target: t(),
+                error: AnchorError::SymbolAmbiguous {
+                    path: "src/a.rs".into(),
+                    name_path: "f".into(),
+                    lines: vec![1, 2],
+                    candidates: vec!["A/f".into(), "B/f".into()],
+                },
+            },
+            PrepareError::Anchor {
+                target: t(),
+                error: AnchorError::HeadingNotFound {
+                    heading: "H".into(),
+                },
+            },
+            PrepareError::Anchor {
+                target: t(),
+                error: AnchorError::SegmentNotFound { name: "s".into() },
+            },
+            PrepareError::Anchor {
+                target: t(),
+                error: AnchorError::BadForm("bad".into()),
+            },
+            PrepareError::Anchor {
+                target: t(),
+                error: AnchorError::NoGrammar {
+                    path: "a.txt".into(),
+                },
+            },
+            PrepareError::Anchor {
+                target: t(),
+                error: AnchorError::Unparsable {
+                    path: "a.rs".into(),
+                    why: "parse".into(),
+                },
+            },
+            PrepareError::Outside { target: t() },
+            PrepareError::Ignored { target: t() },
+            PrepareError::Unwatched { target: t() },
+            PrepareError::Missing { target: t() },
+            PrepareError::Unreadable {
+                target: t(),
+                why: "why".into(),
+            },
+            PrepareError::Git {
+                target: t(),
+                why: "why".into(),
+            },
+        ];
+        for err in clean_or_non_commit {
+            assert!(!err.needs_commit(), "should not suggest commit: {err:?}");
+        }
+    }
+
+    #[test]
+    fn prepare_canonicalizes_and_deduplicates_bare_and_full_iife_spellings() {
+        let (_tmp, root) = repo();
+        write(
+            &root,
+            "path/file.js",
+            "(() => {\n    function helper() {\n        return 1;\n    }\n})();\n",
+        );
+        run_git(&root, &["add", "path/file.js"]);
+        run_git(&root, &["commit", "-q", "-m", "add iife"]);
+
+        let got = prepare_with_notes(
+            &root,
+            &[
+                "path/file.js#helper".to_string(),
+                "path/file.js#<function>/helper".to_string(),
+            ],
+        )
+        .unwrap();
+        assert_eq!(
+            got.anchors.len(),
+            1,
+            "both spellings collapse to one anchor: {got:?}"
+        );
+        assert_eq!(
+            got.anchors[0].target.to_string(),
+            "path/file.js#<function>/helper"
+        );
+        assert_eq!(
+            got.anchors[0].hash,
+            hash_text("    function helper() {\n        return 1;\n    }")
+        );
+        assert_eq!(
+            got.resolved,
+            vec![(
+                "path/file.js#helper".to_string(),
+                "path/file.js#<function>/helper".to_string(),
+            )]
+        );
+
+        // Passing the exact canonical path records no resolution note.
+        let exact =
+            prepare_with_notes(&root, &["path/file.js#<function>/helper".to_string()]).unwrap();
+        assert!(exact.resolved.is_empty(), "{exact:?}");
+
+        // `prepare_exact` (used for stored-anchor reaffirm) refuses a bare suffix and never
+        // rebinds a removed top-level symbol to a nested method of the same name.
+        let err = prepare_exact(&root, &["path/file.js#helper".to_string()]).unwrap_err();
+        assert!(
+            matches!(
+                err,
+                PrepareError::Anchor {
+                    error: AnchorError::SymbolNotFound { .. },
+                    ..
+                }
+            ),
+            "{err:?}"
+        );
     }
 }
