@@ -21005,3 +21005,501 @@ fn box_edit_attach_hidden_does_not_leak_git_common_dir_into_outer_repo() {
     );
     assert!(!fx.root.join("docs/boxes/l/l/.hidden").exists());
 }
+
+#[test]
+fn box_reaffirm_with_address_qualified_distinct_from_clears_cross_box_anchor_clash_and_both_suspects(
+) {
+    let fx = bare_repo_fixture();
+    opt_in_with(&fx, "/.codescout/derived.db*\n");
+    let root = &fx.root;
+    git(root, &["config", "user.name", "t"]);
+    git(root, &["config", "user.email", "t@example.com"]);
+    git(root, &["config", "commit.gpgsign", "false"]);
+
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::write(
+        root.join("src/shared.rs"),
+        "pub fn shared() -> u32 {\n    1\n}\n",
+    )
+    .unwrap();
+    commit_all(&fx);
+
+    let commit_if_dirty = |fx: &Fixture| {
+        if !git(&fx.root, &["status", "--porcelain"]).trim().is_empty() {
+            commit_all(fx);
+        }
+    };
+
+    assert_eq!(
+        boxed(&fx, &["new", "laws", "--title", "Laws"])
+            .status
+            .code(),
+        Some(0)
+    );
+    assert_eq!(
+        boxed(&fx, &["new", "adr", "--title", "ADR"]).status.code(),
+        Some(0)
+    );
+    commit_if_dirty(&fx);
+
+    // File a law in `knowledge/laws` anchored on `src/shared.rs`.
+    let law_add = boxed_stdin_slice2(
+        &fx,
+        &[
+            "--json",
+            "knowledge/laws",
+            "add",
+            "--kind",
+            "law",
+            "--title",
+            "Shared file invariant",
+            "--anchor",
+            "src/shared.rs",
+            "--text",
+            "body",
+            "-",
+        ],
+        "Shared file keeps its invariant.\n",
+    );
+    assert_eq!(law_add.status.code(), Some(0), "{}", text(&law_add.stdout));
+    let law_json: serde_json::Value = serde_json::from_slice(&law_add.stdout).unwrap();
+    let law_key = law_json["key"].as_str().unwrap().to_owned();
+    let law_path = root.join(law_json["path"].as_str().unwrap());
+    commit_if_dirty(&fx);
+
+    // Create a pre-existing live ADR in `knowledge/adr` that ALSO anchors `src/shared.rs` without
+    // a `**Relates to:**` link between them (reproducing two live cross-box entries sharing an anchor).
+    let adr_key = "2026-12-20-shared-decision";
+    let old_hash = std::fs::read_to_string(&law_path)
+        .unwrap()
+        .lines()
+        .find_map(|l| l.split("sha256:").nth(1))
+        .unwrap()
+        .trim_end_matches('"')
+        .trim_end_matches('\'')
+        .trim()
+        .to_owned();
+    let adr_path = root.join(format!("docs/boxes/knowledge/adr/{adr_key}.md"));
+    std::fs::write(
+        &adr_path,
+        format!(
+            "---\nkind: entry\nentry_kind: decision\ntitle: Shared file decision\n\
+             status: adopted\nstatus_since: 2026-12-20\ncreated: 2026-12-20\n\
+             anchors:\n  - \"src/shared.rs sha256:{old_hash}\"\n\
+             log:\n  - \"2026-12-20 adopted created codescout:test\"\n---\n\nDecision on shared file.\n"
+        ),
+    )
+    .unwrap();
+    commit_all(&fx);
+
+    // Edit & commit `src/shared.rs` so BOTH entries become suspect.
+    std::fs::write(
+        root.join("src/shared.rs"),
+        "pub fn shared() -> u32 {\n    2\n}\n",
+    )
+    .unwrap();
+    commit_all(&fx);
+
+    // 1. Plain `reaffirm` refuses because `knowledge/laws/<law_key>` also anchors `src/shared.rs`.
+    let plain = boxed(&fx, &["knowledge/adr", "reaffirm", adr_key]);
+    let plain_txt = text(&plain.stdout);
+    assert_eq!(plain.status.code(), Some(2), "{plain_txt}");
+    assert!(
+        plain_txt.contains(&format!(
+            "codescout box knowledge/adr reaffirm {adr_key} --distinct-from {law_key}"
+        )),
+        "{plain_txt}"
+    );
+
+    // 2. Wrong collection prefix in `--distinct-from` MUST refuse honestly and name the actual box.
+    let wrong_df = boxed(
+        &fx,
+        &[
+            "knowledge/adr",
+            "reaffirm",
+            adr_key,
+            "--distinct-from",
+            &format!("knowledge/adr/{law_key}"),
+        ],
+    );
+    let wrong_txt = text(&wrong_df.stdout);
+    assert_eq!(wrong_df.status.code(), Some(2), "{wrong_txt}");
+    assert!(
+        wrong_txt.contains("lives in `knowledge/laws`")
+            && wrong_txt.contains("`knowledge/adr`")
+            && wrong_txt.contains(&law_key),
+        "wrong collection --distinct-from must explain actual collection: {wrong_txt}"
+    );
+
+    // 3. `reaffirm --distinct-from <box>/<collection>/<key>` MUST succeed, emit `understood:`,
+    //    re-hash `src/shared.rs`, and persist `**Relates to:** [[<law_key>]]` on disk!
+    let qualified_law = format!("knowledge/laws/{law_key}");
+    let reaff_adr = boxed(
+        &fx,
+        &[
+            "knowledge/adr",
+            "reaffirm",
+            adr_key,
+            "--distinct-from",
+            &qualified_law,
+        ],
+    );
+    let reaff_adr_txt = text(&reaff_adr.stdout);
+    assert_eq!(
+        reaff_adr.status.code(),
+        Some(0),
+        "reaffirm --distinct-from <box>/<collection>/<key> must succeed: {reaff_adr_txt}"
+    );
+    assert!(
+        reaff_adr_txt.contains(&format!(
+            "understood: distinct_from: {qualified_law} read as {law_key}"
+        )),
+        "reaffirm must print understood note: {reaff_adr_txt}"
+    );
+    let adr_after = std::fs::read_to_string(&adr_path).unwrap();
+    assert!(
+        adr_after.contains(&format!("**Relates to:** [[{law_key}]]")),
+        "reaffirm must persist **Relates to:** [[{law_key}]]:\n{adr_after}"
+    );
+    assert!(
+        !adr_after.contains(&old_hash),
+        "reaffirm must update stale anchor hash:\n{adr_after}"
+    );
+
+    // 4. Reaffirming the other entry (`knowledge/laws/<law_key>`) now succeeds WITHOUT even
+    //    repeating `--distinct-from`, clearing suspect on BOTH entries!
+    let reaff_law = boxed(&fx, &["knowledge/laws", "reaffirm", &law_key]);
+    let reaff_law_txt = text(&reaff_law.stdout);
+    assert_eq!(
+        reaff_law.status.code(),
+        Some(0),
+        "second entry reaffirm must succeed via symmetric relates_to: {reaff_law_txt}"
+    );
+    let law_after = std::fs::read_to_string(&law_path).unwrap();
+    assert!(
+        !law_after.contains(&old_hash),
+        "second entry anchor hash must be updated:\n{law_after}"
+    );
+    commit_if_dirty(&fx);
+
+    // 5. `add --distinct-from <box>/<collection>/<key>` also resolves cleanly with `understood:`.
+    let add_qual = boxed_stdin_slice2(
+        &fx,
+        &[
+            "--json",
+            "knowledge/adr",
+            "add",
+            "--kind",
+            "decision",
+            "--title",
+            "Third orthogonal decision",
+            "--anchor",
+            "src/shared.rs",
+            "--distinct-from",
+            &qualified_law,
+            "--distinct-from",
+            &format!("knowledge/adr/{adr_key}"),
+            "--text",
+            "body",
+            "-",
+        ],
+        "Orthogonal third rule.\n",
+    );
+    let add_qual_txt = text(&add_qual.stdout);
+    assert_eq!(
+        add_qual.status.code(),
+        Some(0),
+        "add --distinct-from <box>/<collection>/<key> must succeed: {add_qual_txt}"
+    );
+    let add_j: serde_json::Value = serde_json::from_slice(&add_qual.stdout).unwrap();
+    let add_understood: Vec<&str> = add_j["understood"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|v| v.as_str())
+        .collect();
+    assert!(
+        add_understood
+            .contains(&format!("distinct_from: {qualified_law} read as {law_key}").as_str()),
+        "add JSON must include understood note: {add_j}"
+    );
+    let third_key = add_j["key"].as_str().unwrap().to_owned();
+    commit_if_dirty(&fx);
+
+    // 6. `edit --distinct-from <box>/<collection>/<key>` and `supersede --distinct-from <box>/<collection>/<key>`
+    //    also normalize cleanly with `understood:`.
+    let edit_qual = boxed(
+        &fx,
+        &[
+            "--json",
+            "knowledge/adr",
+            "edit",
+            &third_key,
+            "--title",
+            "Third orthogonal decision revised",
+            "--distinct-from",
+            &qualified_law,
+        ],
+    );
+    let edit_qual_txt = text(&edit_qual.stdout);
+    assert_eq!(
+        edit_qual.status.code(),
+        Some(0),
+        "edit --distinct-from <box>/<collection>/<key> must succeed: {edit_qual_txt}"
+    );
+    let edit_j: serde_json::Value = serde_json::from_slice(&edit_qual.stdout).unwrap();
+    assert!(
+        edit_j["understood"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|v| v.as_str()
+                == Some(&format!("distinct_from: {qualified_law} read as {law_key}"))),
+        "edit JSON must include understood note: {edit_j}"
+    );
+    commit_if_dirty(&fx);
+
+    let sup_qual = boxed_stdin_slice2(
+        &fx,
+        &[
+            "--json",
+            "knowledge/adr",
+            "supersede",
+            &third_key,
+            "--title",
+            "Third orthogonal decision v2",
+            "--anchor",
+            "src/shared.rs",
+            "--distinct-from",
+            &qualified_law,
+            "--distinct-from",
+            &format!("knowledge/adr/{adr_key}"),
+            "--text",
+            "body",
+            "-",
+        ],
+        "Superseding third rule.\n",
+    );
+    let sup_qual_txt = text(&sup_qual.stdout);
+    assert_eq!(
+        sup_qual.status.code(),
+        Some(0),
+        "supersede --distinct-from <box>/<collection>/<key> must succeed: {sup_qual_txt}"
+    );
+    let sup_j: serde_json::Value = serde_json::from_slice(&sup_qual.stdout).unwrap();
+    assert!(
+        sup_j["understood"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|v| v.as_str()
+                == Some(&format!("distinct_from: {qualified_law} read as {law_key}"))),
+        "supersede JSON must include understood note: {sup_j}"
+    );
+    let sup_key = sup_j["key"].as_str().unwrap().to_owned();
+    commit_if_dirty(&fx);
+
+    // 7. Multiple clashing entries + explicit `--distinct-from` on the second `reaffirm`:
+    //    file a second law in a third box (`policy/rules`) on `src/shared.rs` without `Relates to`,
+    //    edit & commit `src/shared.rs`, then reaffirm `policy/rules` passing explicit
+    //    `<box>/<collection>/<key>` `--distinct-from` flags for ALL clashing peers, AND reaffirm
+    //    `knowledge/laws` with explicit `--distinct-from policy/rules/<rule_key>`!
+    std::fs::create_dir_all(root.join("docs/boxes/policy/rules")).unwrap();
+    std::fs::write(
+        root.join("docs/boxes/policy/readme.md"),
+        "---\nkind: box\ntitle: Policy\n---\nPolicy.\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("docs/boxes/policy/rules/readme.md"),
+        "---\nkind: collection\ntitle: Rules\nlifetime: ledger\nentry_kinds: [law]\n\
+         anchored_kinds: [law]\njudged_kinds: [law]\n\
+         statuses: {active: open, retired: terminal}\ninitial_status: active\n---\nRules.\n",
+    )
+    .unwrap();
+    let rule_key = "2026-12-21-shared-rule";
+    let cur_hash = std::fs::read_to_string(&law_path)
+        .unwrap()
+        .lines()
+        .find_map(|l| l.split("sha256:").nth(1))
+        .unwrap()
+        .trim_end_matches('"')
+        .trim_end_matches('\'')
+        .trim()
+        .to_owned();
+    let rule_path = root.join(format!("docs/boxes/policy/rules/{rule_key}.md"));
+    std::fs::write(
+        &rule_path,
+        format!(
+            "---\nkind: entry\nentry_kind: law\ntitle: Shared policy rule\n\
+             status: active\nstatus_since: 2026-12-21\ncreated: 2026-12-21\n\
+             anchors:\n  - \"src/shared.rs sha256:{cur_hash}\"\n\
+             log:\n  - \"2026-12-21 active created codescout:test\"\n---\n\nPolicy rule on shared file.\n"
+        ),
+    )
+    .unwrap();
+    commit_if_dirty(&fx);
+
+    std::fs::write(
+        root.join("src/shared.rs"),
+        "pub fn shared() -> u32 {\n    3\n}\n",
+    )
+    .unwrap();
+    commit_if_dirty(&fx);
+
+    // Reaffirm `policy/rules/2026-12-21-shared-rule` with multiple qualified `--distinct-from` flags.
+    let multi_reaff = boxed(
+        &fx,
+        &[
+            "policy/rules",
+            "reaffirm",
+            rule_key,
+            "--distinct-from",
+            &qualified_law,
+            "--distinct-from",
+            &format!("knowledge/adr/{adr_key}"),
+            "--distinct-from",
+            &format!("knowledge/adr/{sup_key}"),
+        ],
+    );
+    let multi_txt = text(&multi_reaff.stdout);
+    assert_eq!(
+        multi_reaff.status.code(),
+        Some(0),
+        "reaffirm with multiple qualified --distinct-from flags must succeed: {multi_txt}"
+    );
+    assert!(
+        multi_txt.contains(&format!(
+            "understood: distinct_from: {qualified_law} read as {law_key}"
+        )) && multi_txt.contains(&format!(
+            "understood: distinct_from: knowledge/adr/{adr_key} read as {adr_key}"
+        )) && multi_txt.contains(&format!(
+            "understood: distinct_from: knowledge/adr/{sup_key} read as {sup_key}"
+        )),
+        "multi reaffirm must emit understood notes for all qualified peers: {multi_txt}"
+    );
+    let rule_after = std::fs::read_to_string(&rule_path).unwrap();
+    assert!(
+        rule_after.contains(&format!("**Relates to:** [[{law_key}]]"))
+            && rule_after.contains(&format!("**Relates to:** [[{adr_key}]]"))
+            && rule_after.contains(&format!("**Relates to:** [[{sup_key}]]")),
+        "multi reaffirm must persist all relates_to links:\n{rule_after}"
+    );
+
+    // Second `reaffirm` on `knowledge/laws/<law_key>` WITH explicit qualified `--distinct-from`
+    // also succeeds cleanly and persists `**Relates to:** [[2026-12-21-shared-rule]]`.
+    let second_explicit = boxed(
+        &fx,
+        &[
+            "knowledge/laws",
+            "reaffirm",
+            &law_key,
+            "--distinct-from",
+            &format!("policy/rules/{rule_key}"),
+        ],
+    );
+    let second_txt = text(&second_explicit.stdout);
+    assert_eq!(
+        second_explicit.status.code(),
+        Some(0),
+        "second reaffirm with explicit qualified --distinct-from must succeed: {second_txt}"
+    );
+    assert!(
+        second_txt.contains(&format!(
+            "understood: distinct_from: policy/rules/{rule_key} read as {rule_key}"
+        )),
+        "{second_txt}"
+    );
+    let law_final = std::fs::read_to_string(&law_path).unwrap();
+    assert!(
+        law_final.contains(&format!("**Relates to:** [[{rule_key}]]")),
+        "second reaffirm must persist explicit distinct_from link:\n{law_final}"
+    );
+    commit_if_dirty(&fx);
+
+    // 8. CLI `edit --unrel` reading from disk: removes a stale bare link via qualified address
+    //    even after the target entry has been deleted from disk!
+    let doomed_add = boxed_stdin_slice2(
+        &fx,
+        &[
+            "--json",
+            "knowledge/laws",
+            "add",
+            "--kind",
+            "law",
+            "--title",
+            "Temporary law to delete",
+            "--text",
+            "body",
+            "-",
+        ],
+        "Temporary.\n",
+    );
+    assert_eq!(
+        doomed_add.status.code(),
+        Some(0),
+        "{}",
+        text(&doomed_add.stdout)
+    );
+    let doomed_j: serde_json::Value = serde_json::from_slice(&doomed_add.stdout).unwrap();
+    let doomed_key = doomed_j["key"].as_str().unwrap().to_owned();
+    let doomed_path = root.join(doomed_j["path"].as_str().unwrap());
+    commit_if_dirty(&fx);
+
+    // Link `law_key` -> `knowledge/laws/<doomed_key>` via `edit --relates-to`.
+    let link_doomed = boxed(
+        &fx,
+        &[
+            "knowledge/laws",
+            "edit",
+            &law_key,
+            "--relates-to",
+            &format!("knowledge/laws/{doomed_key}"),
+        ],
+    );
+    assert_eq!(
+        link_doomed.status.code(),
+        Some(0),
+        "{}",
+        text(&link_doomed.stdout)
+    );
+    assert!(
+        std::fs::read_to_string(&law_path)
+            .unwrap()
+            .contains(&format!("**Relates to:** [[{doomed_key}]]")),
+        "linked target must be written on disk"
+    );
+
+    // Delete the target file so `doomed_key` is gone, then remove the stale link using qualified
+    // `--unrel relates_to=knowledge/laws/<doomed_key>` reading `law_key` from disk.
+    std::fs::remove_file(&doomed_path).unwrap();
+    commit_if_dirty(&fx);
+    let unrel_gone = boxed(
+        &fx,
+        &[
+            "knowledge/laws",
+            "edit",
+            &law_key,
+            "--unrel",
+            &format!("relates_to=knowledge/laws/{doomed_key}"),
+        ],
+    );
+    let unrel_txt = text(&unrel_gone.stdout);
+    assert_eq!(
+        unrel_gone.status.code(),
+        Some(0),
+        "edit --unrel of deleted target by qualified address must succeed: {unrel_txt}"
+    );
+    assert!(
+        unrel_txt.contains(&format!(
+            "understood: relates_to: knowledge/laws/{doomed_key} read as {doomed_key}"
+        )),
+        "{unrel_txt}"
+    );
+    assert!(
+        !std::fs::read_to_string(&law_path)
+            .unwrap()
+            .contains(&format!("[[{doomed_key}]]")),
+        "stale link to deleted target must be removed from disk"
+    );
+}
