@@ -28,7 +28,9 @@ use crate::error::RecoverableError;
 use crate::librarian::identity::key::Key;
 use crate::librarian::kg::repo_graph::RepoGraph;
 use crate::librarian::lifecycle::address::Address;
-use crate::librarian::lifecycle::anchor::{prepare, prepare_exact, Anchor, PrepareError};
+use crate::librarian::lifecycle::anchor::{
+    prepare_exact, prepare_with_notes, PrepareError, PreparedAnchors,
+};
 use crate::librarian::lifecycle::collection::{load_collection_dir, resolve};
 use crate::librarian::lifecycle::entry::parse_entry;
 use crate::librarian::lifecycle::file_contract::PlannedFile;
@@ -70,16 +72,49 @@ fn prepared(
     targets: &[String],
     exact: bool,
     hint_for: impl FnOnce(&PrepareError) -> Option<String>,
-) -> Result<Vec<Anchor>> {
+) -> Result<PreparedAnchors> {
     let result = if exact {
-        prepare_exact(root, targets)
+        prepare_exact(root, targets).map(|anchors| PreparedAnchors {
+            anchors,
+            resolved: Vec::new(),
+        })
     } else {
-        prepare(root, targets)
+        prepare_with_notes(root, targets)
     };
     result.map_err(|e| match hint_for(&e) {
         Some(hint) => refuse(e.to_string(), hint),
         None => RecoverableError::new(e.to_string()).into(),
     })
+}
+
+/// Format resolved `(given, resolved)` anchor pairs into `"understood"` lines matching the box
+/// convention (`<field>: <given> read as <resolved>`).
+fn anchor_understood_notes(resolved: &[(String, String)]) -> Vec<String> {
+    resolved
+        .iter()
+        .map(|(given, canonical)| format!("anchor: {given} read as {canonical}"))
+        .collect()
+}
+
+/// Append `extra` notes to `answer["understood"]` (preserving existing entries and order, without
+/// duplicates). Does nothing when `extra` is empty.
+fn attach_understood(answer: &mut Value, extra: Vec<String>) {
+    if extra.is_empty() {
+        return;
+    }
+    let mut combined: Vec<String> = answer["understood"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(str::to_owned)
+        .collect();
+    for note in extra {
+        if !combined.contains(&note) {
+            combined.push(note);
+        }
+    }
+    answer["understood"] = json!(combined);
 }
 
 /// The hint of an anchor that cannot be written because the file is not committed as it is.
@@ -532,7 +567,9 @@ pub(crate) async fn box_supersede_tracked(
     if let Some(refusal) = unanchored(&declared, kind).filter(|_| !anchors.is_empty()) {
         return Err(refusal);
     }
-    let hashed = prepared(root, anchors, false, commit_hint_if_needed)?;
+    let prep = prepared(root, anchors, false, commit_hint_if_needed)?;
+    let hashed = prep.anchors;
+    let anchor_understood = anchor_understood_notes(&prep.resolved);
     let canonical_anchors: Vec<String> = hashed.iter().map(|a| a.target.to_string()).collect();
 
     let mut body = String::new();
@@ -664,13 +701,23 @@ pub(crate) async fn box_supersede_tracked(
         }));
         let _ = crate::librarian::kg::overlay::remove_decision(root, &old.key, &overlay_ctx);
     }
-    Ok(json!({
+    let mut ans = json!({
         "key": new_key,
         "rel_path": new_rel,
         "anchors": hashed.len(),
         "closed": closed,
         "notes": notes_of(box_key, &new_key, kind, entry.fields, &resolved),
-    }))
+    });
+    if let Some(from_create) = created["understood"].as_array() {
+        let existing: Vec<String> = from_create
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect();
+        attach_understood(&mut ans, existing);
+    }
+    attach_understood(&mut ans, anchor_understood);
+    Ok(ans)
 }
 
 /// [`box_supersede_tracked`] for a caller that does not need to know what a failed call wrote. The
@@ -841,13 +888,15 @@ pub(crate) async fn box_reaffirm_tracked(
     } else {
         (given.to_vec(), false)
     };
-    let hashed = prepared(root, &targets, stored, |err| {
+    let prep = prepared(root, &targets, stored, |err| {
         if stored {
             stored_anchor_hint(box_key, &at.key, err)
         } else {
             commit_hint_if_needed(err)
         }
     })?;
+    let hashed = prep.anchors;
+    let anchor_understood = anchor_understood_notes(&prep.resolved);
     let canonical_targets: Vec<String> = hashed.iter().map(|a| a.target.to_string()).collect();
 
     let overlay_ctx_pre = super::boxes::door_overlay_ctx(door);
@@ -942,6 +991,7 @@ pub(crate) async fn box_reaffirm_tracked(
         "status": meta.status,
         "anchors": hashed.len(),
     });
+    attach_understood(&mut ans, anchor_understood);
     let overlay_ctx = overlay_ctx_pre;
     if let Ok(coll) = load_collection_dir(root, &declared.dir) {
         let box_addr = declared.dir.strip_prefix("docs/boxes/").unwrap_or(box_key);
@@ -1059,7 +1109,9 @@ pub(crate) async fn file_decision(
     if let Some(refusal) = unanchored(&declared, kind) {
         return Err(refusal);
     }
-    let hashed = prepared(door.root(), anchors, false, commit_hint_if_needed)?;
+    let prep = prepared(door.root(), anchors, false, commit_hint_if_needed)?;
+    let hashed = prep.anchors;
+    let anchor_understood = anchor_understood_notes(&prep.resolved);
     let canonical_anchors: Vec<String> = hashed.iter().map(|a| a.target.to_string()).collect();
     let ctx = super::boxes::AddContext {
         anchors: &canonical_anchors,
@@ -1086,6 +1138,7 @@ pub(crate) async fn file_decision(
         })?;
     }
     created["anchors"] = json!(hashed.len());
+    attach_understood(&mut created, anchor_understood);
     if let Ok(coll) = load_collection_dir(door.root(), &declared.dir) {
         let schema = coll.schema();
         if schema.judged().contains(&kind) {
@@ -1134,7 +1187,7 @@ mod tests {
     use super::*;
     use crate::cli::boxes::door::LibrarianDoor;
     use crate::librarian::current_project;
-    use crate::librarian::lifecycle::anchor::{hash_text, parse_target, target_text};
+    use crate::librarian::lifecycle::anchor::{hash_text, parse_target, target_text, Anchor};
     use crate::librarian::lifecycle::timeline::load::{hash_in_worktree, load_all_decision_boxes};
     use crate::librarian::lifecycle::timeline::{assess, supersedes_target_live, State};
     use crate::librarian::tools::{TestToolContextBuilder, ToolContext};
@@ -2673,8 +2726,9 @@ mod tests {
         commit_all(&c.root);
 
         // 1. Committed JS file-level IIFE anchored via bare `#helper` canonicalizes to
-        //    `path/file.js#<function>/helper` in frontmatter and checks fresh via exact lookup.
-        box_reaffirm(
+        //    `path/file.js#<function>/helper` in frontmatter, emits an `understood` note, and
+        //    checks fresh via exact lookup.
+        let reaffirmed = box_reaffirm(
             &door,
             "a",
             &key,
@@ -2683,12 +2737,85 @@ mod tests {
         )
         .await
         .unwrap_or_else(|e| panic!("reaffirm bare IIFE helper: {e:#}"));
+        assert_eq!(
+            reaffirmed["understood"],
+            json!(["anchor: path/file.js#helper read as path/file.js#<function>/helper"]),
+            "{reaffirmed}"
+        );
         assert!(
             frontmatter_of(&read(&c.root, &rel)).contains("path/file.js#<function>/helper sha256:"),
             "{}",
             read(&c.root, &rel)
         );
         assert_eq!(state_of(&c, &key), State::Fresh);
+
+        // 1b. Reaffirming with the exact full path emits NO `understood` note.
+        let exact_reaffirmed = box_reaffirm(
+            &door,
+            "a",
+            &key,
+            Some(&["path/file.js#<function>/helper".to_string()]),
+            None,
+        )
+        .await
+        .unwrap_or_else(|e| panic!("reaffirm exact IIFE helper: {e:#}"));
+        assert!(
+            exact_reaffirmed.get("understood").is_none(),
+            "exact path should not emit understood note: {exact_reaffirmed}"
+        );
+
+        // 1c. `file_decision` (`add --anchor`) and `box_supersede` emit `understood` for bare
+        //     IIFE targets and omit it for exact targets.
+        let other_js = "(() => {\n    function initHelper() { return 1; }\n    function supHelper() { return 2; }\n})();\n";
+        put(&c.root, "path/other.js", other_js);
+        commit_all(&c.root);
+        let added = file_decision(
+            &door,
+            "a",
+            &NewBoxEntry {
+                kind: Some("decision"),
+                ..new_entry("Add bare IIFE anchor", "Body.\n")
+            },
+            &["path/other.js#initHelper".to_string()],
+            &[],
+            &[],
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            added["understood"],
+            json!(["anchor: path/other.js#initHelper read as path/other.js#<function>/initHelper"]),
+            "{added}"
+        );
+        let added_key = added["key"].as_str().unwrap().to_string();
+        let superseded = box_supersede(
+            &door,
+            "a",
+            &[added_key.as_str()],
+            &new_entry("Supersede with bare IIFE anchor", "Body.\n"),
+            &["path/other.js#supHelper".to_string()],
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            superseded["understood"],
+            json!(["anchor: path/other.js#supHelper read as path/other.js#<function>/supHelper"]),
+            "{superseded}"
+        );
+        let sup_key = superseded["key"].as_str().unwrap().to_string();
+        let superseded_exact = box_supersede(
+            &door,
+            "a",
+            &[sup_key.as_str()],
+            &new_entry("Supersede with exact IIFE anchor", "Body.\n"),
+            &["path/other.js#<function>/supHelper".to_string()],
+        )
+        .await
+        .unwrap();
+        assert!(
+            superseded_exact.get("understood").is_none(),
+            "exact path should not emit understood note: {superseded_exact}"
+        );
 
         // 2. Filing a second decision with the explicit `#<function>/helper` spelling (or bare
         //    `#helper`) detects the anchor clash against the first decision.

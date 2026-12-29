@@ -6146,7 +6146,7 @@ mod tests {
         let entry = "---\nentry_kind: decision\ntitle: Keep helper\nstatus: open\n\
                      status_since: 2026-11-01\ncreated: 2026-11-01\n\
                      log:\n  - \"2026-11-01 open created me\"\n---\nBody.\n";
-        let iife_js = "(() => {\n    function helper() {\n        return 1;\n    }\n})();\n";
+        let iife_js = "(() => {\n    function helper() {\n        return 1;\n    }\n    function extraHelper() {\n        return 2;\n    }\n    function nextHelper() {\n        return 3;\n    }\n})();\n";
         let two_js = "(function a() {\n    function helper() {}\n})();\n(function b() {\n    function helper() {}\n})();\n";
         let (_tmp, root) = crate::librarian::derived::testkit::opted_in(&[
             ("docs/boxes/d/readme.md", "---\nkind: box\ntitle: d\n---\n"),
@@ -6167,19 +6167,115 @@ mod tests {
             }
         };
 
-        // 1. Clean JS file-level IIFE anchored via `#helper` succeeds and stores the canonical
-        //    `<function>/helper` name path in frontmatter.
+        // 1. Clean JS file-level IIFE anchored via `#helper` succeeds, stores the canonical
+        //    `<function>/helper` name path in frontmatter, and emits an `understood:` line.
         let out = run_box(
             "reaffirm",
             &["2026-11-01-keep-helper", "--anchor", "path/file.js#helper"],
         )
         .await;
         assert_eq!(out.code, 0, "{out:?}");
+        assert!(
+            out.stdout.contains(
+                "understood: anchor: path/file.js#helper read as path/file.js#<function>/helper\n"
+            ),
+            "{}",
+            out.stdout
+        );
         let stored =
             std::fs::read_to_string(root.join("docs/boxes/d/d/2026-11-01-keep-helper.md")).unwrap();
         assert!(
             stored.contains("path/file.js#<function>/helper sha256:"),
             "{stored}"
+        );
+
+        // 1b. Exact full path emits NO `understood:` line (in text or JSON).
+        let out = run_box(
+            "reaffirm",
+            &[
+                "2026-11-01-keep-helper",
+                "--anchor",
+                "path/file.js#<function>/helper",
+            ],
+        )
+        .await;
+        assert_eq!(out.code, 0, "{out:?}");
+        assert!(!out.stdout.contains("understood:"), "{}", out.stdout);
+
+        // 1c. `add --anchor` and `supersede --anchor` emit `understood:` in text and `"understood"`
+        //     in JSON for bare IIFE targets.
+        let out = run_box(
+            "add",
+            &[
+                "--title",
+                "Extra helper decision",
+                "--text",
+                "Body",
+                "--anchor",
+                "path/file.js#extraHelper",
+            ],
+        )
+        .await;
+        assert_eq!(out.code, 0, "{out:?}");
+        assert!(
+            out.stdout.contains(
+                "understood: anchor: path/file.js#extraHelper read as path/file.js#<function>/extraHelper\n"
+            ),
+            "{}",
+            out.stdout
+        );
+        let added_key = out.stdout.lines().next().unwrap().to_string();
+
+        let body_file = root.join(".codescout/tmp-sup-body.txt");
+        std::fs::write(&body_file, "Body.\n").unwrap();
+        let body_path = body_file.to_str().unwrap();
+
+        let out = run_box(
+            "supersede",
+            &[
+                &added_key,
+                "--title",
+                "Next helper decision",
+                "--text",
+                "body",
+                body_path,
+                "--anchor",
+                "path/file.js#nextHelper",
+                "--json",
+            ],
+        )
+        .await;
+        assert_eq!(out.code, 0, "{out:?}");
+        let sup_json: Value = serde_json::from_str(out.stdout.trim()).expect(&out.stdout);
+        assert_eq!(
+            sup_json["understood"],
+            json!(["anchor: path/file.js#nextHelper read as path/file.js#<function>/nextHelper"]),
+            "{sup_json}"
+        );
+        let sup_key = sup_json["key"].as_str().unwrap().to_string();
+
+        // Also verify `supersede` text mode prints `understood:` for a bare IIFE target.
+        let out = run_box(
+            "supersede",
+            &[
+                &sup_key,
+                "--title",
+                "Text mode supersede decision",
+                "--text",
+                "body",
+                body_path,
+                "--anchor",
+                "path/file.js#nextHelper",
+            ],
+        )
+        .await;
+        assert_eq!(out.code, 0, "{out:?}");
+        assert!(
+            out.stdout.contains(
+                "understood: anchor: path/file.js#nextHelper read as path/file.js#<function>/nextHelper\n"
+            ),
+            "{}",
+            out.stdout
         );
 
         // 2. Non-existent symbol on clean committed file omits `"commit the file first"`.

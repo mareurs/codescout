@@ -16,7 +16,7 @@ use crate::symbol_model::SymbolInfo;
 
 pub mod document;
 mod prepare;
-pub use prepare::{prepare, prepare_exact, PrepareError};
+pub use prepare::{prepare, prepare_exact, prepare_with_notes, PrepareError, PreparedAnchors};
 
 pub mod drift;
 

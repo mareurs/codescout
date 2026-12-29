@@ -17,7 +17,9 @@ use serde_json::json;
 
 use crate::librarian::current_project::lookup_git_root;
 use crate::librarian::lifecycle::anchor::document::{in_scope, read_doc_anchors, resolve_target};
-use crate::librarian::lifecycle::anchor::{parse_target, prepare, prepare_exact, Anchor};
+use crate::librarian::lifecycle::anchor::{
+    parse_target, prepare_exact, prepare_with_notes, Anchor,
+};
 use crate::librarian::lifecycle::timeline::load::{AnchorState, WorktreeHasher};
 use crate::librarian::lifecycle::write::set_document_anchors;
 use crate::util::fs::atomic_write;
@@ -256,12 +258,15 @@ fn set(args: &AnchorsArgs, root: &Path, rel: &str, text: &str) -> Result<Outcome
             }
             targets
         };
-        let prepared = if args.reaffirm {
-            prepare_exact(root, &raw)
+        if args.reaffirm {
+            prepare_exact(root, &raw).map_err(|e| e.to_string())?
         } else {
-            prepare(root, &raw)
-        };
-        prepared.map_err(|e| e.to_string())?
+            let prepared = prepare_with_notes(root, &raw).map_err(|e| e.to_string())?;
+            for (given, resolved) in prepared.resolved {
+                notes.push(format!("understood {given} as {resolved}"));
+            }
+            prepared.anchors
+        }
     } else {
         anchors_after_drop(rel, doc.anchors, &args.drop_targets)?
     };
@@ -628,6 +633,48 @@ mod tests {
             std::fs::read_to_string(dir.path().join(SPEC)).unwrap(),
             before,
             "spec must stay unchanged on refused reaffirm"
+        );
+    }
+
+    #[test]
+    fn bare_iife_anchor_emits_understood_note_in_text_and_json_and_exact_path_does_not() {
+        let dir = repo();
+        write(
+            dir.path(),
+            "path/file.js",
+            "(() => {\n    function helper() {\n        return 1;\n    }\n})();\n",
+        );
+        commit_all(dir.path(), "add js iife");
+
+        // Bare `#helper` resolves to `#<function>/helper` and emits `understood` in text mode.
+        let out = evaluate(&args(SPEC, &["path/file.js#helper"], false), dir.path());
+        assert_eq!(out.code, 0, "{}", out.stdout);
+        let want_note = "understood path/file.js#helper as path/file.js#<function>/helper";
+        assert!(
+            out.stdout.starts_with(&format!("{want_note}\n")),
+            "{}",
+            out.stdout
+        );
+
+        // Same in JSON mode under `notes`.
+        let mut json_args = args(SPEC, &["path/file.js#helper"], false);
+        json_args.json = true;
+        let out = evaluate(&json_args, dir.path());
+        assert_eq!(out.code, 0, "{}", out.stdout);
+        let v: serde_json::Value = serde_json::from_str(out.stdout.trim()).expect(&out.stdout);
+        assert_eq!(v["wrote"], json!(["path/file.js#<function>/helper"]), "{v}");
+        assert_eq!(v["notes"], json!([want_note]), "{v}");
+
+        // Exact `#<function>/helper` emits NO `understood` note.
+        let out = evaluate(
+            &args(SPEC, &["path/file.js#<function>/helper"], false),
+            dir.path(),
+        );
+        assert_eq!(out.code, 0, "{}", out.stdout);
+        assert!(
+            !out.stdout.contains("understood "),
+            "exact path should not emit understood note: {}",
+            out.stdout
         );
     }
 }

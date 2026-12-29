@@ -82,7 +82,8 @@ pub fn extract_symbols_from_source(
 }
 
 /// Like [`extract_symbols_from_source`], but also returns what an anchor may name and a symbol
-/// listing does not: TypeScript/JavaScript top-level data consts (`export const X = "..."`).
+/// listing does not: top-level data consts (`export const X = "..."`) and JS/TS file-level IIFE
+/// declarations (`(() => { function helper() {} })()`).
 pub fn extract_anchorable_symbols_from_source(
     source: &str,
     language: Option<&'static str>,

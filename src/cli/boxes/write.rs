@@ -2998,6 +2998,9 @@ async fn supersede_through(
     let new_rel = done["rel_path"].as_str().unwrap_or_default();
     let closed = done["closed"].as_array().cloned().unwrap_or_default();
     let mut extra = json!({"closed": closed, "anchors": done["anchors"]});
+    if !done["understood"].is_null() {
+        extra["understood"] = done["understood"].clone();
+    }
     let said: Vec<&str> = done["notes"]
         .as_array()
         .into_iter()
@@ -3288,7 +3291,12 @@ async fn reaffirm_through_with_distinct(
     let entry_key = done["key"].as_str().unwrap_or_default();
     let rel = done["rel_path"].as_str().unwrap_or_default();
     let mut extra = json!({"anchors": done["anchors"]});
-    for key_name in ["possible_conflicts", "peer_activity", "candidate_links"] {
+    for key_name in [
+        "understood",
+        "possible_conflicts",
+        "peer_activity",
+        "candidate_links",
+    ] {
         if !done[key_name].is_null() {
             extra[key_name] = done[key_name].clone();
         }
