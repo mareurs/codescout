@@ -11,7 +11,7 @@ status_since: 2026-12-29
 
 **Probe:** [[2026-12-28-does-search-by-description-find-a-document-as-well-as-a-code]] (gold set v1, 18 code and 18 document questions), 3 runs per build, 2026-12-29. Beside it a second set that is not in this repository, because its queries come from private projects: 137 queries that agents typed, 108 of them with an answer in code. Its expected files were read from the code without the search, and it was frozen before the first score.
 
-**Builds:** base `d08b0550a`, new `8394b389d` (branch `search-each-file-once`), both with `--features server-stack`, Qdrant hybrid, no reranker. The base figures come from the first build of the branch with the rules switched off.
+**Builds:** base `d08b0550a`, new `8394b389d` (the same change is `2a5528362` in `experiments` after the rebase), both with `--features server-stack`, Qdrant hybrid, no reranker. The base figures come from the first build of the branch with the rules switched off.
 
 | Set | Base | New |
 |---|---|---|
