@@ -2730,13 +2730,15 @@ mod tests {
             std::sync::Mutex::new(None);
 
         /// An open that reports itself and then waits until the test drops its sender, which a
-        /// failing test does too. It opens nothing, so nothing runs on after the test.
+        /// failing test does too. It opens nothing, so nothing runs on after the test. The 300 s
+        /// end a run whose fan-out never starts the second open: the held one keeps the clock
+        /// still, so nothing else would.
         fn open_held(_root: &std::path::Path) -> anyhow::Result<Fresh> {
             let (release, released) = std::sync::mpsc::channel();
             let opens = OPENS.lock().unwrap().clone().expect("the test set it");
             // A test that ended took the receiver with it: the failed send drops `release`.
             let _ = opens.send(release);
-            let _ = released.recv();
+            let _ = released.recv_timeout(Duration::from_secs(300));
             anyhow::bail!("released by the test")
         }
 

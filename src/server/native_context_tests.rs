@@ -541,8 +541,8 @@ async fn native_recorded_session(dir: &std::path::Path, marker: &str) -> String 
     .unwrap_or_else(|err| panic!("{err}"))
 }
 
-/// The poll waits for a row that is not there yet, through every state a `usage.db` passes on the
-/// way: a file with no table, a table without the later columns, and a full schema with no row.
+/// The poll waits for a row that is not there yet, through states a new `usage.db` passes on the
+/// way: no file, a file with no table, a table without the later columns, a full schema with no row.
 ///
 /// The clock is paused and `on_miss` itself writes the next state, so each read sees exactly one
 /// state and a slow machine cannot spend the poll's budget: with a writer thread and the real
@@ -615,7 +615,7 @@ async fn native_recorded_session_poll_waits_for_delayed_row() {
                         "CREATE TABLE tool_calls (
                             id         INTEGER PRIMARY KEY AUTOINCREMENT,
                             tool_name  TEXT NOT NULL,
-                            called_at  TEXT NOT NULL DEFAULT (datetime('now')),
+                            called_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%d %H:%M:%f','now')),
                             latency_ms INTEGER NOT NULL,
                             outcome    TEXT NOT NULL,
                             overflowed INTEGER NOT NULL DEFAULT 0,
