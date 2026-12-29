@@ -225,7 +225,11 @@ pub(super) fn check_shell_command_mode(
 /// or in the folder its leading `cd`s enter. A folder that cannot be told refuses nothing.
 ///
 /// [`half_made_worktree`]: crate::util::half_made_worktree::half_made_worktree
-fn refuse_half_made_worktree(command: &str, work_dir: &Path) -> anyhow::Result<()> {
+fn refuse_half_made_worktree(
+    command: &str,
+    work_dir: &Path,
+    interactive: bool,
+) -> anyhow::Result<()> {
     let Some(half) = crate::util::path_security::opening_dir(command, work_dir)
         .and_then(|dir| dir.canonicalize().ok())
         .and_then(|dir| crate::util::half_made_worktree::half_made_worktree(&dir))
@@ -233,6 +237,12 @@ fn refuse_half_made_worktree(command: &str, work_dir: &Path) -> anyhow::Result<(
         return Ok(());
     };
     let half = half.display();
+    let override_hint = if interactive {
+        "To run the command there as it is, use the non-interactive path with \
+         acknowledge_risk=true."
+    } else {
+        "acknowledge_risk=true runs the command there as it is."
+    };
     Err(RecoverableError::with_hint(
         format!(
             "{half} is no working git worktree (a `git worktree add` cut short leaves such a \
@@ -241,7 +251,7 @@ fn refuse_half_made_worktree(command: &str, work_dir: &Path) -> anyhow::Result<(
         format!(
             "From the main checkout, look at what the folder holds (`ls -A {half}`). Only if none of \
              it is somebody's work, delete it and make the worktree again with timeout_secs=170. \
-             acknowledge_risk=true runs the command there as it is."
+             {override_hint}"
         ),
     )
     .into())
@@ -250,18 +260,20 @@ fn refuse_half_made_worktree(command: &str, work_dir: &Path) -> anyhow::Result<(
 /// Enforce the half-made worktree gate for `command` starting in `cwd_param` under `root`.
 /// An unreadable or escaping `cwd` is skipped here so [`resolve_work_dir`] reports its own
 /// refusal. Shared by both the non-interactive (`inner.rs`) and interactive (`interactive.rs`)
-/// paths.
+/// paths; `interactive` selects the hint wording because interactive mode does not accept
+/// `acknowledge_risk`.
 pub(super) fn check_half_made_worktree(
     command: &str,
     root: &Path,
     cwd_param: Option<&str>,
+    interactive: bool,
 ) -> anyhow::Result<()> {
     let work_dir = match cwd_param {
         Some(rel) => contained_cwd(root, rel).ok(),
         None => Some(root.to_path_buf()),
     };
     if let Some(work_dir) = work_dir {
-        refuse_half_made_worktree(command, &work_dir)?;
+        refuse_half_made_worktree(command, &work_dir, interactive)?;
     }
     Ok(())
 }
@@ -981,7 +993,7 @@ pub(crate) async fn run_command_inner(
     // `git reset --hard` there would reach the main checkout with this reason never shown. A `cwd`
     // that does not resolve gets its own refusal at step 4.
     if !buffer_only && !acknowledge_risk {
-        check_half_made_worktree(resolved_command, root, cwd_param)?;
+        check_half_made_worktree(resolved_command, root, cwd_param, false)?;
     }
 
     // --- Step 2: Dangerous command gate ---

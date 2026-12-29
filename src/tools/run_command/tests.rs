@@ -7187,6 +7187,14 @@ async fn interactive_run_command_refuses_half_made_worktree() {
         json!({ "command": touch, "cwd": ".worktrees/half", "interactive": true }),
         json!({ "command": touch, "cwd": ".worktrees/half/src", "interactive": true }),
         json!({ "command": format!("cd .worktrees/half && {touch}"), "interactive": true }),
+        // Interactive mode ignores `acknowledge_risk`, so passing it still refuses cleanly
+        // and points the caller to the non-interactive path instead of looping.
+        json!({
+            "command": touch,
+            "cwd": ".worktrees/half",
+            "interactive": true,
+            "acknowledge_risk": true
+        }),
         // Dangerous command inside a half-made worktree surfaces the worktree refusal first,
         // matching `run_command_inner`.
         json!({ "command": "git reset --hard", "cwd": ".worktrees/half", "interactive": true }),
@@ -7206,9 +7214,14 @@ async fn interactive_run_command_refuses_half_made_worktree() {
             "{input}: {rec:?}"
         );
         assert!(rec.message.contains(&named), "{input}: {rec:?}");
+        let hint = rec.hint().unwrap_or_default();
         assert!(
-            rec.hint().unwrap_or_default().contains("ls -A "),
-            "{input}: {rec:?}"
+            hint.contains("ls -A ")
+                && hint.contains(
+                    "To run the command there as it is, use the non-interactive path with acknowledge_risk=true."
+                )
+                && !hint.contains("acknowledge_risk=true runs the command there as it is."),
+            "{input}: unexpected hint: {hint}"
         );
         assert!(!ran.exists(), "{input} must not execute");
     }

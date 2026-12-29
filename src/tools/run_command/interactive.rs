@@ -76,7 +76,7 @@ pub(crate) async fn run_command_interactive(
     // dangerous-command gate so a command targeting a broken worktree always surfaces
     // the worktree refusal (an invalid or escaping `cwd` still falls through to
     // `resolve_work_dir` below).
-    super::inner::check_half_made_worktree(command, root, cwd_param)?;
+    super::inner::check_half_made_worktree(command, root, cwd_param, true)?;
 
     // Dangerous command check — block in interactive mode to keep the spike focused.
     if let Some(reason) = crate::util::path_security::is_dangerous_command(command, security) {
