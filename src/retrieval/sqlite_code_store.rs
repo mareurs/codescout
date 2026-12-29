@@ -208,7 +208,7 @@ fn query_within_path_sequential_scan(
 /// Score only rows under `path`, choosing the fast exact strategy for the scope size:
 /// - 0 scoped rows → empty immediately;
 /// - small scope (`<= SMALL_SCOPE_POINT_LOOKUP_MAX`) → per-row `vec0` point lookups;
-/// - large scope → `vec0` KNN (selectivity-scaled `k`, doubling up to `VEC0_K_MAX`), which
+/// - large scope → `vec0` KNN (selectivity-scaled `k`, growing up to `VEC0_K_MAX`), which
 ///   is mathematically exact whenever `>= limit` scoped rows survive or `fetched < k`;
 ///   if `VEC0_K_MAX` is exhausted with `< limit` hits, fall back to a single sequential scan
 ///   of `code_vec` rather than N point lookups.
@@ -360,7 +360,9 @@ fn knn_query(
             kept.truncate(limit);
             return Ok(Some(kept));
         }
-        k = k.saturating_mul(2).clamp(1, VEC0_K_MAX);
+        // Each round reads every vector of the project again, so few rounds matter more than a
+        // tight `k`: the rare kind of a project gets to the ceiling in three scans.
+        k = k.saturating_mul(8).clamp(1, VEC0_K_MAX);
     }
 }
 
@@ -604,7 +606,7 @@ impl CodeVectorStore for SqliteVecCodeStore {
         // table, so neither exclusion can be pushed into the KNN (the server stack
         // pre-filters both inside the search). vec0 returns exactly `k` nearest by
         // distance, so when the post-filter leaves fewer than `limit` rows and vec0
-        // returned a full `k`, more rows may exist: double `k` and ask again.
+        // returned a full `k`, more rows may exist: raise `k` and ask again.
         if limit == 0 {
             return Ok(Vec::new());
         }
@@ -1236,7 +1238,7 @@ mod tests {
     }
 
     /// sqlite-vec refuses any `k` above 4096 ("k value in knn query too large").
-    /// With every chunk excluded and more than 4096 stored, the doubling loop must
+    /// With every chunk excluded and more than 4096 stored, the growing loop must
     /// stop at the ceiling and return what it has, not error.
     #[tokio::test]
     async fn the_k_loop_stops_at_the_vec0_ceiling_instead_of_erroring() {

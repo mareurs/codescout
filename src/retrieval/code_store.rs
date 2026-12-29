@@ -86,7 +86,8 @@ pub trait CodeVectorStore: Send + Sync {
 
     /// Query: hybrid dense+sparse RRF, or pure-dense ANN when `disable_sparse`.
     /// `kind` keeps the chunks of one kind. The store must apply it before `limit`, so that a
-    /// query for the rarer kind is not starved by the other.
+    /// query for the rarer kind is not starved by the other. The sqlite store does so within the
+    /// `VEC0_K_MAX` nearest chunks of a query without a path: past them, a hit is not found.
     /// `exclude_paths` drops hits whose payload `file_path` is in the list. Used by
     /// worktree search to suppress main's chunks for files the worktree changed;
     /// the worktree's delta project supplies those paths instead. Matching is exact
