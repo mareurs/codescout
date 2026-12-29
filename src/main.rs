@@ -196,7 +196,9 @@ enum Commands {
         /// Read/count without writing.
         #[arg(long)]
         dry_run: bool,
-        /// Re-embed stored memories and import missing disk memories.
+        /// Re-embed stored memories and import missing disk memories. A stored topic whose file
+        /// has another text takes the text of the file; `refreshed` lists those topics.
+        /// Projects with the same id share their stored memories: check the list with --dry-run.
         /// Failed rows retain their old state; inspect skipped. This mode uses
         /// ordinary store upserts and cannot rebuild a SQLite vector table at a
         /// different dimension. Use rebuild-memory-vectors for that repair.
@@ -796,38 +798,14 @@ async fn run_main() -> Result<()> {
                 tracing::info!(
                     "migrate-memories --in-place: project_id={project_id} dry_run={dry_run}"
                 );
-                let mut r = codescout::migrate::memories::reembed_memories_in_place(
+                codescout::migrate::memories::refresh_memories_in_place(
+                    &root,
                     store.as_ref(),
                     &embedder,
                     &project_id,
                     dry_run,
                 )
-                .await?;
-
-                // The store-driven pass above cannot see a memory whose point was never
-                // written — it enumerates from the store, and that is exactly the damage
-                // a failed cross-embed leaves. Disk is the only side that sees them, so
-                // --in-place runs both passes and finally does what its name claims:
-                // every memory's vector re-derived from current config.
-                // docs/issues/archive/2026-08-26-dense-embedder-slot-context-drops-large-embeds.md
-                let disk = codescout::memory::MemoryStore::open(&root)?;
-                let missing = codescout::migrate::memories::embed_missing_memories(
-                    &disk,
-                    store.as_ref(),
-                    &embedder,
-                    &project_id,
-                    dry_run,
-                )
-                .await?;
-                tracing::info!(
-                    "migrate-memories --in-place: {} re-derived, {} newly embedded from disk",
-                    r.upserted,
-                    missing.upserted
-                );
-                r.read += missing.read;
-                r.upserted += missing.upserted;
-                r.skipped += missing.skipped;
-                r
+                .await?
             } else {
                 tracing::info!(
                     "migrate-memories: src={} project_id={} dry_run={}",
@@ -852,6 +830,7 @@ async fn run_main() -> Result<()> {
                     "upserted": report.upserted,
                     "skipped": report.skipped,
                     "anchors_attached": report.anchors_attached,
+                    "refreshed": report.refreshed,
                     "dry_run": report.dry_run,
                     "mode": if in_place { "in-place-reembed" } else { "legacy-import" },
                     "next_step": match (report.dry_run, in_place) {
