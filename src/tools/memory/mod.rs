@@ -353,7 +353,7 @@ async fn cross_embed_memory(
     let project_id = input.get("project_id").and_then(Value::as_str);
     let (keys, project_dir) = ctx.agent.checkout_keys_and_dir(pin, project_id).await?;
     // The anchor search reads the CODE index, where a worktree's files are under main's name.
-    let code_id = keys.main.clone().unwrap_or_else(|| keys.own.clone());
+    let code_id = keys.name.clone();
     let (config, root) = ctx
         .agent
         .with_project_at(pin, |p| Ok((p.config.memory.clone(), p.root.clone())))
@@ -406,6 +406,8 @@ async fn cross_embed_memory(
         }
     };
 
+    let store = ctx.agent.semantic_memory_store_for(pin).await?;
+    keys.claim()?;
     let now = now_epoch_string();
     let memory = crate::retrieval::memory_payload::SemanticMemory {
         project_id: keys.own,
@@ -416,7 +418,6 @@ async fn cross_embed_memory(
         created_at: now.clone(),
         updated_at: now,
     };
-    let store = ctx.agent.semantic_memory_store_for(pin).await?;
     store.upsert(&memory, &dense).await?;
     Ok(warnings)
 }
@@ -1707,10 +1708,10 @@ impl Tool for Memory {
                 // so we can delete without looking it up first.
                 if !private {
                     // This checkout's own point: a worktree leaves main's in place.
-                    let project_id = semantic_keys(&input, ctx).await.ok().map(|k| k.own);
-                    if let Some(project_id) = project_id {
+                    if let Ok(keys) = semantic_keys(&input, ctx).await {
+                        let project_id = &keys.own;
                         let id = crate::retrieval::memory_payload::point_id_for(
-                            &project_id,
+                            project_id,
                             "structured",
                             topic,
                         );
@@ -1719,7 +1720,9 @@ impl Tool for Memory {
                             .semantic_memory_store_for(ctx.workspace_override.as_deref())
                             .await
                         {
-                            let _ = store.delete(&project_id, id).await;
+                            if keys.claim().is_ok() {
+                                let _ = store.delete(project_id, id).await;
+                            }
                         }
                     }
                 }
@@ -1810,6 +1813,12 @@ impl Tool for Memory {
                 // page shows (silent-cap family — see
                 // docs/issues/archive/2026-07-10-silent-cap-missing-overflow-signals-audit.md).
                 let mut hits = store.search(&query_vec, limit + 1, bucket_filter).await?;
+                let dirs = resolve_memory_dirs(&input, ctx).await.ok();
+                let topics = dirs
+                    .map(|dirs| crate::memory::MemoryStore::from_dir_readonly(dirs.primary))
+                    .and_then(|files| files.list().ok())
+                    .unwrap_or_default();
+                let split_note = store.split_note(&topics).await.ok().flatten();
                 let has_more = hits.len() > limit;
                 hits.truncate(limit);
 
@@ -1842,6 +1851,9 @@ impl Tool for Memory {
                 if has_more {
                     out["more_hint"] =
                         json!("more memories match; raise `limit` or refine `query`");
+                }
+                if let Some(note) = split_note {
+                    out["name_conflict"] = json!(note);
                 }
                 Ok(out)
             }

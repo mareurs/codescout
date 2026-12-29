@@ -627,6 +627,7 @@ impl crate::tools::Tool for IndexVerify {
                         );
                     }
                 }
+                let split_note = store.split_note(&topics).await.ok().flatten();
                 match crate::memory::verify_memory_coverage(
                     &topics,
                     &store,
@@ -643,7 +644,7 @@ impl crate::tools::Tool for IndexVerify {
                         "orphan_sample": m.orphan_sample,
                         "stale_count": m.stale_count,
                         "stale_sample": m.stale_sample,
-                        "hint": memory_coverage_hint(&m, linked_memory_view),
+                        "hint": memory_coverage_hint(&m, linked_memory_view, split_note),
                     }),
                     Err(e) => json!({"status": "unchecked", "reason": format!("{e:#}")}),
                 }
@@ -772,9 +773,15 @@ fn complete_hint(collection: &str) -> String {
 /// alongside it, because the store-driven pass cannot see a point that was never written.
 /// Both passes now run under that one flag, so the hint names one command rather than
 /// ruling one out.
-fn memory_coverage_hint(m: &crate::memory::MemoryIntegrity, linked_worktree: bool) -> String {
+///
+/// `split_note` leads, because it says why the points of a project that had some are missing.
+fn memory_coverage_hint(
+    m: &crate::memory::MemoryIntegrity,
+    linked_worktree: bool,
+    split_note: Option<String>,
+) -> String {
     const NOT_COMPARED: &str = "The texts were not compared";
-    if m.missing_count == 0 && m.orphan_count == 0 {
+    if m.missing_count == 0 && m.orphan_count == 0 && split_note.is_none() {
         let clean = "Every memory on disk has a point, and every point has a file";
         match m.stale_count {
             Some(0) => return format!("{clean} with the same text."),
@@ -787,7 +794,7 @@ fn memory_coverage_hint(m: &crate::memory::MemoryIntegrity, linked_worktree: boo
             Some(_) => {}
         }
     }
-    let mut parts = Vec::new();
+    let mut parts: Vec<String> = split_note.into_iter().collect();
     if m.missing_count > 0 {
         let repair = if linked_worktree {
             ""
@@ -817,8 +824,7 @@ fn memory_coverage_hint(m: &crate::memory::MemoryIntegrity, linked_worktree: boo
         Some(0) => {}
         Some(stale) => parts.push(format!(
             "{stale} point(s) hold another text than their file, so recall does not answer with the \
-             file's: {}. `codescout migrate-memories --in-place` takes the text of the files. Read \
-             `refreshed` in its `--dry-run` first: projects with the same id share their points.",
+             file's: {}. `codescout migrate-memories --in-place` takes the text of the files.",
             m.stale_sample.join(", ")
         )),
     }
@@ -983,7 +989,7 @@ mod integrity_verdict_tests {
         let mut m = mem_integrity(&[], &[]);
         m.stale_count = Some(1);
         m.stale_sample = vec!["gotchas".to_string()];
-        let h = super::memory_coverage_hint(&m, false);
+        let h = super::memory_coverage_hint(&m, false, None);
         assert!(
             h.contains("gotchas") && h.contains("migrate-memories --in-place"),
             "{h}"
@@ -991,10 +997,10 @@ mod integrity_verdict_tests {
 
         m.stale_count = None;
         m.stale_sample.clear();
-        let h = super::memory_coverage_hint(&m, true);
+        let h = super::memory_coverage_hint(&m, true, None);
         assert!(h.contains("not compared"), "{h}");
         m.missing_count = 1;
-        let h = super::memory_coverage_hint(&m, true);
+        let h = super::memory_coverage_hint(&m, true, None);
         assert!(
             h.contains("not compared"),
             "beside another finding too: {h}"
@@ -1011,7 +1017,7 @@ mod integrity_verdict_tests {
     /// as a buffer handle that cannot be re-emitted as a tool argument.
     #[test]
     fn missing_hint_names_the_repair_and_rules_out_the_wrong_one() {
-        let h = super::memory_coverage_hint(&mem_integrity(&["eval-design"], &[]), false);
+        let h = super::memory_coverage_hint(&mem_integrity(&["eval-design"], &[]), false, None);
         assert!(h.contains("eval-design"), "must name the memory: {h}");
         assert!(
             h.contains("migrate-memories --in-place"),
@@ -1028,7 +1034,8 @@ mod integrity_verdict_tests {
     /// disk server-side, the stale points are dropped through the tool.
     #[test]
     fn hint_reports_missing_and_orphans_together() {
-        let h = super::memory_coverage_hint(&mem_integrity(&["lost"], &["stale-point"]), false);
+        let h =
+            super::memory_coverage_hint(&mem_integrity(&["lost"], &["stale-point"]), false, None);
         assert!(h.contains("lost") && h.contains("stale-point"), "{h}");
         assert!(
             h.contains("migrate-memories --in-place") && h.contains("memory(action='delete'"),
@@ -1049,7 +1056,8 @@ mod integrity_verdict_tests {
     /// SEAM rather than the substrings.
     #[test]
     fn hint_clauses_are_separated_sentences() {
-        let h = super::memory_coverage_hint(&mem_integrity(&["lost"], &["stale-point"]), false);
+        let h =
+            super::memory_coverage_hint(&mem_integrity(&["lost"], &["stale-point"]), false, None);
         assert!(
             !h.contains("lost 1 point"),
             "clauses ran together — a name flush against a count reads as one token: {h}"
@@ -1064,7 +1072,7 @@ mod integrity_verdict_tests {
     /// permanently alarming hint is how the whole report gets learned around.
     #[test]
     fn clean_memory_hint_is_not_a_warning() {
-        let h = super::memory_coverage_hint(&mem_integrity(&[], &[]), false);
+        let h = super::memory_coverage_hint(&mem_integrity(&[], &[]), false, None);
         assert!(!h.contains("memory(action="), "no repair to name: {h}");
         assert!(!h.to_lowercase().contains("missing"), "{h}");
     }

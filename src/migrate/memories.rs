@@ -100,9 +100,13 @@ pub struct MigrationReport {
     /// Anchor rows attached to upserted memories.
     pub anchors_attached: usize,
     /// Of `upserted`: the topics whose text was taken from their file, because the store held
-    /// another one. Names and not a count: two projects with the same id share their points, and
-    /// the names of a dry run show it.
+    /// another one.
     pub refreshed: Vec<String>,
+    /// Of `upserted`: the facts copied from the name that this project shared with another one
+    /// ([`copy_facts_from_before_the_split`]), as `<bucket>/<title>`.
+    pub copied: Vec<String>,
+    /// The preferences from before the split, which are not copied: a person adds the right ones.
+    pub preferences_not_copied: Vec<String>,
     /// True if `dry_run` was requested — no writes were performed.
     pub dry_run: bool,
 }
@@ -311,28 +315,107 @@ pub async fn reembed_memories_in_place(
 
 /// What `migrate-memories --in-place` does for the project at `root`: refresh and re-embed the rows
 /// of the store ([`reembed_memories_in_place`]), then add the topics that have no row
-/// ([`embed_missing_memories`]), which the first pass cannot see because it lists the store.
+/// ([`embed_missing_memories`]), which the first pass cannot see because it lists the store, and
+/// the facts from before a split ([`copy_facts_from_before_the_split`]).
 /// docs/issues/archive/2026-08-26-dense-embedder-slot-context-drops-large-embeds.md
 pub async fn refresh_memories_in_place(
     root: &Path,
     store: &dyn SemanticMemoryStore,
     embedder: &dyn MigrationEmbedder,
-    project_id: &str,
+    keys: &crate::memory::checkout::CheckoutKeys,
     dry_run: bool,
 ) -> Result<MigrationReport> {
+    if !dry_run {
+        keys.claim()?;
+    }
+    let project_id = &keys.own;
     let disk = crate::agent::project_topic_files(root).await;
     let mut r = reembed_memories_in_place(&disk, store, embedder, project_id, dry_run).await?;
     let missing = embed_missing_memories(&disk, store, embedder, project_id, dry_run).await?;
+    let copied = copy_facts_from_before_the_split(keys, store, embedder, dry_run).await?;
     tracing::info!(
-        "migrate-memories --in-place: {} re-derived ({} with the text of their file), {} newly embedded from disk",
+        "migrate-memories --in-place: {} re-derived ({} with the text of their file), {} newly embedded from disk, {} copied from before the split",
         r.upserted,
         r.refreshed.len(),
-        missing.upserted
+        missing.upserted,
+        copied.upserted
     );
-    r.read += missing.read;
-    r.upserted += missing.upserted;
-    r.skipped += missing.skipped;
+    for part in [missing, copied] {
+        r.read += part.read;
+        r.upserted += part.upserted;
+        r.skipped += part.skipped;
+        r.anchors_attached += part.anchors_attached;
+        r.copied.extend(part.copied);
+        r.preferences_not_copied.extend(part.preferences_not_copied);
+    }
     Ok(r)
+}
+
+/// Copy the remembered facts that a checkout filed under a name before another project owned it.
+///
+/// Two projects of one name had one set of points, and a fact does not say which of them wrote it.
+/// So the project that got a new key copies every fact that is older than the split, and the owner
+/// of the name keeps its own: neither loses one, and no point is deleted. A topic is not copied,
+/// because its file is the truth ([`embed_missing_memories`]). A preference is only reported: it
+/// enters the system prompt, and it can be the other project's.
+///
+/// Runs once, so a fact that is forgotten later does not come back. A failed row leaves it open for
+/// the next run. A linked worktree copies nothing: a remembered fact belongs to the main checkout.
+async fn copy_facts_from_before_the_split(
+    keys: &crate::memory::checkout::CheckoutKeys,
+    store: &dyn SemanticMemoryStore,
+    embedder: &dyn MigrationEmbedder,
+    dry_run: bool,
+) -> Result<MigrationReport> {
+    use crate::memory::semantic_store::MemoryFilter;
+    let mut report = MigrationReport {
+        dry_run,
+        ..Default::default()
+    };
+    if keys.main.is_some() {
+        return Ok(report);
+    }
+    let shared = keys
+        .uncopied_facts(store)
+        .await
+        .with_context(|| format!("list memories for project {}", keys.name))?;
+    let own: std::collections::HashSet<(String, String)> = store
+        .list(&keys.own, MemoryFilter::default())
+        .await
+        .with_context(|| format!("list memories for project {}", keys.own))?
+        .into_iter()
+        .map(|h| (h.memory.bucket, h.memory.title))
+        .collect();
+    for mut memory in shared {
+        let slot = (memory.bucket.clone(), memory.title.clone());
+        if own.contains(&slot) {
+            continue;
+        }
+        if memory.bucket == "preferences" {
+            report.preferences_not_copied.push(memory.title);
+            continue;
+        }
+        report.read += 1;
+        if !dry_run {
+            memory.project_id = keys.own.clone();
+            let stored = match embedder.embed(&memory.content).await {
+                Ok(dense) => store.upsert(&memory, &dense).await,
+                Err(e) => Err(e),
+            };
+            if let Err(e) = stored {
+                tracing::warn!("copy-facts: {}/{} not copied: {e}", slot.0, slot.1);
+                report.skipped += 1;
+                continue;
+            }
+        }
+        report.upserted += 1;
+        report.anchors_attached += memory.anchors.len();
+        report.copied.push(format!("{}/{}", slot.0, slot.1));
+    }
+    if !dry_run && report.skipped == 0 {
+        keys.set_copied();
+    }
+    Ok(report)
 }
 
 /// Embed the markdown memories that have **no point in the store at all**.
@@ -1131,7 +1214,8 @@ mod tests {
         let embedder = FixedEmbedder {
             vec: vec![0.0, 1.0],
         };
-        let r = refresh_memories_in_place(&member, &store, &embedder, "p", false)
+        let keys = crate::memory::checkout::CheckoutKeys::unshared("p", None);
+        let r = refresh_memories_in_place(&member, &store, &embedder, &keys, false)
             .await
             .unwrap();
 

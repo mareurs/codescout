@@ -425,8 +425,21 @@ point that equals either file is current.
 For a single checkout, the hint points to `codescout migrate-memories --in-place`
 for missing points and different texts, and `memory(action='delete', topic=<name>)` for
 orphaned topics. The command takes the text of the files, also after a checkout of an older
-branch, and keeps the anchors. It skips an empty or unreadable file. Projects with the same
-id share their points, so read the `refreshed` list of its `--dry-run` before you run it.
+branch, and keeps the anchors. It skips an empty or unreadable file.
+
+Two projects of one machine can have the same name or member id in one store (Qdrant, or a
+shared `CODESCOUT_SQLITE_DIR`). The project that owns the code index of that name, else the
+first one that writes a memory, keeps the bare name as the key of its points. The other one
+gets `<name>~<hash of its path>`. Its report and its searches name the points that are still under
+the old key.
+`codescout migrate-memories --in-place` there takes the topics from their files and copies, once,
+the facts remembered before the split. A fact does not say which project wrote it, so read `copied`
+of the `--dry-run` first. Preferences enter the system prompt and
+can be the other project's, so it only names them in `preferences_not_copied`. It deletes nothing. In the report of
+the owner, topics that the other project wrote before the split are orphans: run the command in
+the other project first, then delete them. The key follows the path, so a project with such a key
+that moves to another directory must run the command again, and its later facts stay under the
+old key.
 
 In a linked worktree, the report covers both checkouts. Run `codescout index --verify`
 from the main checkout to check its memory index separately. Apply repairs in the
