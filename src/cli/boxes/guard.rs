@@ -211,8 +211,8 @@ impl<'a> BranchGuard<'a> {
     }
 
     /// Change the advice of each stuck path to commit it by hand where that commit is refused. The
-    /// advice is `; commit …`, or `, then commit …` after the `git diff` a reason sends the caller to
-    /// read first; what comes before it stays.
+    /// advice is `; commit …`, or `, then commit the path …` after the `git diff` a reason sends the
+    /// caller to read first; what comes before it stays, a commit subject with such words in it too.
     pub(super) fn settle_stuck(&self, stuck: &mut [(String, String)]) {
         if stuck.is_empty() {
             return;
@@ -220,7 +220,7 @@ impl<'a> BranchGuard<'a> {
         let Some(cause) = self.cause() else { return };
         for (path, why) in stuck {
             let what = why
-                .split_once(", then commit ")
+                .rsplit_once(", then commit the path ")
                 .or_else(|| why.split_once("; commit "))
                 .map(|(what, _)| what.to_string());
             if let Some(what) = what {
@@ -2352,6 +2352,28 @@ pub(super) mod tests {
             "{said}"
         );
         assert_eq!(said.lines().count(), 2, "{said}");
+    }
+
+    // The last commit's subject stands before the advice in a stuck reason, and it is free text.
+    // mutation: cut the reason at the first `, then commit `.
+    #[test]
+    fn a_commit_subject_with_the_words_of_the_advice_does_not_cut_a_stuck_reason() {
+        let f = repo_after(spend);
+        let what =
+            "HEAD holds a version of d/a.md this chain did not start from; the last commit of \
+                    d/a.md is abc1234 2026-12-10 docs: read it, then commit it; read `git diff -- \
+                    d/a.md`";
+        let mut stuck = vec![(
+            "d/a.md".to_string(),
+            format!("{what}, then commit the path by hand to settle it: git add -- d/a.md"),
+        )];
+        BranchGuard::new(f.t.repo.path()).settle_stuck(&mut stuck);
+        let why = &stuck[0].1;
+        assert!(
+            why.starts_with(&format!("{what}; work is spent: ")),
+            "{why}"
+        );
+        assert!(!why.contains("git add"), "{why}");
     }
 
     // mutation: `say` repeats a refusal the commit step gave, or says the entry travels with a

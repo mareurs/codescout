@@ -3273,11 +3273,13 @@ mod tests {
         assert!(v.get("sweep").is_none() && v.get("torn").is_none(), "{v}");
     }
 
-    // mutation: judge against nothing (never stuck), or leave the hand commit out of the line.
+    // mutation: judge against nothing (never stuck), cut the hand commit off the line, or print it
+    // without the `git diff` to read first.
     #[test]
     fn root_view_lists_a_stuck_path_with_its_commit_line() {
         let t = batched();
         write_as(&t, "s1", A, Some("a\n"), 1);
+        let post = t.g(&["hash-object", "--", A]);
         // An unrecorded write after the last record breaks the chain.
         t.write(A, "a, edited by hand\n");
         write_as(&t, "s1", B, Some("b\n"), 2); // a healthy chain beside it
@@ -3289,8 +3291,10 @@ mod tests {
             "{}",
             stuck[0]
         );
+        let commit = format!("git add -- {A} && git commit -m 'docs: {A}' -- {A}");
         assert!(
-            stuck[0].contains(&format!("commit {A} by hand")),
+            stuck[0].contains(&format!("read its `git diff {}`, then: ", &post[..12]))
+                && stuck[0].ends_with(&commit),
             "{}",
             stuck[0]
         );
@@ -3303,7 +3307,12 @@ mod tests {
         let s = v["stuck"].as_array().unwrap();
         assert_eq!(s.len(), 1, "{v}");
         assert_eq!(s[0]["path"], A);
-        assert!(s[0]["reason"].as_str().unwrap().contains("by hand"), "{v}");
+        let reason = s[0]["reason"].as_str().unwrap();
+        assert!(
+            reason.contains(&format!("read `git diff {post} -- {A}`, then commit"))
+                && reason.ends_with(&commit),
+            "{v}"
+        );
     }
 
     // mutation: print every session of `Pending::root_text`, or drop the count of the ones left out.
