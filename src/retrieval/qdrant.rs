@@ -139,7 +139,7 @@ fn build_query_filter(
     kind: ChunkKind,
     exclude_paths: &[String],
 ) -> Filter {
-    let mut must = match overlay_project_id {
+    let must = match overlay_project_id {
         Some(overlay) => vec![Condition::matches(
             "project_id",
             vec![project_id.to_string(), overlay.to_string()],
@@ -151,11 +151,16 @@ fn build_query_filter(
     // Deliberately NOT nested: the kind applies to both projects of an overlay.
     if let Some(wanted) = kind.wants_document() {
         let is_document = Condition::matches("language", DOCUMENT_LANGUAGE.to_string());
-        if wanted {
-            must.push(is_document);
+        must_not.push(if wanted {
+            // "Not a non-document", because `language` has no payload index: as a `must`, the same
+            // condition took the sparse leg from 109 ms to 171 (2026-12-29, 152k chunks).
+            Condition::from(Filter {
+                must_not: vec![is_document],
+                ..Default::default()
+            })
         } else {
-            must_not.push(is_document);
-        }
+            is_document
+        });
     }
     // Guarded on non-empty: `Condition::matches(field, vec![])` would emit a
     // `MatchAny` over an empty keyword set, which is a real condition Qdrant
@@ -1032,9 +1037,12 @@ mod tests {
     fn build_query_filter_requires_markdown_for_the_document_group() {
         let filter = build_query_filter("main", Some("main@wt"), ChunkKind::Documents, &[]);
         let expected = Condition::matches("language", "markdown".to_string());
-        assert_eq!(filter.must.len(), 2);
-        assert_eq!(filter.must[1], expected);
-        assert!(filter.must_not.is_empty());
+        assert_eq!(filter.must.len(), 1);
+        let not_a_document = Condition::from(Filter {
+            must_not: vec![expected.clone()],
+            ..Default::default()
+        });
+        assert_eq!(filter.must_not, [not_a_document]);
 
         let code = build_query_filter("main", Some("main@wt"), ChunkKind::Code, &[]);
         assert_eq!(code.must.len(), 1);
