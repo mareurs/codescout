@@ -429,12 +429,19 @@ impl SqliteVecCodeStore {
     }
 
     /// The connection of a read. A project with no file gets an empty database in memory, so
-    /// that a search leaves nothing behind in the project that it asks about.
+    /// that a search leaves nothing behind in the project that it asks about. A file that went
+    /// missing takes its cached connection with it, so that the next write makes a new one.
     fn conn_to_read(&self, project_id: &str) -> Result<Arc<Mutex<Connection>>> {
         let stem = crate::sqlite_vec_ext::sanitize_db_name(project_id);
-        if self.dir.join(format!("{stem}.db")).exists() {
+        let path = self.dir.join(format!("{stem}.db"));
+        // Not `exists()`: it calls a file that it cannot reach a missing one.
+        let found = path
+            .try_exists()
+            .with_context(|| format!("look for sqlite-vec db {}", path.display()))?;
+        if found {
             return self.conn_for(project_id);
         }
+        self.conns.lock().remove(project_id);
         let conn = Connection::open_in_memory().context("open an empty index")?;
         conn.execute_batch(DDL).context("create code_chunk")?;
         Ok(Arc::new(Mutex::new(conn)))
@@ -1271,6 +1278,38 @@ mod tests {
         assert_eq!(hits.len(), 2, "12 non-excluded chunks exist: {hits:?}");
         assert!(hits.iter().all(|h| !excluded.contains(&h.file_path)));
         assert_eq!(hits[0].file_path, "f8.rs", "nearest live chunk first");
+    }
+
+    #[tokio::test]
+    async fn an_index_that_cannot_be_read_is_an_error_not_an_empty_one() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("file");
+        std::fs::write(&file, "").unwrap();
+        let store = SqliteVecCodeStore::at(file.join("embeddings"));
+        assert!(store.project_has_chunks("c", "proj").await.is_err());
+    }
+
+    #[tokio::test]
+    async fn an_index_whose_file_was_deleted_reads_as_empty_and_can_be_built_again() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = SqliteVecCodeStore::at(tmp.path().to_path_buf());
+        let chunk = || {
+            (
+                payload("c1", "proj", "a.rs", "rust", "h1"),
+                embed(vec![0.1, 0.2]),
+            )
+        };
+        store.upsert_chunks("c", &[chunk()]).await.unwrap();
+        assert!(store.project_has_chunks("c", "proj").await.unwrap());
+
+        for entry in std::fs::read_dir(tmp.path()).unwrap() {
+            std::fs::remove_file(entry.unwrap().path()).unwrap();
+        }
+        assert!(!store.project_has_chunks("c", "proj").await.unwrap());
+
+        store.upsert_chunks("c", &[chunk()]).await.unwrap();
+        assert!(store.project_has_chunks("c", "proj").await.unwrap());
+        assert!(tmp.path().join("proj.db").exists());
     }
 
     #[tokio::test]

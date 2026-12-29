@@ -2,7 +2,8 @@
 //!
 //! The retrieval backends rank and return the top N; none takes an offset. The tool layer
 //! asks for the first `offset + limit` hits and drops the first `offset` of them, so a page is
-//! the slice `[offset, offset + limit)` of one ranking, on every backend.
+//! the slice `[offset, offset + limit)` of one ranking, on every backend. A hybrid ranking can
+//! change a little with the window: see `alternate` in `src/retrieval/search.rs`.
 //!
 //! The window `offset + limit` is bounded. The SQLite backend answers a query for `k` neighbours
 //! with `k <= 4096`, and the tool asks it for `window * 2 * 4`: the caller's overfetch of 2, and

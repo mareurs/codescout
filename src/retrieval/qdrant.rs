@@ -110,9 +110,9 @@ fn missing_code_payload_indexes(existing: &[String]) -> Vec<CodePayloadIndex> {
 /// the path exclusion is *nested* so it binds only to `project_id`:
 ///
 /// ```text
-/// must:     [ project_id MatchAny [primary, overlay],
-///             language = markdown ]                          // kind = Documents
+/// must:     [ project_id MatchAny [primary, overlay] ]
 /// must_not: [ language = markdown,                           // kind = Code
+///             Filter { must_not: [ language = markdown ] },  // kind = Documents
 ///             Filter { must: [ project_id = primary,
 ///                              file_path MatchAny [...] ] } ] // primary only
 /// ```
