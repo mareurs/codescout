@@ -899,14 +899,21 @@ pub async fn declared_member_id(member_root: &std::path::Path) -> Option<String>
     member_in(member_root, false).await.map(|(id, _)| id)
 }
 
-/// The directory that holds the shared memory files of the project at `root`: the one the memory
-/// tool uses. A workspace member without its own git repository keeps them under the workspace, so
-/// `<member>/.codescout/memories` can be a leftover that nobody maintains.
-pub async fn project_memory_dir(root: &std::path::Path) -> PathBuf {
-    match member_in(root, true).await {
-        Some((_, memory_dir)) => memory_dir,
-        None => root.join(".codescout").join("memories"),
+/// The shared topic files of the project at `root`, for a command that opens a project by its
+/// directory: the write target of the memory tool, then the member's own
+/// `<member>/.codescout/memories`, which a call pinned to the member's root writes. A member whose
+/// workspace has no `workspace.toml` is not recognised, so only its own directory is read.
+pub async fn project_topic_files(root: &std::path::Path) -> crate::memory::TopicFiles {
+    let own = root.join(".codescout").join("memories");
+    let mut dirs: Vec<PathBuf> = member_in(root, true)
+        .await
+        .map(|(_, memory_dir)| memory_dir)
+        .into_iter()
+        .collect();
+    if !dirs.contains(&own) {
+        dirs.push(own);
     }
+    crate::memory::TopicFiles::new(dirs)
 }
 
 /// The id and the memory directory of the workspace member at `member_root`.

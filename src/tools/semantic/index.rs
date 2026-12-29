@@ -617,11 +617,10 @@ impl crate::tools::Tool for IndexVerify {
                     .agent
                     .with_project_at(pin, |p| Ok(p.root.clone()))
                     .await?;
-                let dir = crate::agent::project_memory_dir(&root).await;
-                let disk = crate::memory::MemoryStore::from_dir_readonly(dir.clone());
-                let mut topics = disk.list()?;
+                let disk = crate::agent::project_topic_files(&root).await;
+                let mut topics = disk.topics()?;
                 // A linked worktree also reads the main checkout's topics and points.
-                if let Some(twin) = crate::memory::checkout::main_twin(&dir) {
+                for twin in disk.dirs().filter_map(crate::memory::checkout::main_twin) {
                     if twin.path.is_dir() {
                         topics.extend(
                             crate::memory::MemoryStore::from_dir_readonly(twin.path).list()?,
@@ -774,16 +773,16 @@ fn complete_hint(collection: &str) -> String {
 /// Both passes now run under that one flag, so the hint names one command rather than
 /// ruling one out.
 fn memory_coverage_hint(m: &crate::memory::MemoryIntegrity, linked_worktree: bool) -> String {
+    const NOT_COMPARED: &str = "The texts were not compared";
     if m.missing_count == 0 && m.orphan_count == 0 {
+        let clean = "Every memory on disk has a point, and every point has a file";
         match m.stale_count {
-            Some(0) => {
-                return "Every memory on disk has a point with the same text, and every point has a file."
-                    .to_string();
-            }
+            Some(0) => return format!("{clean} with the same text."),
             None => {
-                return "Every memory on disk has a point, and every point has a file. The texts were not \
-                        compared in a linked worktree: run `codescout index --verify` from the main checkout."
-                    .to_string();
+                return format!(
+                "{clean}. {NOT_COMPARED}: run `codescout index --verify` from the main checkout \
+                     to compare those of main."
+            )
             }
             Some(_) => {}
         }
@@ -813,12 +812,15 @@ fn memory_coverage_hint(m: &crate::memory::MemoryIntegrity, linked_worktree: boo
             m.orphan_sample.join(", ")
         ));
     }
-    if let Some(stale) = m.stale_count.filter(|n| *n > 0) {
-        parts.push(format!(
-            "{stale} point(s) hold another text than their file, so recall answers with the old one: {}. \
-             Refresh with `codescout migrate-memories --in-place`, which reads the files.",
+    match m.stale_count {
+        None => parts.push(format!("{NOT_COMPARED}.")),
+        Some(0) => {}
+        Some(stale) => parts.push(format!(
+            "{stale} point(s) hold another text than their file, so recall does not answer with the \
+             file's: {}. `codescout migrate-memories --in-place` takes the text of the files. Read \
+             `refreshed` in its `--dry-run` first: projects with the same id share their points.",
             m.stale_sample.join(", ")
-        ));
+        )),
     }
     if linked_worktree {
         parts.push(
@@ -991,6 +993,12 @@ mod integrity_verdict_tests {
         m.stale_sample.clear();
         let h = super::memory_coverage_hint(&m, true);
         assert!(h.contains("not compared"), "{h}");
+        m.missing_count = 1;
+        let h = super::memory_coverage_hint(&m, true);
+        assert!(
+            h.contains("not compared"),
+            "beside another finding too: {h}"
+        );
     }
 
     /// The hint must name a repair the CALLER CAN ACTUALLY PERFORM, and must not name the

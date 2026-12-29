@@ -615,8 +615,8 @@ pub struct MemoryIntegrity {
     /// A point whose markdown is gone — a stale row `recall` can still return.
     pub orphan_count: usize,
     pub orphan_sample: Vec<String>,
-    /// A point that holds another text than its file, so recall answers with the old one. `None`:
-    /// not compared.
+    /// A point that holds another text than its file, so recall does not answer with the file's.
+    /// `None`: not compared.
     pub stale_count: Option<usize>,
     pub stale_sample: Vec<String>,
 }
@@ -639,27 +639,98 @@ const MEMORY_INTEGRITY_SAMPLE: usize = 20;
 /// could ever clear, on a report meant to be checked routinely.
 pub const TOPIC_BUCKET: &str = "structured";
 
-/// The text of a topic's file when its point `stored` holds another one; `None` when they agree,
-/// when the topic has no readable file, and for a memory of another bucket, which has no file.
-///
-/// `cross_embed_memory` writes the point only on a `memory` write. A file that git changes (a
-/// merge, a pull, a checkout) leaves the point with the old text, and the names still agree. The
-/// end of the file is not compared: an editor may add a newline there.
-pub fn newer_file_text(
-    disk: &MemoryStore,
-    stored: &crate::retrieval::memory_payload::SemanticMemory,
-) -> Option<String> {
-    if stored.bucket != TOPIC_BUCKET {
-        return None;
+/// The shared topic files of one project, over the directories a `memory` read consults, the write
+/// target first. A workspace member has two of them, and neither is a leftover
+/// (`tools::memory::MemoryReadDirs`).
+#[derive(Default)]
+pub struct TopicFiles(Vec<MemoryStore>);
+
+impl TopicFiles {
+    pub fn new(dirs: Vec<PathBuf>) -> Self {
+        Self(
+            dirs.into_iter()
+                .map(MemoryStore::from_dir_readonly)
+                .collect(),
+        )
     }
-    let text = disk.read(&stored.title).ok().flatten()?;
-    (text.trim_end() != stored.content.trim_end()).then_some(text)
+
+    pub fn dirs(&self) -> impl Iterator<Item = &Path> {
+        self.0.iter().map(MemoryStore::dir)
+    }
+
+    /// The topics of every directory, sorted, each one once.
+    pub fn topics(&self) -> Result<Vec<String>> {
+        let mut topics = Vec::new();
+        for store in &self.0 {
+            topics.extend(store.list()?);
+        }
+        topics.sort();
+        topics.dedup();
+        Ok(topics)
+    }
+
+    /// The text of `topic`, the write target first; `None` when no directory holds it.
+    pub fn text(&self, topic: &str) -> Result<Option<String>> {
+        first_text(self.texts(topic))
+    }
+
+    /// The text that must replace the one of `stored`; `None` when a file of either directory holds
+    /// the stored text (the tool can have written either one), when the topic has no file, and for a
+    /// memory of another bucket, which has no file.
+    ///
+    /// `cross_embed_memory` writes the point only on a `memory` write. A file that git changes (a
+    /// merge, a pull, a checkout) leaves the point with the old text, and the names still agree.
+    /// The end of the file is not compared: an editor may add a newline there.
+    pub fn differing_text(
+        &self,
+        stored: &crate::retrieval::memory_payload::SemanticMemory,
+    ) -> Result<Option<String>> {
+        if stored.bucket != TOPIC_BUCKET {
+            return Ok(None);
+        }
+        let texts = self.texts(&stored.title);
+        let current = |t: &String| t.trim_end() == stored.content.trim_end();
+        if texts.iter().flatten().any(current) {
+            return Ok(None);
+        }
+        first_text(texts)
+    }
+
+    /// What each directory holds for `topic`. An empty file is an error like an unreadable one: the
+    /// embedder gives it a zero vector and no error, so it would replace a row with one that no
+    /// query finds. Only the exact file name counts, because `topic_path` maps other titles onto
+    /// it (`gotchas.md`, `../gotchas`), and a row under such a title has no file.
+    fn texts(&self, topic: &str) -> Vec<Result<String>> {
+        self.0
+            .iter()
+            .filter(|s| s.topic_path(topic) == s.dir().join(format!("{topic}.md")))
+            .filter_map(|s| match s.read(topic) {
+                Ok(Some(t)) if t.trim().is_empty() => {
+                    Some(Err(anyhow::anyhow!("the file of topic '{topic}' is empty")))
+                }
+                Ok(text) => text.map(Ok),
+                Err(e) => Some(Err(e.context(format!("read the file of topic '{topic}'")))),
+            })
+            .collect()
+    }
+}
+
+/// The first text; an error only when no directory has one.
+fn first_text(texts: Vec<Result<String>>) -> Result<Option<String>> {
+    let mut error = None;
+    for text in texts {
+        match text {
+            Ok(t) => return Ok(Some(t)),
+            Err(e) => error = error.or(Some(e)),
+        }
+    }
+    error.map_or(Ok(None), Err)
 }
 
 /// Compare the memories on disk against the points in the semantic store.
 ///
 /// `disk` holds the files of `topics` and turns on the comparison of the texts
-/// ([`newer_file_text`]). Pass `None` where one name can have two files (a linked worktree).
+/// ([`TopicFiles::differing_text`]). Pass `None` where one name can have two files (a linked worktree).
 ///
 /// **Why the store alone cannot answer this.** `cross_embed_memory` is best-effort and
 /// non-fatal (`src/tools/memory/mod.rs:871-877`): a failed embed logs a warning, the
@@ -687,7 +758,7 @@ pub fn newer_file_text(
 pub async fn verify_memory_coverage(
     topics: &[String],
     memory: &checkout::CheckoutMemory,
-    disk: Option<&MemoryStore>,
+    disk: Option<&TopicFiles>,
 ) -> Result<MemoryIntegrity> {
     use std::collections::BTreeSet;
 
@@ -711,8 +782,11 @@ pub async fn verify_memory_coverage(
 
     let stale: Option<Vec<String>> = disk.map(|disk| {
         hits.iter()
-            .filter(|h| newer_file_text(disk, &h.memory).is_some())
-            .map(|h| h.memory.title.clone())
+            .filter_map(|h| match disk.differing_text(&h.memory) {
+                Ok(None) => None,
+                Ok(Some(_)) => Some(h.memory.title.clone()),
+                Err(_) => Some(format!("{} (empty or unreadable file)", h.memory.title)),
+            })
             .collect::<BTreeSet<_>>()
             .into_iter()
             .collect()
@@ -2071,7 +2145,8 @@ mod tests {
         let (_dir, disk) = make_store();
         disk.write("merged", "newer text").unwrap();
         disk.write("same", "content of same\n").unwrap();
-        let topics = disk.list().unwrap();
+        let disk = TopicFiles::new(vec![disk.dir().to_path_buf()]);
+        let topics = disk.topics().unwrap();
 
         let m = verify_memory_coverage(&topics, &view(&store), Some(&disk))
             .await
@@ -2085,5 +2160,73 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(not_compared.stale_count, None);
+    }
+
+    fn stored(title: &str, content: &str) -> crate::retrieval::memory_payload::SemanticMemory {
+        crate::retrieval::memory_payload::SemanticMemory {
+            project_id: "p".into(),
+            bucket: TOPIC_BUCKET.into(),
+            title: title.into(),
+            content: content.into(),
+            anchors: vec![],
+            created_at: "t".into(),
+            updated_at: "t".into(),
+        }
+    }
+
+    /// A member's topic can be written in either layout, so a point that equals one of the two
+    /// files is current. Taking the other file would put back a text the tool replaced.
+    #[test]
+    fn a_point_that_equals_the_file_of_either_layout_is_current() {
+        let (_a, target) = make_store();
+        let (_b, own) = make_store();
+        target.write("t", "text of the workspace").unwrap();
+        own.write("t", "text of the member").unwrap();
+        own.write("own-only", "x").unwrap();
+        let files = TopicFiles::new(vec![target.dir().into(), own.dir().into()]);
+
+        assert_eq!(files.topics().unwrap(), ["own-only", "t"]);
+        for text in ["text of the member", "text of the workspace"] {
+            assert_eq!(files.differing_text(&stored("t", text)).unwrap(), None);
+        }
+        let new = files.differing_text(&stored("t", "older")).unwrap();
+        assert_eq!(new.as_deref(), Some("text of the workspace"));
+    }
+
+    /// `topic_path` drops the extension and the `..` of a title. A row remembered under such a
+    /// title has no file of its own, so another topic's file must not overwrite its only copy.
+    #[test]
+    fn a_title_that_only_maps_onto_the_file_of_another_topic_has_no_file() {
+        let (_d, store) = make_store();
+        store.write("gotchas", "file text").unwrap();
+        let files = TopicFiles::new(vec![store.dir().into()]);
+
+        for title in ["gotchas.md", "gotchas.v2", "../gotchas"] {
+            assert_eq!(
+                files.differing_text(&stored(title, "a fact")).unwrap(),
+                None,
+                "{title}"
+            );
+        }
+    }
+
+    /// The embedder gives a blank text a zero vector and no error, so a truncated file would
+    /// replace a good row with one that no query finds, and the next check would call it clean.
+    #[test]
+    fn an_empty_or_unreadable_file_is_an_error_and_not_a_new_text() {
+        let (_d, store) = make_store();
+        store.write("empty", "x").unwrap();
+        std::fs::write(store.dir().join("empty.md"), " \n").unwrap();
+        std::fs::write(store.dir().join("binary.md"), [0xff, 0xfe, 0x00]).unwrap();
+        let files = TopicFiles::new(vec![store.dir().into()]);
+
+        for title in ["empty", "binary"] {
+            assert!(
+                files.differing_text(&stored(title, "good")).is_err(),
+                "{title}"
+            );
+            assert!(files.text(title).is_err(), "{title}");
+        }
+        assert_eq!(files.text("absent").unwrap(), None);
     }
 }
