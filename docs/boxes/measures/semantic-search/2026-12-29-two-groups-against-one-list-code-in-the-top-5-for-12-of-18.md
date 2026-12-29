@@ -56,29 +56,40 @@ The sqlite-vec store pays for the second query: about 300 ms more per default se
 
 ## Second run, 2026-12-29: after the merge of experiments
 
-`experiments` got its own fix for tie order in between (371b49206), so the base of the comparison moved. Base `5633977d3` (experiments), final `5359a5d3c` (this branch with experiments merged, and a fixed fusion depth). Same questions, indexes and features; 3 runs with equal counts; load average 3 to 6.
+`experiments` got its own fix for tie order in between (371b49206), so the base of the comparison moved. Base `5633977d3` (experiments), branch `11d6f2a1e` (experiments merged in; the document filter written as a double negation). Same questions, indexes and features; 3 runs with equal counts; load average 3 to 5.
 
 | Setting | Build | recall@5 of 18 | recall@10 of 18 | Same order in 3 runs | ms p50 / max | Bytes sent p50 |
 |---|---|---|---|---|---|---|
-| Code set, documents on, limit 10 | base | 5 | 8 | 18 of 18 | 159 / 286 | 8972 |
-| | final | 12 | 12 | 18 of 18 | 199 / 345 | 7554 |
-| Code set, documents off, limit 10 | base | 12 | 14 | 18 of 18 | 176 / 204 | 4622 |
-| | final | 12 | 14 | 18 of 18 | 181 / 252 | 4620 |
-| Document set, documents on, limit 10 | base | 15 | 15 | 18 of 18 | 167 / 255 | 7062 |
-| | final | 0 | 15 | 18 of 18 | 192 / 399 | 8574 |
-| Document set, documents on, limit 5 | base | 15 | | 18 of 18 | 159 / 199 | 4338 |
-| | final | 14 | | 18 of 18 | 192 / 238 | 5572 |
+| Code set, documents on, limit 10 | base | 5 | 8 | 18 of 18 | 156 / 170 | 8972 |
+| | branch | 12 | 12 | 18 of 18 | 176 / 211 | 7986 |
+| Code set, documents off, limit 10 | base | 12 | 14 | 18 of 18 | 167 / 199 | 4622 |
+| | branch | 12 | 14 | 18 of 18 | 168 / 188 | 4620 |
+| Document set, documents on, limit 10 | base | 15 | 15 | 18 of 18 | 155 / 170 | 7062 |
+| | branch | 0 | 15 | 18 of 18 | 177 / 263 | 8574 |
+| Document set, documents on, limit 5 | base | 15 | | 18 of 18 | 153 / 167 | 4338 |
+| | branch | 14 | | 18 of 18 | 178 / 263 | 5572 |
 
-**Fusion depth** (dense leg at least 100, sparse at least 300). Rule fixed before the run: adopt it only if pages repeat 0 and lose 0, and no set loses a question. 9 questions, 4 pages of 5 against one page of 20:
+**Cost of each part, codescout project alone** (152k chunks; the 18 code questions, 3 runs, builds in turn for each question; the whole measure ran twice and the p50 values differ by at most 2 ms). p50 / p90 in ms, first pass:
 
-| Build | Repeated between pages | Lost, of 180 |
+| Build | Default, limit 10 | `include_docs=false` | `path=src` | `offset` 10 |
+|---|---|---|---|---|
+| base | 91 / 96 | 107 / 113 | 176 / 184 | 92 / 97 |
+| two groups, plain document filter | 140 / 149 | 108 / 111 | 210 / 217 | 152 / 167 |
+| two groups, double negation (the branch) | 113 / 117 | 106 / 111 | 210 / 214 | 118 / 123 |
+| the same with a fixed fusion depth | 143 / 150 | 138 / 145 | 217 / 223 | 143 / 151 |
+
+The double negation gives the same lists as the plain filter: 216 of 216 calls.
+
+**Pages** (4 pages of 5 against one page of 20), hits repeated / lost:
+
+| Build | 9 questions, 180 places | 18 code questions, 360 places |
 |---|---|---|
-| base `5633977d3` | 1 | 1 |
-| merged, no fixed depth `1683c8760` | 2 | 2 |
-| merged, fixed depth | 0 | 0 |
+| base | 1 / 1 | 4 / 4 |
+| two groups (the branch) | 2 / 2 | 3 / 3 |
+| the same with a fixed fusion depth | 0 / 0 | 0 / 0 |
 
-The first count said 1 repeated for the fixed depth. That one is no repeat: the file has two chunks on the same line 150, and both stand in one page of 20 too. The count compared file and lines only. I corrected it for all three builds in the same way, after I had seen the result. In that run (load 6 to 9) the depth cost 9 to 15 ms p50 on the question sets.
+A count of a first script was corrected for all builds in the same way: a file with two chunks on one line is no repeat, because both stand in one page of 20 too.
 
-**Other p50, base / final:** `path=src` 201 / 233 ms; `path=docs/conventions` 185 / 220 ms; `archived` only and include 109 / 202 ms. sqlite-vec store, documents on, measured without the fixed depth, which that store does not use: 345 / 622 ms.
+**Fixed fusion depth: left out** (`401d2c64d`, reverted in `11d6f2a1e`). The legs go at least 100 and 300 deep, so the first pages are cut from one ranking. The rule fixed before the run named only repeated hits, lost hits and recall, and it passed. It named no time. The depth costs 25 to 32 ms on every call without a path, also on those that never page.
 
-**What stays:** the pages are cut from one ranking while `offset + limit` is at most 50. Past that, or when archived documents fill a window, or with a reranker, a hit can still move between pages.
+**Other p50, base / two groups with the plain filter:** sqlite-vec store, documents on: 345 / 622 ms. That store does not use the changed filter.
