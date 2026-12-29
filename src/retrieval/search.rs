@@ -1347,8 +1347,8 @@ mod archived_filter_tests {
     async fn only_the_document_group_is_refetched_past_archived_documents() {
         let hits = [
             many("arch", "docs/archive/x.md", 9),
-            many("doc", "docs/x.md", 9),
             many("code", "src/x.rs", 9),
+            many("doc", "docs/x.md", 9),
         ]
         .concat();
         let store = CannedStore::new(hits);
