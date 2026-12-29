@@ -1684,8 +1684,8 @@ impl Tool for Memory {
                 // A linked worktree's read-only view of the main checkout, when a copy of the
                 // topic still shows through after the worktree's own copy is gone.
                 let mut shows_through: Option<std::path::PathBuf> = None;
-                // One of the two refusals below would stop a second delete of this topic.
-                let mut repeat_is_refused = false;
+                // What a second delete would answer while the project's other layout has a copy.
+                let mut other_layout: Option<anyhow::Error> = None;
                 if private {
                     ctx.agent
                         .with_project_at(ctx.workspace_override.as_deref(), |p| {
@@ -1720,13 +1720,17 @@ impl Tool for Memory {
                         &crate::memory::MemoryStore::from_dir(dirs.primary.clone())?,
                         topic,
                     )?;
-                    repeat_is_refused = holder.is_some()
-                        || intent::held_only_by_the_other_layout(&dirs, topic)
-                            .is_ok_and(|refusal| refusal.is_some());
+                    other_layout = intent::held_only_by_the_other_layout(&dirs, topic)
+                        .ok()
+                        .flatten();
                     shows_through = holder;
                 }
 
+                let repeat_is_refused = shows_through.is_some() || other_layout.is_some();
                 let mut warnings: Vec<String> = Vec::new();
+                if let Some(copy) = other_layout {
+                    warnings.push(format!("a copy stays and is still read: {copy}"));
+                }
                 if let Some(main_dir) = shows_through {
                     warnings.push(format!(
                         "the main checkout still holds a copy of '{topic}' at {}; reads fall \

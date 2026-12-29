@@ -3174,10 +3174,10 @@ mod delete_when_the_index_point_stays {
         assert_eq!(f.points().await, 0, "write, then delete, removes the point");
     }
 
-    /// The remedy for a member whose own layout also holds the topic: a repeated delete is refused
-    /// there too.
+    /// A member whose own layout also holds the topic: the delete says that this copy stays, and a
+    /// repeated delete is refused there too.
     #[tokio::test]
-    async fn the_remedy_for_a_member_works_while_its_other_layout_holds_a_copy() {
+    async fn a_member_delete_names_the_copy_of_its_other_layout() {
         let (dir, root, mut ctx) = workspace_ctx_with_sub_project().await;
         // That fixture's agent has a store already, so a new one takes its place.
         ctx.agent = Agent::new(Some(root.clone())).await.unwrap();
@@ -3193,17 +3193,22 @@ mod delete_when_the_index_point_stays {
         let answer = f.delete().await.unwrap();
 
         assert!(!ws_layout_dir(&root).join("gone.md").exists());
-        let warnings = warnings(&answer);
-        assert_eq!(warnings.len(), 1, "{answer}");
-        assert!(warnings[0].contains("disk on fire"), "{answer}");
-        assert!(warnings[0].contains("write the topic here"), "{answer}");
+        let both = warnings(&answer);
+        assert_eq!(both.len(), 2, "{answer}");
+        let copy = local_layout_dir(&root).join("gone.md");
+        let copy = crate::util::fs::to_forward_slash(&copy);
+        assert!(both[0].contains(&copy), "{answer}");
+        assert!(both[1].contains("disk on fire"), "{answer}");
+        assert!(both[1].contains("write the topic here"), "{answer}");
 
         f.store.down.store(false, Ordering::SeqCst);
         f.delete()
             .await
             .expect_err("the other layout alone holds the topic");
         f.write().await;
-        assert_eq!(f.delete().await.unwrap(), json!("ok"));
+        let healed = f.delete().await.unwrap();
+        assert_eq!(warnings(&healed).len(), 1, "the copy only: {healed}");
+        assert!(warnings(&healed)[0].contains(&copy), "{healed}");
         assert_eq!(f.points().await, 0, "write, then delete, removes the point");
     }
 
