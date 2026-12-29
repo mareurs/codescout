@@ -414,6 +414,21 @@ pub struct Chain {
     pub records: Vec<BatchRecord>,
 }
 
+impl Chain {
+    /// The records after the last point of the chain that `head` is: none when `head` is the last
+    /// `post`, else the records from the last one whose `pre` it is. `None` when `head` is no such
+    /// point. A flush commits the change from `HEAD` to the last `post`, so only these records must
+    /// explain it: what came before is in `HEAD` (a hand commit keeps the records) or gone (a
+    /// restore), and so is a write there that no record names.
+    pub fn since(&self, head: &Blob) -> Option<&[BatchRecord]> {
+        if self.records.last().is_some_and(|r| r.post == *head) {
+            return Some(&[]);
+        }
+        let from = self.records.iter().rposition(|r| r.pre == *head)?;
+        Some(&self.records[from..])
+    }
+}
+
 /// One chain per path, in path order; the records of a chain are ordered by `at`, and records with
 /// the same `at` keep their order (sessions by name, then file order).
 pub fn chains(set: &RecordSet) -> Vec<Chain> {
@@ -435,7 +450,7 @@ pub fn chains(set: &RecordSet) -> Vec<Chain> {
 /// What a flush does with one chain.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Verdict {
-    /// HEAD holds the first `pre` and the working file holds the last `post`: commit it.
+    /// The records lead from the blob HEAD holds to the working file with no gap: commit it.
     Eligible,
     /// The working file equals HEAD; nothing to commit.
     Done,
@@ -448,11 +463,11 @@ pub enum Verdict {
 ///
 /// A working file that equals HEAD is `Done` first, whatever else is true of the chain: there is
 /// nothing to commit and nothing a hold could publish. Otherwise the checks run in this order and
-/// the `Stuck` text names the first that fails: a held session; a link between two records that
-/// does not match; HEAD holding neither the first `pre` nor a blob a record of the chain left; the
-/// working file differing
-/// from the last `post`. Every `Stuck` chain has a working file that differs from HEAD, so
-/// committing the path by hand turns it into `Done`.
+/// the `Stuck` text names the first that fails: a held session; a link that does not match between
+/// two of the records after HEAD ([`Chain::since`]; of all records when HEAD is no point of the
+/// chain); HEAD being no point of the chain; the working file differing from the last `post`. So the
+/// diff of an eligible chain is recorded writes and nothing else. Every `Stuck` chain has a working
+/// file that differs from HEAD, so committing the path by hand turns it into `Done`.
 pub fn judge(chain: &Chain, head: &Blob, work: &Blob, held: &dyn Fn(&str) -> bool) -> Verdict {
     let Some(last) = chain.records.last() else {
         return Verdict::Stuck("the chain has no records".to_string());
@@ -468,17 +483,8 @@ pub fn judge(chain: &Chain, head: &Blob, work: &Blob, held: &dyn Fn(&str) -> boo
                  `scripts/hold-publish.sh release`, and no other session may commit it"
         ));
     }
-    // A file that went back to what `HEAD` holds (a restore, or a checkout of another branch) and was
-    // written again starts a chain of its own: the records before that write are of a version that
-    // is gone.
-    let records = &chain.records[..];
-    let start = (1..records.len())
-        .rev()
-        .find(|&i| records[i].pre != records[i - 1].post && records[i].pre == *head)
-        .unwrap_or(0);
-    let records = &records[start..];
-    let first = &records[0];
-    for pair in records.windows(2) {
+    let since = chain.since(head);
+    for pair in since.unwrap_or(&chain.records).windows(2) {
         if pair[1].pre != pair[0].post {
             return Verdict::Stuck(format!(
                 "a record's pre does not match the previous post, so a write to {path} is \
@@ -487,14 +493,7 @@ pub fn judge(chain: &Chain, head: &Blob, work: &Blob, held: &dyn Fn(&str) -> boo
             ));
         }
     }
-    // HEAD is a point of the chain: the first `pre`, or a blob some record left (a hand commit of a
-    // state the session had written). What a flush then commits is the records after that point.
-    let on_chain = *head == first.pre
-        || chain
-            .records
-            .iter()
-            .any(|r| *head == r.pre || *head == r.post);
-    if !on_chain {
+    if since.is_none() {
         return Verdict::Stuck(format!(
             "HEAD holds a version of {path} this chain did not start from; {}",
             read_then_commit(path)
@@ -716,6 +715,48 @@ mod tests {
         }
     }
 
+    // mutation: a gap that a hand commit already took into HEAD keeps the chain stuck; or a gap after
+    // the point HEAD holds is passed over.
+    // docs/boxes/quality/frictions/2026-12-18-box-flush-leaves-stuck-an-entry-whose-head-version-came-from.md
+    #[test]
+    fn only_a_gap_after_the_point_head_holds_is_stuck() {
+        let c = chain(vec![
+            rec("d/a.md", id("h0"), id("a1"), "s0", &at(1)),
+            // a1 -> c1 is in no record.
+            rec("d/a.md", id("c1"), id("c2"), "s1", &at(2)),
+            rec("d/a.md", id("c2"), id("c3"), "s1", &at(3)),
+            rec("d/a.md", id("c3"), id("c4"), "s1", &at(4)),
+        ]);
+        for head in ["c1", "c2", "c3"] {
+            assert_eq!(
+                judge(&c, &id(head), &id("c4"), &never),
+                Verdict::Eligible,
+                "{head}"
+            );
+            let reason = stuck(judge(&c, &id(head), &id("peer"), &never));
+            assert!(reason.contains("working file changed"), "{head}: {reason}");
+        }
+        for head in ["h0", "a1", "peer"] {
+            let reason = stuck(judge(&c, &id(head), &id("c4"), &never));
+            assert!(reason.contains("does not match"), "{head}: {reason}");
+        }
+        // HEAD holds the last post, so the gap is in HEAD too.
+        let reason = stuck(judge(&c, &id("c4"), &id("peer"), &never));
+        assert!(reason.contains("working file changed"), "{reason}");
+    }
+
+    // mutation: the chain starts at the first record whose pre HEAD holds, not at the last.
+    #[test]
+    fn a_blob_that_comes_back_starts_the_chain_at_its_last_record() {
+        let c = chain(vec![
+            rec("d/a.md", id("h0"), id("a1"), "s1", &at(1)),
+            rec("d/a.md", id("h0"), id("b1"), "s1", &at(2)),
+        ]);
+        assert_eq!(judge(&c, &id("h0"), &id("b1"), &never), Verdict::Eligible);
+        let reason = stuck(judge(&c, &id("h0"), &id("a1"), &never));
+        assert!(reason.contains("working file changed"), "{reason}");
+    }
+
     #[test]
     fn a_working_blob_equal_to_head_is_done() {
         let c = chain(vec![rec("d/a.md", Blob::Absent, id("a1"), "s1", &at(1))]);
@@ -777,7 +818,10 @@ mod tests {
         // HEAD on no point of the chain.
         let reason = stuck(judge(&c, &id("peer"), &id("a3"), &never));
         assert!(reason.contains("did not start from"), "{reason}");
-        // A gap stays stuck whatever HEAD holds.
+        // HEAD at the last post: the edit after it is the only thing the records do not explain.
+        let reason = stuck(judge(&c, &id("a3"), &id("edited"), &never));
+        assert!(reason.contains("working file changed"), "{reason}");
+        // A gap after the version HEAD holds stays stuck.
         let gap = chain(vec![
             rec("d/a.md", Blob::Absent, id("a1"), "s1", &at(1)),
             rec("d/a.md", id("zz"), id("a3"), "s1", &at(2)),
