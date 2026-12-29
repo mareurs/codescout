@@ -883,10 +883,6 @@ impl Tool for ProjectStatus {
                             "depends_on": depends_on,
                         })
                     }).collect::<Vec<_>>(),
-                    "resources": {
-                        "max_lsp_clients": ws.resources.max_lsp_clients,
-                        "idle_timeout_secs": ws.resources.idle_timeout_secs,
-                    },
                 })
             })
         } else {

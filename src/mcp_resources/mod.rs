@@ -1,6 +1,4 @@
 //! MCP resource providers — handlers for `resources/list` and `resources/read`.
-//!
-//! Distinct from `config::ResourcesSection`, which governs LSP resource limits.
 
 use std::collections::HashMap;
 

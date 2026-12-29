@@ -1508,6 +1508,8 @@ depends_on = ["test"]
     );
     let projects = ws.unwrap().get("projects").unwrap().as_array().unwrap();
     assert_eq!(projects.len(), 2);
+    // The status names no limit that nothing applies: the language-server pool has its own.
+    assert_eq!(ws.unwrap().get("resources"), None, "{result:#}");
 }
 
 /// docs/issues/archive/2026-08-26-list-projects-reports-declared-projects-not-workspace-members.md
