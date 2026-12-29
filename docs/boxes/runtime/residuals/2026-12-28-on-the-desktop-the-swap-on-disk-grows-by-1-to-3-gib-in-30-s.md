@@ -1,6 +1,6 @@
 ---
 kind: entry
-status: open
+status: blocked
 title: On the desktop transparent hugepages set to always make the kernel swap to disk with 48 GiB of memory free
 created: 2026-12-28
 direction: box
@@ -8,8 +8,10 @@ entry_kind: residual
 log:
 - '2026-12-28 open created codescout:e8ce5bac-be54-4db2-9bf8-308aa94c9c49'
 - '2026-12-29 edited:title codescout:e8ce5bac-be54-4db2-9bf8-308aa94c9c49'
+- '2026-12-29 open -> blocked codescout:e8ce5bac-be54-4db2-9bf8-308aa94c9c49'
+revisit_when: the desktop has rebooted
 source: RAM tier on demand, session e8ce5bac (2026-12-29)
-status_since: 2026-12-28
+status_since: 2026-12-29
 ---
 
 **What:** on the desktop ("ripper") the swap in use on disk grows by 1 to 3 GiB in 30 s with 48 GiB or more of `MemFree`, so the swapfiles write to the SSD without a shortage of memory. This works against the reason for the RAM tier. First seen in the store bench of 2026-12-29 (0.2 to about 30 GiB of swap, about 15 GiB of it on disk, `MemAvailable` 59 GiB or more).
@@ -25,8 +27,6 @@ status_since: 2026-12-28
 | `always` | 27.8 GB | 59.5 M | 116306 | 265 s |
 | `madvise` | 0.9 GB | 22.2 M | 13217 | 216 s |
 
-On `always` the bursts came with 29 to 64 GB of `MemFree` in most samples. Both `madvise` blocks went down to about 1 GB of `MemFree` (page cache) and swapped less. Swap on disk fell in both `madvise` blocks and rose in both `always` blocks. Peer builds ran too (mean load 20 to 45), so the build times show no difference. Blind spots: two blocks each, and `pswpout` does not split zram0 from the swapfiles. The setting is back to `always`.
+On `always` the bursts came with 29 to 64 GB of `MemFree` in most samples. Both `madvise` blocks went down to about 1 GB of `MemFree` (page cache) and swapped less. Swap on disk fell in both `madvise` blocks and rose in both `always` blocks. Peer builds ran too (mean load 20 to 45), so the build times show no difference. Blind spots: two blocks each, and `pswpout` does not split zram0 from the swapfiles. **Applied 2026-12-29 09:58 (operator approved):** `madvise` is set, and `/etc/tmpfiles.d/transparent-hugepages.conf` sets it at each boot.
 
-**What stops it:** the lasting change is a system setting (`/etc/tmpfiles.d/`), which the operator must approve.
-
-**Done when:** `transparent_hugepage/enabled` is `madvise` after a reboot, or the operator keeps `always`.
+**Done when:** `cat /sys/kernel/mm/transparent_hugepage/enabled` shows `[madvise]` after the next reboot.
