@@ -3243,6 +3243,149 @@ mod delete_when_the_index_point_stays {
     }
 }
 
+/// A member that `workspace.toml` declares with an id that is not its `project.toml` name has two
+/// memory keys. A server that starts in the member's directory uses the name; the workspace's server
+/// and the CLI use the id. These tests pin that gap, they do not approve it: a fix turns them red,
+/// and `GAP` says what to assert then.
+mod declared_member_whose_id_is_not_its_name {
+    use super::*;
+    use crate::cli::tool_ctx::lookup_tool_ctx;
+    use crate::memory::semantic_store::test_support::InMemorySemanticMemoryStore;
+    use crate::memory::semantic_store::{MemoryFilter, SemanticMemoryStore};
+    use crate::retrieval::embedder::DenseEmbedder;
+
+    const ID: &str = "declared-id";
+    const NAME: &str = "name-on-disk";
+    const GAP: &str =
+        "KNOWN GAP: a declared member has two memory keys. If this fails because one \
+                       key is left, the gap is closed on this path: assert the one key here, and check \
+                       the other test of this module";
+
+    /// One store for every context, as Qdrant is.
+    struct Machine {
+        _dir: tempfile::TempDir,
+        root: PathBuf,
+        member: PathBuf,
+        store: Arc<InMemorySemanticMemoryStore>,
+    }
+
+    impl Machine {
+        fn new() -> Self {
+            let dir = tempdir().unwrap();
+            let root = std::fs::canonicalize(dir.path()).unwrap();
+            let member = root.join("addon");
+            // Its own repository, so each server keeps its topics in `<member>/.codescout`.
+            std::fs::create_dir_all(member.join(".git")).unwrap();
+            for (at, name) in [(&root, "home"), (&member, NAME)] {
+                std::fs::create_dir_all(at.join(".codescout")).unwrap();
+                let toml = format!("[project]\nname = \"{name}\"\n");
+                std::fs::write(at.join(".codescout/project.toml"), toml).unwrap();
+            }
+            std::fs::write(
+                crate::config::workspace::workspace_config_path(&root),
+                format!(
+                    "[workspace]\nname = \"home\"\n\n\
+                     [[project]]\nid = \"{ID}\"\nroot = \"addon\"\nlanguages = [\"python\"]\n"
+                ),
+            )
+            .unwrap();
+            Self {
+                _dir: dir,
+                root,
+                member,
+                store: Arc::new(InMemorySemanticMemoryStore::new()),
+            }
+        }
+
+        fn isolated(&self, ctx: ToolContext) -> ToolContext {
+            ctx.agent.set_code_search_for_test(
+                Arc::new(NoCodeSearch) as Arc<dyn crate::retrieval::search::CodeChunkSearch>
+            );
+            ctx.agent
+                .set_memory_embedder_for_test(Arc::new(FixedEmbedder) as Arc<dyn DenseEmbedder>)
+                .map_err(|_| ())
+                .expect("set embedder");
+            ctx.agent
+                .set_semantic_memory_store_for_test(
+                    self.store.clone() as Arc<dyn SemanticMemoryStore>
+                )
+                .map_err(|_| ())
+                .expect("set store");
+            ctx
+        }
+
+        /// What the CLI and the dashboard build for `root`.
+        async fn cli(&self, root: &std::path::Path) -> ToolContext {
+            self.isolated(lookup_tool_ctx(root).await.unwrap())
+        }
+
+        /// An MCP server that starts in `root`.
+        async fn server(&self, root: &std::path::Path) -> ToolContext {
+            let mut ctx = lookup_tool_ctx(root).await.unwrap();
+            ctx.agent = Agent::new(Some(root.to_path_buf())).await.unwrap();
+            self.isolated(ctx)
+        }
+
+        async fn points(&self, key: &str) -> usize {
+            let listed = self.store.list(key, MemoryFilter::default());
+            listed.await.unwrap().len()
+        }
+
+        fn file(&self) -> PathBuf {
+            self.member.join(".codescout/memories/gotchas.md")
+        }
+    }
+
+    async fn call(ctx: &ToolContext, input: Value) -> Value {
+        Memory.call(input, ctx).await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_cli_delete_misses_the_point_of_a_server_in_the_member() {
+        let m = Machine::new();
+        let write = json!({ "action": "write", "topic": "gotchas", "content": "text" });
+        call(&m.server(&m.member).await, write).await;
+        assert!(m.file().exists());
+
+        let cli = m.cli(&m.member).await;
+        let key = cli.agent.checkout_keys(None, None).await.unwrap().own;
+        assert_eq!(key, ID, "{GAP} (the key of the CLI context)");
+        let delete = json!({ "action": "delete", "topic": "gotchas" });
+        let answer = call(&cli, delete).await;
+
+        assert_eq!(answer, json!("ok"));
+        assert!(!m.file().exists());
+        let left = (m.points(NAME).await, m.points(ID).await);
+        assert_eq!(left, (1, 0), "{GAP} (no point left, not one)");
+    }
+
+    #[tokio::test]
+    async fn two_servers_file_one_topic_under_two_keys() {
+        let m = Machine::new();
+        let write = |text: &str| json!({ "action": "write", "topic": "gotchas", "content": text });
+        let mut by_id = write("from the workspace");
+        by_id["project_id"] = json!(ID);
+        let workspace = m.server(&m.root).await;
+        call(&workspace, by_id).await;
+        assert!(m.file().exists(), "both servers write this one file");
+
+        call(&m.server(&m.member).await, write("from the member")).await;
+
+        assert_eq!(
+            std::fs::read_to_string(m.file()).unwrap(),
+            "from the member"
+        );
+        let points = (m.points(NAME).await, m.points(ID).await);
+        assert_eq!(points, (1, 1), "{GAP} (one point, not two)");
+        let search = json!({ "action": "read", "query": "anything", "project_id": ID });
+        let found = call(&workspace, search).await;
+        assert_eq!(
+            found["results"][0]["content"], "from the workspace",
+            "{GAP} (the search answers with the text of the file)"
+        );
+    }
+}
+
 #[tokio::test]
 async fn memory_write_private_not_cross_embedded() {
     // Private memories should not attempt cross-embedding
