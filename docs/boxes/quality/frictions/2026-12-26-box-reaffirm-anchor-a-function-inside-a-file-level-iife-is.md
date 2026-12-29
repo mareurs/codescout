@@ -1,15 +1,17 @@
 ---
 kind: entry
-status: inbox
+status: fixed-verified
 title: 'box reaffirm --anchor: a function inside a file-level IIFE is ''not found'', and the hint says to commit a file that is already committed'
+closed: 2026-12-29
 created: 2026-12-26
 entry_kind: friction
 friction_kind: other
 log:
 - '2026-12-26 inbox created codescout:2e933b1a-0cc4-4d3c-ba14-82e045d4d6bf'
+- '2026-12-29 inbox -> fixed-verified codescout:9bb52739-139c-415c-b94d-93334dcc2d2c'
 session: 2e933b1a-0cc4-4d3c-ba14-82e045d4d6bf
 severity: low
-status_since: 2026-12-26
+status_since: 2026-12-29
 tool: box
 ---
 
@@ -24,3 +26,9 @@ Fixed on `experiments` in merge `68f608928` (commits `e4b6f5598`, `fefb94678`, `
 3. `PrepareError::needs_commit()` restricts the "commit the file first" hint strictly to `Untracked | Differs` (and restricts stored-anchor replace advice to `Anchor | Missing | Outside | Ignored`), omitting it on clean committed files (`== HEAD`).
 
 Pending: live verification on an installed release binary to close `fixed-verified`.
+
+## Closed
+
+Live-verified on installed release binary `a8b7bc07b` (merged `68f608928`) in a scratch git repo with committed `(() => { function helper() { return 42; } })();`:
+- `add --anchor file.js#helper` resolved and printed `understood: anchor: file.js#helper read as file.js#<function>/helper`.
+- `reaffirm <key> --anchor file.js#missing` exited 2 with `NOT DONE — anchor \`file.js#missing\`: symbol \`missing\` not found in the file` and omitted `"commit the file first"`.
