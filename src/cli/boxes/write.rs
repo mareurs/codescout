@@ -3007,6 +3007,9 @@ async fn supersede_through(
     if !said.is_empty() {
         extra["notes"] = json!(said);
     }
+    if !done["understood"].is_null() {
+        extra["understood"] = done["understood"].clone();
+    }
     let mut out = if left.is_empty() {
         pending_answer_with(json, key, new_key, new_rel, &extra)
     } else {
@@ -3288,7 +3291,12 @@ async fn reaffirm_through_with_distinct(
     let entry_key = done["key"].as_str().unwrap_or_default();
     let rel = done["rel_path"].as_str().unwrap_or_default();
     let mut extra = json!({"anchors": done["anchors"]});
-    for key_name in ["possible_conflicts", "peer_activity", "candidate_links"] {
+    for key_name in [
+        "understood",
+        "possible_conflicts",
+        "peer_activity",
+        "candidate_links",
+    ] {
         if !done[key_name].is_null() {
             extra[key_name] = done[key_name].clone();
         }
@@ -11133,5 +11141,90 @@ mod tests {
             inv_breach.stdout
         );
         assert!(door_alias.calls().is_empty());
+    }
+
+    #[tokio::test]
+    async fn add_relates_to_accepts_address_qualified_key_and_gives_actionable_remedy_for_invalid_targets(
+    ) {
+        let r = Repo::new();
+        r.write(
+            "docs/boxes/k/k/readme.md",
+            "---\nkind: collection\ntitle: Bugs\nlifetime: ledger\nentry_kinds: [bug]\n\
+             statuses: {open: open, fixed: terminal}\ninitial_status: open\n---\nBugs.\n",
+        );
+        r.write(
+            "docs/boxes/quality/frictions/readme.md",
+            "---\nkind: collection\ntitle: Frictions\nlifetime: ledger\nentry_kinds: [friction]\n\
+             statuses: {inbox: open, done: terminal}\ninitial_status: inbox\n---\nFrictions.\n",
+        );
+        r.write(
+            "docs/boxes/quality/frictions/2026-12-26-sample-friction.md",
+            "---\nkind: entry\nentry_kind: friction\ntitle: Sample friction\nstatus: inbox\n\
+             status_since: 2026-12-26\ncreated: 2026-12-26\n---\nFriction detail.\n",
+        );
+        let door = FakeDoor::new(&r);
+
+        // 1. Valid `<box>/<collection>/<key>` on `--relates-to` succeeds, splices bare `[[key]]`,
+        //    and prints an `understood:` line teaching the bare key.
+        let (ok, _) = add_through(
+            &door,
+            &[
+                "--title",
+                "Linked bug",
+                "--kind",
+                "bug",
+                "--relates-to",
+                "quality/frictions/2026-12-26-sample-friction",
+                "--text",
+                "body",
+                "-",
+            ],
+            "Detail.\n",
+            false,
+        )
+        .await;
+        assert_eq!(ok.code, 0, "{ok:?}");
+        assert!(
+            ok.stdout.contains(
+                "understood: relates_to: quality/frictions/2026-12-26-sample-friction read as 2026-12-26-sample-friction"
+            ),
+            "{}",
+            ok.stdout
+        );
+        let key = ok.stdout.lines().next().unwrap();
+        let written =
+            std::fs::read_to_string(r.path().join(format!("docs/boxes/k/k/{key}.md"))).unwrap();
+        assert!(
+            written.contains("**Relates to:** [[2026-12-26-sample-friction]]"),
+            "{written}"
+        );
+
+        // 2. Wrong box prefix refuses honestly and tells the agent to drop the address prefix
+        //    rather than printing only `codescout box k/k list`.
+        let (wrong_box, _) = add_through(
+            &door,
+            &[
+                "--title",
+                "Wrong box bug",
+                "--kind",
+                "bug",
+                "--relates-to",
+                "k/k/2026-12-26-sample-friction",
+                "--text",
+                "body",
+                "-",
+            ],
+            "Detail.\n",
+            false,
+        )
+        .await;
+        assert_eq!(wrong_box.code, 2, "{wrong_box:?}");
+        assert!(
+            wrong_box.stdout.contains("[graph.broken_relation_target]")
+                && wrong_box.stdout.contains("drop")
+                && wrong_box.stdout.contains("2026-12-26-sample-friction"),
+            "{}",
+            wrong_box.stdout
+        );
     }
 }

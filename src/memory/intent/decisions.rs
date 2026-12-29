@@ -496,11 +496,17 @@ pub(crate) async fn box_supersede_tracked(
         body.push_str(entry.body.trim_start_matches('\n'));
     }
     let overlay_ctx = super::boxes::door_overlay_ctx(door);
-    if !distinct_from.is_empty() {
+    let (resolved_distinct, distinct_understood) =
+        crate::librarian::kg::hydrate::resolve_distinct_from_targets(
+            root,
+            distinct_from,
+            Some(&overlay_ctx),
+        )?;
+    if !resolved_distinct.is_empty() {
         body = crate::librarian::kg::hydrate::splice_distinct_from_relations(
             root,
             &body,
-            distinct_from,
+            &resolved_distinct,
             Some(&overlay_ctx),
         );
     }
@@ -515,7 +521,7 @@ pub(crate) async fn box_supersede_tracked(
     let replaces: Vec<&str> = resolved.iter().map(|o| o.key.as_str()).collect();
     let sup_ctx = AddContext {
         anchors,
-        distinct_from,
+        distinct_from: &resolved_distinct,
         replaces: &replaces,
         ..AddContext::default()
     };
@@ -616,13 +622,18 @@ pub(crate) async fn box_supersede_tracked(
         }));
         let _ = crate::librarian::kg::overlay::remove_decision(root, &old.key, &overlay_ctx);
     }
-    Ok(json!({
+    let mut ans = json!({
         "key": new_key,
         "rel_path": new_rel,
         "anchors": hashed.len(),
         "closed": closed,
         "notes": notes_of(box_key, &new_key, kind, entry.fields, &resolved),
-    }))
+    });
+    if !created["understood"].is_null() {
+        ans["understood"] = created["understood"].clone();
+    }
+    super::boxes::append_understood(&mut ans, &distinct_understood);
+    Ok(ans)
 }
 
 /// [`box_supersede_tracked`] for a caller that does not need to know what a failed call wrote. The
@@ -808,6 +819,13 @@ pub(crate) async fn box_reaffirm_tracked(
     let hashed = prepared(root, &targets, hint)?;
 
     let overlay_ctx_pre = super::boxes::door_overlay_ctx(door);
+    let (resolved_distinct, distinct_understood) =
+        crate::librarian::kg::hydrate::resolve_distinct_from_targets(
+            root,
+            distinct_from,
+            Some(&overlay_ctx_pre),
+        )?;
+    let distinct_from = resolved_distinct.as_slice();
     if !targets.is_empty() {
         if let Ok(coll) = load_collection_dir(root, &declared.dir) {
             let box_addr = declared.dir.strip_prefix("docs/boxes/").unwrap_or(box_key);
@@ -899,6 +917,7 @@ pub(crate) async fn box_reaffirm_tracked(
         "status": meta.status,
         "anchors": hashed.len(),
     });
+    super::boxes::append_understood(&mut ans, &distinct_understood);
     let overlay_ctx = overlay_ctx_pre;
     if let Ok(coll) = load_collection_dir(root, &declared.dir) {
         let box_addr = declared.dir.strip_prefix("docs/boxes/").unwrap_or(box_key);
@@ -1017,6 +1036,14 @@ pub(crate) async fn file_decision(
         return Err(refusal);
     }
     let hashed = prepared(door.root(), anchors, COMMIT_THE_TARGET)?;
+    let overlay_ctx = super::boxes::door_overlay_ctx(door);
+    let (resolved_distinct, distinct_understood) =
+        crate::librarian::kg::hydrate::resolve_distinct_from_targets(
+            door.root(),
+            distinct_from,
+            Some(&overlay_ctx),
+        )?;
+    let distinct_from = resolved_distinct.as_slice();
     let ctx = super::boxes::AddContext {
         anchors,
         distinct_from,
@@ -1024,6 +1051,7 @@ pub(crate) async fn file_decision(
         ..super::boxes::AddContext::default()
     };
     let mut created = super::boxes::file_entry_in(door, box_key, entry, &ctx).await?;
+    super::boxes::append_understood(&mut created, &distinct_understood);
     if !hashed.is_empty() {
         // The key, or the id of a document no key addresses: the derived path leaves `id` out
         // where the key addresses the document (E4c-2).

@@ -1626,40 +1626,359 @@ pub struct PreparedRelationEdits {
     pub understood: Vec<String>,
 }
 
-fn unwrap_target_token(
+/// Result of resolving an address-qualified target token (such as `<box>/<collection>/<key>` or
+/// `<box>/<collection>/<key>:TOKEN`) against the repository's collections and KG documents.
+enum QualifiedTarget {
+    /// Target is not address-qualified (0 slashes, 1 slash when `allow_leaf_prefix` is false, or
+    /// tail is not a valid document key, e.g. a source file path like `src/main.rs`).
+    NotAddressQualified,
+    /// Unambiguously matched an existing unique-key entry in the named collection; `normalized` is
+    /// the bare key (or `key:TOKEN`).
+    Resolved { normalized: String },
+    /// The entry `<key>` exists, but in `actual_collection` rather than `given_prefix`.
+    WrongCollection {
+        given_prefix: String,
+        key: String,
+        actual_collection: String,
+    },
+    /// `given_prefix` is a known collection in this repository and `key` has valid key syntax,
+    /// but no entry with that key exists in `given_prefix`.
+    MissingInCollection { given_prefix: String, key: String },
+    /// `given_prefix` has collection-address syntax and `key` has valid key syntax, but no
+    /// collection with address `given_prefix` exists in this repository.
+    UnknownCollection { given_prefix: String, key: String },
+}
+
+fn resolve_qualified_target(
+    root: &Path,
+    kg: &KgInput,
+    siblings: &[super::overlay::OverlayDecision],
+    bare: &str,
+    allow_leaf_prefix: bool,
+) -> QualifiedTarget {
+    let Some((prefix, tail)) = bare.rsplit_once('/') else {
+        return QualifiedTarget::NotAddressQualified;
+    };
+    let multi_slash = prefix.contains('/');
+    if !multi_slash && !allow_leaf_prefix {
+        return QualifiedTarget::NotAddressQualified;
+    }
+    let key_str = match parse_cite_target(tail) {
+        Reference::File { repo: None, key } => key.as_str().to_owned(),
+        Reference::Entry {
+            repo: None, key, ..
+        } if !allow_leaf_prefix => key.as_str().to_owned(),
+        _ => return QualifiedTarget::NotAddressQualified,
+    };
+
+    let actual_collection = kg
+        .docs
+        .iter()
+        .find(|d| d.has_key && d.key == key_str)
+        .and_then(|d| d.collection.clone())
+        .or_else(|| {
+            siblings
+                .iter()
+                .find(|s| s.entry_key == key_str)
+                .map(|s| s.box_key.clone())
+        });
+
+    let mut known_collections: BTreeSet<String> = collection_addresses(root)
+        .into_iter()
+        .map(|a| a.to_string())
+        .collect();
+    for d in &kg.docs {
+        if let Some(c) = &d.collection {
+            known_collections.insert(c.clone());
+        }
+    }
+    for s in siblings {
+        known_collections.insert(s.box_key.clone());
+    }
+
+    let matched_collection = if multi_slash {
+        known_collections
+            .contains(prefix)
+            .then(|| prefix.to_owned())
+    } else {
+        crate::librarian::lifecycle::collection::resolve(root, prefix)
+            .ok()
+            .map(|a| a.to_string())
+            .or_else(|| {
+                let hits: BTreeSet<&String> = known_collections
+                    .iter()
+                    .filter(|c| c.rsplit('/').next() == Some(prefix))
+                    .collect();
+                (hits.len() == 1).then(|| (*hits.iter().next().unwrap()).clone())
+            })
+    };
+
+    if let Some(resolved_coll) = matched_collection {
+        return match actual_collection {
+            Some(actual) if actual == resolved_coll => QualifiedTarget::Resolved {
+                normalized: tail.to_owned(),
+            },
+            Some(actual) => QualifiedTarget::WrongCollection {
+                given_prefix: prefix.to_owned(),
+                key: key_str,
+                actual_collection: actual,
+            },
+            None => QualifiedTarget::MissingInCollection {
+                given_prefix: resolved_coll,
+                key: key_str,
+            },
+        };
+    }
+
+    let is_address_shaped = if multi_slash {
+        matches!(
+            crate::librarian::lifecycle::address::parse_target(prefix),
+            Ok(crate::librarian::lifecycle::address::Target::Address(_))
+        )
+    } else {
+        Key::parse(prefix).is_ok()
+    };
+    if let Some(actual) = actual_collection {
+        if is_address_shaped {
+            return QualifiedTarget::WrongCollection {
+                given_prefix: prefix.to_owned(),
+                key: key_str,
+                actual_collection: actual,
+            };
+        }
+    }
+    if is_address_shaped {
+        QualifiedTarget::UnknownCollection {
+            given_prefix: prefix.to_owned(),
+            key: key_str,
+        }
+    } else {
+        QualifiedTarget::NotAddressQualified
+    }
+}
+
+struct TargetResolutionError {
+    expected: String,
+    remedy: String,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn resolve_relation_target(
+    root: &Path,
+    kg: &KgInput,
+    siblings: &[super::overlay::OverlayDecision],
+    box_address: &str,
     raw: &str,
     rel: &str,
     understood: &mut Vec<String>,
     allow_malformed: bool,
-) -> Result<(String, String), String> {
+) -> Result<(String, String), TargetResolutionError> {
     let trimmed = raw.trim();
-    let bare = match trimmed
+    let (inner, had_brackets) = match trimmed
         .strip_prefix("[[")
         .and_then(|rest| rest.strip_suffix("]]"))
     {
-        Some(inner) => {
-            let note = format!("{rel}: {trimmed} read as {inner}");
+        Some(inner) => (inner.trim(), true),
+        None => (trimmed, false),
+    };
+    if inner.is_empty() || inner.chars().any(char::is_whitespace) || inner.contains(['[', ']']) {
+        return Err(TargetResolutionError {
+            expected: format!("valid target key for `{rel}` (invalid relation target {raw:?})"),
+            remedy: format!(
+                "pass a bare entry key (lowercase letters, digits, hyphens), or run `codescout box {box_address} list`"
+            ),
+        });
+    }
+
+    match resolve_qualified_target(root, kg, siblings, inner, false) {
+        QualifiedTarget::Resolved { normalized } => {
+            let note = format!("{rel}: {trimmed} read as {normalized}");
             if !understood.contains(&note) {
                 understood.push(note);
             }
-            inner.trim()
+            return Ok((normalized.clone(), format!("[[{normalized}]]")));
         }
-        None => trimmed,
-    };
-    if bare.is_empty() || bare.chars().any(char::is_whitespace) || bare.contains(['[', ']']) {
-        return Err(format!("invalid relation target {raw:?}"));
+        QualifiedTarget::WrongCollection {
+            given_prefix,
+            key,
+            actual_collection,
+        } if !allow_malformed => {
+            return Err(TargetResolutionError {
+                expected: format!(
+                    "valid target key for `{rel}` (target {inner:?} names collection `{given_prefix}`, but `{key}` lives in `{actual_collection}`)"
+                ),
+                remedy: format!(
+                    "drop the address prefix and pass the bare key `{key}` (or run `codescout box {given_prefix} list`)"
+                ),
+            });
+        }
+        QualifiedTarget::MissingInCollection { given_prefix, key } if !allow_malformed => {
+            return Err(TargetResolutionError {
+                expected: format!(
+                    "relation `{rel}` target `{key}` to resolve (no entry in `{given_prefix}` has this key)"
+                ),
+                remedy: format!(
+                    "pass the bare entry key (drop `{given_prefix}/`); run `codescout box {given_prefix} list`"
+                ),
+            });
+        }
+        QualifiedTarget::UnknownCollection { given_prefix, key } if !allow_malformed => {
+            return Err(TargetResolutionError {
+                expected: format!(
+                    "valid target key for `{rel}` (target {inner:?} is not a valid document key; no collection `{given_prefix}` exists)"
+                ),
+                remedy: format!(
+                    "drop the `{given_prefix}/` address prefix and pass the bare entry key (e.g. `{key}`), or run `codescout box {box_address} list`"
+                ),
+            });
+        }
+        _ => {}
     }
-    match parse_cite_target(bare) {
+
+    match parse_cite_target(inner) {
         Reference::File { .. } | Reference::Entry { .. } => {
-            Ok((bare.to_owned(), format!("[[{bare}]]")))
+            if had_brackets {
+                let note = format!("{rel}: {trimmed} read as {inner}");
+                if !understood.contains(&note) {
+                    understood.push(note);
+                }
+            }
+            Ok((inner.to_owned(), format!("[[{inner}]]")))
         }
         Reference::Malformed { .. } if allow_malformed => {
-            Ok((bare.to_owned(), format!("[[{bare}]]")))
+            if had_brackets {
+                let note = format!("{rel}: {trimmed} read as {inner}");
+                if !understood.contains(&note) {
+                    understood.push(note);
+                }
+            }
+            Ok((inner.to_owned(), format!("[[{inner}]]")))
         }
         Reference::Bare { .. } | Reference::Malformed { .. } => {
-            Err(format!("target {bare:?} is not a valid document key"))
+            let remedy = if inner.contains('/') {
+                format!(
+                    "pass a bare entry key (drop any path or `<box>/<collection>/` prefix), or run `codescout box {box_address} list`"
+                )
+            } else {
+                format!(
+                    "pass a bare document key (lowercase letters, digits, hyphens), or run `codescout box {box_address} list`"
+                )
+            };
+            Err(TargetResolutionError {
+                expected: format!(
+                    "valid target key for `{rel}` (target {inner:?} is not a valid document key)"
+                ),
+                remedy,
+            })
         }
     }
+}
+
+/// Resolve `--distinct-from` / JSON `"distinct_from"` target tokens against the repository KG
+/// and active sibling-worktree decisions.
+///
+/// Bare keys pass through untouched with no KG load. Tokens containing `/` are resolved as
+/// `<box>/<collection>/<key>` (or unambiguous `<collection>/<key>`): valid entries normalize to
+/// the bare key with a one-line `understood` note, while wrong-collection or unknown-address
+/// targets are refused honestly with a [`crate::error::RecoverableError`].
+pub fn resolve_distinct_from_targets(
+    root: &Path,
+    raw_targets: &[String],
+    overlay_ctx: Option<&super::overlay::OverlayContext>,
+) -> Result<(Vec<String>, Vec<String>), crate::error::RecoverableError> {
+    if raw_targets.is_empty() {
+        return Ok((Vec::new(), Vec::new()));
+    }
+    fn strip(raw: &str) -> (&str, &str) {
+        let trimmed = raw.trim();
+        let inner = trimmed
+            .strip_prefix("[[")
+            .and_then(|r| r.strip_suffix("]]"))
+            .map(str::trim)
+            .unwrap_or(trimmed);
+        (trimmed, inner)
+    }
+    let needs_kg = raw_targets.iter().any(|raw| strip(raw).1.contains('/'));
+    let (kg_opt, siblings) = if needs_kg {
+        let default_overlay;
+        let eff_overlay = match overlay_ctx {
+            Some(ctx) => ctx,
+            None => {
+                default_overlay = super::overlay::OverlayContext::from_env();
+                &default_overlay
+            }
+        };
+        let siblings = super::overlay::active_sibling_decisions_readonly(root, eff_overlay);
+        (Some(load_kg_input(root)), siblings)
+    } else {
+        (None, Vec::new())
+    };
+
+    let mut resolved = Vec::with_capacity(raw_targets.len());
+    let mut understood = Vec::new();
+    for raw in raw_targets {
+        let (trimmed, inner) = strip(raw);
+        if inner.is_empty() {
+            continue;
+        }
+        if !inner.contains('/') {
+            if !resolved.iter().any(|k| k == inner) {
+                resolved.push(inner.to_owned());
+            }
+            continue;
+        }
+        let kg = kg_opt
+            .as_ref()
+            .expect("kg loaded whenever any distinct_from target contains '/'");
+        match resolve_qualified_target(root, kg, &siblings, inner, true) {
+            QualifiedTarget::Resolved { normalized } => {
+                if !resolved.iter().any(|k| k == &normalized) {
+                    resolved.push(normalized.clone());
+                }
+                let note = format!("distinct_from: {trimmed} read as {normalized}");
+                if !understood.contains(&note) {
+                    understood.push(note);
+                }
+            }
+            QualifiedTarget::WrongCollection {
+                given_prefix,
+                key,
+                actual_collection,
+            } => {
+                return Err(crate::error::RecoverableError::with_hint(
+                    format!(
+                        "`--distinct-from {trimmed}` names collection `{given_prefix}`, but `{key}` lives in `{actual_collection}`"
+                    ),
+                    format!(
+                        "drop the address prefix and pass `--distinct-from {key}` (or `--distinct-from {actual_collection}/{key}`)"
+                    ),
+                ));
+            }
+            QualifiedTarget::MissingInCollection { given_prefix, key } => {
+                return Err(crate::error::RecoverableError::with_hint(
+                    format!("`--distinct-from {trimmed}`: no entry in `{given_prefix}` has key `{key}`"),
+                    format!(
+                        "pass the bare entry key of the overlapping entry (check `codescout box {given_prefix} list`)"
+                    ),
+                ));
+            }
+            QualifiedTarget::UnknownCollection { given_prefix, key } => {
+                return Err(crate::error::RecoverableError::with_hint(
+                    format!("`--distinct-from {trimmed}`: no collection `{given_prefix}` exists"),
+                    format!(
+                        "drop `{given_prefix}/` and pass the bare entry key `--distinct-from {key}`"
+                    ),
+                ));
+            }
+            QualifiedTarget::NotAddressQualified => {
+                return Err(crate::error::RecoverableError::with_hint(
+                    format!("`--distinct-from {trimmed}` is not a valid entry key"),
+                    "pass the bare entry key (without file extensions or paths)",
+                ));
+            }
+        }
+    }
+    Ok((resolved, understood))
 }
 
 pub fn candidate_removal_labels(target_rel: &str, target_label: &str) -> Vec<String> {
@@ -1734,6 +2053,17 @@ pub fn validate_and_apply_relations_on_add(
         return Ok((body.to_owned(), Vec::new()));
     }
 
+    let mut kg = load_kg_input(root);
+    let default_overlay;
+    let eff_overlay = match overlay_ctx {
+        Some(ctx) => ctx,
+        None => {
+            default_overlay = super::overlay::OverlayContext::from_env();
+            &default_overlay
+        }
+    };
+    let siblings = super::overlay::active_sibling_decisions_readonly(root, eff_overlay);
+
     let mut prepared = PreparedRelationEdits::default();
     let mut added_pairs: Vec<(String, String, String)> = Vec::new();
     for (raw_rel, raw_target) in rel_adds {
@@ -1758,13 +2088,17 @@ pub fn validate_and_apply_relations_on_add(
                 prepared.understood.push(note);
             }
         }
-        let (bare, form) = unwrap_target_token(
+        let (bare, form) = resolve_relation_target(
+            root,
+            &kg,
+            &siblings,
+            box_address,
             raw_target,
             &resolved.target_rel,
             &mut prepared.understood,
             false,
         )
-        .map_err(|why| {
+        .map_err(|err| {
             Box::new(FailureWitness::new(
                 "graph.broken_relation_target",
                 subject_label.to_owned(),
@@ -1772,8 +2106,8 @@ pub fn validate_and_apply_relations_on_add(
                     subject_label.to_owned(),
                     format!("{} -> {raw_target}", resolved.target_rel),
                 ],
-                format!("valid target key for `{}` ({why})", resolved.target_rel),
-                format!("codescout box {box_address} list"),
+                err.expected,
+                err.remedy,
             ))
         })?;
         prepared.adds.push((resolved.target_label.clone(), form));
@@ -1790,7 +2124,6 @@ pub fn validate_and_apply_relations_on_add(
         ))
     })?;
 
-    let mut kg = load_kg_input(root);
     let sim_key = "__new_entry__".to_owned();
     check_simulated_kg(
         root,
@@ -1974,6 +2307,17 @@ pub fn validate_and_prepare_relations_on_edit(
         return Ok(PreparedRelationEdits::default());
     }
 
+    let mut kg = load_kg_input(root);
+    let default_overlay;
+    let eff_overlay = match overlay_ctx {
+        Some(ctx) => ctx,
+        None => {
+            default_overlay = super::overlay::OverlayContext::from_env();
+            &default_overlay
+        }
+    };
+    let siblings = super::overlay::active_sibling_decisions_readonly(root, eff_overlay);
+
     let mut prepared = PreparedRelationEdits::default();
     let mut added_pairs: Vec<(String, String, String)> = Vec::new();
 
@@ -1999,13 +2343,17 @@ pub fn validate_and_prepare_relations_on_edit(
                 prepared.understood.push(note);
             }
         }
-        let (_, form) = unwrap_target_token(
+        let (_, form) = resolve_relation_target(
+            root,
+            &kg,
+            &siblings,
+            box_address,
             raw_target,
             &resolved.target_rel,
             &mut prepared.understood,
             true,
         )
-        .map_err(|why| {
+        .map_err(|err| {
             Box::new(FailureWitness::new(
                 "graph.broken_relation_target",
                 entry_key.to_owned(),
@@ -2013,7 +2361,7 @@ pub fn validate_and_prepare_relations_on_edit(
                     entry_key.to_owned(),
                     format!("{} -> {raw_target}", resolved.target_rel),
                 ],
-                format!("valid target key for `{}` ({why})", resolved.target_rel),
+                err.expected,
                 format!("codescout box {box_address} show {entry_key} --full"),
             ))
         })?;
@@ -2043,13 +2391,17 @@ pub fn validate_and_prepare_relations_on_edit(
                 prepared.understood.push(note);
             }
         }
-        let (bare, form) = unwrap_target_token(
+        let (bare, form) = resolve_relation_target(
+            root,
+            &kg,
+            &siblings,
+            box_address,
             raw_target,
             &resolved.target_rel,
             &mut prepared.understood,
             false,
         )
-        .map_err(|why| {
+        .map_err(|err| {
             Box::new(FailureWitness::new(
                 "graph.broken_relation_target",
                 entry_key.to_owned(),
@@ -2057,8 +2409,8 @@ pub fn validate_and_prepare_relations_on_edit(
                     entry_key.to_owned(),
                     format!("{} -> {raw_target}", resolved.target_rel),
                 ],
-                format!("valid target key for `{}` ({why})", resolved.target_rel),
-                format!("codescout box {box_address} list"),
+                err.expected,
+                err.remedy,
             ))
         })?;
         prepared.adds.push((resolved.target_label.clone(), form));
@@ -2086,7 +2438,6 @@ pub fn validate_and_prepare_relations_on_edit(
         ))
     })?;
 
-    let mut kg = load_kg_input(root);
     let baseline = evaluate_kg(&kg).witnesses;
     check_simulated_kg(
         root,
@@ -2851,6 +3202,307 @@ mod tests {
             !derived_catalog_in(&wt_root).exists()
                 && !wt_root.join(".codescout/.build-lock").exists(),
             "load_kg_input_readonly must never create derived.db or .build-lock"
+        );
+    }
+
+    #[test]
+    fn address_qualified_relation_targets_resolve_when_unambiguous_and_refuse_with_remedy_otherwise(
+    ) {
+        let tasks_readme = "---\ntitle: Tasks\nlifetime: ledger\nentry_kinds: [task]\n\
+            statuses: {open: open, done: terminal}\ninitial_status: open\n---\nTasks.\n";
+        let refs_readme = "---\ntitle: Refs\nlifetime: ledger\nentry_kinds: [item]\n\
+            statuses: {open: open, done: terminal}\ninitial_status: open\n---\nRefs.\n";
+        let entry_b =
+            "---\nentry_kind: task\ntitle: Entry B\nstatus: open\nstatus_since: 2026-12-01\n\
+            created: 2026-12-01\n---\nTask B.\n";
+        let ref_1 = "---\nentry_kind: item\ntitle: Ref 1\nstatus: open\nstatus_since: 2026-12-01\n\
+            created: 2026-12-01\n---\nRef one.\n";
+        let (_tmp, _main_root, wt_root, _proj) = linked_worktree(&[
+            ("src/lib.rs", "pub fn init() {}\n"),
+            ("docs/guide.md", "# Guide\n"),
+            ("docs/boxes/w/tasks/readme.md", tasks_readme),
+            ("docs/boxes/w/tasks/entry-b.md", entry_b),
+            ("docs/boxes/w/refs/readme.md", refs_readme),
+            ("docs/boxes/w/refs/ref-1.md", ref_1),
+        ]);
+        let schema = readme_schema(
+            &wt_root,
+            &crate::librarian::lifecycle::collection::resolve(&wt_root, "w/tasks").unwrap(),
+        )
+        .unwrap();
+
+        // 1. Valid `<box>/<collection>/<key>` normalizes to bare `<key>` with an `understood` note.
+        let (body_ok, understood_ok) = validate_and_apply_relations_on_add(
+            &wt_root,
+            "w/tasks",
+            &schema,
+            "New task",
+            "task",
+            "open",
+            "Body.\n",
+            &[("relates_to".to_owned(), "w/refs/ref-1".to_owned())],
+            None,
+        )
+        .expect("unambiguous <box>/<collection>/<key> must resolve to bare key");
+        assert!(
+            body_ok.contains("**Relates to:** [[ref-1]]"),
+            "must splice bare [[ref-1]]:\n{body_ok}"
+        );
+        assert_eq!(
+            understood_ok,
+            vec!["relates_to: w/refs/ref-1 read as ref-1".to_owned()]
+        );
+
+        // 2. Bracketed `[[<box>/<collection>/<key>]]` also normalizes with a single clean note.
+        let (body_br, understood_br) = validate_and_apply_relations_on_add(
+            &wt_root,
+            "w/tasks",
+            &schema,
+            "New task",
+            "task",
+            "open",
+            "Body.\n",
+            &[("relates_to".to_owned(), "[[w/refs/ref-1]]".to_owned())],
+            None,
+        )
+        .expect("bracketed <box>/<collection>/<key> must resolve to bare key");
+        assert!(body_br.contains("**Relates to:** [[ref-1]]"), "{body_br}");
+        assert_eq!(
+            understood_br,
+            vec!["relates_to: [[w/refs/ref-1]] read as ref-1".to_owned()]
+        );
+
+        // 3. Wrong collection prefix (`w/tasks/ref-1` when `ref-1` lives in `w/refs`) MUST refuse
+        //    honestly (never silently link the entry from the wrong collection) and say to drop the prefix.
+        let wrong_coll = validate_and_apply_relations_on_add(
+            &wt_root,
+            "w/tasks",
+            &schema,
+            "New task",
+            "task",
+            "open",
+            "Body.\n",
+            &[("relates_to".to_owned(), "w/tasks/ref-1".to_owned())],
+            None,
+        )
+        .expect_err("wrong collection address must be refused");
+        assert_eq!(wrong_coll.rule, "graph.broken_relation_target");
+        assert!(
+            wrong_coll.expected.contains("w/tasks") && wrong_coll.expected.contains("w/refs"),
+            "expected must name both collections: {wrong_coll:?}"
+        );
+        assert!(
+            wrong_coll.remedy.contains("ref-1") && wrong_coll.remedy.contains("drop"),
+            "remedy must explain dropping the address prefix: {wrong_coll:?}"
+        );
+
+        // 4. Missing key in an existing collection (`w/refs/no-such-key`) refuses with an actionable remedy.
+        let missing_in_coll = validate_and_apply_relations_on_add(
+            &wt_root,
+            "w/tasks",
+            &schema,
+            "New task",
+            "task",
+            "open",
+            "Body.\n",
+            &[("relates_to".to_owned(), "w/refs/no-such-key".to_owned())],
+            None,
+        )
+        .expect_err("missing key in real collection must refuse");
+        assert_eq!(missing_in_coll.rule, "graph.broken_relation_target");
+        assert!(
+            missing_in_coll.remedy.contains("w/refs/")
+                && missing_in_coll.remedy.contains("codescout box w/refs list"),
+            "remedy must tell user to drop `w/refs/` and list `w/refs`: {missing_in_coll:?}"
+        );
+
+        // 5. Unknown box/collection prefix (`fake/box/entry-b`) refuses (never silently strips an unknown box)
+        //    and tells the user to drop the prefix.
+        let unknown_coll = validate_and_apply_relations_on_add(
+            &wt_root,
+            "w/tasks",
+            &schema,
+            "New task",
+            "task",
+            "open",
+            "Body.\n",
+            &[("relates_to".to_owned(), "fake/box/ghost-key".to_owned())],
+            None,
+        )
+        .expect_err("unknown collection prefix must refuse");
+        assert!(
+            unknown_coll.remedy.contains("drop") && unknown_coll.remedy.contains("fake/box/"),
+            "remedy must mention dropping `fake/box/`: {unknown_coll:?}"
+        );
+
+        // 6. Real source/doc file paths (`src/lib.rs`, `docs/guide.md`, `docs/boxes/w/refs/ref-1.md`)
+        //    MUST be refused (never silently converted into entry keys) with a clear bare-key remedy.
+        for file_path in ["src/lib.rs", "docs/guide.md", "docs/boxes/w/refs/ref-1.md"] {
+            let err = validate_and_apply_relations_on_add(
+                &wt_root,
+                "w/tasks",
+                &schema,
+                "New task",
+                "task",
+                "open",
+                "Body.\n",
+                &[("relates_to".to_owned(), file_path.to_owned())],
+                None,
+            )
+            .expect_err(&format!("{file_path} must be refused"));
+            assert_eq!(err.rule, "graph.broken_relation_target");
+            assert!(
+                err.remedy.contains("bare") && err.remedy.contains("drop"),
+                "remedy for file path {file_path} must explain passing a bare key: {err:?}"
+            );
+        }
+
+        // 7. 1-slash foreign cross-repo citation (`other-repo/ext-doc`) still passes untouched.
+        let (body_xrepo, understood_xrepo) = validate_and_apply_relations_on_add(
+            &wt_root,
+            "w/tasks",
+            &schema,
+            "New task",
+            "task",
+            "open",
+            "Body.\n",
+            &[("relates_to".to_owned(), "other-repo/ext-doc".to_owned())],
+            None,
+        )
+        .expect("foreign repo/key citation must remain accepted");
+        assert!(
+            body_xrepo.contains("**Relates to:** [[other-repo/ext-doc]]"),
+            "{body_xrepo}"
+        );
+        assert!(understood_xrepo.is_empty(), "{understood_xrepo:?}");
+
+        // 8. `validate_and_prepare_relations_on_edit` accepts `<box>/<collection>/<key>` for both
+        //    `--rel` and `--unrel`, while still letting `--unrel` remove a literal malformed token.
+        let prep = validate_and_prepare_relations_on_edit(
+            &wt_root,
+            "w/tasks",
+            &schema,
+            "entry-b",
+            "docs/boxes/w/tasks/entry-b.md",
+            "task",
+            "open",
+            "open",
+            None,
+            &[("relates_to".to_owned(), "w/refs/ref-1".to_owned())],
+            &[
+                ("depends_on".to_owned(), "w/refs/ref-1".to_owned()),
+                ("see_also".to_owned(), "broken/raw/link".to_owned()),
+            ],
+            None,
+            None,
+        )
+        .expect("edit --rel and --unrel must handle <box>/<collection>/<key> and malformed unrel");
+        assert_eq!(
+            prep.adds,
+            vec![("Relates to".to_owned(), "[[ref-1]]".to_owned())]
+        );
+        assert!(
+            prep.removes.iter().any(|(_, form)| form == "[[ref-1]]")
+                && prep
+                    .removes
+                    .iter()
+                    .any(|(_, form)| form == "[[broken/raw/link]]"),
+            "{:?}",
+            prep.removes
+        );
+        assert!(
+            prep.understood
+                .iter()
+                .any(|u| u == "relates_to: w/refs/ref-1 read as ref-1"),
+            "{:?}",
+            prep.understood
+        );
+    }
+
+    #[test]
+    fn resolve_distinct_from_targets_normalizes_qualified_keys_and_refuses_wrong_or_unknown() {
+        let tasks_readme = "---\ntitle: Tasks\nlifetime: ledger\nentry_kinds: [task]\n\
+            statuses: {open: open, done: terminal}\ninitial_status: open\n---\nTasks.\n";
+        let refs_readme = "---\ntitle: Refs\nlifetime: ledger\nentry_kinds: [item]\n\
+            statuses: {open: open, done: terminal}\ninitial_status: open\n---\nRefs.\n";
+        let entry_b =
+            "---\nentry_kind: task\ntitle: Entry B\nstatus: open\nstatus_since: 2026-12-01\n\
+            created: 2026-12-01\n---\nTask B.\n";
+        let ref_1 = "---\nentry_kind: item\ntitle: Ref 1\nstatus: open\nstatus_since: 2026-12-01\n\
+            created: 2026-12-01\n---\nRef one.\n";
+        let (_tmp, _main_root, wt_root, _proj) = linked_worktree(&[
+            ("docs/boxes/w/tasks/readme.md", tasks_readme),
+            ("docs/boxes/w/tasks/entry-b.md", entry_b),
+            ("docs/boxes/w/refs/readme.md", refs_readme),
+            ("docs/boxes/w/refs/ref-1.md", ref_1),
+        ]);
+
+        // Bare key passes through untouched with no notes.
+        let (bare, bare_notes) =
+            resolve_distinct_from_targets(&wt_root, &["ref-1".to_owned()], None).unwrap();
+        assert_eq!(bare, vec!["ref-1"]);
+        assert!(bare_notes.is_empty());
+
+        // `<box>/<collection>/<key>`, bracketed form, and unambiguous `<leaf>/<key>` normalize cleanly.
+        let (qual, qual_notes) = resolve_distinct_from_targets(
+            &wt_root,
+            &[
+                "w/refs/ref-1".to_owned(),
+                "[[w/tasks/entry-b]]".to_owned(),
+                "refs/ref-1".to_owned(),
+            ],
+            None,
+        )
+        .unwrap();
+        assert_eq!(qual, vec!["ref-1", "entry-b"]);
+        assert_eq!(
+            qual_notes,
+            vec![
+                "distinct_from: w/refs/ref-1 read as ref-1".to_owned(),
+                "distinct_from: [[w/tasks/entry-b]] read as entry-b".to_owned(),
+                "distinct_from: refs/ref-1 read as ref-1".to_owned(),
+            ]
+        );
+
+        // Wrong collection refuses honestly, naming both collections.
+        let wrong = resolve_distinct_from_targets(&wt_root, &["w/tasks/ref-1".to_owned()], None)
+            .expect_err("wrong collection must refuse");
+        assert!(
+            wrong.message.contains("w/tasks") && wrong.message.contains("w/refs"),
+            "{wrong:?}"
+        );
+        assert!(
+            wrong
+                .guidance
+                .as_ref()
+                .is_some_and(|g| g.text().contains("--distinct-from ref-1")),
+            "{wrong:?}"
+        );
+
+        // Missing key in real collection refuses with actionable hint.
+        let missing =
+            resolve_distinct_from_targets(&wt_root, &["w/refs/no-such-key".to_owned()], None)
+                .expect_err("missing key in collection must refuse");
+        assert!(missing.message.contains("w/refs"), "{missing:?}");
+
+        // Unknown collection refuses with actionable hint.
+        let unknown = resolve_distinct_from_targets(&wt_root, &["fake/box/ghost".to_owned()], None)
+            .expect_err("unknown collection must refuse");
+        assert!(
+            unknown.message.contains("fake/box")
+                && unknown
+                    .guidance
+                    .as_ref()
+                    .is_some_and(|g| g.text().contains("--distinct-from ghost")),
+            "{unknown:?}"
+        );
+
+        // File path refuses cleanly.
+        let file_err = resolve_distinct_from_targets(&wt_root, &["src/lib.rs".to_owned()], None)
+            .expect_err("file path must refuse");
+        assert!(
+            file_err.message.contains("not a valid entry key"),
+            "{file_err:?}"
         );
     }
 }
