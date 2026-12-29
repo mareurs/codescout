@@ -115,7 +115,8 @@ pub(crate) fn take(dir: &Path, id: &str, me: &Path) -> Option<PathBuf> {
         }
     }
     write_record(&path, id, me);
-    // Two writers can both have found no owner: the last record counts, for both.
+    // Another writer can have found no owner too, and its record can be the last one. This does not
+    // see a record that comes later still; the next call does.
     recorded_owner(dir, id).filter(|owner| owner != me)
 }
 

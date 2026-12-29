@@ -1813,7 +1813,12 @@ impl Tool for Memory {
                 // page shows (silent-cap family — see
                 // docs/issues/archive/2026-07-10-silent-cap-missing-overflow-signals-audit.md).
                 let mut hits = store.search(&query_vec, limit + 1, bucket_filter).await?;
-                let split_note = store.split_note().await?;
+                let dirs = resolve_memory_dirs(&input, ctx).await.ok();
+                let topics = dirs
+                    .map(|dirs| crate::memory::MemoryStore::from_dir_readonly(dirs.primary))
+                    .and_then(|files| files.list().ok())
+                    .unwrap_or_default();
+                let split_note = store.split_note(&topics).await.ok().flatten();
                 let has_more = hits.len() > limit;
                 hits.truncate(limit);
 

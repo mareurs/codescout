@@ -212,16 +212,40 @@ async fn a_project_with_nothing_to_copy_gets_no_note() {
     assert!(answer.get("name_conflict").is_none(), "{answer}");
 }
 
+/// The topics of `b` were stored before `a` took the name. A read must not be empty without a reason.
+#[tokio::test]
+async fn a_project_whose_topics_are_under_the_old_key_is_told_so() {
+    let m = Machine::new();
+    m.write(&m.b, "gotchas", "text of b").await;
+    // The state that a codescout without owner records left behind.
+    std::fs::remove_dir_all(m.owners().memory).unwrap();
+    m.write(&m.a, "only-a", "text of a").await;
+
+    let (texts, answer) = m.recall(&m.b).await;
+    assert_eq!(texts, Vec::<String>::new());
+    let note = answer["name_conflict"].as_str().unwrap();
+    assert!(note.contains("1 topic(s)"), "{note}");
+
+    m.migrate(&m.b, false).await;
+    let (texts, answer) = m.recall(&m.b).await;
+    assert_eq!(texts, ["text of b"]);
+    assert!(answer.get("name_conflict").is_none(), "{answer}");
+}
+
 /// A migration, a delete and a forget change points, so each of them takes a free name.
 #[tokio::test]
 async fn every_call_that_changes_points_takes_the_name() {
-    let forget = json!({ "action": "forget", "id": uuid::Uuid::nil().to_string() });
+    let forget = |id: uuid::Uuid| json!({ "action": "forget", "id": id.to_string() });
+    let known = crate::retrieval::memory_payload::point_id_for(NAME, "system", "port");
     let delete = json!({ "action": "delete", "topic": "gotchas" });
-    for call in [None, Some(forget), Some(delete)] {
+    for call in [None, Some(forget(known)), Some(delete)] {
         let m = Machine::new();
         let topics = m.b.join(".codescout/memories");
         std::fs::create_dir_all(&topics).unwrap();
         std::fs::write(topics.join("gotchas.md"), "text of b").unwrap();
+        m.seed("system", "port", "8080", "0000000100").await;
+        // An id that names no point changes nothing.
+        m.call(&m.a, forget(uuid::Uuid::nil())).await;
         match &call {
             None => drop(m.migrate(&m.b, false).await),
             // The delete can miss the file, which lies in the member's own directory.

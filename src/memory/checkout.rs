@@ -401,9 +401,20 @@ impl CheckoutMemory {
         Ok(in_main.then(|| layer.key.clone()))
     }
 
+    /// The topics that this checkout's store holds under `key`.
+    async fn titles(&self, key: &str) -> Result<HashSet<String>> {
+        let filter = MemoryFilter {
+            bucket: Some(TOPIC_BUCKET.into()),
+            ..Default::default()
+        };
+        let hits = self.own.store.list(key, filter).await?;
+        Ok(hits.into_iter().map(|h| h.memory.title).collect())
+    }
+
     /// What a reader must know after this project got a key of its own: which of its points are still
-    /// under the old one, and the command for each.
-    pub async fn split_note(&self) -> Result<Option<String>> {
+    /// under the old one, and the command for each. `topics` are the topics that have a file here: a
+    /// point under the old key with another title is the other project's.
+    pub async fn split_note(&self, topics: &[String]) -> Result<Option<String>> {
         let keys = &self.keys;
         let (base, name) = (keys.base(), &keys.name);
         let Some(holder) = keys.holder.as_ref().filter(|_| base != name) else {
@@ -415,27 +426,23 @@ impl CheckoutMemory {
         if facts > 0 {
             parts.push(format!(
                 "{facts} fact(s) remembered under `{name}` before are not copied, and some can be the \
-                 other project's: read `copied` of `codescout migrate-memories --in-place --dry-run \
-                 --project {}`, then run it without `--dry-run`.",
+                 other project's: read `copied` and `preferences_not_copied` of `codescout \
+                 migrate-memories --in-place --dry-run --project {}`, then run it without \
+                 `--dry-run` and forget the wrong ones.",
                 holder.dir.display()
             ));
         }
-        if keys.main.is_some() {
-            let topics = || MemoryFilter {
-                bucket: Some(TOPIC_BUCKET.into()),
-                ..Default::default()
-            };
-            let old = format!("{name}{}", &keys.own[base.len()..]);
-            let store = &self.own.store;
-            if store.list(&keys.own, topics()).await?.is_empty()
-                && !store.list(&old, topics()).await?.is_empty()
-            {
-                parts.push(format!(
-                    "The topics of this worktree are still under `{old}`: `codescout \
-                     migrate-memories --in-place --project {}` stores them again from their files.",
-                    holder.here.display()
-                ));
-            }
+        let old = format!("{name}{}", &keys.own[base.len()..]);
+        let filed = self.titles(&old).await?;
+        let own = self.titles(&keys.own).await?;
+        let left = |topic: &&String| filed.contains(*topic) && !own.contains(*topic);
+        let left = topics.iter().filter(left).count();
+        if left > 0 {
+            parts.push(format!(
+                "{left} topic(s) are still under `{old}`: `codescout migrate-memories --in-place \
+                 --project {}` stores them again from their files.",
+                holder.here.display()
+            ));
         }
         if parts.is_empty() {
             return Ok(None);
@@ -451,7 +458,6 @@ impl CheckoutMemory {
     /// Delete the point `id`. In a worktree, main's remembered facts can be forgotten and
     /// main's topics cannot. The point of another project is left alone.
     pub async fn forget(&self, id: Uuid) -> Result<()> {
-        self.keys.claim()?;
         // Find the point first: the Qdrant store deletes by id alone, whatever key it is given.
         let own = self
             .own
@@ -459,6 +465,7 @@ impl CheckoutMemory {
             .list(&self.own.key, MemoryFilter::default())
             .await?;
         if own.iter().any(|h| h.id == id) {
+            self.keys.claim()?;
             return self.own.store.delete(&self.own.key, id).await;
         }
         let Some(main) = &self.main else {
@@ -477,7 +484,10 @@ impl CheckoutMemory {
                 )
                 .into())
             }
-            Some(_) => main.store.delete(&main.key, id).await,
+            Some(_) => {
+                self.keys.claim()?;
+                main.store.delete(&main.key, id).await
+            }
             None => Ok(()),
         }
     }
@@ -650,22 +660,29 @@ mod tests {
         keys_of(&main).claim().unwrap();
         keys_of(&main).set_copied();
         let store = Arc::new(InMemorySemanticMemoryStore::new());
-        let old = point("proj@wtname", "t", "branch text");
-        store.upsert(&old, &[1.0]).await.unwrap();
+        for title in ["t", "u", "no-file"] {
+            let old = point("proj@wtname", title, "branch text");
+            store.upsert(&old, &[1.0]).await.unwrap();
+        }
+        let files = ["t".to_string(), "u".to_string()];
         let view =
             |root: &Path| CheckoutMemory::new(keys_of(root), store.clone(), Some(store.clone()));
 
-        assert_eq!(view(&main).split_note().await.unwrap(), None);
-        let note = view(&wt).split_note().await.unwrap().unwrap();
+        assert_eq!(view(&main).split_note(&files).await.unwrap(), None);
+        let note = view(&wt).split_note(&files).await.unwrap().unwrap();
+        assert!(note.contains("2 topic(s)"), "{note}");
         let path = canonical(&wt);
         assert!(
             note.contains(&format!("--project {}`", path.display())),
             "{note}"
         );
 
-        let new = point(&keys_of(&wt).own, "t", "branch text");
-        store.upsert(&new, &[1.0]).await.unwrap();
-        assert_eq!(view(&wt).split_note().await.unwrap(), None);
+        for (title, left) in [("t", true), ("u", false)] {
+            let new = point(&keys_of(&wt).own, title, "branch text");
+            store.upsert(&new, &[1.0]).await.unwrap();
+            let note = view(&wt).split_note(&files).await.unwrap();
+            assert_eq!(note.is_some(), left, "after {title}: {note:?}");
+        }
     }
 
     /// Two checkouts read the free name, and one writes first: the other must not write there too.

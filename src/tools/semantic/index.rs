@@ -627,7 +627,7 @@ impl crate::tools::Tool for IndexVerify {
                         );
                     }
                 }
-                let split_note = store.split_note().await.ok().flatten();
+                let split_note = store.split_note(&topics).await.ok().flatten();
                 match crate::memory::verify_memory_coverage(
                     &topics,
                     &store,
