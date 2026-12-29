@@ -153,7 +153,7 @@ fn build_query_filter(
         let is_document = Condition::matches("language", DOCUMENT_LANGUAGE.to_string());
         must_not.push(if wanted {
             // "Not a non-document", because `language` has no payload index: as a `must`, the same
-            // condition took the sparse leg from 109 ms to 171 (2026-12-29, 152k chunks).
+            // condition took a sparse leg of 60 hits from 70 ms to 107 (2026-12-29, 152k chunks).
             Condition::from(Filter {
                 must_not: vec![is_document],
                 ..Default::default()
@@ -185,21 +185,13 @@ fn build_query_filter(
     }
 }
 
-/// How deep the dense leg of a hybrid query goes at least. The fused order depends on the depth of
-/// the legs: a hit that one leg returned gains when the other leg reaches it. So all pages whose
-/// window (`offset + limit`, twice for the overfetch) fits in this depth are cut from one ranking.
-/// 2026-12-29, 9 queries of 4 pages: 2 hits repeated and 2 lost without it, none with it, for
-/// about 10 ms more per call.
-// cap-class: NOT_A_CAP — a floor on the candidates of a ranking; it drops no result
-const FUSION_DEPTH: u64 = 100;
-
 /// Build the Qdrant `QueryPoints` request for `hybrid_query`.
 ///
 /// Extracted as a pure function so the outer fusion limit and dense-only tie
 /// margin are unit-testable without a live Qdrant:
 ///
-/// - **Hybrid RRF (`disable_sparse == false`)**: `dense_limit = max(limit, FUSION_DEPTH)` and
-///   `sparse_limit = ceil(dense_limit * max(bm25_boost, 0.1))`,
+/// - **Hybrid RRF (`disable_sparse == false`)**: keeps both prefetch limits
+///   unchanged (`dense_limit = limit`, `sparse_limit = ceil(limit * max(bm25_boost, 0.1))`),
 ///   and raises the outer fusion limit to `dense_limit + sparse_limit` — the full
 ///   fused union of both prefetch legs — so Qdrant never cuts an RRF tie group
 ///   before [`decode_query_hits`] sorts deterministically and truncates to `limit`.
@@ -228,8 +220,7 @@ fn build_query_points(
             .with_payload(true)
             .build()
     } else {
-        let dense_limit = dense_limit.max(FUSION_DEPTH);
-        let sparse_limit = ((dense_limit as f32) * bm25_boost.max(0.1)).ceil() as u64;
+        let sparse_limit = ((limit as f32) * bm25_boost.max(0.1)).ceil() as u64;
         // Request the entire fused union of both prefetch legs so Qdrant never
         // cuts an RRF tie group arbitrarily before Rust sorts and truncates.
         let outer_limit = dense_limit.saturating_add(sparse_limit);
@@ -2010,27 +2001,6 @@ mod tests {
     /// Pins that the hybrid RRF arm keeps prefetch limits unchanged while raising
     /// the outer fusion limit to `dense_limit + sparse_limit` so Qdrant returns
     /// the entire fused union and never cuts an RRF tie group before Rust sorts.
-    /// A leg that grew with the page would fuse another ranking for each `offset`.
-    #[test]
-    fn the_first_pages_fuse_legs_of_one_depth() {
-        let sparse = crate::retrieval::embedder::SparseVector {
-            indices: vec![1],
-            values: vec![1.0],
-        };
-        let legs = |limit: usize| {
-            let filter = build_query_filter("proj", None, ChunkKind::Any, &[]);
-            let query = build_query_points("c", filter, &[1.0], &sparse, limit, 3.0, false);
-            query
-                .prefetch
-                .iter()
-                .map(|leg| leg.limit)
-                .collect::<Vec<_>>()
-        };
-        // `limit` 5 at `offset` 0 and at `offset` 15, each with its overfetch of 2.
-        assert_eq!(legs(10), legs(40));
-        assert_eq!(legs(10), [Some(100), Some(300)]);
-    }
-
     #[test]
     fn build_query_points_raises_outer_limit_so_qdrant_does_not_cut_ties_before_sorting() {
         let sparse = crate::retrieval::embedder::SparseVector {
@@ -2039,22 +2009,22 @@ mod tests {
         };
         let filter = build_query_filter("proj", None, ChunkKind::Any, &[]);
 
-        // Hybrid arm: limit = 120, bm25_boost = 2.0 -> dense=120, sparse=240, outer=360.
+        // Hybrid arm: limit = 10, bm25_boost = 2.0 -> dense=10, sparse=20, outer=30.
         let hybrid = build_query_points(
             "code_chunks",
             filter.clone(),
             &[1.0, 0.0],
             &sparse,
-            120,
+            10,
             2.0,
             false,
         );
         assert_eq!(hybrid.prefetch.len(), 2);
-        assert_eq!(hybrid.prefetch[0].limit, Some(120));
-        assert_eq!(hybrid.prefetch[1].limit, Some(240));
+        assert_eq!(hybrid.prefetch[0].limit, Some(10));
+        assert_eq!(hybrid.prefetch[1].limit, Some(20));
         assert_eq!(
             hybrid.limit,
-            Some(360),
+            Some(30),
             "outer fusion limit must cover the full dense+sparse union so Qdrant cannot cut ties"
         );
 

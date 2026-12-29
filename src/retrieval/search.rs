@@ -145,8 +145,7 @@ fn document_places(limit: usize) -> usize {
 /// The first `n` places do not depend on `n`, so pages cut from the sequence neither repeat a hit
 /// nor lose one while the two rankings stay the same. Three things can change a ranking with the
 /// number of hits asked for:
-/// - rank fusion, past the first pages (`FUSION_DEPTH` in `qdrant.rs`): a hit that only one leg
-///   returned gains when the other leg reaches it;
+/// - rank fusion: a hit that only one leg returned gains when the other leg reaches it;
 /// - archived documents that fill every window of one page (`ARCHIVED_REFETCH_ROUNDS`): the wider
 ///   windows of the next page reach live documents that this page could not show;
 /// - a rerank: the next page hands more candidates to the cross-encoder.
