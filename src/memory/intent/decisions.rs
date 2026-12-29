@@ -28,7 +28,7 @@ use crate::error::RecoverableError;
 use crate::librarian::identity::key::Key;
 use crate::librarian::kg::repo_graph::RepoGraph;
 use crate::librarian::lifecycle::address::Address;
-use crate::librarian::lifecycle::anchor::{prepare, Anchor};
+use crate::librarian::lifecycle::anchor::{prepare, Anchor, PrepareError};
 use crate::librarian::lifecycle::collection::{load_collection_dir, resolve};
 use crate::librarian::lifecycle::entry::parse_entry;
 use crate::librarian::lifecycle::file_contract::PlannedFile;
@@ -61,18 +61,29 @@ fn reason_of(e: &anyhow::Error) -> String {
 }
 
 /// `targets` as anchors, hashed from the files as they are in `HEAD`. Refused, with no write made,
-/// at the first target that cannot be anchored (the refusal names it).
+/// at the first target that cannot be anchored (the refusal names it). `hint_for` supplies an
+/// optional hint matched to the specific [`PrepareError`].
 fn prepared(
     root: &std::path::Path,
     targets: &[String],
-    hint: impl Into<String>,
+    hint_for: impl FnOnce(&PrepareError) -> Option<String>,
 ) -> Result<Vec<Anchor>> {
-    prepare(root, targets).map_err(|e| refuse(e.to_string(), hint))
+    prepare(root, targets).map_err(|e| match hint_for(&e) {
+        Some(hint) => refuse(e.to_string(), hint),
+        None => RecoverableError::new(e.to_string()).into(),
+    })
 }
 
-/// The hint of an anchor that cannot be written.
+/// The hint of an anchor that cannot be written because the file is not committed as it is.
 const COMMIT_THE_TARGET: &str =
     "an anchor names a file that is committed as it is: commit the file first, then repeat the call";
+
+/// Attach [`COMMIT_THE_TARGET`] only when the refusal is about uncommitted git state
+/// (`Untracked` or `Differs`). When the file already equals `HEAD` (e.g. symbol/heading/segment
+/// not found or ambiguous), leave the commit hint out.
+fn commit_hint_if_needed(err: &PrepareError) -> Option<String> {
+    err.needs_commit().then(|| COMMIT_THE_TARGET.to_string())
+}
 
 /// That the box `key`, which declares `declared`, does not take entries of `kind`, or `None`.
 fn undeclared_kind(key: &str, declared: &Declared, kind: &str) -> Option<String> {
@@ -485,7 +496,7 @@ pub(crate) async fn box_supersede_tracked(
     if let Some(refusal) = unanchored(&declared, kind).filter(|_| !anchors.is_empty()) {
         return Err(refusal);
     }
-    let hashed = prepared(root, anchors, COMMIT_THE_TARGET)?;
+    let hashed = prepared(root, anchors, commit_hint_if_needed)?;
 
     let mut body = String::new();
     for old in &resolved {
@@ -793,19 +804,30 @@ pub(crate) async fn box_reaffirm_tracked(
     } else {
         (given.to_vec(), false)
     };
-    let hint = if stored {
-        // A file that was only edited needs a commit, so that is the first road; replacing the
-        // anchors is the road for a target that is gone or no longer wanted.
-        format!(
-            "commit the target, then repeat the call; or replace the stored anchors with those the \
-             entry should keep: codescout box {box_key} reaffirm {} --anchor <target>; a target is \
-             hashed from a file committed as it is",
-            at.key
-        )
-    } else {
-        COMMIT_THE_TARGET.to_string()
-    };
-    let hashed = prepared(root, &targets, hint)?;
+    let hashed = prepared(root, &targets, |err| {
+        if stored {
+            if err.needs_commit() {
+                // A file that was only edited needs a commit, so that is the first road; replacing
+                // the anchors is the road for a target that is gone or no longer wanted.
+                Some(format!(
+                    "commit the target, then repeat the call; or replace the stored anchors with \
+                     those the entry should keep: codescout box {box_key} reaffirm {} --anchor \
+                     <target>; a target is hashed from a file committed as it is",
+                    at.key
+                ))
+            } else {
+                // The file already equals HEAD (or is missing/unusable), so a commit changes
+                // nothing: point directly to replacing the stored anchors.
+                Some(format!(
+                    "replace the stored anchors with those the entry should keep: codescout box \
+                     {box_key} reaffirm {} --anchor <target>",
+                    at.key
+                ))
+            }
+        } else {
+            commit_hint_if_needed(err)
+        }
+    })?;
 
     let overlay_ctx_pre = super::boxes::door_overlay_ctx(door);
     if !targets.is_empty() {
@@ -1016,7 +1038,7 @@ pub(crate) async fn file_decision(
     if let Some(refusal) = unanchored(&declared, kind) {
         return Err(refusal);
     }
-    let hashed = prepared(door.root(), anchors, COMMIT_THE_TARGET)?;
+    let hashed = prepared(door.root(), anchors, commit_hint_if_needed)?;
     let ctx = super::boxes::AddContext {
         anchors,
         distinct_from,
@@ -2203,6 +2225,10 @@ mod tests {
             text.contains(ALPHA_TARGET) && text.contains(&repair),
             "{text}"
         );
+        assert!(
+            !text.contains("commit the target"),
+            "missing file should not suggest committing: {text}"
+        );
         assert_eq!(snapshot(&c.root), before);
 
         // A stored list that does not read: refused without `--anchor`, repaired with it.
@@ -2608,5 +2634,178 @@ mod tests {
         assert_eq!(filed["related"][0]["key"], json!(first), "{filed}");
         assert_eq!(filed["related"][0]["why"], json!("anchor"), "{filed}");
         assert_eq!(filed["anchors"], json!(1), "{filed}");
+    }
+
+    #[tokio::test]
+    async fn reaffirm_and_add_anchor_js_iife_and_omit_commit_hint_when_file_equals_head() {
+        let c = checkout();
+        let door = LibrarianDoor::new(&c.ctx).unwrap();
+        let (key, rel) = anchored(&door, "a", "Rely on alpha").await;
+
+        let iife_js = "(() => {\n    function helper() {\n        return 1;\n    }\n})();\n";
+        let two_helpers_js = "(function first() {\n    function helper() { return 1; }\n})();\n(function second() {\n    function helper() { return 2; }\n})();\n";
+        let note_md = "# Title\n\n## Present\n\n<!-- @seg present -->\nbody\n<!-- @end -->\n";
+        put(&c.root, "path/file.js", iife_js);
+        put(&c.root, "path/two.js", two_helpers_js);
+        put(&c.root, "docs/note.md", note_md);
+        commit_all(&c.root);
+
+        // 1. Committed JS file-level IIFE anchored via bare `#helper` succeeds and checks fresh.
+        box_reaffirm(
+            &door,
+            "a",
+            &key,
+            Some(&["path/file.js#helper".to_string()]),
+            None,
+        )
+        .await
+        .unwrap_or_else(|e| panic!("reaffirm bare IIFE helper: {e:#}"));
+        assert!(
+            frontmatter_of(&read(&c.root, &rel)).contains("path/file.js#helper sha256:"),
+            "{}",
+            read(&c.root, &rel)
+        );
+        assert_eq!(state_of(&c, &key), State::Fresh);
+
+        // 2. Anchoring via explicit `#<function>/helper` also succeeds, round-trips through YAML,
+        //    and checks fresh.
+        box_reaffirm(
+            &door,
+            "a",
+            &key,
+            Some(&["path/file.js#<function>/helper".to_string()]),
+            None,
+        )
+        .await
+        .unwrap_or_else(|e| panic!("reaffirm full IIFE name_path: {e:#}"));
+        assert!(
+            frontmatter_of(&read(&c.root, &rel)).contains("path/file.js#<function>/helper sha256:"),
+            "{}",
+            read(&c.root, &rel)
+        );
+        assert_eq!(state_of(&c, &key), State::Fresh);
+
+        // 3. Ambiguous bare name refuses cleanly, lists candidates, and has NO commit hint.
+        let err = box_reaffirm(
+            &door,
+            "a",
+            &key,
+            Some(&["path/two.js#helper".to_string()]),
+            None,
+        )
+        .await
+        .unwrap_err();
+        let rec = err
+            .downcast_ref::<RecoverableError>()
+            .expect("recoverable error");
+        assert!(
+            rec.message.contains("first/helper") && rec.message.contains("second/helper"),
+            "{}",
+            rec.message
+        );
+        assert!(
+            rec.guidance.is_none(),
+            "clean file should not get commit hint: {:?}",
+            rec.guidance
+        );
+
+        // 4. Non-existent symbol, missing heading, and missing segment on clean committed files
+        //    all refuse WITHOUT the `"commit the file first"` hint, in both `reaffirm --anchor`
+        //    and `add --anchor` (`file_decision`).
+        for (target, expected_msg) in [
+            ("path/file.js#does_not_exist", "not found"),
+            ("docs/note.md#Missing Heading", "not found"),
+            ("docs/note.md#@missing-seg", "not found"),
+        ] {
+            let err = box_reaffirm(&door, "a", &key, Some(&[target.to_string()]), None)
+                .await
+                .unwrap_err();
+            let rec = err
+                .downcast_ref::<RecoverableError>()
+                .expect("recoverable error");
+            assert!(
+                rec.message.contains(expected_msg),
+                "{target}: {}",
+                rec.message
+            );
+            assert!(
+                rec.guidance.is_none(),
+                "{target}: clean file should not get commit hint: {:?}",
+                rec.guidance
+            );
+
+            let entry = NewBoxEntry {
+                kind: Some("decision"),
+                ..new_entry("Clean missing target", "Body.\n")
+            };
+            let err = file_decision(&door, "a", &entry, &[target.to_string()], &[], &[])
+                .await
+                .unwrap_err();
+            let rec = err
+                .downcast_ref::<RecoverableError>()
+                .expect("recoverable error");
+            assert!(
+                rec.message.contains(expected_msg),
+                "add {target}: {}",
+                rec.message
+            );
+            assert!(
+                rec.guidance.is_none(),
+                "add {target}: clean file should not get commit hint: {:?}",
+                rec.guidance
+            );
+        }
+
+        // 5. Dirty / uncommitted file STILL gets the `"commit the file first"` hint.
+        put(
+            &c.root,
+            "path/file.js",
+            &iife_js.replace("return 1;", "return 2;"),
+        );
+        let err = box_reaffirm(
+            &door,
+            "a",
+            &key,
+            Some(&["path/file.js#helper".to_string()]),
+            None,
+        )
+        .await
+        .unwrap_err();
+        let rec = err
+            .downcast_ref::<RecoverableError>()
+            .expect("recoverable error");
+        assert!(rec.message.contains("differs from HEAD"), "{}", rec.message);
+        let hint = rec
+            .guidance
+            .as_ref()
+            .expect("dirty file must keep commit hint")
+            .text();
+        assert!(hint.contains("commit the file first"), "{hint}");
+
+        // 6. Untracked file STILL gets the `"commit the file first"` hint.
+        put(&c.root, "path/untracked.js", iife_js);
+        let err = box_reaffirm(
+            &door,
+            "a",
+            &key,
+            Some(&["path/untracked.js#helper".to_string()]),
+            None,
+        )
+        .await
+        .unwrap_err();
+        let rec = err
+            .downcast_ref::<RecoverableError>()
+            .expect("recoverable error");
+        assert!(
+            rec.message.contains("git does not track"),
+            "{}",
+            rec.message
+        );
+        let hint = rec
+            .guidance
+            .as_ref()
+            .expect("untracked file must keep commit hint")
+            .text();
+        assert!(hint.contains("commit the file first"), "{hint}");
     }
 }

@@ -6136,4 +6136,125 @@ mod tests {
             false
         ));
     }
+
+    #[tokio::test]
+    async fn reaffirm_and_add_anchor_cli_messages_for_iife_and_clean_vs_dirty_files() {
+        let readme = "---\nkind: collection\ntitle: Decisions\nlifetime: ledger\n\
+                      entry_kinds: [decision]\nanchored_kinds: [decision]\n\
+                      statuses: {open: open, done: terminal, superseded: terminal}\n\
+                      initial_status: open\n---\nDecisions.\n";
+        let entry = "---\nentry_kind: decision\ntitle: Keep helper\nstatus: open\n\
+                     status_since: 2026-11-01\ncreated: 2026-11-01\n\
+                     log:\n  - \"2026-11-01 open created me\"\n---\nBody.\n";
+        let iife_js = "(() => {\n    function helper() {\n        return 1;\n    }\n})();\n";
+        let two_js = "(function a() {\n    function helper() {}\n})();\n(function b() {\n    function helper() {}\n})();\n";
+        let (_tmp, root) = crate::librarian::derived::testkit::opted_in(&[
+            ("docs/boxes/d/readme.md", "---\nkind: box\ntitle: d\n---\n"),
+            ("docs/boxes/d/d/readme.md", readme),
+            ("docs/boxes/d/d/2026-11-01-keep-helper.md", entry),
+            ("path/file.js", iife_js),
+            ("path/two.js", two_js),
+        ]);
+
+        let run_box = |verb: &str, rest: &[&str]| {
+            let root = root.clone();
+            let mut args = args_of(Some("d"), Some(verb), rest, false);
+            args.project = Some(root.clone());
+            async move {
+                let session = Session::none();
+                let (args, _) = moved(args, &root);
+                write_run(&args, &root, &session).await.outcome
+            }
+        };
+
+        // 1. Clean JS file-level IIFE anchored via `#helper` succeeds.
+        let out = run_box(
+            "reaffirm",
+            &["2026-11-01-keep-helper", "--anchor", "path/file.js#helper"],
+        )
+        .await;
+        assert_eq!(out.code, 0, "{out:?}");
+
+        // 2. Non-existent symbol on clean committed file omits `"commit the file first"`.
+        let out = run_box(
+            "reaffirm",
+            &[
+                "2026-11-01-keep-helper",
+                "--anchor",
+                "path/file.js#does_not_exist",
+            ],
+        )
+        .await;
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(
+            out.stdout.starts_with(
+                "NOT DONE — anchor `path/file.js#does_not_exist`: symbol `does_not_exist` not found"
+            ),
+            "{}",
+            out.stdout
+        );
+        assert!(
+            !out.stdout.contains("commit the file first"),
+            "clean file must not tell caller to commit: {}",
+            out.stdout
+        );
+
+        // 3. Ambiguous bare name lists candidate name paths and omits `"commit the file first"`.
+        let out = run_box(
+            "reaffirm",
+            &["2026-11-01-keep-helper", "--anchor", "path/two.js#helper"],
+        )
+        .await;
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(
+            out.stdout.contains("a/helper") && out.stdout.contains("b/helper"),
+            "{}",
+            out.stdout
+        );
+        assert!(
+            !out.stdout.contains("commit the file first"),
+            "clean file must not tell caller to commit: {}",
+            out.stdout
+        );
+
+        // 4. `add --anchor` with a missing symbol on a clean file also omits the commit hint.
+        let out = run_box(
+            "add",
+            &[
+                "--title",
+                "Bad target",
+                "--text",
+                "Body",
+                "--anchor",
+                "path/file.js#does_not_exist",
+            ],
+        )
+        .await;
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(out.stdout.contains("not found"), "{}", out.stdout);
+        assert!(
+            !out.stdout.contains("commit the file first"),
+            "{}",
+            out.stdout
+        );
+
+        // 5. Dirty file STILL includes the `"commit the file first"` hint.
+        std::fs::write(
+            root.join("path/file.js"),
+            iife_js.replace("return 1;", "return 2;"),
+        )
+        .unwrap();
+        let out = run_box(
+            "reaffirm",
+            &["2026-11-01-keep-helper", "--anchor", "path/file.js#helper"],
+        )
+        .await;
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(
+            out.stdout.contains("differs from HEAD")
+                && out.stdout.contains("commit the file first"),
+            "{}",
+            out.stdout
+        );
+    }
 }

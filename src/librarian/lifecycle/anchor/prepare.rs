@@ -38,6 +38,19 @@ pub enum PrepareError {
     Git { target: String, why: String },
 }
 
+impl PrepareError {
+    /// True when the refusal is because the file is not committed as it is (`Untracked` or
+    /// `Differs`), so committing the file first fixes it. False when the file already equals
+    /// `HEAD` (e.g. symbol/heading/segment not found or ambiguous) or cannot be committed as an
+    /// anchor (bad target, missing, ignored, outside the root, unwatched, unreadable, git error).
+    pub fn needs_commit(&self) -> bool {
+        matches!(
+            self,
+            PrepareError::Untracked { .. } | PrepareError::Differs { .. }
+        )
+    }
+}
+
 impl fmt::Display for PrepareError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -555,6 +568,71 @@ mod tests {
         ];
         for e in variants {
             assert!(e.to_string().contains("`src/a b.rs#S/new`"), "{e}");
+        }
+    }
+
+    #[test]
+    fn prepare_error_needs_commit_is_true_only_for_uncommitted_git_state() {
+        let t = || "src/a.rs#f".to_string();
+        assert!(PrepareError::Untracked { target: t() }.needs_commit());
+        assert!(PrepareError::Differs { target: t() }.needs_commit());
+        let clean_or_non_commit = [
+            PrepareError::Anchor {
+                target: t(),
+                error: AnchorError::SymbolNotFound {
+                    name_path: "f".into(),
+                },
+            },
+            PrepareError::Anchor {
+                target: t(),
+                error: AnchorError::SymbolAmbiguous {
+                    name_path: "f".into(),
+                    lines: vec![1, 2],
+                    candidates: vec!["A/f".into(), "B/f".into()],
+                },
+            },
+            PrepareError::Anchor {
+                target: t(),
+                error: AnchorError::HeadingNotFound {
+                    heading: "H".into(),
+                },
+            },
+            PrepareError::Anchor {
+                target: t(),
+                error: AnchorError::SegmentNotFound { name: "s".into() },
+            },
+            PrepareError::Anchor {
+                target: t(),
+                error: AnchorError::BadForm("bad".into()),
+            },
+            PrepareError::Anchor {
+                target: t(),
+                error: AnchorError::NoGrammar {
+                    path: "a.txt".into(),
+                },
+            },
+            PrepareError::Anchor {
+                target: t(),
+                error: AnchorError::Unparsable {
+                    path: "a.rs".into(),
+                    why: "parse".into(),
+                },
+            },
+            PrepareError::Outside { target: t() },
+            PrepareError::Ignored { target: t() },
+            PrepareError::Unwatched { target: t() },
+            PrepareError::Missing { target: t() },
+            PrepareError::Unreadable {
+                target: t(),
+                why: "why".into(),
+            },
+            PrepareError::Git {
+                target: t(),
+                why: "why".into(),
+            },
+        ];
+        for err in clean_or_non_commit {
+            assert!(!err.needs_commit(), "should not suggest commit: {err:?}");
         }
     }
 }

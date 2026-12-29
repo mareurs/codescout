@@ -156,14 +156,35 @@ impl fmt::Display for AnchorTarget {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AnchorError {
     BadForm(String),
-    NoGrammar { path: String },
-    Unparsable { path: String, why: String },
-    SymbolNotFound { name_path: String },
-    SymbolAmbiguous { name_path: String, lines: Vec<u32> },
-    HeadingNotFound { heading: String },
-    HeadingAmbiguous { heading: String, lines: Vec<usize> },
-    SegmentNotFound { name: String },
-    SegmentAmbiguous { name: String, lines: Vec<usize> },
+    NoGrammar {
+        path: String,
+    },
+    Unparsable {
+        path: String,
+        why: String,
+    },
+    SymbolNotFound {
+        name_path: String,
+    },
+    SymbolAmbiguous {
+        name_path: String,
+        lines: Vec<u32>,
+        candidates: Vec<String>,
+    },
+    HeadingNotFound {
+        heading: String,
+    },
+    HeadingAmbiguous {
+        heading: String,
+        lines: Vec<usize>,
+    },
+    SegmentNotFound {
+        name: String,
+    },
+    SegmentAmbiguous {
+        name: String,
+        lines: Vec<usize>,
+    },
 }
 
 impl fmt::Display for AnchorError {
@@ -184,11 +205,27 @@ impl fmt::Display for AnchorError {
             AnchorError::SymbolNotFound { name_path } => {
                 write!(f, "symbol `{name_path}` not found in the file")
             }
-            AnchorError::SymbolAmbiguous { name_path, lines } => write!(
-                f,
-                "symbol `{name_path}` is ambiguous: defined at lines {}",
-                join_lines(lines)
-            ),
+            AnchorError::SymbolAmbiguous {
+                name_path,
+                lines,
+                candidates,
+            } => {
+                if candidates.is_empty() {
+                    write!(
+                        f,
+                        "symbol `{name_path}` is ambiguous: defined at lines {}",
+                        join_lines(lines)
+                    )
+                } else {
+                    let matches = candidates
+                        .iter()
+                        .zip(lines.iter())
+                        .map(|(cand, line)| format!("`{cand}` (line {line})"))
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    write!(f, "symbol `{name_path}` is ambiguous: matches {matches}")
+                }
+            }
             AnchorError::HeadingNotFound { heading } => {
                 write!(f, "heading `{heading}` not found in the file")
             }
@@ -424,29 +461,42 @@ impl Source {
         };
         let mut found = Vec::new();
         collect_named(symbols, name_path, &mut found);
-        if found.is_empty() {
+        let plain = without_impl_qualifiers(name_path);
+        if found.is_empty() && plain != name_path {
             // `symbols` prints a method of a trait impl as `impl Trait for Type/method`, and the AST
             // extractor names it `Type/method`: read the printed form as the type it is about.
-            let plain = without_impl_qualifiers(name_path);
-            if plain != name_path {
-                collect_named(symbols, &plain, &mut found);
-            }
+            collect_named(symbols, &plain, &mut found);
+        }
+        if found.is_empty() {
+            // A bare name (or trailing path suffix) resolves when it uniquely matches a nested
+            // symbol in the file — e.g. `helper` matching `<function>/helper` inside a file-level
+            // IIFE. When several nested symbols share that suffix, refuse and name every match.
+            collect_by_suffix(symbols, &plain, &mut found);
         }
         match found.as_slice() {
             [] => Err(AnchorError::SymbolNotFound {
                 name_path: name_path.to_string(),
             }),
             // `SymbolInfo` lines are 0-indexed and inclusive at both ends.
-            [(start, end)] => Ok(source
+            [(_, start, end)] => Ok(source
                 .lines()
                 .skip(*start as usize)
                 .take(end.saturating_sub(*start) as usize + 1)
                 .collect::<Vec<_>>()
                 .join("\n")),
-            many => Err(AnchorError::SymbolAmbiguous {
-                name_path: name_path.to_string(),
-                lines: many.iter().map(|(start, _)| start + 1).collect(),
-            }),
+            many => {
+                let lines = many.iter().map(|(_, start, _)| start + 1).collect();
+                let candidates = if many.iter().any(|(np, _, _)| *np != name_path) {
+                    many.iter().map(|(np, _, _)| (*np).to_string()).collect()
+                } else {
+                    Vec::new()
+                };
+                Err(AnchorError::SymbolAmbiguous {
+                    name_path: name_path.to_string(),
+                    lines,
+                    candidates,
+                })
+            }
         }
     }
 }
@@ -464,13 +514,38 @@ fn without_impl_qualifiers(name_path: &str) -> String {
         .join("/")
 }
 
-/// Collect the `(start_line, end_line)` of every symbol, children included, named `name_path`.
-fn collect_named(symbols: &[SymbolInfo], name_path: &str, out: &mut Vec<(u32, u32)>) {
+/// Collect `(name_path, start_line, end_line)` of every symbol, children included, named `name_path`.
+fn collect_named<'a>(
+    symbols: &'a [SymbolInfo],
+    name_path: &str,
+    out: &mut Vec<(&'a str, u32, u32)>,
+) {
     for s in symbols {
         if s.name_path == name_path {
-            out.push((s.start_line, s.end_line));
+            out.push((&s.name_path, s.start_line, s.end_line));
         }
         collect_named(&s.children, name_path, out);
+    }
+}
+
+/// Collect `(name_path, start_line, end_line)` of every nested symbol whose `name_path` ends with
+/// `/{suffix}` (full path-segment suffix, never a partial identifier).
+fn collect_by_suffix<'a>(
+    symbols: &'a [SymbolInfo],
+    suffix: &str,
+    out: &mut Vec<(&'a str, u32, u32)>,
+) {
+    if suffix.is_empty() {
+        return;
+    }
+    for s in symbols {
+        if s.name_path
+            .strip_suffix(suffix)
+            .is_some_and(|prefix| prefix.ends_with('/'))
+        {
+            out.push((&s.name_path, s.start_line, s.end_line));
+        }
+        collect_by_suffix(&s.children, suffix, out);
     }
 }
 
@@ -683,7 +758,8 @@ mod tests {
             e,
             AnchorError::SymbolAmbiguous {
                 name_path: "S/new".into(),
-                lines: vec![2, 3]
+                lines: vec![2, 3],
+                candidates: vec![],
             }
         );
     }
@@ -976,6 +1052,78 @@ mod tests {
         assert_eq!(
             hash_text(&target_text("one\rtwo\r", &f).unwrap()),
             hash_text("one\ntwo\n")
+        );
+    }
+
+    #[test]
+    fn a_function_inside_a_js_file_level_iife_is_anchored_by_bare_name_or_full_path() {
+        let js = "(() => {\n    function helper() {\n        return 1;\n    }\n    function other() {\n        return 2;\n    }\n})();\n";
+        let bare = parse_target("path/file.js#helper").unwrap();
+        let full = parse_target("path/file.js#<function>/helper").unwrap();
+        let bare_cut = target_text(js, &bare).unwrap();
+        let full_cut = target_text(js, &full).unwrap();
+        assert_eq!(
+            bare_cut,
+            "    function helper() {\n        return 1;\n    }"
+        );
+        assert_eq!(bare_cut, full_cut);
+
+        // Editing another function inside the same IIFE does not change `helper`'s hash;
+        // editing `helper` does.
+        let other_edited = js.replace("return 2;", "return 20;");
+        assert_eq!(
+            hash_text(&target_text(&other_edited, &bare).unwrap()),
+            hash_text(&bare_cut)
+        );
+        let helper_edited = js.replace("return 1;", "return 99;");
+        assert_ne!(
+            hash_text(&target_text(&helper_edited, &bare).unwrap()),
+            hash_text(&bare_cut)
+        );
+
+        // `<function>/helper` round-trips cleanly through `Anchor::render` and `Anchor::parse`.
+        let rendered = Anchor {
+            target: full.clone(),
+            hash: hash_text(&full_cut),
+        };
+        assert_eq!(Anchor::parse(&rendered.render()), Some(rendered));
+    }
+
+    #[test]
+    fn an_ambiguous_bare_name_refuses_and_lists_candidate_name_paths() {
+        let named_scopes = "(function first() {\n    function helper() { return 1; }\n})();\n(function second() {\n    function helper() { return 2; }\n})();\n";
+        let err =
+            target_text(named_scopes, &parse_target("path/file.js#helper").unwrap()).unwrap_err();
+        assert!(
+            matches!(err, AnchorError::SymbolAmbiguous { ref lines, .. } if lines == &[2, 5]),
+            "{err:?}"
+        );
+        let msg = err.to_string();
+        assert!(
+            msg.contains("first/helper") && msg.contains("second/helper"),
+            "candidate name paths should be listed: {msg}"
+        );
+
+        // Naming one explicitly resolves cleanly.
+        let picked = target_text(
+            named_scopes,
+            &parse_target("path/file.js#second/helper").unwrap(),
+        )
+        .unwrap();
+        assert!(picked.contains("return 2;"), "{picked}");
+
+        // Two anonymous IIFEs defining the same bare name also refuse as ambiguous and name both lines.
+        let anon_scopes = "(() => {\n    function helper() { return 1; }\n})();\n(() => {\n    function helper() { return 2; }\n})();\n";
+        let err =
+            target_text(anon_scopes, &parse_target("path/file.js#helper").unwrap()).unwrap_err();
+        assert!(
+            matches!(err, AnchorError::SymbolAmbiguous { ref lines, .. } if lines == &[2, 5]),
+            "{err:?}"
+        );
+        let msg = err.to_string();
+        assert!(
+            msg.contains("<function>/helper") && msg.contains("2") && msg.contains("5"),
+            "{msg}"
         );
     }
 }

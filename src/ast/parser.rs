@@ -1719,11 +1719,85 @@ fn extract_ts_symbols_into(
                     extract_ts_symbols_into(child, source, file, prefix, data_consts, signatures);
                 symbols.extend(inner);
             }
+            // File-level IIFE (`(() => { ... })()`, `(function () { ... })()`,
+            // `(function () { ... }())`, `!function () { ... }()`,
+            // `(function () { ... }).call(this)`): extract its declarations under its
+            // explicit name or `<function>` (matching `typescript-language-server`).
+            "call_expression"
+            | "parenthesized_expression"
+            | "unary_expression"
+            | "await_expression" => {
+                if let Some((callee, body)) = iife_function(child, source) {
+                    let explicit_name = child_name(callee, source, "name");
+                    let name = explicit_name
+                        .clone()
+                        .unwrap_or_else(|| "<function>".to_string());
+                    let np = make_name_path(prefix, &name);
+                    let children = extract_ts_symbols(body, source, file, &np, data_consts);
+                    if explicit_name.is_some() || !children.is_empty() {
+                        symbols.push(SymbolInfo {
+                            name_path: np,
+                            name,
+                            kind: SymbolKind::Function,
+                            file: file.clone(),
+                            start_line: callee.start_position().row as u32,
+                            end_line: callee.end_position().row as u32,
+                            start_col: callee.start_position().column as u32,
+                            children,
+                            range_start_line: None,
+                            detail: None,
+                        });
+                    }
+                }
+            }
             _ => {}
         }
     }
 
     symbols
+}
+
+/// Unwrap an immediately-invoked function expression (`(() => { ... })()`,
+/// `(function () { ... })()`, `(function () { ... }())`, `!function () { ... }()`,
+/// `(function () { ... }).call(this)`) to its `(callee, statement_block)` pair.
+fn iife_function<'a>(mut node: Node<'a>, source: &str) -> Option<(Node<'a>, Node<'a>)> {
+    loop {
+        match node.kind() {
+            "parenthesized_expression" | "await_expression" => {
+                node = node.named_child(0)?;
+            }
+            "unary_expression" => {
+                node = node.child_by_field_name("argument")?;
+            }
+            _ => break,
+        }
+    }
+    if node.kind() != "call_expression" {
+        return None;
+    }
+    let mut callee = node.child_by_field_name("function")?;
+    while callee.kind() == "parenthesized_expression" {
+        callee = callee.named_child(0)?;
+    }
+    if callee.kind() == "member_expression" {
+        let prop = callee
+            .child_by_field_name("property")
+            .and_then(|p| p.utf8_text(source.as_bytes()).ok());
+        if matches!(prop, Some("call" | "apply")) {
+            callee = callee.child_by_field_name("object")?;
+            while callee.kind() == "parenthesized_expression" {
+                callee = callee.named_child(0)?;
+            }
+        }
+    }
+    if !matches!(callee.kind(), "arrow_function" | "function_expression") {
+        return None;
+    }
+    let body = callee.child_by_field_name("body")?;
+    if body.kind() != "statement_block" {
+        return None;
+    }
+    Some((callee, body))
 }
 
 fn extract_ts_class_members(
@@ -2786,6 +2860,94 @@ abstract class Base {
             "missing method Base/bar: {:?}",
             paths
         );
+    }
+
+    #[test]
+    fn js_and_ts_file_level_iife_declarations_are_extracted() {
+        let cases: &[(&str, &str, &[&str], &[&str])] = &[
+            (
+                "arrow.js",
+                "(() => {\n    const DATA = 1;\n    function helper() {}\n})();\n",
+                &["<function>", "<function>/helper"],
+                &["<function>", "<function>/DATA", "<function>/helper"],
+            ),
+            (
+                "fn_expr.js",
+                "(function () {\n    function helper() {}\n})();\n",
+                &["<function>", "<function>/helper"],
+                &["<function>", "<function>/helper"],
+            ),
+            (
+                "named.js",
+                "(function init() {\n    function helper() {}\n})();\n",
+                &["init", "init/helper"],
+                &["init", "init/helper"],
+            ),
+            (
+                "crockford.js",
+                "(function () {\n    function helper() {}\n}());\n",
+                &["<function>", "<function>/helper"],
+                &["<function>", "<function>/helper"],
+            ),
+            (
+                "unary.js",
+                "!function () {\n    function helper() {}\n}();\n",
+                &["<function>", "<function>/helper"],
+                &["<function>", "<function>/helper"],
+            ),
+            (
+                "async.ts",
+                "(async () => {\n    const run = () => {};\n    class Box { open() {} }\n})();\n",
+                &[
+                    "<function>",
+                    "<function>/run",
+                    "<function>/Box",
+                    "<function>/Box/open",
+                ],
+                &[
+                    "<function>",
+                    "<function>/run",
+                    "<function>/Box",
+                    "<function>/Box/open",
+                ],
+            ),
+            (
+                "call_this.js",
+                "(function () {\n    function helper() {}\n}).call(this);\n",
+                &["<function>", "<function>/helper"],
+                &["<function>", "<function>/helper"],
+            ),
+            // An IIFE with no extractable declarations does not emit an empty `<function>` node.
+            ("empty.js", "(() => {\n    doStuff();\n})();\n", &[], &[]),
+        ];
+
+        fn paths(syms: &[SymbolInfo], out: &mut Vec<String>) {
+            for s in syms {
+                out.push(s.name_path.clone());
+                paths(&s.children, out);
+            }
+        }
+
+        for (file, src, want_listed, want_anchorable) in cases {
+            let path = Path::new(file);
+            let lang = if file.ends_with(".ts") {
+                "typescript"
+            } else {
+                "javascript"
+            };
+            let mut got = Vec::new();
+            paths(
+                &extract_symbols_from_source(src, Some(lang), path).unwrap(),
+                &mut got,
+            );
+            assert_eq!(got, *want_listed, "{file} listed");
+            let mut got = Vec::new();
+            paths(
+                &extract_anchorable_symbols_from_source(src, Some(lang), path).unwrap(),
+                &mut got,
+            );
+            assert_eq!(got, *want_anchorable, "{file} anchorable");
+        }
     }
 
     #[test]
