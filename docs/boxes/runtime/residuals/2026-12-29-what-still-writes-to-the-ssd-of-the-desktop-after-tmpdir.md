@@ -33,4 +33,6 @@ The rest of the 105 GB is not assigned to a cause.
 
 **Since 2026-12-29 one script sets the temp folder in all places of the machine, all six profiles included.**
 
+**The script:** `ssd-writes-per-cgroup.py 900`, attached to this entry, prints the bytes for each cgroup, the total of the disk and the swap.
+
 **Done when:** a 15-minute sample with no backup running and the old sessions restarted is in this entry, and each open point is fixed or accepted.
