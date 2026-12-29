@@ -192,7 +192,8 @@ impl UsageRecorder {
     }
 
     /// Like [`Self::record_content`], using caller-supplied `started_at` and monotonic `start`
-    /// so pre-lock warmup work done before entering the recorder is included in `latency_ms`.
+    /// so pre-lock warmup work and write-lock wait done before entering the recorder are
+    /// included in `latency_ms`.
     pub async fn record_content_since<F, Fut>(
         &self,
         tool_name: &str,

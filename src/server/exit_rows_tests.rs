@@ -1100,7 +1100,13 @@ async fn refused_edit_code_calls_never_invoke_lsp_get_or_start() {
     let (dir, mut server) = make_server_with_project_toml(Some(toml)).await;
     let file = dir.path().join("lib.rs");
     std::fs::write(&file, "fn alpha() -> i32 {\n    1\n}\n").unwrap();
-    std::fs::write(dir.path().join(".env"), "SECRET=1\n").unwrap();
+    // In-project `.rs` symlink to `/etc/shadow` (Linux) passes `detect_language` (`Some("rust")`)
+    // AND `Path::exists()`, so ONLY `resolve_write_path_for` (deny list / leaf-link check) blocks
+    // warmup. A self-referencing `.rs` symlink loop also passes `detect_language` on all Unix.
+    #[cfg(target_os = "linux")]
+    std::os::unix::fs::symlink("/etc/shadow", dir.path().join("shadow_link.rs")).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink("loop_link.rs", dir.path().join("loop_link.rs")).unwrap();
 
     let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
     server.lsp = std::sync::Arc::new(ScriptedLspProvider {
@@ -1111,16 +1117,7 @@ async fn refused_edit_code_calls_never_invoke_lsp_get_or_start() {
         notify_delay: Duration::ZERO,
     });
 
-    let bad_inputs = [
-        (
-            "denied path",
-            json!({
-                "path": ".env",
-                "symbol": "alpha",
-                "action": "replace",
-                "body": "fn alpha() {}"
-            }),
-        ),
+    let mut bad_inputs = vec![
         (
             "missing path",
             json!({
@@ -1161,6 +1158,26 @@ async fn refused_edit_code_calls_never_invoke_lsp_get_or_start() {
             }),
         ),
     ];
+    #[cfg(target_os = "linux")]
+    bad_inputs.push((
+        "denied leaf symlink .rs",
+        json!({
+            "path": "shadow_link.rs",
+            "symbol": "alpha",
+            "action": "replace",
+            "body": "fn alpha() {}"
+        }),
+    ));
+    #[cfg(unix)]
+    bad_inputs.push((
+        "symlink loop .rs",
+        json!({
+            "path": "loop_link.rs",
+            "symbol": "alpha",
+            "action": "replace",
+            "body": "fn alpha() {}"
+        }),
+    ));
 
     for (label, args) in bad_inputs {
         let (_is_error, text) = call(&server, "edit_code", args).await;
