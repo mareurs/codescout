@@ -1,6 +1,6 @@
 ---
 kind: collection
-title: Codescout usage
+title: 'Codescout usage (agent misuse, not tool defects)'
 commit: new-entries
 entry_kinds:
 - friction
@@ -38,7 +38,7 @@ template_version: 1
 
 # Codescout usage
 
-What the Pika saw an agent do wrong with the codescout tools, and the substrate rules that follow from it. A `friction` is one misuse. A `hookify` entry is one rule proposed from two or more frictions of the same pattern.
+What the Pika saw an agent do wrong with the codescout tools ("Should have called"), and the substrate rules that follow from it. Not a defect, regression or friction of a codescout tool itself: file those in `quality/frictions` or `quality/bugs`. A `friction` here is one agent misuse; a `hookify` entry is one rule proposed from two or more frictions of the same pattern.
 
 ## Frictions
 
