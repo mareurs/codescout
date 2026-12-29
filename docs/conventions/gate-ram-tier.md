@@ -28,10 +28,10 @@ Create `/etc/systemd/zram-generator.conf.d/codescout-gate.conf`:
 ```ini
 [zram1]
 compression-algorithm = zstd
-# logical size: fills (ENOSPC) before the RAM cap at the worst measured ratio, 2.33x
-zram-size = 45056
-# RAM cap, MiB
-zram-resident-limit = 20480
+# `ram` is the memory of the machine. The logical size fills (ENOSPC) before the RAM cap while the ratio is above 2.25;
+# the worst measured one is 2.29 (one incremental `--lib` slot).
+zram-size = ram * 3 / 4
+zram-resident-limit = ram / 3
 fs-type = ext4
 mount-point = /var/cache/codescout-gate-ram
 options = discard,noatime
@@ -88,18 +88,30 @@ The `start` makes the pool directory now. Without it, the directory exists only 
 
 ## 3. The config file (as your user)
 
-Create `${XDG_CONFIG_HOME:-$HOME/.config}/codescout/gate-pool.env`. The values below are the defaults. Only `CODESCOUT_GATE_RAM_POOL` has no default.
+Create `${XDG_CONFIG_HOME:-$HOME/.config}/codescout/gate-pool.env`. One line is enough:
 
 ```
 CODESCOUT_GATE_RAM_POOL=/var/cache/codescout-gate-ram/pool
-CODESCOUT_GATE_RAM_SLOTS=2
+```
+
+Three defaults are a share of the memory of the machine (`MemTotal`), so the same file works on another machine. A value in the file wins over the default:
+
+| Key | Default | 125 GiB | 62 GiB ("64 GB") | 30 GiB ("32 GB") |
+|---|---|---|---|---|
+| `CODESCOUT_GATE_RAM_SLOTS` | one slot per 7 GiB of a third of the memory, 0 under 40 GiB | 6 | 3 | 0 |
+| `CODESCOUT_GATE_RAM_INCR_SLOTS` | the slots less 2, at least 1 | 4 | 1 | 1 (no slot to use it) |
+| `CODESCOUT_GATE_RAM_MEM_FLOOR_MB` | a tenth of the memory, at least 6144 | 12800 | 6348 | 6144 |
+
+Only the 125 GiB machine was measured. The other two columns are computed from the same shares, so check them on the machine (section 6). When `MemTotal` cannot be read, the defaults are 2, 1 and 12288.
+
+The other keys have fixed defaults:
+
+```
 CODESCOUT_GATE_RAM_GROWTH_MB=4096
 CODESCOUT_GATE_RAM_COLD_MB=10240
-CODESCOUT_GATE_RAM_MEM_FLOOR_MB=12288
 CODESCOUT_GATE_RAM_IDLE_MIN=60
 CODESCOUT_GATE_RAM_CARGO_ENV=1
 CODESCOUT_GATE_RAM_CEILING_MB=20480
-CODESCOUT_GATE_RAM_INCR_SLOTS=1
 CODESCOUT_GATE_RAM_WAIT_S=300
 ```
 
@@ -165,7 +177,7 @@ The disk pool holds at most `CODESCOUT_GATE_POOL_MAX` unnamed leases at once (de
 
 A slot may hold at most `CODESCOUT_SLOT_CEILING_MB` (default 15360) between runs. A lease that finds its slot over the ceiling removes the `incremental` directories, and empties the slot only when it is still over, so that run builds cold. With two slots the pool holds at most 30 GB. The ceiling fits the build settings above: with `CODESCOUT_GATE_DISK_CARGO_ENV=0` a slot is about twice as large and needs a higher one.
 
-A machine with little memory can run one build at a time. Put the line `CODESCOUT_GATE_ONE_BUILD=1` in `~/.config/codescout/gate-pool.env` (the environment wins over the file; `0` is the default). Every unnamed lease, a run with a preset `CARGO_TARGET_DIR`, `scripts/rb.sh` and `scripts/mutation-probe.sh` then take the lock `<pool>/turn.lock` first and hold it until they end. A run that finds it held says who holds it, holds no slot, and waits as for a full pool (`CODESCOUT_GATE_POOL_WAIT_S`, `CODESCOUT_GATE_POOL_POLL_S`). The runs wait in a queue, first in, first out. A run behind others gives up at `CODESCOUT_GATE_POOL_WAIT_S`; the first in line keeps its place up to twice that, so a run that reaches the front always gets at least one whole wait there. A run that gives up loses its place, exits 2 and runs nothing, and its message names the setting to raise. The pool log records `turn_waited` and `turn_refused`. It is not the same as `CODESCOUT_GATE_POOL_MAX=1`, which drops slot 1, the incremental one, and does not see a release build. Three things go round it: a named slot, a `cargo` command that no script started, and a worktree with scripts from before 2026-12-26. A language server is one more: rust-analyzer runs `cargo check` on the whole workspace when it starts. codescout does not read those results, so on such a machine put `checkOnSave = false` in `~/.config/rust-analyzer/rust-analyzer.toml` (an editor loses its cargo errors too).
+A machine with less than 40 GiB of memory runs one build at a time. `CODESCOUT_GATE_ONE_BUILD=0` in `~/.config/codescout/gate-pool.env` turns that off, and `1` turns it on for a larger machine (the environment wins over the file). Every unnamed lease, a run with a preset `CARGO_TARGET_DIR`, `scripts/rb.sh` and `scripts/mutation-probe.sh` then take the lock `<pool>/turn.lock` first and hold it until they end. A run that finds it held says who holds it, holds no slot, and waits as for a full pool (`CODESCOUT_GATE_POOL_WAIT_S`, `CODESCOUT_GATE_POOL_POLL_S`). The runs wait in a queue, first in, first out. A run behind others gives up at `CODESCOUT_GATE_POOL_WAIT_S`; the first in line keeps its place up to twice that, so a run that reaches the front always gets at least one whole wait there. A run that gives up loses its place, exits 2 and runs nothing, and its message names the setting to raise. The pool log records `turn_waited` and `turn_refused`. It is not the same as `CODESCOUT_GATE_POOL_MAX=1`, which drops slot 1, the incremental one, and does not see a release build. Three things go round it: a named slot, a `cargo` command that no script started, and a worktree with scripts from before 2026-12-26. A language server is one more: rust-analyzer runs `cargo check` on the whole workspace when it starts. codescout does not read those results, so on such a machine put `checkOnSave = false` in `~/.config/rust-analyzer/rust-analyzer.toml` (an editor loses its cargo errors too).
 
 Every lease, of either tier and named or not, first checks memory. While `MemAvailable` is under `CODESCOUT_GATE_MEM_FLOOR_MB` (default 6144), it waits and holds no slot. It checks again every `CODESCOUT_GATE_MEM_POLL_S` seconds (default 10), for at most `CODESCOUT_GATE_MEM_WAIT_S` seconds (default 1800). If memory is still under the floor at the end, the lease exits 2 and runs nothing. `0` turns the floor off, and so does a meminfo that cannot be read. The reason: an OOM killer stops a compile first, and cargo then reports only `terminated by signal 15`. On 2026-12-21 a `with-slot.sh` rustc started with 2 GiB available and 11 compiles of other sessions running. earlyoom stopped it at 1.7 GiB RSS. A rustc of this crate was measured at 6.4 GB RSS. The pool log records `mem_waited` and `mem_refused`.
 
@@ -173,19 +185,16 @@ An unnamed disk lease that finds the pool full (`CODESCOUT_GATE_POOL_MAX`), or o
 
 A slot is emptied when its build settings change. Cargo puts the debug level and the incremental switch into the hash of every unit. After a change, a tree keeps the old outputs beside the new ones. A small crate held 71 MB after the change, and 55 MB when built cold with the new settings (2026-12-15). Each unnamed lease, RAM or disk, records the two values in `<slot>/.codescout-build-env`. It empties the slot, except the `.codescout-*` stamps, when the record differs. It does the same when the slot holds files and has no record, which is a slot that an older version built. A fresh slot is only stamped. A named slot (`--slot N`) is never emptied for this. `RUSTFLAGS` is not in the record: its effect was not measured.
 
-### One machine, one profile
+### Settings of a machine outside the config file
 
-Every value below is local to a machine, and no checkout holds one. A machine that sets none of them builds on disk. Do not copy the files of a machine with much memory to one with little.
+No checkout holds these values, and a machine that sets none of them builds on disk. Prefer the form with `ram`: it can go to a machine of another size as it is.
 
-| Setting | Where | Little memory (a laptop) | Much memory (measured on a desktop with 125 GiB) |
-|---|---|---|---|
-| RAM tier | `~/.config/codescout/gate-pool.env` | No `CODESCOUT_GATE_RAM_POOL`: no RAM tier | `CODESCOUT_GATE_RAM_SLOTS=6`, `CODESCOUT_GATE_RAM_INCR_SLOTS=4`, `CODESCOUT_GATE_RAM_IDLE_MIN=240` |
-| Builds at a time | the same file | `CODESCOUT_GATE_ONE_BUILD=1` | not set |
-| Wait for a busy RAM tier | the same file | no effect without the tier | `CODESCOUT_GATE_RAM_WAIT_S=300` (the default) |
-| Temp files of the agents | `TMPDIR` in the `env` of each `settings.json` of Claude Code | a folder on disk | `/tmp`, a tmpfs of 32 GiB that a timer empties |
-| Temp files of the tests | `.cargo/config.local.toml`, `[env] TMPDIR` (not in git) | a folder on disk | no file: the gate uses `/dev/shm` |
-| Swap in RAM | `/etc/systemd/zram-generator.conf`, `zram-size` of `[zram0]` | the value of the distribution | 48 GiB |
-| Hugepages | `/etc/tmpfiles.d/`, `transparent_hugepage/enabled` | not measured | `madvise`: on `always` the kernel swapped 12 to 28 GB in 5 minutes with tens of GiB free |
+| Setting | Where | Value |
+|---|---|---|
+| Swap in RAM | `/etc/systemd/zram-generator.conf`, `[zram0]` | `zram-size = ram * 3 / 8`. When zram0 is full, new swap goes to a swapfile on the SSD. |
+| Temp files of the agents | `TMPDIR` in the `env` of each `settings.json` of Claude Code | A folder on disk. A machine with much memory, and a timer that empties `/tmp`, can use the tmpfs `/tmp`: a test suite of 1920 MB of disk writes then wrote 31 MB. |
+| Temp files of the tests | `.cargo/config.local.toml`, `[env] TMPDIR` (not in git) | With no file the gate uses `/dev/shm`. A machine with little memory names a folder on disk. |
+| Hugepages | `/etc/tmpfiles.d/`, `transparent_hugepage/enabled` | `madvise`. On `always` the kernel of the 125 GiB machine swapped 12 to 28 GB in 5 minutes with tens of GiB free. Not measured on another machine. |
 
 ## 4. The evictor timer (as your user)
 

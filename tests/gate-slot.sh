@@ -201,10 +201,12 @@ run_gate() {
     ( echo "$BASHPID" > "$WORK/gatepid-$tag"; cd "$WORK/repo" && exec env -u CARGO_TARGET_DIR -u CARGO_HOME "${SCRUB[@]}" \
         -u CLAUDE_CODE_SESSION_ID -u CODEX_SESSION_ID -u CODEX_THREAD_ID -u CODESCOUT_CONTEXT_FILE \
         -u ANTIGRAVITY_CONVERSATION_ID -u ANTIGRAVITY_SOURCE_METADATA \
-        HOME="$WORK/home" PATH="$WORK/bin:$PATH" "${session_env[@]}" CODESCOUT_GATE_POOL="$POOL" CODESCOUT_GATE_TMPFS_BASE=off CODESCOUT_GATE_TMP_PREFLIGHT=off CODESCOUT_GATE_RAM_WAIT_S=0 \
+        HOME="$WORK/home" PATH="$WORK/bin:$PATH" "${session_env[@]}" CODESCOUT_GATE_POOL="$POOL" CODESCOUT_GATE_TMPFS_BASE=off CODESCOUT_GATE_TMP_PREFLIGHT=off CODESCOUT_GATE_RAM_MEMINFO="$MEMINFO_HOST" CODESCOUT_GATE_RAM_WAIT_S=0 \
         GATE_TEST_TAG="$tag" GATE_TEST_WORK="$WORK" "$@" bash "$GATE" "${mode[@]}" ) \
         > "$WORK/out-$tag" 2>&1
 }
+# The memory of the machine that runs the suite must not choose the defaults (machine_ram_mb): no MemTotal here.
+MEMINFO_HOST="$WORK/meminfo-host"; printf '%s\n' "MemAvailable:   67108864 kB" > "$MEMINFO_HOST"
 # `env` arguments that remove the operator's RAM-tier setup from a driven script: the config
 # file's directory (XDG_CONFIG_HOME), every CODESCOUT_GATE_RAM_* variable of THIS shell, and the
 # three internal names a leaked export would let into the scripts (GATE_TIER, RAM_DEV, RAM_MMSTAT),
@@ -475,7 +477,7 @@ run_with() { # run_with <tag> [VAR=value ...] bash "$WITH" <command...>
     # have a `.git` above it on a machine that has the hazard (bug 171ecb0b8c6ffdf8), and with-slot.sh would
     # then move TMPDIR and add a line to the output these cases read. K2 passes =on after it, which wins.
     ( cd "${WITH_CWD:-$WORK/repo}" && exec env -u CARGO_TARGET_DIR -u CARGO_HOME "${SCRUB[@]}" HOME="$WORK/home" PATH="$WORK/bin:$PATH" \
-        CODESCOUT_GATE_POOL="$POOL" CODESCOUT_GATE_TMP_PREFLIGHT=off CODESCOUT_GATE_RAM_WAIT_S=0 "$@" ) > "$WORK/out-$tag" 2>&1
+        CODESCOUT_GATE_POOL="$POOL" CODESCOUT_GATE_TMP_PREFLIGHT=off CODESCOUT_GATE_RAM_MEMINFO="$MEMINFO_HOST" CODESCOUT_GATE_RAM_WAIT_S=0 "$@" ) > "$WORK/out-$tag" 2>&1
 }
 POOL="$WORK/pool-k"
 run_with k1 bash "$WITH" sh -c 'echo "$CARGO_TARGET_DIR" > "$1"' _ "$WORK/tdir-k1"
@@ -2007,7 +2009,7 @@ X_ARGV=()
 x_run() {
     local tag="$1"; shift
     scrub_ram_env
-    ( cd "$WORK/repo" && exec env "${SCRUB[@]}" HOME="$WORK/home" PATH="$T_PATH" "$@" timeout 30 bash "$EVICT" "${X_ARGV[@]}" ) \
+    ( cd "$WORK/repo" && exec env "${SCRUB[@]}" HOME="$WORK/home" PATH="$T_PATH" CODESCOUT_GATE_RAM_MEMINFO="$MEMINFO_HOST" "$@" timeout 30 bash "$EVICT" "${X_ARGV[@]}" ) \
         > "$WORK/out-$tag" 2> "$WORK/err-$tag"
 }
 x_fresh() { rm -rf "$RAM_X" "$POOL"; mkdir -p "$RAM_X"; }
@@ -3257,6 +3259,31 @@ t_run aq4b "${AQ3[@]}" CODESCOUT_GATE_RAM_WAIT_S=30 bash "$WITH" sh -c 'echo "$C
 eq "AQ4 a tier that is broken, not busy, is not waited for" "$(s_target aq4b):$([ $((SECONDS - start)) -lt 15 ] && echo soon || echo late)" "$POOL/slot-0:soon"
 ram_src /dev/zram1
 ram_cfg
+
+echo "AR. the defaults are a share of the RAM of the machine, and a local value wins"
+RAM_X="$WORK/ram-ar"; POOL="$WORK/pool-ar"; ram_src /dev/zram1; rm -f "$WORK/df-cap"
+# ar_cfg <MemTotal GiB, or none> [VAR=value ...] — "<slots> <incremental slots> <floor> <one build: the turn is taken?>"
+ar_cfg() {
+    local gib="$1"; shift
+    echo "MemAvailable: 67108864 kB" > "$WORK/meminfo-ar"
+    [ "$gib" = none ] || echo "MemTotal: $((gib * 1048576)) kB" >> "$WORK/meminfo-ar"
+    scrub_ram_env
+    env "${SCRUB[@]}" HOME="$WORK/home" CODESCOUT_GATE_POOL="$POOL" CODESCOUT_GATE_RAM_POOL="$RAM_X" \
+        CODESCOUT_GATE_RAM_MEMINFO="$WORK/meminfo-ar" "$@" bash -c '. "$1"; ram_tier_load_config t || echo "$RAM_SKIP"
+            gate_turn_take t; echo "$RAM_SLOTS $RAM_INCR_SLOTS $RAM_MEM_FLOOR_MB ${GATE_TURN_FD:+turn}"' _ "$POOLDIR/slot-pool.sh" 2>&1
+}
+eq "AR1 125 GiB: 6 slots, 4 incremental, a tenth stays free" "$(ar_cfg 125)" "6 4 12800 "
+eq "AR1 62 GiB, a 64 GB laptop: 3 slots" "$(ar_cfg 62)" "3 1 6348 "
+eq "AR1 30 GiB, a 32 GB laptop: no RAM slot, one build at a time" "$(ar_cfg 30)" "0 1 6144 turn"
+eq "AR1 46 GiB, a 48 GB machine, is not small" "$(ar_cfg 46)" "2 1 6144 "
+eq "AR1 a very large machine stays in the range of the slot count" "$(ar_cfg 4000 | cut -d' ' -f1)" "64"
+eq "AR2 no readable MemTotal: the fixed defaults" "$(ar_cfg none)" "2 1 12288 "
+eq "AR3 a local value wins, and the incremental slots follow the count" \
+    "$(ar_cfg 30 CODESCOUT_GATE_RAM_SLOTS=5 CODESCOUT_GATE_RAM_MEM_FLOOR_MB=100 CODESCOUT_GATE_ONE_BUILD=0)" "5 3 100 "
+mkdir -p "$WORK/home/.config/codescout"
+printf 'CODESCOUT_GATE_ONE_BUILD=0\nCODESCOUT_GATE_RAM_SLOTS=1\n' > "$WORK/home/.config/codescout/gate-pool.env"
+eq "AR3 so does a line of the file" "$(ar_cfg 30)" "1 1 6144 "
+rm -f "$WORK/home/.config/codescout/gate-pool.env"
 
 echo "AO. CODESCOUT_GATE_ONE_BUILD=1 lets one build run at a time on the machine, and keeps both slots"
 ONE=CODESCOUT_GATE_ONE_BUILD=1; NOWAIT=CODESCOUT_GATE_POOL_WAIT_S=0

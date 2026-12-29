@@ -310,6 +310,13 @@ checkout_target_tend() {
 # /sys/block/<dev>/mm_stat) replace the two kernel files.
 # ---------------------------------------------------------------------------------------
 
+# DEFAULTS FROM THE RAM OF THE MACHINE. Machines differ (32, 64 and 125 GiB here), so a default is a share of MemTotal and
+# a local value wins. Only the 125 GiB machine was measured (2026-12-29); the shares carry its numbers to the others.
+# Under SMALL_MACHINE_MB: no RAM slot, and one build at a time. The limit is 40 GiB, because a machine sold as 48 GB
+# reports about 46 and one of 32 GB about 30. With no readable MemTotal the fixed defaults below stay.
+SMALL_MACHINE_MB=40960
+machine_ram_mb() { awk '/^MemTotal:/ { print int($2 / 1024); exit }' "${CODESCOUT_GATE_RAM_MEMINFO:-/proc/meminfo}" 2>/dev/null; }
+
 # ram_tier_load_config <who> — read the config. Returns 0, and sets RAM_POOL RAM_SLOTS
 # RAM_GROWTH_MB RAM_COLD_MB RAM_MEM_FLOOR_MB RAM_IDLE_MIN RAM_CARGO_ENV RAM_CEILING_MB RAM_INCR_SLOTS RAM_WAIT_S, when a pool is named
 # and every value is valid. Returns 1 otherwise: with RAM_SKIP set when something is wrong
@@ -322,8 +329,16 @@ ram_tier_load_config() {
     local shape='^CODESCOUT_GATE_RAM_[A-Z_]+=[^[:space:]]*$'
     local -A fromfile=() value=() default=([POOL]="" [SLOTS]=2 [GROWTH_MB]=4096 [COLD_MB]=10240
         [MEM_FLOOR_MB]=12288 [IDLE_MIN]=60 [CARGO_ENV]=1 [CEILING_MB]=20480 [INCR_SLOTS]=1 [WAIT_S]=300)
-    local line key name var n=0
+    local line key name var n=0 total
     RAM_SKIP=""
+    total="$(machine_ram_mb)"
+    if [[ "$total" =~ ^[0-9]+$ ]]; then
+        # One slot per 7 GiB of a third of the RAM, to the nearest: a "64 GB" machine reports about 62 GiB.
+        default[SLOTS]=$(((total + 10752) / 21504))
+        [ "${default[SLOTS]}" -le 64 ] || default[SLOTS]=64
+        [ "$total" -ge "$SMALL_MACHINE_MB" ] || default[SLOTS]=0
+        default[MEM_FLOOR_MB]=$((total / 10 > 6144 ? total / 10 : 6144))
+    fi
     # No XDG_CONFIG_HOME and no HOME (an `env -i` run) leaves no directory, so no file: the
     # environment alone can still name the whole config.
     [ -z "$cfgdir" ] || file="$cfgdir/codescout/gate-pool.env"
@@ -346,6 +361,10 @@ ram_tier_load_config() {
     fi
     for name in POOL SLOTS GROWTH_MB COLD_MB MEM_FLOOR_MB IDLE_MIN CARGO_ENV CEILING_MB INCR_SLOTS WAIT_S; do
         var="CODESCOUT_GATE_RAM_$name"
+        # Two plain slots stay for the runs that do not use incremental state.
+        if [ "$name" = INCR_SLOTS ] && [ -n "$total" ] && [[ "${value[SLOTS]}" =~ ^[0-9]{1,2}$ ]]; then
+            default[INCR_SLOTS]=$((10#${value[SLOTS]} > 3 ? 10#${value[SLOTS]} - 2 : 1))
+        fi
         value[$name]="${default[$name]}"
         [ -z "${fromfile[$var]+set}" ] || value[$name]="${fromfile[$var]}"
         [ -z "${!var:-}" ] || value[$name]="${!var}"
@@ -1147,7 +1166,7 @@ _gate_turn_ticket_make() {
     return 0
 }
 
-# gate_turn_take <who> — ONE BUILD AT A TIME ON THIS MACHINE, opt-in. With CODESCOUT_GATE_ONE_BUILD=1 (the
+# gate_turn_take <who> — ONE BUILD AT A TIME ON THIS MACHINE, the default under SMALL_MACHINE_MB of RAM. With CODESCOUT_GATE_ONE_BUILD=1 (the
 # environment, else that line in ${XDG_CONFIG_HOME:-~/.config}/codescout/gate-pool.env) every unnamed lease, rb.sh and
 # mutation-probe.sh first take `<pool>/turn.lock`, held on GATE_TURN_FD until the run ends. It is not
 # CODESCOUT_GATE_POOL_MAX=1: that bound drops slot 1, the incremental one, and never saw a release build, which has a
@@ -1175,6 +1194,10 @@ gate_turn_take() {
     local _gt_old_exit _gt_old_int _gt_old_term _gt_old_hup
     if [ -z "$on" ] && [ -n "$cfgdir" ] && [ -r "$cfgdir/codescout/gate-pool.env" ]; then
         on=$(sed -n 's/^CODESCOUT_GATE_ONE_BUILD=//p' "$cfgdir/codescout/gate-pool.env" | tail -n 1)
+    fi
+    if [ -z "$on" ]; then
+        on="$(machine_ram_mb)"
+        [[ "$on" =~ ^[0-9]+$ ]] && [ "$on" -lt "$SMALL_MACHINE_MB" ] && on=1 || on=0
     fi
     case "${on:-0}" in 0) return 0 ;; 1) ;; *)
         echo "$who: CODESCOUT_GATE_ONE_BUILD must be 1 or 0, got '$on'; nothing was run" >&2
