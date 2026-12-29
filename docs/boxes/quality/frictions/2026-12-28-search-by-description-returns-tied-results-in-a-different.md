@@ -18,3 +18,5 @@ Measured 2026-12-29, build 6bff2da3e, Qdrant hybrid stack. The same query on the
 Cause, checked with the same query sent straight to Qdrant: the dense list and the sparse list are each stable, but three fused points hold the same RRF score (0.5) and Qdrant returns them in a varying order. `hybrid_query` (src/retrieval/qdrant.rs) keeps the order it receives and sorts by no second key.
 
 Fix idea: after the query, sort by score, then by a stable key (file_path, start_line). A tie at the cut of `limit` would still vary, because Qdrant cuts first; the default overfetch of 2x covers most of it.
+
+**Fix merged (not yet installed):** `9bf39e550` + `f06138791` (Opus r2 APPROVE, merged into `experiments`). Added deterministic `(score desc, file_path, start_line, end_line, chunk_id)` tie-breaking across Qdrant (`hybrid_query` raises outer fusion limit to `dense_limit + sparse_limit` before sorting and truncating in Rust), sqlite-vec (all 3 strategies including `knn_query` tie-boundary expansion), `InMemoryCodeStore`, `merge_hits`, and `order_reranked_hits` (preserving retrieval `Hit::score` on rerank ties). Ready to verify live and close `fixed-verified` once installed.
