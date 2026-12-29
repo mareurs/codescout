@@ -880,24 +880,23 @@ fn declared_projects_only(root: &std::path::Path) -> Vec<DiscoveredProject> {
 /// workspace above it lists the directory as a member.
 ///
 /// The server keys a member by its workspace id; opening the directory on its own (the CLI
-/// `index` and `migrate-memories` do) knows only the name on disk. This asks the same
-/// [`resolve_projects`] the loaders use, so the answer cannot differ from the server's.
+/// `index` and `migrate-memories` do) knows only the name on disk. The answer is the one of
+/// [`resolve_projects`], which the loaders use, by the same rules and without its walk of the whole
+/// ancestor (`workspace::member_at`).
 ///
 /// Only an ancestor with a `.codescout/workspace.toml` is asked: `.codescout` alone also marks
-/// `$HOME` and every directory a session once opened, and a manifest walk of those would be
-/// slow and meaningless. A member of a parent that never wrote a `workspace.toml` gets `None`
-/// and keeps the key the caller already has.
+/// `$HOME` and every directory a session once opened, and those are no workspaces. A member of a
+/// parent that never wrote a `workspace.toml` gets `None` and keeps the key the caller already has.
 /// docs/issues/archive/2026-10-31-the-cli-index-keys-a-declared-member-by-its-directory-name-not-its-declared-id.md
 pub async fn workspace_member_id(member_root: &std::path::Path) -> Option<String> {
     member_in(member_root, true).await.map(|(id, _)| id)
 }
 
-/// [`workspace_member_id`] from the `[[project]]` entries the ancestors declare, with no manifest
-/// walk of any ancestor (the walk of `$HOME` or of a projects directory is seconds). `None` when
-/// no ancestor declares the directory: a member only the walk finds is not seen here, so a caller
-/// that wants the walk's answer asks [`workspace_member_id`] next. A declared entry that names a
-/// root the walk also finds under another id loses to the walk there; this read returns the
-/// declared id.
+/// [`workspace_member_id`] from the `[[project]]` entries the ancestors declare, with no look for a
+/// manifest in any directory. `None` when no ancestor declares the directory: a member only the
+/// walk finds is not seen here, so a caller that wants the walk's answer asks
+/// [`workspace_member_id`] next. A declared entry that names a root the walk also finds under
+/// another id loses to the walk there; this read returns the declared id.
 pub async fn declared_member_id(member_root: &std::path::Path) -> Option<String> {
     member_in(member_root, false).await.map(|(id, _)| id)
 }
@@ -926,24 +925,32 @@ async fn member_in(member_root: &std::path::Path, walk: bool) -> Option<(String,
         if !crate::config::workspace::workspace_config_path(ancestor).is_file() {
             continue;
         }
-        let projects = if walk {
-            let Ok(projects) = resolve_projects(ancestor).await else {
-                continue;
-            };
-            projects
+        let found = if walk {
+            let (depth, exclude) = load_discover_settings(ancestor);
+            let declared = load_declared_projects(ancestor);
+            let (root, member) = (ancestor.to_path_buf(), member.clone());
+            // Synchronous fs I/O, as in `resolve_projects`.
+            tokio::task::spawn_blocking(move || {
+                crate::workspace::member_at(&root, &member, depth, &exclude, &declared)
+            })
+            .await
+            .ok()
+            .flatten()
         } else {
             declared_projects_only(ancestor)
+                .into_iter()
+                .find(|p| {
+                    std::fs::canonicalize(ancestor.join(&p.relative_root))
+                        .ok()
+                        .as_deref()
+                        == Some(member.as_path())
+                })
+                .map(|p| (p.id, p.relative_root))
         };
-        let found = projects.into_iter().find(|p| {
-            std::fs::canonicalize(ancestor.join(&p.relative_root))
-                .ok()
-                .as_deref()
-                == Some(member.as_path())
-        });
-        if let Some(p) = found {
+        if let Some((id, relative_root)) = found {
             let memory_dir =
-                crate::workspace::member_memory_dir(ancestor, &p.id, Some(&p.relative_root));
-            return Some((p.id, memory_dir));
+                crate::workspace::member_memory_dir(ancestor, &id, Some(&relative_root));
+            return Some((id, memory_dir));
         }
     }
     None
