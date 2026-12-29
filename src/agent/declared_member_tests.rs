@@ -215,3 +215,72 @@ async fn a_member_opened_by_its_directory_reads_the_memory_files_of_both_layouts
         "a member with its own history keeps its own memory"
     );
 }
+
+/// The key and the memory directory of a member, looked up from its directory, are those of the
+/// server's member list (`resolve_projects`), for each kind of directory of a workspace and for a
+/// workspace inside another one.
+// mutation: make `member_in` skip `load_declared_projects` or `load_discover_settings`.
+#[tokio::test]
+async fn a_lookup_from_the_member_agrees_with_the_member_list_of_the_workspace() {
+    let host = tempdir().unwrap();
+    let root = std::fs::canonicalize(host.path()).unwrap();
+    let manifest = |dir: &str| {
+        std::fs::create_dir_all(root.join(dir)).unwrap();
+        std::fs::write(root.join(dir).join("go.mod"), "").unwrap();
+    };
+    for dir in [
+        "one/app",
+        "two/app",
+        "own-git",
+        "skipped/svc",
+        "x/y/too-deep",
+        "inner/deep/part",
+    ] {
+        manifest(dir);
+    }
+    std::fs::create_dir_all(root.join("own-git/.git")).unwrap();
+    for dir in ["plain", "addon", "taken", "inner/.codescout"] {
+        std::fs::create_dir_all(root.join(dir)).unwrap();
+    }
+    std::fs::create_dir_all(root.join(".codescout")).unwrap();
+    std::fs::write(
+        crate::config::workspace::workspace_config_path(&root),
+        "exclude_projects = [\"skipped\"]\n\n[workspace]\nname = \"home\"\ndiscovery_max_depth = 2\n\n\
+         [[project]]\nid = \"declared\"\nroot = \"addon\"\n\n\
+         [[project]]\nid = \"app\"\nroot = \"taken\"\n\n\
+         [[project]]\nid = \"renamed\"\nroot = \"one/app\"\n",
+    )
+    .unwrap();
+    let inner = root.join("inner");
+    std::fs::write(
+        crate::config::workspace::workspace_config_path(&inner),
+        "[workspace]\nname = \"inner\"\n",
+    )
+    .unwrap();
+
+    for (dir, workspace, id) in [
+        ("one/app", &root, Some("app")),
+        ("two/app", &root, Some("two-app")),
+        ("own-git", &root, Some("own-git")),
+        ("addon", &root, Some("declared")),
+        ("taken", &root, None),
+        ("plain", &root, None),
+        ("skipped/svc", &root, None),
+        ("x/y/too-deep", &root, None),
+        ("inner/deep/part", &inner, Some("part")),
+    ] {
+        let member = root.join(dir);
+        let listed = resolve_projects(workspace)
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|p| workspace.join(&p.relative_root) == member)
+            .map(|p| {
+                let memories =
+                    crate::workspace::member_memory_dir(workspace, &p.id, Some(&p.relative_root));
+                (p.id, memories)
+            });
+        assert_eq!(listed.as_ref().map(|(id, _)| id.as_str()), id, "{dir}");
+        assert_eq!(member_in(&member, true).await, listed, "{dir}");
+    }
+}

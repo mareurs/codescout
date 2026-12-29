@@ -25,6 +25,31 @@ fn read_file_capped(path: &Path, max_bytes: u64) -> std::io::Result<String> {
     Ok(buf)
 }
 
+/// The name of a directory whose own name is not UTF-8.
+const UNNAMED: &str = "unnamed";
+
+/// The name of the directory at `path`, as an id is made from it.
+fn directory_name(path: &Path) -> String {
+    path.file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or(UNNAMED)
+        .to_string()
+}
+
+/// The workspace's name in the ids of its members. A linked worktree has a directory name of its
+/// own; its members keep the ids they have in the main checkout, because their memories lie under
+/// those ids.
+fn checkout_name(workspace_root: &Path) -> String {
+    crate::util::path_security::worktree_main_root(workspace_root)
+        .and_then(|main| Some(main.file_name()?.to_str()?.to_string()))
+        .unwrap_or_else(|| directory_name(workspace_root))
+}
+
+/// A member's path as an id: `-` for `/`.
+fn path_id(relative_root: &Path) -> String {
+    crate::util::fs::to_forward_slash(relative_root).replace('/', "-")
+}
+
 /// The first id for a member that is not `taken`: its directory's name, its path with `-` for
 /// `/`, that path after the name of the workspace, then the same with a number.
 ///
@@ -35,7 +60,7 @@ fn unused_member_id(
     workspace_name: &str,
     taken: impl Fn(&str) -> bool,
 ) -> String {
-    let path_id = crate::util::fs::to_forward_slash(relative_root).replace('/', "-");
+    let path_id = path_id(relative_root);
     let full_id = format!("{workspace_name}-{path_id}");
     let mut id = name;
     let mut fallbacks = [path_id, full_id.clone()]
@@ -56,6 +81,46 @@ pub fn discover_projects(
     workspace_root: &Path,
     max_depth: usize,
     exclude: &[String],
+) -> Vec<DiscoveredProject> {
+    let mut found = manifest_projects(workspace_root, max_depth, exclude, |_| true);
+
+    // File-content dominance pass (after the manifest-based domination logic, so
+    // it doesn't perturb project detection). Each project's `languages` should
+    // reflect its actual file mix (dominance-ordered), not just its build
+    // manifest — a polyglot root whose manifest ≠ dominant language (e.g. a
+    // Python repo keeping package.json for tooling) was mislabeled. Manifest-only
+    // dirs (empty scan) keep their manifest langs unchanged.
+    // (2026-06-03-project-languages-from-manifest-not-files)
+    for p in &mut found {
+        let dominance =
+            scan_languages_by_dominance(&workspace_root.join(&p.relative_root)).languages;
+        if !dominance.is_empty() {
+            p.languages = merge_languages(dominance, &p.languages);
+        }
+    }
+
+    // Ensure root project is first
+    if let Some(root_idx) = found
+        .iter()
+        .position(|p| p.relative_root == std::path::Path::new("."))
+    {
+        if root_idx != 0 {
+            let root = found.remove(root_idx);
+            found.insert(0, root);
+        }
+    }
+
+    found
+}
+
+/// The projects [`discover_projects`] lists, with their ids, shallowest first and with the
+/// languages of the manifest only. The walk enters a directory below the root only when `enters`
+/// accepts its path relative to the root; the result describes the directories it entered.
+fn manifest_projects(
+    workspace_root: &Path,
+    max_depth: usize,
+    exclude: &[String],
+    enters: impl Fn(&Path) -> bool + Send + Sync + 'static,
 ) -> Vec<DiscoveredProject> {
     let manifests: &[(&str, &[&str])] = &[
         ("Cargo.toml", &["rust"]),
@@ -81,6 +146,14 @@ pub fn discover_projects(
         .hidden(true)
         .git_ignore(true)
         .max_depth(Some(max_depth + 1))
+        .filter_entry({
+            let root = workspace_root.to_path_buf();
+            move |entry| {
+                entry.depth() == 0
+                    || !entry.file_type().is_some_and(|t| t.is_dir())
+                    || enters(entry.path().strip_prefix(&root).unwrap_or(entry.path()))
+            }
+        })
         .build();
 
     for entry in walker.flatten() {
@@ -165,16 +238,8 @@ pub fn discover_projects(
         }
     }
 
-    let workspace_name = workspace_root
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("unnamed")
-        .to_string();
-    // A linked worktree has a directory name of its own; its members keep the ids they have in
-    // the main checkout, because their memories lie under those ids.
-    let checkout_name = crate::util::path_security::worktree_main_root(workspace_root)
-        .and_then(|main| Some(main.file_name()?.to_str()?.to_string()))
-        .unwrap_or_else(|| workspace_name.clone());
+    let workspace_name = directory_name(workspace_root);
+    let checkout_name = checkout_name(workspace_root);
 
     // Sort by depth so shallower (parent) projects come first
     let mut dirs: Vec<_> = manifest_dirs.into_iter().collect();
@@ -209,11 +274,7 @@ pub fn discover_projects(
         let id = if rel_path == std::path::Path::new(".") {
             workspace_name.clone()
         } else {
-            rel_path
-                .file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or("unnamed")
-                .to_string()
+            directory_name(&rel_path)
         };
 
         let final_id = if rel_path == std::path::Path::new(".") {
@@ -235,32 +296,6 @@ pub fn discover_projects(
         });
     }
 
-    // File-content dominance pass (after the manifest-based domination logic, so
-    // it doesn't perturb project detection). Each project's `languages` should
-    // reflect its actual file mix (dominance-ordered), not just its build
-    // manifest — a polyglot root whose manifest ≠ dominant language (e.g. a
-    // Python repo keeping package.json for tooling) was mislabeled. Manifest-only
-    // dirs (empty scan) keep their manifest langs unchanged.
-    // (2026-06-03-project-languages-from-manifest-not-files)
-    for p in &mut found {
-        let dominance =
-            scan_languages_by_dominance(&workspace_root.join(&p.relative_root)).languages;
-        if !dominance.is_empty() {
-            p.languages = merge_languages(dominance, &p.languages);
-        }
-    }
-
-    // Ensure root project is first
-    if let Some(root_idx) = found
-        .iter()
-        .position(|p| p.relative_root == std::path::Path::new("."))
-    {
-        if root_idx != 0 {
-            let root = found.remove(root_idx);
-            found.insert(0, root);
-        }
-    }
-
     found
 }
 /// Add the `[[project]]` entries a user declared in `workspace.toml` to the manifest-walk
@@ -279,6 +314,24 @@ pub fn discover_projects(
 /// Each skip is logged, because a member that silently fails to appear is the defect this
 /// function exists to end.
 pub fn merge_declared_projects(
+    workspace_root: &Path,
+    discovered: Vec<DiscoveredProject>,
+    declared: &[crate::config::workspace::ProjectEntry],
+    exclude: &[String],
+) -> Vec<DiscoveredProject> {
+    let mut projects = add_declared_projects(workspace_root, discovered, declared, exclude);
+    for p in &mut projects {
+        // Only a declared entry has no manifest.
+        if p.manifest.is_none() && p.languages.is_empty() {
+            p.languages =
+                scan_languages_by_dominance(&workspace_root.join(&p.relative_root)).languages;
+        }
+    }
+    projects
+}
+
+/// [`merge_declared_projects`] without the language scan of an entry that names no language.
+fn add_declared_projects(
     workspace_root: &Path,
     mut discovered: Vec<DiscoveredProject>,
     declared: &[crate::config::workspace::ProjectEntry],
@@ -343,19 +396,105 @@ pub fn merge_declared_projects(
             continue;
         }
 
-        let languages = if entry.languages.is_empty() {
-            scan_languages_by_dominance(&workspace_root.join(&relative_root)).languages
-        } else {
-            entry.languages.clone()
-        };
         discovered.push(DiscoveredProject {
             id: entry.id.clone(),
             relative_root,
-            languages,
+            languages: entry.languages.clone(),
             manifest: None,
         });
     }
     discovered
+}
+
+/// The id and the relative root of the member at `member`, as [`discover_projects`] with
+/// [`merge_declared_projects`] lists it, without the walk of the whole workspace. Both paths are
+/// canonical.
+///
+/// Whether the walk lists a directory depends on the directories above it only, so the first read
+/// enters just those, and a directory that is neither listed nor declared costs nothing more. The
+/// id also depends on the members that come first, because a repeated name gets a longer id. So
+/// for any other directory a second read enters every directory above the deepest level that can
+/// hold such a rival, and on that level only one whose name fits the id or that an entry declares.
+/// It scans no languages.
+pub(crate) fn member_at(
+    workspace_root: &Path,
+    member: &Path,
+    max_depth: usize,
+    exclude: &[String],
+    declared: &[crate::config::workspace::ProjectEntry],
+) -> Option<(String, PathBuf)> {
+    let relative = member.strip_prefix(workspace_root).ok()?.to_path_buf();
+    if relative.as_os_str().is_empty() {
+        return None;
+    }
+
+    let path = relative.clone();
+    let on_the_path = manifest_projects(workspace_root, max_depth, exclude, move |dir| {
+        path.starts_with(dir)
+    });
+    if on_the_path.iter().any(|p| p.relative_root == relative) {
+        // Shallower projects get their ids first, so no rival lies below the member's level.
+        let level = relative.components().count();
+        let ids = [
+            directory_name(&relative),
+            format!("{}-{}", checkout_name(workspace_root), path_id(&relative)),
+        ];
+        return manifest_projects(workspace_root, level, exclude, move |dir| {
+            dir.components().count() < level || can_take_an_id_of(dir, &ids)
+        })
+        .into_iter()
+        .find(|p| p.relative_root == relative)
+        .map(|p| (p.id, p.relative_root));
+    }
+
+    // Not on the walk: only a declared entry can make it a member. An entry is skipped when its id
+    // or its root is in use, by a project of the walk or by an earlier entry, so the read enters
+    // each directory that can hold a project with an id or a root of any entry.
+    let is_member = |root: &Path| {
+        std::fs::canonicalize(workspace_root.join(root)).is_ok_and(|abs| abs == member)
+    };
+    let roots: Vec<PathBuf> = declared
+        .iter()
+        .filter_map(|e| declared_relative_root(&e.root))
+        .collect();
+    if !roots.iter().any(|root| is_member(root)) {
+        return None;
+    }
+    let ids: Vec<String> = declared.iter().map(|e| e.id.clone()).collect();
+    let found = manifest_projects(workspace_root, max_depth, exclude, move |dir| {
+        dir.components().count() < max_depth
+            || can_take_an_id_of(dir, &ids)
+            || roots.iter().any(|root| root == dir)
+    });
+    add_declared_projects(workspace_root, found, declared, exclude)
+        .into_iter()
+        .find(|p| is_member(&p.relative_root))
+        .map(|p| (p.id, p.relative_root))
+}
+
+/// Can the project at `dir` get one of `ids`, or one of them with a number? Every id of
+/// [`unused_member_id`] is the directory's name, or ends with `-` and that name, and can have a
+/// number after it. The names are compared without a final number and with `-` for `\\`, as
+/// [`path_id`] writes it. A name that is not UTF-8 is `unnamed` in one id and lossy text in the
+/// next, so both that directory and one called `unnamed` are accepted. To accept a directory too
+/// many is harmless: it is read and gets an id nobody asked for.
+fn can_take_an_id_of(dir: &Path, ids: &[String]) -> bool {
+    fn comparable(name: &str) -> String {
+        name.replace('\\', "-")
+            .trim_end_matches(|c: char| c == '-' || c.is_ascii_digit())
+            .to_string()
+    }
+    let Some(name) = dir.file_name().and_then(|n| n.to_str()) else {
+        return true;
+    };
+    let name = comparable(name);
+    name.is_empty()
+        || name == UNNAMED
+        || ids.iter().any(|id| {
+            comparable(id)
+                .strip_suffix(&name)
+                .is_some_and(|before| before.is_empty() || before.ends_with('-'))
+        })
 }
 
 /// A declared root as a clean relative path, or `None` when it cannot name a directory below
@@ -2100,5 +2239,269 @@ mod bounded_manifest_tests {
         make_fifo(&both.path().join("settings.gradle.kts"));
         make_fifo(&both.path().join("settings.gradle"));
         assert!(read_in_time("both FIFOs", deps_from_gradle, both.path()).is_empty());
+    }
+}
+
+#[cfg(test)]
+mod member_lookup_tests {
+    use super::*;
+    use std::fs;
+    use tempfile::tempdir;
+
+    /// The member list of the server: the whole walk and the declared entries.
+    fn listed(
+        root: &Path,
+        depth: usize,
+        exclude: &[String],
+        declared: &[crate::config::workspace::ProjectEntry],
+    ) -> Vec<DiscoveredProject> {
+        let walked = discover_projects(root, depth, exclude);
+        merge_declared_projects(root, walked, declared, exclude)
+    }
+
+    /// The first project of `list` whose directory is `member`.
+    fn at(list: &[DiscoveredProject], root: &Path, member: &Path) -> Option<(String, PathBuf)> {
+        list.iter()
+            .find(|p| fs::canonicalize(root.join(&p.relative_root)).unwrap() == member)
+            .map(|p| (p.id.clone(), p.relative_root.clone()))
+    }
+
+    /// Workspaces made from few names that collide in every way an id can: a repeated name, a name
+    /// that is another member's path or full path, a number at the end, the name of the workspace
+    /// and `root`. Every directory of each must get the answer of the whole walk.
+    // mutation: answer from the first read, or make `can_take_an_id_of` always `false`.
+    #[test]
+    fn a_member_lookup_answers_as_the_whole_walk_does() {
+        const NAMES: [&str; 9] = [
+            "a", "b", "a-b", "b-a", "ws-a", "ws-a-b", "a-2", "ws", "root",
+        ];
+        const MANIFESTS: [(&str, &str); 4] = [
+            ("Cargo.toml", ""),
+            ("go.mod", ""),
+            ("package.json", r#"{"main":"x.js"}"#),
+            ("package.json", "{}"),
+        ];
+        // A fixed sequence (an LCG), so a failure repeats.
+        let mut state = 7u64;
+        let mut pick = move |n: usize| {
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (state >> 33) as usize % n
+        };
+        let (mut walked, mut renamed, mut declared_members, mut others) = (0, 0, 0, 0);
+        for round in 0..60 {
+            let host = tempdir().unwrap();
+            let root = fs::canonicalize(host.path()).unwrap().join("ws");
+            fs::create_dir(&root).unwrap();
+            if pick(2) == 0 {
+                fs::write(root.join("go.mod"), "").unwrap();
+            }
+            if pick(3) == 0 {
+                fs::create_dir(root.join(".git")).unwrap();
+                fs::write(root.join(".gitignore"), "/a/b\nb-a/\n").unwrap();
+            }
+            let mut dirs = std::collections::BTreeSet::new();
+            for _ in 0..12 {
+                let mut dir = PathBuf::new();
+                for _ in 0..1 + pick(4) {
+                    dir.push(NAMES[pick(NAMES.len())]);
+                    dirs.insert(dir.clone());
+                }
+                fs::create_dir_all(root.join(&dir)).unwrap();
+                if pick(4) > 0 {
+                    let (name, text) = MANIFESTS[pick(MANIFESTS.len())];
+                    fs::write(root.join(&dir).join(name), text).unwrap();
+                }
+            }
+            let dirs: Vec<PathBuf> = dirs.into_iter().collect();
+            let declared: Vec<_> = (0..pick(6))
+                .map(|_| crate::config::workspace::ProjectEntry {
+                    id: NAMES[pick(NAMES.len())].to_string(),
+                    root: crate::util::fs::to_forward_slash(&dirs[pick(dirs.len())]),
+                    languages: vec![],
+                    depends_on: vec![],
+                })
+                .collect();
+            let exclude: Vec<String> = (0..pick(2)).map(|_| NAMES[pick(4)].to_string()).collect();
+            let depth = pick(5);
+            let list = listed(&root, depth, &exclude, &declared);
+            for dir in &dirs {
+                let member = root.join(dir);
+                let expected = at(&list, &root, &member);
+                assert_eq!(
+                    member_at(&root, &member, depth, &exclude, &declared),
+                    expected,
+                    "round {round}, {dir:?} of {dirs:?}, depth {depth}, exclude {exclude:?}, \
+                     declared {declared:?}"
+                );
+                let on_walk = list
+                    .iter()
+                    .any(|p| p.relative_root == *dir && p.manifest.is_some());
+                match expected {
+                    Some((id, _)) if on_walk && !dir.ends_with(&id) => renamed += 1,
+                    Some(_) if on_walk => walked += 1,
+                    Some(_) => declared_members += 1,
+                    None => others += 1,
+                }
+            }
+        }
+        // The control: the workspaces held each kind of directory many times.
+        assert!(
+            walked > 50 && renamed > 50 && declared_members > 20 && others > 50,
+            "{walked} {renamed} {declared_members} {others}"
+        );
+    }
+
+    /// The layouts the generated workspaces almost never hold: a rival on the member's own level
+    /// whose name is not the member's id.
+    // mutation: compare whole names in `can_take_an_id_of`; do not trim the number there; drop
+    // `name.is_empty()` there; do not enter the declared roots.
+    #[test]
+    fn a_member_lookup_sees_a_rival_whose_name_is_not_the_id() {
+        // The control: a name that only occurs in the id is no rival, so it is not entered.
+        for name in ["s50", "sv", "vc", "group"] {
+            let ids = ["svc".to_string(), "ws-group-svc".to_string()];
+            assert!(!can_take_an_id_of(Path::new(name), &ids), "{name}");
+        }
+        let entry = |id: &str, root: &str| crate::config::workspace::ProjectEntry {
+            id: id.into(),
+            root: root.into(),
+            languages: vec![],
+            depends_on: vec![],
+        };
+        for (projects, declared, member, id) in [
+            // `a/b` is `a-b`, by its path.
+            (&["b", "a/b", "c/a-b"][..], vec![], "c/a-b", "c-a-b"),
+            // `b/ws-x-a-2` holds the first number that `x/a` tries.
+            (
+                &["a", "b/x-a", "b/ws-x-a", "b/ws-x-a-2", "x/a"],
+                vec![],
+                "x/a",
+                "ws-x-a-3",
+            ),
+            // `q/2` is `q-2`, and nothing of its name is left without the number.
+            (&["a/2", "q/2", "x/q-2"], vec![], "x/q-2", "x-q-2"),
+            // The walk finds `x/deep`, so the first entry does not take the id `svc`.
+            (
+                &["x/deep"],
+                vec![entry("svc", "x/deep"), entry("svc", "addon")],
+                "addon",
+                "svc",
+            ),
+        ] {
+            let host = tempdir().unwrap();
+            let root = fs::canonicalize(host.path()).unwrap().join("ws");
+            for project in projects {
+                fs::create_dir_all(root.join(project)).unwrap();
+                fs::write(root.join(project).join("go.mod"), "").unwrap();
+            }
+            let path = root.join(member);
+            fs::create_dir_all(&path).unwrap();
+            let expected = Some((id.to_string(), PathBuf::from(member)));
+            let list = listed(&root, 2, &[], &declared);
+            assert_eq!(at(&list, &root, &path), expected, "the control");
+            assert_eq!(member_at(&root, &path, 2, &[], &declared), expected);
+        }
+    }
+
+    /// A path id is not always made of the names in it: `\\` becomes `-`, and a name that is not
+    /// UTF-8 is `unnamed` as a name and lossy text in a path.
+    // mutation: compare the names as they are in `can_take_an_id_of`; reject `unnamed` there, or a
+    // name that is not UTF-8.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_member_lookup_sees_a_rival_whose_name_changes_in_the_id() {
+        use std::os::unix::ffi::OsStrExt;
+        let not_utf8 = Path::new(std::ffi::OsStr::from_bytes(b"p/\xff"));
+        let backslash = [Path::new("o/x\\y"), Path::new("p/x\\y")];
+        for (projects, member, id) in [
+            (&backslash[..], "q/p-x-y", "q-p-x-y"),
+            (
+                &[Path::new("a/unnamed"), not_utf8],
+                "q/p-\u{fffd}",
+                "q-p-\u{fffd}",
+            ),
+            (&[not_utf8], "q/unnamed", "q-unnamed"),
+        ] {
+            let host = tempdir().unwrap();
+            let root = fs::canonicalize(host.path()).unwrap().join("ws");
+            let path = root.join(member);
+            for project in projects.iter().map(|p| root.join(p)).chain([path.clone()]) {
+                fs::create_dir_all(&project).unwrap();
+                fs::write(project.join("go.mod"), "").unwrap();
+            }
+            let expected = Some((id.to_string(), PathBuf::from(member)));
+            assert_eq!(at(&listed(&root, 2, &[], &[]), &root, &path), expected);
+            assert_eq!(member_at(&root, &path, 2, &[], &[]), expected);
+        }
+    }
+
+    /// In a linked worktree the longest id starts with the name of the main checkout.
+    // mutation: use `directory_name` for `checkout_name` in `member_at`.
+    #[test]
+    fn a_member_lookup_in_a_linked_worktree_uses_the_name_of_the_main_checkout() {
+        let host = tempdir().unwrap();
+        let host = fs::canonicalize(host.path()).unwrap();
+        let (main, root) = (host.join("main"), host.join("feature"));
+        let admin = main.join(".git/worktrees/feature");
+        fs::create_dir_all(&admin).unwrap();
+        for project in ["a", "b/q-a", "b/main-q-a", "q/a"] {
+            fs::create_dir_all(root.join(project)).unwrap();
+            fs::write(root.join(project).join("go.mod"), "").unwrap();
+        }
+        fs::write(root.join(".git"), format!("gitdir: {}\n", admin.display())).unwrap();
+
+        let member = root.join("q/a");
+        let expected = Some(("main-q-a-2".to_string(), PathBuf::from("q/a")));
+        assert_eq!(at(&listed(&root, 2, &[], &[]), &root, &member), expected);
+        assert_eq!(member_at(&root, &member, 2, &[], &[]), expected);
+    }
+
+    /// The directories a walk of `root` entered, for a rule that says which to enter.
+    #[test]
+    fn the_manifest_walk_enters_only_the_directories_its_rule_accepts() {
+        let dir = tempdir().unwrap();
+        for project in ["a", "b", "b/c"] {
+            fs::create_dir_all(dir.path().join(project)).unwrap();
+            fs::write(dir.path().join(project).join("go.mod"), "").unwrap();
+        }
+        let ids = |enters: fn(&Path) -> bool| -> Vec<String> {
+            manifest_projects(dir.path(), 3, &[], enters)
+                .into_iter()
+                .map(|p| p.id)
+                .collect()
+        };
+        assert_eq!(ids(|dir| dir == Path::new("a")), ["a"]);
+        assert_eq!(
+            ids(|_| true),
+            ["a", "b"],
+            "`b` covers `b/c`, in one language"
+        );
+    }
+
+    /// A declared entry whose root is a link to the member: the walk does not follow the link.
+    #[cfg(unix)]
+    #[test]
+    fn a_member_lookup_follows_a_declared_link_to_the_member() {
+        let host = tempdir().unwrap();
+        let root = fs::canonicalize(host.path()).unwrap();
+        fs::create_dir_all(root.join("real/addon")).unwrap();
+        std::os::unix::fs::symlink(root.join("real/addon"), root.join("link")).unwrap();
+        let member = root.join("real/addon");
+        let declared = [crate::config::workspace::ProjectEntry {
+            id: "linked".into(),
+            root: "link".into(),
+            languages: vec![],
+            depends_on: vec![],
+        }];
+        let found = member_at(&root, &member, 3, &[], &declared);
+        assert_eq!(found, Some(("linked".into(), "link".into())));
+        assert_eq!(found, at(&listed(&root, 3, &[], &declared), &root, &member));
+
+        fs::write(member.join("go.mod"), "").unwrap();
+        let found = member_at(&root, &member, 3, &[], &declared);
+        assert_eq!(found, Some(("addon".into(), "real/addon".into())));
+        assert_eq!(found, at(&listed(&root, 3, &[], &declared), &root, &member));
     }
 }

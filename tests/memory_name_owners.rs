@@ -30,6 +30,17 @@ fn migrate(
     sqlite_dir: Option<&Path>,
     flags: &[&str],
 ) -> serde_json::Value {
+    migrate_logged(dir, project, sqlite_dir, flags, "warn").0
+}
+
+/// [`migrate`] and the stderr of the command at the log level `log`.
+fn migrate_logged(
+    dir: &Path,
+    project: &Path,
+    sqlite_dir: Option<&Path>,
+    flags: &[&str],
+    log: &str,
+) -> (serde_json::Value, String) {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_codescout"));
     cmd.env_clear()
         .env("HOME", dir.join("home"))
@@ -38,6 +49,7 @@ fn migrate(
         .env("XDG_STATE_HOME", dir.join("state"))
         .env("XDG_CACHE_HOME", dir.join("cache"))
         .env("CODESCOUT_VECTOR_BACKEND", "sqlite-vec")
+        .env("RUST_LOG", log)
         .args(["migrate-memories", "--project"])
         .arg(project)
         .args(flags);
@@ -47,13 +59,9 @@ fn migrate(
     let output = cmd.output().unwrap();
     let stdout = String::from_utf8_lossy(&output.stdout);
     let report = stdout.lines().find(|l| l.starts_with('{'));
-    let report = report.unwrap_or_else(|| {
-        panic!(
-            "no report: {stdout}\n{}",
-            String::from_utf8_lossy(&output.stderr)
-        )
-    });
-    serde_json::from_str(report).unwrap()
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    let report = report.unwrap_or_else(|| panic!("no report: {stdout}\n{stderr}"));
+    (serde_json::from_str(report).unwrap(), stderr)
 }
 
 const PREVIEW: &[&str] = &["--in-place", "--dry-run"];
@@ -114,4 +122,61 @@ async fn in_its_own_sqlite_directory_a_project_keeps_its_points() {
         assert_eq!(report["read"], 1, "{report}");
         assert_eq!(report["copied"], serde_json::json!([]), "{report}");
     }
+}
+
+/// `migrate-memories` asks the workspace above the project for its key two times, and each time it
+/// walked every directory of that workspace: seconds below a home directory with a
+/// `workspace.toml`. The `ignore` crate logs each `.gitignore` a walk reads, so the log names the
+/// directories every walk of the command reached. It reads the one of a directory it does not
+/// list too, so a file one level below a directory tells whether a walk listed that directory.
+// mutation: make `member_in` take its members from `resolve_projects`.
+#[test]
+fn the_command_does_not_walk_the_trees_beside_the_project() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = std::fs::canonicalize(tmp.path()).unwrap();
+    let above = dir.join("above");
+    let member = project(&above, "group/svc");
+    let sibling = above.join("sibling");
+    std::fs::create_dir_all(above.join(".codescout")).unwrap();
+    std::fs::write(
+        above.join(".codescout/workspace.toml"),
+        "[workspace]\nname = \"above\"\n",
+    )
+    .unwrap();
+    let (deep, deeper) = (sibling.join("deep"), sibling.join("deep/deeper"));
+    let deepest = deeper.join("deepest");
+    std::fs::create_dir_all(&deepest).unwrap();
+    for walked in [&sibling, &deep, &deeper, &deepest] {
+        std::fs::write(walked.join(".gitignore"), "*.tmp\n").unwrap();
+    }
+    let read_in = |log: &str, at: &Path| {
+        let file = at.join(".gitignore").display().to_string();
+        log.lines()
+            .filter(|l| l.contains("opened gitignore file") && l.contains(&file))
+            .count()
+    };
+
+    // No manifest: the project is not a member, and no directory beside its path is listed.
+    let (_, log) = migrate_logged(&dir, &member, None, PREVIEW, "debug");
+    assert!(read_in(&log, &sibling) > 0, "the control: {log}");
+    assert_eq!(read_in(&log, &deep), 0, "{log}");
+
+    // A member at the second level: a directory beside its parent is listed, because a project
+    // in it can hold the member's id. Nothing below that listing is read.
+    std::fs::write(member.join("Cargo.toml"), "[package]\nname = \"svc\"\n").unwrap();
+    let (_, log) = migrate_logged(&dir, &member, None, PREVIEW, "debug");
+    assert!(read_in(&log, &deep) > 0, "the control: {log}");
+    assert_eq!(read_in(&log, &deeper), 0, "{log}");
+
+    // A member only an entry declares, in a workspace of depth 3: a project on any level can hold
+    // the id. On the third level only a directory whose name fits the id is listed.
+    std::fs::remove_file(member.join("Cargo.toml")).unwrap();
+    std::fs::write(
+        above.join(".codescout/workspace.toml"),
+        "[workspace]\nname = \"above\"\n\n[[project]]\nid = \"svc\"\nroot = \"group/svc\"\n",
+    )
+    .unwrap();
+    let (_, log) = migrate_logged(&dir, &member, None, PREVIEW, "debug");
+    assert!(read_in(&log, &deeper) > 0, "the control: {log}");
+    assert_eq!(read_in(&log, &deepest), 0, "{log}");
 }
