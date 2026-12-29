@@ -9,7 +9,7 @@ log:
 status_since: 2026-12-24
 ---
 
-**What is left:** `refuse_half_made_worktree` (`src/tools/run_command/inner.rs`, 57d8ee798) refuses a foreground or background command whose `cwd` or opening `cd` is a folder below `.worktrees/` with no working `.git` link. Three doors stay open: `interactive: true` (it resolves `cwd` in `interactive.rs` and never reaches the check), the file tools (`edit_file`, `create_file`, `read_file` on a path in such a folder), and a `cd` to a path held in a variable or with `..`.
+**What is left:** `refuse_half_made_worktree` (`src/tools/run_command/inner.rs`, 57d8ee798) refuses a foreground or background command whose `cwd` or opening `cd` is a folder below `.worktrees/` with no working `.git` link. Two doors stay open (`interactive: true` is now covered by `4d0376dab` via shared `check_half_made_worktree` in `src/tools/run_command/interactive.rs`): the file tools (`edit_file`, `create_file`, `read_file` on a path in such a folder), and a `cd` to a path held in a variable or with `..`.
 
 **Why it was left:** the recorded case (2026-12-22) used the `cwd` parameter, and a cut `git worktree add` now deletes its folder in 40 of 40 trials, so such a folder should be rare.
 
