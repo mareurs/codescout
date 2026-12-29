@@ -1158,7 +1158,6 @@ fn write_workspace_config_if_needed(
                     .to_string(),
                 discovery_max_depth: 3,
             },
-            resources: Default::default(),
             exclude_projects: vec![],
             projects: gathered
                 .projects
@@ -4247,11 +4246,9 @@ mod no_clobber_create_tests {
         let name = root.file_name().unwrap().to_str().unwrap();
         assert_eq!(
             std::fs::read_to_string(&path).unwrap(),
-            // What `toml::to_string_pretty` produced for this workspace, captured from the
-            // `std::fs::write` this site used before.
+            // What `toml::to_string_pretty` gives for this workspace.
             format!(
                 "exclude_projects = []\n\n[workspace]\nname = \"{name}\"\ndiscovery_max_depth = 3\n\n\
-                 [resources]\nmax_lsp_clients = 5\nidle_timeout_secs = 600\n\n\
                  [[project]]\nid = \"a\"\nroot = \"a\"\nlanguages = [\"rust\"]\ndepends_on = []\n\n\
                  [[project]]\nid = \"b\"\nroot = \"b\"\nlanguages = [\"go\"]\ndepends_on = []\n"
             )

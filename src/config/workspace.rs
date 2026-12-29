@@ -4,8 +4,6 @@ use serde::{Deserialize, Serialize};
 pub struct WorkspaceConfig {
     pub workspace: WorkspaceSection,
     #[serde(default)]
-    pub resources: ResourcesSection,
-    #[serde(default)]
     pub exclude_projects: Vec<String>,
     #[serde(default, rename = "project")]
     pub projects: Vec<ProjectEntry>,
@@ -16,23 +14,6 @@ pub struct WorkspaceSection {
     pub name: String,
     #[serde(default = "default_discovery_depth")]
     pub discovery_max_depth: usize,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ResourcesSection {
-    #[serde(default = "default_max_lsp_clients")]
-    pub max_lsp_clients: usize,
-    #[serde(default = "default_idle_timeout")]
-    pub idle_timeout_secs: u64,
-}
-
-impl Default for ResourcesSection {
-    fn default() -> Self {
-        Self {
-            max_lsp_clients: default_max_lsp_clients(),
-            idle_timeout_secs: default_idle_timeout(),
-        }
-    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -47,12 +28,6 @@ pub struct ProjectEntry {
 
 fn default_discovery_depth() -> usize {
     3
-}
-fn default_max_lsp_clients() -> usize {
-    5
-}
-fn default_idle_timeout() -> u64 {
-    600
 }
 
 /// Return the canonical path to the workspace config file for a given project root.
@@ -86,10 +61,6 @@ exclude_projects = ["node_modules", "build"]
 name = "edproj-backend"
 discovery_max_depth = 4
 
-[resources]
-max_lsp_clients = 3
-idle_timeout_secs = 300
-
 [[project]]
 id = "mcp-server"
 root = "mcp-server"
@@ -99,8 +70,6 @@ depends_on = ["edproj-backend"]
         let config: WorkspaceConfig = toml::from_str(toml_str).unwrap();
         assert_eq!(config.workspace.name, "edproj-backend");
         assert_eq!(config.workspace.discovery_max_depth, 4);
-        assert_eq!(config.resources.max_lsp_clients, 3);
-        assert_eq!(config.resources.idle_timeout_secs, 300);
         assert_eq!(config.exclude_projects, vec!["node_modules", "build"]);
         assert_eq!(config.projects.len(), 1);
         assert_eq!(config.projects[0].id, "mcp-server");
@@ -115,9 +84,34 @@ name = "test"
 "#;
         let config: WorkspaceConfig = toml::from_str(toml_str).unwrap();
         assert_eq!(config.workspace.discovery_max_depth, 3);
-        assert_eq!(config.resources.max_lsp_clients, 5);
-        assert_eq!(config.resources.idle_timeout_secs, 600);
         assert!(config.exclude_projects.is_empty());
         assert!(config.projects.is_empty());
+    }
+
+    /// Onboarding once wrote a `[resources]` table that nothing applied. A file that still has it
+    /// loads whole, whatever the table holds, and the table is not kept.
+    #[test]
+    fn an_old_file_with_a_resources_table_loads_and_the_table_is_dropped() {
+        for value in ["3", "\"many\""] {
+            let dir = tempfile::tempdir().unwrap();
+            std::fs::create_dir(dir.path().join(".codescout")).unwrap();
+            std::fs::write(
+                workspace_config_path(dir.path()),
+                format!(
+                    "[workspace]\nname = \"old\"\n\n\
+                     [resources]\nmax_lsp_clients = {value}\nidle_timeout_secs = 300\n\n\
+                     [[project]]\nid = \"a\"\nroot = \"a\"\n"
+                ),
+            )
+            .unwrap();
+
+            let config = load_workspace_config(dir.path())
+                .unwrap_or_else(|| panic!("max_lsp_clients = {value}: the file must load"));
+
+            assert_eq!(config.workspace.name, "old");
+            assert_eq!(config.projects.len(), 1);
+            let written = toml::to_string_pretty(&config).unwrap();
+            assert!(!written.contains("resources"), "{written}");
+        }
     }
 }
