@@ -1,12 +1,13 @@
 ---
 kind: entry
 status: open
-title: On the desktop the swap on disk grows by 1 to 3 GiB in 30 s with 48 GiB of memory free; the cause is not known
+title: On the desktop transparent hugepages set to always make the kernel swap to disk with 48 GiB of memory free
 created: 2026-12-28
 direction: box
 entry_kind: residual
 log:
 - '2026-12-28 open created codescout:e8ce5bac-be54-4db2-9bf8-308aa94c9c49'
+- '2026-12-29 edited:title codescout:e8ce5bac-be54-4db2-9bf8-308aa94c9c49'
 source: RAM tier on demand, session e8ce5bac (2026-12-29)
 status_since: 2026-12-28
 ---
@@ -15,8 +16,17 @@ status_since: 2026-12-28
 
 **Measured (2026-12-29 01:34 to 01:44, every 15 s):** `pswpout` rose by about 2.1 million pages (about 8.2 GiB) in bursts; zram0 (16 GiB) stayed full, so new swap goes to the swapfiles. `vm.swappiness=20`. `/proc/vmstat`: `compact_stall 66418`, `pgsteal_kswapd 247970080`, `pgsteal_direct 2861294`, `pgsteal_proactive 0`. Transparent hugepages `always`, defrag `defer+madvise`. No cgroup that existed then had reached a memory limit (`memory.events`: high 0, max 0).
 
-**Not known:** the cause. Hypothesis, not tested: reclaim for high-order (hugepage) allocations. A short-lived cgroup with a limit is not excluded, because it was gone when `memory.events` was read.
+**Cause (tested 2026-12-29 09:34 to 09:54, operator approved):** transparent hugepages set to `always`. Four blocks of 5 minutes, each with the same cold `cargo test --workspace --no-run` in the zram pool, a sample every 15 s:
 
-**What stops it:** the test changes a system setting, which needs the operator (sudo).
+| `transparent_hugepage/enabled` | Swapped out (`pswpout`, zram0 included) | Pages taken by kswapd | Hugepage faults | Build |
+|---|---|---|---|---|
+| `always` | 12.2 GB | 47.9 M | 167861 | 206 s |
+| `madvise` | 0.6 GB | 19.9 M | 13977 | 238 s |
+| `always` | 27.8 GB | 59.5 M | 116306 | 265 s |
+| `madvise` | 0.9 GB | 22.2 M | 13217 | 216 s |
 
-**Done when:** a sample during a burst names the cause (`perf trace` or `bpftrace` on `vmscan:mm_vmscan_wakeup_kswapd` with its order, or a run with `transparent_hugepage/enabled=madvise`), or a larger zram0 keeps the swap off the disk.
+On `always` the bursts came with 29 to 64 GB of `MemFree` in most samples. Both `madvise` blocks went down to about 1 GB of `MemFree` (page cache) and swapped less. Swap on disk fell in both `madvise` blocks and rose in both `always` blocks. Peer builds ran too (mean load 20 to 45), so the build times show no difference. Blind spots: two blocks each, and `pswpout` does not split zram0 from the swapfiles. The setting is back to `always`.
+
+**What stops it:** the lasting change is a system setting (`/etc/tmpfiles.d/`), which the operator must approve.
+
+**Done when:** `transparent_hugepage/enabled` is `madvise` after a reboot, or the operator keeps `always`.
