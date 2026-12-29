@@ -769,7 +769,9 @@ async fn commit_edit(
     resolved: &std::path::Path,
     new_content: &str,
 ) -> anyhow::Result<()> {
+    crate::tools::write_progress::mark_writing();
     crate::util::fs::atomic_write(resolved, new_content)?;
+    crate::tools::write_progress::mark_written();
     let sid = ctx.caller_session_for_overlay();
     crate::librarian::kg::overlay::record_observed_edit_for_abs_path(
         resolved,
@@ -894,6 +896,10 @@ impl Tool for EditFile {
         true
     }
 
+    fn tracks_write_progress(&self) -> bool {
+        true
+    }
+
     fn description(&self) -> &str {
         "Edit a file. Text: exact old_string/new_string (whitespace-sensitive; re-indent retry \
              in brace languages), insert prepend/append, replace_all, or edits[] applied \
@@ -976,6 +982,7 @@ impl Tool for EditFile {
     }
 
     async fn call(&self, input: Value, ctx: &ToolContext) -> Result<Value> {
+        crate::tools::write_progress::mark_before_write();
         let mut input = super::maybe_replay_ack(ctx, input, "edit_file").await?;
         let repaired_line_feeds = repair_collapsed_edit_separators(&mut input);
         let path = match super::require_str_param_or_hint(
@@ -1214,7 +1221,9 @@ impl Tool for EditFile {
                 }
             }
             let broke_syntax = edit_broke_syntax(path, &original, &content);
+            crate::tools::write_progress::mark_writing();
             crate::util::fs::atomic_write(&resolved, &content)?;
+            crate::tools::write_progress::mark_written();
             let sid = ctx.caller_session_for_overlay();
             crate::librarian::kg::overlay::record_observed_edit_for_abs_path(
                 &resolved,
@@ -1295,7 +1304,9 @@ impl Tool for EditFile {
                     .into())
                 }
             };
+            crate::tools::write_progress::mark_writing();
             crate::util::fs::atomic_write(&resolved, &new_content)?;
+            crate::tools::write_progress::mark_written();
             let sid = ctx.caller_session_for_overlay();
             crate::librarian::kg::overlay::record_observed_edit_for_abs_path(
                 &resolved,

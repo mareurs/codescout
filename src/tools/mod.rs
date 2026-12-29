@@ -4,6 +4,7 @@
 //! registered in the MCP server at startup.
 
 mod core;
+pub(crate) use core::write_progress;
 pub use core::*;
 
 #[cfg(all(test, unix))]

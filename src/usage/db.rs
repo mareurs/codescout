@@ -6062,6 +6062,32 @@ mod tests {
                 "tool_timeout",
             ),
             (
+                "edit_code",
+                format!(
+                    "Tool '{hostile}' timed out after 60s. Nothing was written to disk. \
+                     Increase tool_timeout_secs in .codescout/project.toml if needed."
+                ),
+                "tool_timeout",
+            ),
+            (
+                "edit_file",
+                format!(
+                    "Tool '{hostile}' timed out after 60s. \
+                     A write was in progress when the timeout hit; check git diff to verify disk state. \
+                     Increase tool_timeout_secs in .codescout/project.toml if needed."
+                ),
+                "tool_timeout",
+            ),
+            (
+                "edit_file",
+                format!(
+                    "Tool '{hostile}' timed out after 60s. \
+                     Changes were already written to disk before the timeout; check git diff or read_file to verify. \
+                     Increase tool_timeout_secs in .codescout/project.toml if needed."
+                ),
+                "tool_timeout",
+            ),
+            (
                 "index is locked",
                 format!("unknown tool: '{hostile}'"),
                 "unknown_tool",

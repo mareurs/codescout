@@ -67,6 +67,10 @@ impl Tool for CreateFile {
         true
     }
 
+    fn tracks_write_progress(&self) -> bool {
+        true
+    }
+
     fn description(&self) -> &str {
         "Create a new file with the given content. Refuses to overwrite an existing file \
              unless `overwrite: true` is passed. Creates parent directories as needed. A new \
@@ -109,6 +113,7 @@ impl Tool for CreateFile {
     }
 
     async fn call(&self, input: Value, ctx: &ToolContext) -> Result<Value> {
+        crate::tools::write_progress::mark_before_write();
         let replayed = input["path"]
             .as_str()
             .is_some_and(super::output_buffer::looks_like_ack_handle);
@@ -180,6 +185,7 @@ impl Tool for CreateFile {
         if overwrite {
             match &seen {
                 Some(seen) => {
+                    crate::tools::write_progress::mark_writing();
                     if let Err(e) =
                         crate::util::fs::atomic_write_if_unchanged(&resolved, content, &|| {
                             seen.still_holds()
@@ -197,25 +203,34 @@ impl Tool for CreateFile {
                         }
                         return Err(e.into());
                     }
+                    crate::tools::write_progress::mark_written();
                 }
-                None => crate::util::fs::write_utf8(&resolved, content)?,
+                None => {
+                    crate::tools::write_progress::mark_writing();
+                    crate::util::fs::write_utf8(&resolved, content)?;
+                    crate::tools::write_progress::mark_written();
+                }
             }
-        } else if let Err(e) = crate::util::fs::write_new_utf8(&resolved, content) {
-            // The path was free at the check above. `write_new_utf8` returns `AlreadyExists` only
-            // when the path was occupied (a creator that raced this call, or a dangling symlink the
-            // check above cannot see), and the publish did not replace it. The `symlink_metadata`
-            // re-check therefore only catches an occupant that vanished again; in that case the
-            // write's own error is returned.
-            if e.kind() == std::io::ErrorKind::AlreadyExists
-                && std::fs::symlink_metadata(&resolved).is_ok()
-            {
-                return Err(existing_path_refusal(ctx, &input, &resolved));
+        } else {
+            crate::tools::write_progress::mark_writing();
+            if let Err(e) = crate::util::fs::write_new_utf8(&resolved, content) {
+                // The path was free at the check above. `write_new_utf8` returns `AlreadyExists` only
+                // when the path was occupied (a creator that raced this call, or a dangling symlink the
+                // check above cannot see), and the publish did not replace it. The `symlink_metadata`
+                // re-check therefore only catches an occupant that vanished again; in that case the
+                // write's own error is returned.
+                if e.kind() == std::io::ErrorKind::AlreadyExists
+                    && std::fs::symlink_metadata(&resolved).is_ok()
+                {
+                    return Err(existing_path_refusal(ctx, &input, &resolved));
+                }
+                return Err(anyhow::anyhow!(
+                    "Failed to write {}: {}",
+                    resolved.display(),
+                    e
+                ));
             }
-            return Err(anyhow::anyhow!(
-                "Failed to write {}: {}",
-                resolved.display(),
-                e
-            ));
+            crate::tools::write_progress::mark_written();
         }
         let mut answer = if replayed {
             json!({ "status": "ok", "abs_path": crate::util::fs::display_path(&resolved) })

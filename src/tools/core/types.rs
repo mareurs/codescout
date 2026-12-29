@@ -1627,6 +1627,18 @@ pub trait Tool: Send + Sync {
         false
     }
 
+    /// Whether this tool instruments every disk write via [`crate::tools::write_progress`].
+    ///
+    /// When `true`, `dispatch_tool_call` seeds the call's [`WriteProgress`] with
+    /// `WriteState::BeforeWrite` before entering `race_against_cancel` (and before any
+    /// pre-lock warmup), so a `ToolTimedOut` before the write point can honestly report
+    /// that nothing was written to disk. Defaults to `false` so read-only and
+    /// uninstrumented tools (`run_command`, `memory`, etc.) stay `WriteState::Unknown`
+    /// and never make false claims about disk state.
+    fn tracks_write_progress(&self) -> bool {
+        false
+    }
+
     /// The files this call names, for the path engines (`engines::path_delivery`: the box entries
     /// and documents that rest on a file, a spec's drift): the `path` field, by default. `root` is
     /// the project root the call runs in, for a tool that names files inside another argument

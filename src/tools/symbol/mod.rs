@@ -37,6 +37,7 @@ mod references_page_tests;
 #[cfg(test)]
 mod overview_uses_tests;
 
+pub(crate) use edit_code::validate_rename_target;
 pub use edit_code::EditCode;
 pub use references::References;
 pub use symbol_at::SymbolAt;

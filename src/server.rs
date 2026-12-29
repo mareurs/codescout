@@ -1475,6 +1475,7 @@ impl CodeScoutServer {
     /// `release_on_cancel` is dropped **before** parking with `pending()`.
     /// Use this to release any guards (e.g. `WriteGuard`) that must not be
     /// held while the task is parked waiting for rmcp to drop it on disconnect.
+    #[cfg(test)]
     async fn race_against_cancel<F, G>(
         tool_call_fut: F,
         cancel_token: tokio_util::sync::CancellationToken,
@@ -1486,7 +1487,34 @@ impl CodeScoutServer {
         F: std::future::Future<Output = Result<Vec<Content>, anyhow::Error>>,
         G: Send + 'static,
     {
-        if let Some(secs) = timeout_secs {
+        Self::race_against_cancel_tracked(
+            tool_call_fut,
+            cancel_token,
+            timeout_secs.map(|s| (std::time::Duration::from_secs(s), s)),
+            tool_name,
+            None,
+            release_on_cancel,
+        )
+        .await
+    }
+
+    /// Like [`Self::race_against_cancel`], with an explicit `(remaining, configured_secs)`
+    /// budget (so pre-lock warmup and post-lock execution share one `tool_timeout_secs`
+    /// deadline) and an optional [`crate::tools::write_progress::WriteProgress`] read right
+    /// after `tokio::time::timeout` drops the tool future.
+    async fn race_against_cancel_tracked<F, G>(
+        tool_call_fut: F,
+        cancel_token: tokio_util::sync::CancellationToken,
+        timeout: Option<(std::time::Duration, u64)>,
+        tool_name: &str,
+        write_progress: Option<&crate::tools::write_progress::WriteProgress>,
+        release_on_cancel: G,
+    ) -> Result<Vec<Content>, anyhow::Error>
+    where
+        F: std::future::Future<Output = Result<Vec<Content>, anyhow::Error>>,
+        G: Send + 'static,
+    {
+        if let Some((remaining, secs)) = timeout {
             tokio::select! {
                 biased;
                 _ = cancel_token.cancelled() => {
@@ -1504,16 +1532,18 @@ impl CodeScoutServer {
                     crate::observations::server::observe_cancelled();
                     std::future::pending::<Result<Vec<Content>, anyhow::Error>>().await
                 }
-                res = tokio::time::timeout(
-                    std::time::Duration::from_secs(secs),
-                    tool_call_fut,
-                ) => res.unwrap_or_else(|_| {
+                res = tokio::time::timeout(remaining, tool_call_fut) => res.unwrap_or_else(|_| {
                     // Typed, so `dispatch_tool_call` can tell this error from one the tool
-                    // returned (which `record_content` already wrote a row for). The text is
-                    // the one the caller always got.
+                    // returned (which `record_content` already wrote a row for). Read the
+                    // atomic write-progress state AFTER the timed-out future has been dropped
+                    // so the caller gets an honest answer about whether disk state changed.
+                    let write_state = write_progress
+                        .map(crate::tools::write_progress::WriteProgress::load)
+                        .unwrap_or(crate::tools::write_progress::WriteState::Unknown);
                     Err(anyhow::Error::new(ToolTimedOut {
                         tool: tool_name.to_string(),
                         secs,
+                        write_state,
                     }))
                 }),
             }
@@ -1538,6 +1568,128 @@ impl CodeScoutServer {
                 res = tool_call_fut => res,
             }
         }
+    }
+
+    /// Resolve the LSP warmup target for an `edit_code` call before taking the project write
+    /// lock. Returns `None` when the call would fail fast on parameter validation, is an
+    /// `@ack_*` replay, targets markdown or an unsupported/missing/out-of-root path, or has
+    /// conflicting path aliases — leaving `EditCode::call` to produce its normal refusal
+    /// without starting an LSP server.
+    async fn edit_code_warm_target(
+        &self,
+        input: &Value,
+        ctx: &ToolContext,
+    ) -> Option<EditCodeWarmTarget> {
+        let action = input.get("action").and_then(Value::as_str)?;
+        if !matches!(action, "rename" | "remove" | "replace" | "insert") {
+            return None;
+        }
+        // Require symbol/name_path and action-specific required params so schema-invalid calls
+        // fail fast without starting an LSP server.
+        let has_symbol = input
+            .get("symbol")
+            .or_else(|| input.get("name_path"))
+            .and_then(Value::as_str)
+            .is_some_and(|s| !s.trim().is_empty());
+        if !has_symbol {
+            return None;
+        }
+        match action {
+            "replace" | "insert" => {
+                let has_body = [
+                    "body",
+                    "content",
+                    "code",
+                    "new_body",
+                    "new_code",
+                    "new_source",
+                ]
+                .iter()
+                .any(|k| input.get(*k).and_then(Value::as_str).is_some());
+                if !has_body {
+                    return None;
+                }
+            }
+            "rename"
+                if input
+                    .get("new_name")
+                    .and_then(Value::as_str)
+                    .is_none_or(|s| s.trim().is_empty()) =>
+            {
+                return None;
+            }
+            _ => {}
+        }
+        // If canonical `path` is absent and two path aliases are supplied, let `call_content`
+        // emit its ambiguous-write-target refusal without starting LSP.
+        if input.get("path").is_none() {
+            let alias_count = ["file_path", "relative_path", "file"]
+                .iter()
+                .filter(|k| input.get(**k).is_some_and(|v| !v.is_null()))
+                .count();
+            if alias_count > 1 {
+                return None;
+            }
+        }
+        let raw_path = input
+            .get("path")
+            .or_else(|| input.get("file_path"))
+            .or_else(|| input.get("relative_path"))
+            .or_else(|| input.get("file"))
+            .and_then(Value::as_str)?;
+        if raw_path.trim().is_empty()
+            || crate::tools::output_buffer::looks_like_ack_handle(raw_path)
+        {
+            return None;
+        }
+        let root = ctx
+            .agent
+            .require_project_root_for(ctx.workspace_override.as_deref())
+            .await
+            .ok()?;
+        let security = ctx
+            .agent
+            .security_config_for(ctx.workspace_override.as_deref())
+            .await;
+        let session_roots = ctx
+            .agent
+            .session_write_roots_snapshot_for(ctx.workspace_override.as_deref())
+            .await;
+        let full_path = match crate::util::path_security::classify_write_path(
+            raw_path,
+            &root,
+            &security,
+            &session_roots,
+        ) {
+            crate::util::path_security::WritePathDecision::Allowed(p) => p,
+            _ => return None,
+        };
+        if crate::fs::guard_not_markdown(&full_path).is_err() || !full_path.exists() {
+            return None;
+        }
+        let lang = crate::ast::detect_language(&full_path)?;
+        if !crate::lsp::servers::has_lsp_config(lang) {
+            return None;
+        }
+        let lsp_lang = crate::lsp::servers::lsp_language_id(lang);
+        if action == "rename" {
+            let new_name = input.get("new_name").and_then(Value::as_str)?;
+            if crate::tools::symbol::validate_rename_target(new_name, lsp_lang).is_err() {
+                return None;
+            }
+        }
+        let lsp_root = crate::util::path_security::lsp_root_for(&root, &full_path);
+        let mux_override = ctx
+            .agent
+            .lsp_mux_override(ctx.workspace_override.as_deref(), lang)
+            .await;
+        Some(EditCodeWarmTarget {
+            full_path,
+            lang,
+            lsp_lang,
+            lsp_root,
+            mux_override,
+        })
     }
 
     /// Append the once-per-activation `[codescout] paths are relative to <root>`
@@ -2725,110 +2877,100 @@ impl CodeScoutServer {
             map.insert("ack".to_string(), Value::String(handle));
         }
 
-        // Acquire the write guard if this is a mutating call. Read calls skip
-        // the lock entirely. The guard is passed into race_against_cancel and
-        // dropped there — either naturally when the tool future completes, or
-        // explicitly before parking if the request is cancelled. This ensures
-        // the cross-process write lock is released even when the task is parked
-        // waiting for rmcp to drop it on connection close.
-        let lock_started_at = crate::usage::db::now_timestamp();
-        let lock_clock = std::time::Instant::now();
-        let write_guard = match self
-            .acquire_write_guard_if_writing(
-                &req.name,
-                &input_for_record,
-                ctx.workspace_override.as_deref(),
-                native.agy_root(),
-            )
-            .await
-        {
-            Ok(Ok(g)) => g,
-            // A refused lock is a refusal, not a call the recorder saw: it returns here,
-            // before `record_content` is built below. The call may have waited for the lock for
-            // up to `write_lock_timeout_secs`, so the row takes that wait as its latency.
-            Ok(Err(result)) => {
-                return Exit::unrecorded(Unrecorded {
-                    result: Ok(result),
-                    input: input_for_record,
-                    workspace: ctx.workspace_override.clone(),
-                    identity,
-                    held: Some((lock_started_at, lock_clock.elapsed().as_millis() as i64)),
-                });
-            }
-            Err(e) => {
-                return Exit::unrecorded(Unrecorded {
-                    result: Err(e),
-                    input: input_for_record,
-                    workspace: ctx.workspace_override.clone(),
-                    identity,
-                    held: None,
-                });
-            }
-        };
+        // Per-call disk-write progress tracker so `ToolTimedOut` can honestly report whether
+        // an instrumented file-mutating tool (`edit_file`, `edit_code`, `create_file`) wrote
+        // to disk before timing out. Uninstrumented tools stay `WriteState::Unknown`.
+        let write_progress = Arc::new(crate::tools::write_progress::WriteProgress::new());
+        if tool.tracks_write_progress() {
+            write_progress.mark_before_write();
+        }
 
-        let tool_call_fut = recorder.record_content(
-            &req.name,
-            &input_for_record,
-            ctx.workspace_override.as_deref(),
-            || async {
-                #[cfg(target_os = "linux")]
-                if let Some(root) = ctx
-                    .agent
-                    .project_root_for(ctx.workspace_override.as_deref())
-                    .await
-                {
-                    crate::observations::server::dispatch_at(&root);
-                }
-                tool.call_content(input, &ctx).await
-            },
-        );
-
-        let tool_call_fut = crate::session_key::scope_caller(caller, tool_call_fut);
-        let tool_call_fut = crate::session_key::scope_agent_caller(agent_caller, tool_call_fut);
-
-        let tool_call_fut = crate::tools::invocation_context::scope(native, tool_call_fut);
-        let tool_call_fut = crate::tools::invocation_context::scope_locked_project(
-            self.locked_project_root.clone(),
-            tool_call_fut,
-        );
-
-        // A spawned shell inherits the id this server started with, and `/clear` changes the
-        // conversation without respawning it. `serving_session` is the one this call serves.
-        let tool_call_fut = crate::tools::invocation_context::scope_claude_session(
-            crate::tools::invocation_context::claude_conversation_env(
-                self.spawn_session_id.as_deref(),
-                serving_session.as_deref(),
-            ),
-            tool_call_fut,
-        );
-        let mut result_meta = None;
-        let tool_call_fut = crate::tools::provenance_fence_context::scope(
-            &ctx,
-            self.is_write_call(&req.name, &input_for_record),
-            &req.name,
-            &input_for_record,
-            req.meta.as_ref().map(|meta| &meta.0),
-            &mut result_meta,
-            // Keep the large dispatch future on the heap before another task-local wrapper.
-            Box::pin(tool_call_fut),
-        );
-
-        // The recorder's write runs after the tool body, and the timeout drops that future, so a
-        // call that times out is recorded here instead, with the time it was held. The start is
-        // taken beside the race, not inside `record_content`, which is the future being dropped.
-        // docs/issues/archive/2026-11-08-cancelled-and-timed-out-calls-leave-no-usage-row.md
+        // Start the call's timeout clock before any pre-lock LSP warmup so warmup and the
+        // locked tool execution share one `tool_timeout_secs` budget and one usage-row latency.
         let race_started_at = crate::usage::db::now_timestamp();
         let race_clock = std::time::Instant::now();
-        let result = Self::race_against_cancel(
-            tool_call_fut,
-            cancel_token,
-            timeout_secs,
-            &req.name,
-            write_guard,
-        )
-        .await;
-        if let Err(e) = &result {
-            if let Some(timed_out) = e.downcast_ref::<ToolTimedOut>() {
+
+        // Warm the LSP server (and its workspace index via `document_symbols`) BEFORE taking
+        // the project write lock for `edit_code`. In a freshly created linked worktree, cold
+        // `rust-analyzer` startup and initial `documentSymbol` indexing can take 30-60s;
+        // doing that inside `write_guard` starves sibling `edit_file`/`create_file` calls in
+        // the same batch (just as cold derived-index builds did for `memory(box=...)`).
+        // The warmup runs under `race_against_cancel_tracked` so Escape cancellation and
+        // `tool_timeout_secs` apply identically, and `write_progress` is already `BeforeWrite`.
+        let warm_err: Option<anyhow::Error> = if req.name == "edit_code" {
+            if let Some(target) = self.edit_code_warm_target(&input, &ctx).await {
+                let lsp = ctx.lsp.clone();
+                let warm_fut = async move {
+                    let client = lsp
+                        .get_or_start(target.lang, &target.lsp_root, target.mux_override)
+                        .await?;
+                    let _ = client
+                        .document_symbols(&target.full_path, target.lsp_lang)
+                        .await?;
+                    Ok::<Vec<Content>, anyhow::Error>(Vec::new())
+                };
+                let warm_budget = timeout_secs.map(|s| (std::time::Duration::from_secs(s), s));
+                Self::race_against_cancel_tracked(
+                    warm_fut,
+                    cancel_token.clone(),
+                    warm_budget,
+                    &req.name,
+                    Some(&write_progress),
+                    (),
+                )
+                .await
+                .err()
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+
+        let mut result_meta = None;
+        let result = if let Some(err) = warm_err {
+            let err = if err.downcast_ref::<ToolTimedOut>().is_some() {
+                err
+            } else {
+                crate::tools::attach_workspace_notice_to_error(
+                    err,
+                    crate::tools::config_load_notice(&ctx).await,
+                )
+            };
+            let recorded = if let Some(rec) = err.downcast_ref::<crate::error::RecoverableError>() {
+                crate::error::RecoverableError::with_hint(
+                    rec.message.clone(),
+                    rec.hint().unwrap_or_default(),
+                )
+                .into()
+            } else {
+                anyhow::anyhow!("{err}")
+            };
+            recorder
+                .record_abandoned(
+                    &req.name,
+                    &race_started_at,
+                    race_clock.elapsed().as_millis() as i64,
+                    &input_for_record,
+                    ctx.workspace_override.as_deref(),
+                    recorded,
+                )
+                .await;
+            Err(err)
+        } else {
+            // Remaining timeout budget after any pre-lock warmup. If already exhausted,
+            // surface `ToolTimedOut` without acquiring the write lock.
+            let remaining_budget = timeout_secs.map(|secs| {
+                let rem = std::time::Duration::from_secs(secs).saturating_sub(race_clock.elapsed());
+                (rem, secs)
+            });
+            if let Some((rem, secs)) = remaining_budget.filter(|(rem, _)| rem.is_zero()) {
+                let _ = rem;
+                let timed_out = ToolTimedOut {
+                    tool: req.name.to_string(),
+                    secs,
+                    write_state: write_progress.load(),
+                };
                 recorder
                     .record_abandoned(
                         &req.name,
@@ -2839,8 +2981,128 @@ impl CodeScoutServer {
                         anyhow::anyhow!("{timed_out}"),
                     )
                     .await;
+                Err(anyhow::Error::new(timed_out))
+            } else {
+                // Acquire the write guard if this is a mutating call. Read calls skip
+                // the lock entirely. The guard is passed into race_against_cancel and
+                // dropped there — either naturally when the tool future completes, or
+                // explicitly before parking if the request is cancelled. This ensures
+                // the cross-process write lock is released even when the task is parked
+                // waiting for rmcp to drop it on connection close.
+                let lock_started_at = crate::usage::db::now_timestamp();
+                let lock_clock = std::time::Instant::now();
+                let write_guard = match self
+                    .acquire_write_guard_if_writing(
+                        &req.name,
+                        &input_for_record,
+                        ctx.workspace_override.as_deref(),
+                        native.agy_root(),
+                    )
+                    .await
+                {
+                    Ok(Ok(g)) => g,
+                    // A refused lock is a refusal, not a call the recorder saw: it returns here,
+                    // before `record_content` is built below. The call may have waited for the lock for
+                    // up to `write_lock_timeout_secs`, so the row takes that wait as its latency.
+                    Ok(Err(result)) => {
+                        return Exit::unrecorded(Unrecorded {
+                            result: Ok(result),
+                            input: input_for_record,
+                            workspace: ctx.workspace_override.clone(),
+                            identity,
+                            held: Some((lock_started_at, lock_clock.elapsed().as_millis() as i64)),
+                        });
+                    }
+                    Err(e) => {
+                        return Exit::unrecorded(Unrecorded {
+                            result: Err(e),
+                            input: input_for_record,
+                            workspace: ctx.workspace_override.clone(),
+                            identity,
+                            held: None,
+                        });
+                    }
+                };
+
+                let tool_call_fut = recorder.record_content(
+                    &req.name,
+                    &input_for_record,
+                    ctx.workspace_override.as_deref(),
+                    || async {
+                        #[cfg(target_os = "linux")]
+                        if let Some(root) = ctx
+                            .agent
+                            .project_root_for(ctx.workspace_override.as_deref())
+                            .await
+                        {
+                            crate::observations::server::dispatch_at(&root);
+                        }
+                        tool.call_content(input, &ctx).await
+                    },
+                );
+
+                let tool_call_fut = crate::session_key::scope_caller(caller, tool_call_fut);
+                let tool_call_fut =
+                    crate::session_key::scope_agent_caller(agent_caller, tool_call_fut);
+
+                let tool_call_fut = crate::tools::invocation_context::scope(native, tool_call_fut);
+                let tool_call_fut = crate::tools::invocation_context::scope_locked_project(
+                    self.locked_project_root.clone(),
+                    tool_call_fut,
+                );
+
+                // A spawned shell inherits the id this server started with, and `/clear` changes the
+                // conversation without respawning it. `serving_session` is the one this call serves.
+                let tool_call_fut = crate::tools::invocation_context::scope_claude_session(
+                    crate::tools::invocation_context::claude_conversation_env(
+                        self.spawn_session_id.as_deref(),
+                        serving_session.as_deref(),
+                    ),
+                    tool_call_fut,
+                );
+                let tool_call_fut = crate::tools::provenance_fence_context::scope(
+                    &ctx,
+                    self.is_write_call(&req.name, &input_for_record),
+                    &req.name,
+                    &input_for_record,
+                    req.meta.as_ref().map(|meta| &meta.0),
+                    &mut result_meta,
+                    // Keep the large dispatch future on the heap before another task-local wrapper.
+                    Box::pin(tool_call_fut),
+                );
+                let tool_call_fut =
+                    crate::tools::write_progress::scope(Arc::clone(&write_progress), tool_call_fut);
+
+                // The recorder's write runs after the tool body, and the timeout drops that future, so a
+                // call that times out is recorded here instead, with the time it was held. The start is
+                // taken beside the race, not inside `record_content`, which is the future being dropped.
+                // docs/issues/archive/2026-11-08-cancelled-and-timed-out-calls-leave-no-usage-row.md
+                let res = Self::race_against_cancel_tracked(
+                    tool_call_fut,
+                    cancel_token,
+                    remaining_budget,
+                    &req.name,
+                    Some(&write_progress),
+                    write_guard,
+                )
+                .await;
+                if let Err(e) = &res {
+                    if let Some(timed_out) = e.downcast_ref::<ToolTimedOut>() {
+                        recorder
+                            .record_abandoned(
+                                &req.name,
+                                &race_started_at,
+                                race_clock.elapsed().as_millis() as i64,
+                                &input_for_record,
+                                ctx.workspace_override.as_deref(),
+                                anyhow::anyhow!("{timed_out}"),
+                            )
+                            .await;
+                    }
+                }
+                res
             }
-        }
+        };
 
         // Assemble the result — success or error both produce a CallToolResult
         // so we can apply post-processing in one place.
@@ -3817,24 +4079,47 @@ fn select_error_render(e: &anyhow::Error) -> ErrorRender {
 // cap-class: NOT_A_CAP — a wait budget for a telemetry write, a timeout; the caller's answer is complete whether or not the row landed
 const REFUSAL_RECORD_BUDGET: std::time::Duration = std::time::Duration::from_millis(500);
 
+/// Target resolved for pre-lock LSP warmup of an `edit_code` call.
+struct EditCodeWarmTarget {
+    full_path: std::path::PathBuf,
+    lang: &'static str,
+    lsp_lang: &'static str,
+    lsp_root: std::path::PathBuf,
+    mux_override: Option<bool>,
+}
+
 /// The server's own `tool_timeout_secs` expired. A type and not a message, so
 /// `dispatch_tool_call` can tell it from an error the tool returned: `record_content` already
-/// wrote a row for those, and nothing wrote one for this. `Display` is the text the caller has
-/// always been given.
+/// wrote a row for those, and nothing wrote one for this. `Display` preserves the prefix and
+/// closing sentence that `usage::db::normalize_err_family` classifies on, and for instrumented
+/// file-write tools (`WriteState::BeforeWrite` / `Writing` / `Written`) honestly states whether
+/// disk state changed before the timeout hit.
 /// docs/issues/archive/2026-11-08-cancelled-and-timed-out-calls-leave-no-usage-row.md
 #[derive(Debug)]
 struct ToolTimedOut {
     tool: String,
     secs: u64,
+    write_state: crate::tools::write_progress::WriteState,
 }
 
 impl std::fmt::Display for ToolTimedOut {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        use crate::tools::write_progress::WriteState;
+        let state_clause = match self.write_state {
+            WriteState::Unknown => "",
+            WriteState::BeforeWrite => " Nothing was written to disk.",
+            WriteState::Writing => {
+                " A write was in progress when the timeout hit; check git diff to verify disk state."
+            }
+            WriteState::Written => {
+                " Changes were already written to disk before the timeout; check git diff or read_file to verify."
+            }
+        };
         write!(
             f,
-            "Tool '{}' timed out after {}s. \
+            "Tool '{}' timed out after {}s.{} \
              Increase tool_timeout_secs in .codescout/project.toml if needed.",
-            self.tool, self.secs
+            self.tool, self.secs, state_clause
         )
     }
 }

@@ -118,6 +118,10 @@ impl Tool for EditCode {
         true
     }
 
+    fn tracks_write_progress(&self) -> bool {
+        true
+    }
+
     fn description(&self) -> &str {
         "Mutate a symbol. 'replace' overwrites it and PRESERVES outer #[...] attributes \
          unless `attributes` is set. 'insert' adds `body` before/after `symbol`. \
@@ -249,6 +253,7 @@ impl Tool for EditCode {
     }
 
     async fn call(&self, input: Value, ctx: &ToolContext) -> anyhow::Result<Value> {
+        crate::tools::write_progress::mark_before_write();
         // A replay (`path` is an `@ack_*` handle) swaps in the stored input, so it runs before
         // any parameter check.
         let input = crate::tools::maybe_replay_ack(ctx, input, "edit_code").await?;
@@ -1108,6 +1113,9 @@ impl EditCode {
 
         let mut files_changed = 0usize;
         let mut total_edits = 0usize;
+        if !plan.is_empty() {
+            crate::tools::write_progress::mark_writing();
+        }
         for (i, planned) in plan.iter().enumerate() {
             if let Err(e) = std::fs::write(&planned.path, &planned.new_content) {
                 let mut dirty: Vec<String> = Vec::new();
@@ -1142,6 +1150,9 @@ impl EditCode {
             lsp_files.insert(planned.path.clone());
             files_changed += 1;
             total_edits += planned.edit_count;
+        }
+        if !plan.is_empty() {
+            crate::tools::write_progress::mark_written();
         }
 
         for path in &lsp_files {
@@ -1459,7 +1470,9 @@ impl EditCode {
             .as_ref()
             .and_then(|s| find_ast_name_path(s, &sym.name, sym.start_line));
 
+        crate::tools::write_progress::mark_writing();
         write_lines(&full_path, &new_lines, content.ends_with('\n'))?;
+        crate::tools::write_progress::mark_written();
 
         let post_ast = crate::ast::extract_symbols(&full_path);
         let extract_err = post_ast.as_ref().err().map(|e| e.to_string());
@@ -1551,7 +1564,9 @@ impl EditCode {
         };
 
         if let Some((msg, hint)) = rollback_reason {
+            crate::tools::write_progress::mark_writing();
             write_lines(&full_path, &lines, content.ends_with('\n'))?;
+            crate::tools::write_progress::mark_before_write();
             ctx.lsp.notify_file_changed(&full_path).await;
             ctx.agent
                 .mark_file_dirty_for(ctx.workspace_override.as_deref(), full_path)
@@ -1903,7 +1918,9 @@ impl EditCode {
         new_lines.extend(effective_body.lines());
         new_lines.extend_from_slice(&lines[end..]);
 
+        crate::tools::write_progress::mark_writing();
         write_lines(&full_path, &new_lines, content.ends_with('\n'))?;
+        crate::tools::write_progress::mark_written();
 
         // Keep the re-extraction ERROR rather than discarding it with `.ok()` — when
         // the post-edit AST is unavailable the corruption checks cannot run, and the
@@ -1966,7 +1983,9 @@ impl EditCode {
         };
 
         if let Some((msg, hint)) = rollback_reason {
+            crate::tools::write_progress::mark_writing();
             write_lines(&full_path, &lines, content.ends_with('\n'))?;
+            crate::tools::write_progress::mark_before_write();
             ctx.lsp.notify_file_changed(&full_path).await;
             ctx.agent
                 .mark_file_dirty_for(ctx.workspace_override.as_deref(), full_path)
@@ -2264,7 +2283,9 @@ impl EditCode {
         } else {
             final_content
         };
+        crate::tools::write_progress::mark_writing();
         crate::util::fs::atomic_write(&full_path, &final_content)?;
+        crate::tools::write_progress::mark_written();
         let insert_path = full_path.clone();
         ctx.lsp.notify_file_changed(&full_path).await;
         ctx.agent
