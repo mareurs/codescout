@@ -367,9 +367,21 @@
 
     async function deleteMemory(topic) {
         if (!confirm('Delete memory "' + topic + '"?')) return;
-        await fetch('/api/memories/' + encodeURIComponent(topic), { method: 'DELETE' });
+        let resp = null, answer = null;
+        try {
+            resp = await fetch('/api/memories/' + encodeURIComponent(topic), { method: 'DELETE' });
+            answer = await resp.json();
+        } catch (e) { /* no server, or an answer with no JSON body (a timeout) */ }
         currentTopic = null;
-        document.getElementById('memory-viewer').innerHTML = '<p class="muted">Deleted.</p>';
+        const deleted = resp && resp.ok;
+        // The file goes first, so a delete that timed out can have removed it.
+        const outcome = deleted ? 'Deleted.' : answer ? 'Delete failed.' : 'Delete not confirmed.';
+        const notes = deleted
+            ? (answer && answer.warnings) || []
+            : [(answer && (answer.detail || answer.error)) || (resp ? 'HTTP ' + resp.status : 'no answer from the server')];
+        document.getElementById('memory-viewer').innerHTML =
+            '<p class="muted">' + outcome + '</p>' +
+            notes.map(n => '<p>' + esc(n) + '</p>').join('');
         refreshMemories();
     }
 

@@ -1,5 +1,5 @@
 use super::super::routes::DashboardState;
-use crate::cli::tool_ctx::server_tool_ctx;
+use crate::cli::tool_ctx::lookup_tool_ctx;
 use crate::error::RecoverableError;
 use crate::memory::MemoryStore;
 use crate::tools::memory::Memory;
@@ -133,11 +133,14 @@ pub async fn write_memory(
 /// Delete a memory with the memory tool's own `delete`, so that the anchor sidecar and the point
 /// of the topic in the semantic store go with the file. A handler with steps of its own missed
 /// first the one and then the other.
+///
+/// The context comes without the manifest walks: with a workspace in the home directory they take
+/// seconds for each delete, and a delete without a `project_id` reads no member list.
 pub async fn delete_memory(
     State(state): State<DashboardState>,
     Path(topic): Path<String>,
 ) -> (StatusCode, Json<Value>) {
-    match server_tool_ctx(&state.project_root).await {
+    match lookup_tool_ctx(&state.project_root).await {
         Ok(ctx) => delete_in(&ctx, &topic).await,
         Err(e) => internal_error("project context (delete)", e),
     }
@@ -201,7 +204,7 @@ mod tests {
     async fn isolated_ctx(
         root: &tempfile::TempDir,
     ) -> (ToolContext, Arc<InMemorySemanticMemoryStore>) {
-        let ctx = server_tool_ctx(root.path()).await.unwrap();
+        let ctx = lookup_tool_ctx(root.path()).await.unwrap();
         let store = Arc::new(InMemorySemanticMemoryStore::new());
         ctx.agent
             .set_semantic_memory_store_for_test(store.clone() as Arc<dyn SemanticMemoryStore>)
