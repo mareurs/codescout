@@ -28,7 +28,7 @@ use crate::error::RecoverableError;
 use crate::librarian::identity::key::Key;
 use crate::librarian::kg::repo_graph::RepoGraph;
 use crate::librarian::lifecycle::address::Address;
-use crate::librarian::lifecycle::anchor::{prepare, Anchor, PrepareError};
+use crate::librarian::lifecycle::anchor::{prepare, prepare_exact, Anchor, PrepareError};
 use crate::librarian::lifecycle::collection::{load_collection_dir, resolve};
 use crate::librarian::lifecycle::entry::parse_entry;
 use crate::librarian::lifecycle::file_contract::PlannedFile;
@@ -61,14 +61,22 @@ fn reason_of(e: &anyhow::Error) -> String {
 }
 
 /// `targets` as anchors, hashed from the files as they are in `HEAD`. Refused, with no write made,
-/// at the first target that cannot be anchored (the refusal names it). `hint_for` supplies an
-/// optional hint matched to the specific [`PrepareError`].
+/// at the first target that cannot be anchored (the refusal names it). When `exact` is true (re-hashing
+/// already-stored anchors), symbol lookup is exact-only so a deleted top-level symbol never silently
+/// rebinds to a nested method of the same name. `hint_for` supplies an optional hint matched to the
+/// specific [`PrepareError`].
 fn prepared(
     root: &std::path::Path,
     targets: &[String],
+    exact: bool,
     hint_for: impl FnOnce(&PrepareError) -> Option<String>,
 ) -> Result<Vec<Anchor>> {
-    prepare(root, targets).map_err(|e| match hint_for(&e) {
+    let result = if exact {
+        prepare_exact(root, targets)
+    } else {
+        prepare(root, targets)
+    };
+    result.map_err(|e| match hint_for(&e) {
         Some(hint) => refuse(e.to_string(), hint),
         None => RecoverableError::new(e.to_string()).into(),
     })
@@ -524,7 +532,7 @@ pub(crate) async fn box_supersede_tracked(
     if let Some(refusal) = unanchored(&declared, kind).filter(|_| !anchors.is_empty()) {
         return Err(refusal);
     }
-    let hashed = prepared(root, anchors, commit_hint_if_needed)?;
+    let hashed = prepared(root, anchors, false, commit_hint_if_needed)?;
     let canonical_anchors: Vec<String> = hashed.iter().map(|a| a.target.to_string()).collect();
 
     let mut body = String::new();
@@ -833,7 +841,7 @@ pub(crate) async fn box_reaffirm_tracked(
     } else {
         (given.to_vec(), false)
     };
-    let hashed = prepared(root, &targets, |err| {
+    let hashed = prepared(root, &targets, stored, |err| {
         if stored {
             stored_anchor_hint(box_key, &at.key, err)
         } else {
@@ -1051,7 +1059,7 @@ pub(crate) async fn file_decision(
     if let Some(refusal) = unanchored(&declared, kind) {
         return Err(refusal);
     }
-    let hashed = prepared(door.root(), anchors, commit_hint_if_needed)?;
+    let hashed = prepared(door.root(), anchors, false, commit_hint_if_needed)?;
     let canonical_anchors: Vec<String> = hashed.iter().map(|a| a.target.to_string()).collect();
     let ctx = super::boxes::AddContext {
         anchors: &canonical_anchors,
@@ -2911,5 +2919,52 @@ mod tests {
                 "{err:?}: {hint}"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn reaffirm_without_anchor_does_not_rebind_deleted_top_level_symbol_to_nested_method() {
+        let c = checkout();
+        let door = LibrarianDoor::new(&c.ctx).unwrap();
+        put(
+            &c.root,
+            "src/run.rs",
+            "pub fn run() -> u32 { 1 }\n\npub struct S;\nimpl S {\n    pub fn run() -> u32 { 2 }\n}\n",
+        );
+        commit_all(&c.root);
+
+        let entry = NewBoxEntry {
+            kind: Some("decision"),
+            ..new_entry("Rely on top-level run", "Body.\n")
+        };
+        let filed = file_decision(
+            &door,
+            "a",
+            &entry,
+            &["src/run.rs#run".to_string()],
+            &[],
+            &[],
+        )
+        .await
+        .unwrap();
+        let key = filed["key"].as_str().unwrap().to_string();
+
+        // Delete top-level `fn run()`, leaving only `impl S { pub fn run() }`.
+        put(
+            &c.root,
+            "src/run.rs",
+            "pub struct S;\nimpl S {\n    pub fn run() -> u32 { 2 }\n}\n",
+        );
+        commit_all(&c.root);
+
+        let before = snapshot(&c.root);
+        let err = box_reaffirm(&door, "a", &key, None, None)
+            .await
+            .unwrap_err();
+        let text = refusal_text(&err);
+        assert!(
+            text.contains("src/run.rs#run") && text.contains("not found"),
+            "stored-anchor reaffirm must not silently rebind to S/run: {text}"
+        );
+        assert_eq!(snapshot(&c.root), before, "refused reaffirm writes nothing");
     }
 }

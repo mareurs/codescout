@@ -410,6 +410,19 @@ pub fn added_outside_target(
 /// The target's own path is left in `outside` — [`corruption_verdict`] already
 /// excludes it deliberately (a rename legitimately changes it), and duplicating
 /// that decision here would put one rule in two places.
+/// True when `ancestor` is a strict prefix ancestor of `target` whose own final segment is the
+/// synthetic anonymous IIFE container `<function>` (`<function>` or `…/<function>`). The JS/TS
+/// AST extractor only emits an anonymous `<function>` container while it holds at least one
+/// extracted child, so removing its last child legitimately causes that synthetic parent to
+/// disappear from the post-edit AST without dropping any sibling code.
+fn is_synthetic_anon_ancestor(ancestor: &str, target: &str) -> bool {
+    let is_anon_fn = ancestor == "<function>" || ancestor.ends_with("/<function>");
+    is_anon_fn
+        && target
+            .strip_prefix(ancestor)
+            .is_some_and(|rest| rest.starts_with('/'))
+}
+
 pub fn split_target_subtree(
     set: &std::collections::HashSet<String>,
     target: &str,
@@ -420,7 +433,7 @@ pub fn split_target_subtree(
     for np in set {
         if np.starts_with(&prefix) {
             descendants.push(np.clone());
-        } else {
+        } else if !is_synthetic_anon_ancestor(np, target) {
             outside.insert(np.clone());
         }
     }
@@ -1529,6 +1542,56 @@ mod tests {
             ),
             CorruptionVerdict::SiblingsDropped(vec!["neighbour".to_string()]),
             "an adjacent symbol vanishing is still an overshoot"
+        );
+    }
+
+    #[test]
+    fn split_target_subtree_exempts_own_synthetic_iife_ancestor_but_keeps_sibling_iife() {
+        // Removing the sole child `<function>/helper` of an anonymous IIFE causes `<function>` to
+        // vanish from the post-edit AST because empty anonymous IIFEs are not emitted. That own
+        // synthetic ancestor is exempt and does not trigger a false `SiblingsDropped`.
+        let pre = set(&["<function>", "<function>/helper"]);
+        let post: [SymbolInfo; 0] = [];
+        let (siblings, descendants) = split_target_subtree(&pre, "<function>/helper");
+        assert!(descendants.is_empty(), "{descendants:?}");
+        assert_eq!(
+            corruption_verdict(
+                0,
+                Some(&siblings),
+                Some("<function>/helper"),
+                "<function>/helper",
+                Some(&post),
+                false,
+            ),
+            CorruptionVerdict::Clean
+        );
+
+        // An unrelated sibling `<function>` container (not an ancestor of the removed target) and
+        // any sibling child in another IIFE remain in `siblings` and are still caught if dropped.
+        let pre_two = set(&[
+            "A",
+            "A/<function>",
+            "A/<function>/helper",
+            "B",
+            "B/<function>",
+            "B/<function>/other",
+        ]);
+        let post_after_overshoot = [sym("A"), sym("B")];
+        let (siblings, _) = split_target_subtree(&pre_two, "A/<function>/helper");
+        assert_eq!(
+            corruption_verdict(
+                0,
+                Some(&siblings),
+                Some("A/<function>/helper"),
+                "A/<function>/helper",
+                Some(&post_after_overshoot),
+                false,
+            ),
+            CorruptionVerdict::SiblingsDropped(vec![
+                "B/<function>".to_string(),
+                "B/<function>/other".to_string(),
+            ]),
+            "a sibling IIFE container that vanished must still be caught"
         );
     }
 

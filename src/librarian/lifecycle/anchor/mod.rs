@@ -16,7 +16,7 @@ use crate::symbol_model::SymbolInfo;
 
 pub mod document;
 mod prepare;
-pub use prepare::{prepare, PrepareError};
+pub use prepare::{prepare, prepare_exact, PrepareError};
 
 pub mod drift;
 
@@ -213,11 +213,23 @@ impl fmt::Display for AnchorError {
                 candidates,
             } => {
                 if candidates.is_empty() {
-                    write!(
-                        f,
-                        "symbol `{name_path}` is ambiguous: defined at lines {}",
-                        join_lines(lines)
-                    )
+                    let has_anon_iife = name_path == "<function>"
+                        || name_path.starts_with("<function>/")
+                        || name_path.contains("/<function>/");
+                    if has_anon_iife {
+                        write!(
+                            f,
+                            "symbol `{name_path}` is ambiguous: defined at lines {} (they share \
+                             one name path; anchor the whole file with `{path}`)",
+                            join_lines(lines)
+                        )
+                    } else {
+                        write!(
+                            f,
+                            "symbol `{name_path}` is ambiguous: defined at lines {}",
+                            join_lines(lines)
+                        )
+                    }
                 } else if candidates.iter().all(|c| c == &candidates[0]) {
                     write!(
                         f,
@@ -1211,6 +1223,21 @@ mod tests {
                 && msg.contains("2, 5")
                 && msg.contains("anchor the whole file with `path/file.js`"),
             "{msg}"
+        );
+
+        // Explicit `path/file.js#<function>/helper` across two anonymous IIFEs gives the same
+        // whole-file guidance.
+        let explicit_err = target_text(
+            anon_scopes,
+            &parse_target("path/file.js#<function>/helper").unwrap(),
+        )
+        .unwrap_err();
+        let explicit_msg = explicit_err.to_string();
+        assert!(
+            explicit_msg.contains("<function>/helper")
+                && explicit_msg.contains("2, 5")
+                && explicit_msg.contains("anchor the whole file with `path/file.js`"),
+            "{explicit_msg}"
         );
     }
 }

@@ -17,7 +17,7 @@ use serde_json::json;
 
 use crate::librarian::current_project::lookup_git_root;
 use crate::librarian::lifecycle::anchor::document::{in_scope, read_doc_anchors, resolve_target};
-use crate::librarian::lifecycle::anchor::{parse_target, prepare, Anchor};
+use crate::librarian::lifecycle::anchor::{parse_target, prepare, prepare_exact, Anchor};
 use crate::librarian::lifecycle::timeline::load::{AnchorState, WorktreeHasher};
 use crate::librarian::lifecycle::write::set_document_anchors;
 use crate::util::fs::atomic_write;
@@ -256,7 +256,12 @@ fn set(args: &AnchorsArgs, root: &Path, rel: &str, text: &str) -> Result<Outcome
             }
             targets
         };
-        prepare(root, &raw).map_err(|e| e.to_string())?
+        let prepared = if args.reaffirm {
+            prepare_exact(root, &raw)
+        } else {
+            prepare(root, &raw)
+        };
+        prepared.map_err(|e| e.to_string())?
     } else {
         anchors_after_drop(rel, doc.anchors, &args.drop_targets)?
     };
@@ -588,5 +593,41 @@ mod tests {
         let out = evaluate(&args(SPEC, &["src/a.rs#f"], true), dir.path());
         assert_eq!(out.code, 2);
         assert!(out.stdout.contains("not both"), "{}", out.stdout);
+    }
+
+    #[test]
+    fn reaffirm_does_not_rebind_deleted_top_level_symbol_to_nested_method() {
+        let dir = repo();
+        write(
+            dir.path(),
+            "src/a.rs",
+            "fn f() {\n    let x = 1;\n}\n\nstruct S;\nimpl S {\n    fn f() {}\n}\n",
+        );
+        commit_all(dir.path(), "add impl S with method f");
+        let out = evaluate(&args(SPEC, &["src/a.rs#f"], false), dir.path());
+        assert_eq!(out.code, 0, "{}", out.stdout);
+        commit_all(dir.path(), "anchor f");
+
+        // Delete top-level `fn f()`, leaving only `impl S { fn f() }`.
+        write(
+            dir.path(),
+            "src/a.rs",
+            "struct S;\nimpl S {\n    fn f() {}\n}\n",
+        );
+        commit_all(dir.path(), "remove top-level f");
+        let before = std::fs::read_to_string(dir.path().join(SPEC)).unwrap();
+
+        let out = evaluate(&args(SPEC, &[], true), dir.path());
+        assert_eq!(out.code, 2, "{}", out.stdout);
+        assert!(
+            out.stdout.contains("src/a.rs#f") && out.stdout.contains("not found"),
+            "reaffirm must not silently rebind to S/f: {}",
+            out.stdout
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join(SPEC)).unwrap(),
+            before,
+            "spec must stay unchanged on refused reaffirm"
+        );
     }
 }

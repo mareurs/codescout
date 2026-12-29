@@ -110,6 +110,22 @@ impl std::error::Error for PrepareError {}
 /// git (`GIT_DIR`, `GIT_WORK_TREE`, the pathspec switches), so a caller's environment cannot make
 /// the checks answer for another repository.
 pub fn prepare(root: &Path, targets: &[String]) -> Result<Vec<Anchor>, PrepareError> {
+    prepare_inner(root, targets, true)
+}
+
+/// Like [`prepare`], but matches symbol targets strictly by exact `name_path` (plus `impl`
+/// qualifier stripping), with no bare/suffix fallback. Used when re-hashing already-stored anchors
+/// (`reaffirm` without `--anchor`, `codescout anchors --reaffirm`) so deleting a top-level symbol
+/// never silently rebinds a stored anchor to a nested method of the same name.
+pub fn prepare_exact(root: &Path, targets: &[String]) -> Result<Vec<Anchor>, PrepareError> {
+    prepare_inner(root, targets, false)
+}
+
+fn prepare_inner(
+    root: &Path,
+    targets: &[String],
+    allow_suffix: bool,
+) -> Result<Vec<Anchor>, PrepareError> {
     let ignore = build_root_gitignore(root);
     let door = read_door::for_project(root);
     let real_root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
@@ -122,7 +138,7 @@ pub fn prepare(root: &Path, targets: &[String]) -> Result<Vec<Anchor>, PrepareEr
         if !seen_raw.insert(key) {
             continue;
         }
-        let anchor = prepare_one(root, &real_root, ignore.as_ref(), &door, raw)?;
+        let anchor = prepare_one(root, &real_root, ignore.as_ref(), &door, raw, allow_suffix)?;
         // Also deduplicate after canonical resolution (e.g. `file.js#helper` and
         // `file.js#<function>/helper` resolve to the same canonical target).
         if seen_resolved.insert(anchor.target.to_string()) {
@@ -138,6 +154,7 @@ fn prepare_one(
     ignore: Option<&ignore::gitignore::Gitignore>,
     door: &read_door::ReadDoor,
     raw: &str,
+    allow_suffix: bool,
 ) -> Result<Anchor, PrepareError> {
     let target_string = || raw.to_string();
     let anchor_error = |error| PrepareError::Anchor {
@@ -205,9 +222,13 @@ fn prepare_one(
             target: target_string(),
             why: e.to_string(),
         })?;
-    let (target, cut) = Source::new(&text)
-        .resolve_cut(&target)
-        .map_err(anchor_error)?;
+    let source = Source::new(&text);
+    let (target, cut) = if allow_suffix {
+        source.resolve_cut(&target).map_err(anchor_error)?
+    } else {
+        let cut = source.cut(&target).map_err(anchor_error)?;
+        (target, cut)
+    };
     Ok(Anchor {
         target,
         hash: hash_text(&cut),
@@ -675,6 +696,20 @@ mod tests {
         assert_eq!(
             got[0].hash,
             hash_text("    function helper() {\n        return 1;\n    }")
+        );
+
+        // `prepare_exact` (used for stored-anchor reaffirm) refuses a bare suffix and never
+        // rebinds a removed top-level symbol to a nested method of the same name.
+        let err = prepare_exact(&root, &["path/file.js#helper".to_string()]).unwrap_err();
+        assert!(
+            matches!(
+                err,
+                PrepareError::Anchor {
+                    error: AnchorError::SymbolNotFound { .. },
+                    ..
+                }
+            ),
+            "{err:?}"
         );
     }
 }

@@ -1722,31 +1722,35 @@ fn extract_ts_symbols_into(
             // File-level IIFE (`(() => { ... })()`, `(function () { ... })()`,
             // `(function () { ... }())`, `!function () { ... }()`,
             // `(function () { ... }).call(this)`): extract its declarations under its
-            // explicit name or `<function>` (matching `typescript-language-server`). Always
-            // emit the container even when empty so removing the sole child inside an IIFE
-            // does not cause the container symbol to vanish and trip `edit_code`'s sibling
-            // drop guard.
+            // explicit name or `<function>`. Only emit an anonymous `<function>` container
+            // when it holds at least one extracted declaration, so empty IIFEs (e.g.
+            // `var Lib = {}; (function () { Lib.a = 1; })();`) do not pollute symbol
+            // listings or suppress LSP fallback.
             "call_expression"
             | "parenthesized_expression"
             | "unary_expression"
             | "await_expression" => {
                 if let Some((callee, body)) = iife_function(child, source) {
-                    let name = child_name(callee, source, "name")
+                    let explicit_name = child_name(callee, source, "name");
+                    let name = explicit_name
+                        .clone()
                         .unwrap_or_else(|| "<function>".to_string());
                     let np = make_name_path(prefix, &name);
                     let children = extract_ts_symbols(body, source, file, &np, data_consts);
-                    symbols.push(SymbolInfo {
-                        name_path: np,
-                        name,
-                        kind: SymbolKind::Function,
-                        file: file.clone(),
-                        start_line: callee.start_position().row as u32,
-                        end_line: callee.end_position().row as u32,
-                        start_col: callee.start_position().column as u32,
-                        children,
-                        range_start_line: None,
-                        detail: None,
-                    });
+                    if explicit_name.is_some() || !children.is_empty() {
+                        symbols.push(SymbolInfo {
+                            name_path: np,
+                            name,
+                            kind: SymbolKind::Function,
+                            file: file.clone(),
+                            start_line: callee.start_position().row as u32,
+                            end_line: callee.end_position().row as u32,
+                            start_col: callee.start_position().column as u32,
+                            children,
+                            range_start_line: None,
+                            detail: None,
+                        });
+                    }
                 }
             }
             _ => {}
@@ -2932,13 +2936,14 @@ abstract class Base {
                 &["<function>", "<function>/helper"],
                 &["<function>", "<function>/helper"],
             ),
-            // An empty IIFE still emits `<function>` (matching `typescript-language-server`), so
-            // removing its sole child does not make `<function>` vanish in `edit_code`.
+            // An anonymous IIFE with no extracted declarations emits nothing, so empty IIFEs and
+            // property-assignment IIFEs do not pollute symbol listings or suppress LSP fallback.
+            ("empty.js", "(() => {\n    doStuff();\n})();\n", &[], &[]),
             (
-                "empty.js",
-                "(() => {\n    doStuff();\n})();\n",
-                &["<function>"],
-                &["<function>"],
+                "lib_assign.js",
+                "var Lib = {};\n(function () {\n    Lib.a = 1;\n})();\n",
+                &[],
+                &["Lib"],
             ),
             // A regular function call passing a callback is NOT an IIFE and extracts nothing.
             (
