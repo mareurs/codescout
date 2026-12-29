@@ -29,4 +29,6 @@ status_since: 2026-12-29
 
 On `always` the bursts came with 29 to 64 GB of `MemFree` in most samples. Both `madvise` blocks went down to about 1 GB of `MemFree` (page cache) and swapped less. Swap on disk fell in both `madvise` blocks and rose in both `always` blocks. Peer builds ran too (mean load 20 to 45), so the build times show no difference. Blind spots: two blocks each, and `pswpout` does not split zram0 from the swapfiles. **Applied 2026-12-29 09:58 (operator approved):** `madvise` is set, and `/etc/tmpfiles.d/transparent-hugepages.conf` sets it at each boot.
 
+**Still seen on `madvise` (2026-12-29 11:39 to 11:54):** 29.8 GB swapped out in 15 minutes, about 24 GB of it to the swapfiles, with an operator backup and up to five builds running; at 11:54 zram0 was full (16 of 16 GiB), the swapfiles held 24.4 GiB and `MemAvailable` was 59 GB. So `madvise` alone does not stop the swap to disk under a heavy load. The larger zram0 is the next step, and it was not measured yet.
+
 **Done when:** `cat /sys/kernel/mm/transparent_hugepage/enabled` shows `[madvise]` after the next reboot, and `swapon --show` shows `/dev/zram0` at 48G. zram0 was full at 16G, so new swap went to the swapfiles; `/etc/systemd/zram-generator.conf` has `zram-size = 49152` since 2026-12-29 (operator approved).

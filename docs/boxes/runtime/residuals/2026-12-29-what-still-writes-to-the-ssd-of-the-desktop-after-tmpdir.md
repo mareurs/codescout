@@ -22,4 +22,15 @@ status_since: 2026-12-29
 
 **Method:** `io.stat` per cgroup and `/proc/<pid>/io` before and after. `write_bytes` of a process holds the writes of its ended children, so a codescout server shows the writes of the commands it ran (its own live threads: 7 of 5977 MB in 90 s).
 
-**Done when:** a 15-minute sample after the restart of the old sessions is in this entry, and each of the last two points is fixed or accepted.
+**Second sample (2026-12-29 11:39 to 11:54, 900 s): 132 GB, more than before, but not comparable.** An operator backup ran in it: files of 46 GiB with a write time from 11:36 on stand in its staging folder on this SSD. About 24 GB was swap to the swapfiles (29.8 GB swapped out, 5.9 GB of it to zram0, which is full at 16 GiB). `user.slice` 105 GB, `system.slice` 4.6 GB (ClickHouse 2.1 GB, `codescout-qdrant` 1.7 GB). Eight of 12 hosted terminals still had the old `TMPDIR`. The mean load was 60 to 77.
+
+Files over 512 KB that this window left on the SSD (the `find` hit its 100 s limit, so a lower bound, and a file that was replaced counts once):
+- 5.3 GiB in the `target/` of `codescout.worktrees/mutation-slot-0`: `scripts/mutation-probe.sh` builds in the worktree, not in a RAM slot.
+- 1.3 GiB in `.worktrees/memory-delete-store-warning/target`, 32 GiB in all (25 GiB incremental): `cargo` there ran without `with-slot.sh`, next to the `flycheck0` of rust-analyzer.
+- Four `derived.db` of 0.23 GiB, one per checkout, at least once each.
+
+The rest of the 105 GB is not assigned to a cause.
+
+**Since 2026-12-29 one script sets the temp folder in all places of the machine, all six profiles included.**
+
+**Done when:** a 15-minute sample with no backup running and the old sessions restarted is in this entry, and each open point is fixed or accepted.
