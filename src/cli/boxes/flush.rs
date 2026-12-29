@@ -168,12 +168,16 @@ fn flush_locked(
     let guard = BranchGuard::new(root);
     guard.settle_stuck(&mut report.stuck);
     if !eligible.is_empty() {
+        let carried = eligible
+            .iter()
+            .map(|c| carried(root, &base, c))
+            .collect::<Result<Vec<Chain>>>()?;
         commit_eligible(
             git,
             &guard,
             who,
             &base,
-            &eligible,
+            &carried.iter().collect::<Vec<_>>(),
             &mut report,
             &mut settled,
         )?;
@@ -432,6 +436,20 @@ pub(super) fn swept_sessions(
     Ok(out)
 }
 
+/// The eligible `chain` with only the records the commit carries ([`Chain::since`]): the message, the
+/// co-authors and the remedy of a spent branch must not name a write that `base` already holds. One
+/// record is always carried, so git is asked only for a longer chain.
+fn carried(root: &Path, base: &str, chain: &Chain) -> Result<Chain> {
+    let mut out = chain.clone();
+    if chain.records.len() > 1 {
+        let head = batch::head_blob(root, base, &chain.path)?;
+        if let Some(since) = chain.since(&head) {
+            out.records = since.to_vec();
+        }
+    }
+    Ok(out)
+}
+
 /// The commit `HEAD` names. A repository with no commit is an error: a flush commits on top of
 /// `HEAD`.
 pub(super) fn head_commit(root: &Path) -> Result<String> {
@@ -449,10 +467,11 @@ pub(super) fn head_commit(root: &Path) -> Result<String> {
 const RECORDS_GO: &str =
     "# the next flush drops the records of these files: they stay until the files are gone from here";
 
-/// Commit the `eligible` chains, judged against `base`, in one commit on `base`, and record in
-/// `report` and `settled` what the commit step did. A path goes into `settled` (its records are
-/// removed) only when `HEAD` carries its recorded blob. `guard` refuses on a spent branch: nothing is
-/// committed, and the records stay until the remedy took their files away.
+/// Commit the `eligible` chains, judged against `base` and cut to what the commit carries
+/// ([`carried`]), in one commit on `base`, and record in `report` and `settled` what the commit step
+/// did. A path goes into `settled` (its records are removed) only when `HEAD` carries its recorded
+/// blob. `guard` refuses on a spent branch: nothing is committed, and the records stay until the
+/// remedy took their files away.
 fn commit_eligible(
     git: &Git<'_>,
     guard: &BranchGuard<'_>,
@@ -2149,6 +2168,126 @@ mod tests {
         assert!(why[at..].contains(" peer; read `git diff -- "), "{why}");
         assert_eq!(show(&t, OLD), "peer");
         assert_eq!(file_text(&t, "s1").as_deref(), Some(records.as_str()));
+    }
+
+    /// A hand commit of the working file `rel`, which leaves the records as they are.
+    fn hand_commit(t: &T, rel: &str, subject: &str) {
+        t.g(&["add", "--", rel]);
+        t.g(&["commit", "-q", "-m", subject, "--", rel]);
+    }
+
+    /// The records of a session that is gone (`old`) and of `s1`, with a hand commit after each:
+    /// `old` wrote `v1`, a scrub made `v2` with no record, `s1` wrote `v3`. HEAD holds `v3`.
+    fn records_left_by_hand_commits(t: &T) {
+        write_as(t, "old", None, "bugs", "now", OLD, Some("v1\n"), 1);
+        hand_commit(t, OLD, "by hand");
+        t.write(OLD, "v2\n");
+        hand_commit(t, OLD, "scrub");
+        write_as(t, "s1", Some(7), "bugs", "edit", OLD, Some("v3\n"), 2);
+        hand_commit(t, OLD, "by hand again");
+    }
+
+    // The two shapes the friction reports: a hand commit leaves the records of an older session,
+    // and HEAD holds the last of them, or a later version that no record names. `judge` took both
+    // before `Chain::since`; this pins them through a whole flush.
+    // docs/boxes/quality/frictions/2026-12-18-box-flush-leaves-stuck-an-entry-whose-head-version-came-from.md
+    #[test]
+    fn records_an_older_session_left_after_a_hand_commit_do_not_keep_a_later_write_stuck() {
+        for scrub in [false, true] {
+            let t = repo();
+            write_as(&t, "old", None, "bugs", "now", OLD, Some("v1\n"), 1);
+            hand_commit(&t, OLD, "by hand");
+            if scrub {
+                t.write(OLD, "v2\n");
+                hand_commit(&t, OLD, "scrub");
+            }
+            write_as(&t, "s1", Some(7), "bugs", "close", OLD, Some("v3\n"), 2);
+            let report = run_session(&t, "s1");
+            assert_eq!(report.committed, [OLD], "scrub {scrub}: {report:?}");
+            assert_eq!(show(&t, OLD), "v3");
+        }
+    }
+
+    // mutation: `judge` looks for a gap in the records before the point HEAD holds.
+    #[test]
+    fn a_gap_that_is_already_in_head_does_not_keep_a_later_write_stuck() {
+        let t = repo();
+        records_left_by_hand_commits(&t);
+        write_as(&t, "s1", Some(7), "bugs", "close", OLD, Some("v4\n"), 3);
+        let report = run_session(&t, "s1");
+        assert_eq!(report.committed, [OLD], "{report:?}");
+        assert!(report.stuck.is_empty(), "{report:?}");
+        assert_eq!(show(&t, OLD), "v4");
+        assert_eq!(file_text(&t, "s1"), None);
+        assert_eq!(file_text(&t, "old"), None);
+        // The commit names the write it carries, not the ones an earlier commit took.
+        let msg = message(&t, "HEAD");
+        assert!(msg.contains(&format!("{OLD} (bugs close)")), "{msg}");
+        assert!(!msg.contains("Co-Authored-Session-Id"), "{msg}");
+    }
+
+    // mutation: the remedy reads the first record of the chain, or runs the verbs of the writes HEAD
+    // holds again.
+    #[test]
+    fn a_spent_branch_runs_only_the_writes_after_head_again() {
+        let t = repo();
+        add(&t, "s1", A, "a\n", 1);
+        hand_commit(&t, A, "by hand");
+        write_as(&t, "s1", Some(7), "bugs", "close", A, Some("b\n"), 2);
+        super::super::guard::tests::spend(t.repo.path());
+        let why = run_session(&t, "s1").failed.unwrap_or_default();
+        assert!(why.contains("the same `close`"), "{why}");
+        assert!(!why.contains("the same `new`"), "{why}");
+    }
+
+    // mutation: `judge` drops the check of the links after the point HEAD holds, the check that HEAD
+    // is a point of the chain, or the check of the working file.
+    #[test]
+    fn an_edit_of_a_peer_that_no_record_names_is_never_committed() {
+        let close = |t: &T, text: &str, n: u64| {
+            write_as(t, "s1", Some(7), "bugs", "close", OLD, Some(text), n)
+        };
+        let peer_edit = |t: &T| t.write(OLD, "peer\n");
+        type Case<'a> = (&'a str, &'a dyn Fn(&T));
+        let cases: [Case<'_>; 4] = [
+            ("before the first write", &|t| {
+                peer_edit(t);
+                close(t, "peer\nv4\n", 3);
+            }),
+            ("between two writes", &|t| {
+                close(t, "v4\n", 3);
+                peer_edit(t);
+                close(t, "peer\nv5\n", 4);
+            }),
+            ("after the last write", &|t| {
+                close(t, "v4\n", 3);
+                peer_edit(t);
+            }),
+            ("committed, and not in the working file", &|t| {
+                peer_edit(t);
+                hand_commit(t, OLD, "peer");
+                t.write(OLD, "v3\n");
+                close(t, "v4\n", 3);
+            }),
+        ];
+        for (when, act) in cases {
+            // With the older records in the chain, and with the writes of `s1` alone.
+            for older in [true, false] {
+                let t = repo();
+                if older {
+                    records_left_by_hand_commits(&t);
+                } else {
+                    t.write(OLD, "v3\n");
+                    hand_commit(&t, OLD, "by hand");
+                }
+                act(&t);
+                let before = (head(&t), file_text(&t, "s1"));
+                let report = run_session(&t, "s1");
+                assert_eq!(report.stuck.len(), 1, "{when}, {older}: {report:?}");
+                assert!(report.committed.is_empty(), "{when}, {older}: {report:?}");
+                assert_eq!((head(&t), file_text(&t, "s1")), before, "{when}, {older}");
+            }
+        }
     }
 
     // mutation: settle every eligible chain when the commit stands.
