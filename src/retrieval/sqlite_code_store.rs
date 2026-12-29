@@ -42,7 +42,7 @@ const VEC0_K_MAX: usize = 4096;
 // cap-class: NOT_A_CAP — query-planner crossover between two exact scoring strategies; neither drops results
 const SMALL_SCOPE_POINT_LOOKUP_MAX: usize = 128;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -93,7 +93,7 @@ fn query_within_path_point_lookup(
          FROM scoped c CROSS JOIN code_vec v ON v.chunk_id = c.chunk_id
          WHERE c.language NOT IN (SELECT value FROM json_each(?6))
            AND c.file_path NOT IN (SELECT value FROM json_each(?7))
-         ORDER BY distance, c.chunk_id LIMIT ?8",
+         ORDER BY distance, c.file_path, c.start_line, c.end_line, c.chunk_id LIMIT ?8",
     )?;
     let rows = stmt.query_map(
         rusqlite::params![
@@ -137,13 +137,13 @@ fn query_within_path_sequential_scan(
     descendant_end: &str,
 ) -> Result<Vec<Hit>> {
     let mut id_stmt = conn.prepare(
-        "SELECT chunk_id, language, file_path FROM code_chunk
+        "SELECT chunk_id, language, file_path, start_line, end_line FROM code_chunk
           WHERE project_id = ?1 AND file_path = ?2
          UNION ALL
-         SELECT chunk_id, language, file_path FROM code_chunk
+         SELECT chunk_id, language, file_path, start_line, end_line FROM code_chunk
           WHERE project_id = ?1 AND file_path >= ?3 AND file_path < ?4",
     )?;
-    let mut eligible: HashSet<String> = HashSet::new();
+    let mut eligible: HashMap<String, (String, i64, i64)> = HashMap::new();
     let id_rows = id_stmt.query_map(
         rusqlite::params![project_id, path, descendant_start, descendant_end],
         |row| {
@@ -151,13 +151,15 @@ fn query_within_path_sequential_scan(
                 row.get::<_, String>(0)?,
                 row.get::<_, String>(1)?,
                 row.get::<_, String>(2)?,
+                row.get::<_, i64>(3)?,
+                row.get::<_, i64>(4)?,
             ))
         },
     )?;
     for row in id_rows {
-        let (chunk_id, lang, file_path) = row?;
+        let (chunk_id, lang, file_path, start_line, end_line) = row?;
         if !exclude_languages.contains(&lang) && !exclude_paths.contains(&file_path) {
-            eligible.insert(chunk_id);
+            eligible.insert(chunk_id, (file_path, start_line, end_line));
         }
     }
     if eligible.is_empty() {
@@ -165,19 +167,32 @@ fn query_within_path_sequential_scan(
     }
 
     let mut vec_stmt = conn.prepare("SELECT chunk_id, embedding FROM code_vec")?;
-    let mut scored: Vec<(f32, String)> = Vec::with_capacity(eligible.len().min(limit * 4));
+    let mut scored: Vec<(f32, String, i64, i64, String)> =
+        Vec::with_capacity(eligible.len().min(limit * 4));
     let mut rows = vec_stmt.query([])?;
     while let Some(row) = rows.next()? {
         let chunk_id = row.get_ref(0)?.as_str()?;
-        if !eligible.contains(chunk_id) {
+        let Some((file_path, start_line, end_line)) = eligible.get(chunk_id) else {
             continue;
-        }
+        };
         let blob = row.get_ref(1)?.as_blob()?;
         if let Some(dist) = l2_distance_blob(blob, dense) {
-            scored.push((dist, chunk_id.to_owned()));
+            scored.push((
+                dist,
+                file_path.clone(),
+                *start_line,
+                *end_line,
+                chunk_id.to_owned(),
+            ));
         }
     }
-    scored.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+    scored.sort_by(|a, b| {
+        a.0.total_cmp(&b.0)
+            .then_with(|| a.1.cmp(&b.1))
+            .then_with(|| a.2.cmp(&b.2))
+            .then_with(|| a.3.cmp(&b.3))
+            .then_with(|| a.4.cmp(&b.4))
+    });
     scored.truncate(limit);
 
     let mut hydrate = conn.prepare(
@@ -186,7 +201,7 @@ fn query_within_path_sequential_scan(
           WHERE chunk_id = ?1",
     )?;
     let mut hits = Vec::with_capacity(scored.len());
-    for (distance, chunk_id) in scored {
+    for (distance, _, _, _, chunk_id) in scored {
         if let Ok(hit) = hydrate.query_row(rusqlite::params![chunk_id], |row| {
             Ok(Hit {
                 chunk_id: row.get(0)?,
@@ -313,7 +328,7 @@ fn knn_query(
         "SELECT v.distance, c.chunk_id, c.file_path, c.language, c.start_line, c.end_line, c.content
            FROM code_vec v JOIN code_chunk c ON c.chunk_id = v.chunk_id
           WHERE v.embedding MATCH vec_f32(?1) AND k = ?3 AND c.project_id = ?2
-          ORDER BY v.distance",
+          ORDER BY v.distance, c.file_path, c.start_line, c.end_line, c.chunk_id",
     )?;
     let mut k = initial_k.clamp(1, VEC0_K_MAX);
     loop {
@@ -1469,5 +1484,82 @@ mod tests {
             .await
             .unwrap();
         assert!(hits.is_empty());
+    }
+
+    /// Tied-distance chunks must emerge in identical `(file_path, start_line, end_line,
+    /// chunk_id)` order across all three sqlite-vec strategies regardless of insertion order.
+    #[tokio::test]
+    async fn tied_distances_break_deterministically_across_all_strategies() {
+        let make = |id: &str, file: &str, start: i64, end: i64| CodePayload {
+            project_id: "proj".into(),
+            file_path: file.into(),
+            language: "rust".into(),
+            start_line: start,
+            end_line: end,
+            ast_header: String::new(),
+            content: format!("content of {id}"),
+            content_hash: id.into(),
+            last_indexed_commit: String::new(),
+            chunk_id: id.into(),
+        };
+
+        // Deliberately unsorted by both file_path and chunk_id, all sharing the exact
+        // same vector so every L2 distance is 0.0.
+        let tied = vec![
+            (make("id-z", "src/b.rs", 20, 30), embed(vec![1.0, 0.0, 0.0])),
+            (make("id-a", "src/a.rs", 20, 25), embed(vec![1.0, 0.0, 0.0])),
+            (make("id-m", "src/a.rs", 10, 20), embed(vec![1.0, 0.0, 0.0])),
+            (make("id-b", "src/a.rs", 10, 15), embed(vec![1.0, 0.0, 0.0])),
+            (make("id-c", "src/a.rs", 10, 15), embed(vec![1.0, 0.0, 0.0])),
+        ];
+        let expected = vec!["id-b", "id-c", "id-m", "id-a", "id-z"];
+
+        for reversed in [false, true] {
+            let tmp = tempfile::tempdir().unwrap();
+            let store = SqliteVecCodeStore::at(tmp.path().to_path_buf());
+            let mut batch = tied.clone();
+            if reversed {
+                batch.reverse();
+            }
+            store.upsert_chunks("c", &batch).await.unwrap();
+
+            let query_vec = [1.0_f32, 0.0, 0.0];
+            let conn = store.conn_for("proj").unwrap();
+            let conn = conn.lock();
+            let pt = query_within_path_point_lookup(
+                &conn,
+                "proj",
+                &query_vec,
+                10,
+                &[],
+                &[],
+                "src",
+                "src/",
+                "src0",
+            )
+            .unwrap();
+            let seq = query_within_path_sequential_scan(
+                &conn,
+                "proj",
+                &query_vec,
+                10,
+                &[],
+                &[],
+                "src",
+                "src/",
+                "src0",
+            )
+            .unwrap();
+            let knn = knn_query(&conn, "proj", &query_vec, 10, 10, &[], &[], None)
+                .unwrap()
+                .unwrap();
+
+            fn ids(hits: &[Hit]) -> Vec<&str> {
+                hits.iter().map(|h| h.chunk_id.as_str()).collect()
+            }
+            assert_eq!(ids(&pt), expected, "point_lookup reversed={reversed}");
+            assert_eq!(ids(&seq), expected, "sequential_scan reversed={reversed}");
+            assert_eq!(ids(&knn), expected, "knn_query reversed={reversed}");
+        }
     }
 }

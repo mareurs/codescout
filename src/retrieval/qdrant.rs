@@ -173,6 +173,35 @@ fn build_query_filter(
     }
 }
 
+/// Decode Qdrant scored points into `Hit` values and sort deterministically.
+///
+/// Qdrant returns points with identical RRF scores (e.g. `0.5`) in varying
+/// order across identical calls. Sorting by `(score desc, file_path asc,
+/// start_line asc, end_line asc, chunk_id asc)` stabilizes both the hybrid RRF
+/// and dense-only legs.
+fn decode_query_hits(
+    points: Vec<qdrant_client::qdrant::ScoredPoint>,
+) -> Vec<crate::retrieval::search::Hit> {
+    let mut hits: Vec<crate::retrieval::search::Hit> = points
+        .into_iter()
+        .filter_map(|pt| {
+            let score = pt.score;
+            let p = crate::retrieval::payload::map_to_payload(&pt.payload).ok()?;
+            Some(crate::retrieval::search::Hit {
+                chunk_id: p.chunk_id,
+                file_path: p.file_path,
+                start_line: p.start_line,
+                end_line: p.end_line,
+                content: p.content,
+                score,
+                rerank_score: None,
+            })
+        })
+        .collect();
+    crate::retrieval::search::sort_hits_by_score(&mut hits);
+    hits
+}
+
 impl QdrantWrap {
     /// Build the Qdrant client. `Qdrant::from_url(...).build()` is a plain,
     /// synchronous call that — despite appearances — performs a blocking
@@ -633,25 +662,7 @@ impl QdrantWrap {
             self.client.query(req).await.context("hybrid_query")?
         };
 
-        let hits = resp
-            .result
-            .into_iter()
-            .filter_map(|pt| {
-                let score = pt.score;
-                let p = crate::retrieval::payload::map_to_payload(&pt.payload).ok()?;
-                Some(crate::retrieval::search::Hit {
-                    chunk_id: p.chunk_id,
-                    file_path: p.file_path,
-                    start_line: p.start_line,
-                    end_line: p.end_line,
-                    content: p.content,
-                    score,
-                    rerank_score: None,
-                })
-            })
-            .collect();
-
-        Ok(hits)
+        Ok(decode_query_hits(resp.result))
     }
 
     async fn matching_indexed_paths(
@@ -1776,5 +1787,81 @@ mod tests {
 
         // Cleanup.
         wrap.client.delete_collection(coll).await.unwrap();
+    }
+
+    /// Pure tie-breaking test for [`decode_query_hits`] — no Qdrant required.
+    ///
+    /// Qdrant's RRF fusion returns points sharing an identical score (e.g. `0.5`)
+    /// in varying order across identical calls. Every permutation of the same
+    /// scored points must decode into the exact same `(score desc, file_path asc,
+    /// start_line asc, end_line asc, chunk_id asc)` sequence.
+    #[test]
+    fn decode_query_hits_breaks_rrf_score_ties_deterministically_across_permutations() {
+        use crate::retrieval::payload::{payload_to_map, CodePayload};
+        use qdrant_client::qdrant::ScoredPoint;
+
+        let point = |chunk_id: &str, file_path: &str, start: i64, end: i64, score: f32| {
+            let p = CodePayload {
+                project_id: "proj".into(),
+                file_path: file_path.into(),
+                language: "rust".into(),
+                start_line: start,
+                end_line: end,
+                ast_header: String::new(),
+                content: format!("fn {chunk_id}() {{}}"),
+                content_hash: chunk_id.into(),
+                last_indexed_commit: String::new(),
+                chunk_id: chunk_id.into(),
+            };
+            ScoredPoint {
+                payload: payload_to_map(&p),
+                score,
+                ..Default::default()
+            }
+        };
+
+        let expected = vec![
+            "top",
+            "a-10-15-1",
+            "a-10-15-2",
+            "a-10-20",
+            "a-30-40",
+            "b-1-5",
+            "low",
+        ];
+        let base = vec![
+            point("top", "src/z.rs", 99, 100, 0.75),
+            point("b-1-5", "src/b.rs", 1, 5, 0.5),
+            point("a-30-40", "src/a.rs", 30, 40, 0.5),
+            point("a-10-20", "src/a.rs", 10, 20, 0.5),
+            point("a-10-15-2", "src/a.rs", 10, 15, 0.5),
+            point("a-10-15-1", "src/a.rs", 10, 15, 0.5),
+            point("low", "src/a.rs", 1, 2, 0.25),
+        ];
+
+        // Try multiple distinct input permutations (forward, reversed, rotations,
+        // interleaved swaps) to prove output order is completely independent of
+        // Qdrant's wire order.
+        let mut permutations: Vec<Vec<ScoredPoint>> =
+            vec![base.clone(), base.iter().cloned().rev().collect()];
+        for rot in 1..base.len() {
+            let mut rotated = base.clone();
+            rotated.rotate_left(rot);
+            permutations.push(rotated);
+        }
+        let mut swapped = base.clone();
+        swapped.swap(1, 5);
+        swapped.swap(2, 4);
+        swapped.swap(0, 6);
+        permutations.push(swapped);
+
+        for (idx, input) in permutations.into_iter().enumerate() {
+            let decoded = decode_query_hits(input);
+            let ids: Vec<&str> = decoded.iter().map(|h| h.chunk_id.as_str()).collect();
+            assert_eq!(
+                ids, expected,
+                "permutation {idx} produced nondeterministic order"
+            );
+        }
     }
 }

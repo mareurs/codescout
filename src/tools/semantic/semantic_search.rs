@@ -1427,6 +1427,7 @@ async fn search_index(
                         })?;
                     let hidden_archived = page.hidden_archived;
                     let more_unseen = page.more_unseen;
+                    let rerank_outcome = page.rerank_outcome;
                     let mut hits = page.hits;
                     super::offset::skip_offset(&mut hits, offset);
                     let mut out = search_response(&hits, limit);
@@ -1437,6 +1438,7 @@ async fn search_index(
                             &client.config,
                             client.lite,
                         ),
+                        &rerank_outcome,
                     );
                     if let Some(note) = &limit_note {
                         out["limit_note"] = serde_json::json!(note);
@@ -1531,6 +1533,7 @@ async fn search_index(
             };
             let hidden_archived = page.hidden_archived;
             let more_unseen = page.more_unseen;
+            let rerank_outcome = page.rerank_outcome;
             let mut hits = page.hits;
 
             super::offset::skip_offset(&mut hits, offset);
@@ -1539,6 +1542,7 @@ async fn search_index(
                 &mut out,
                 &hits,
                 crate::retrieval::client::RetrievalClient::dense_only(&client.config, client.lite),
+                &rerank_outcome,
             );
             if let Some(note) = &limit_note {
                 out["limit_note"] = serde_json::json!(note);
@@ -1565,6 +1569,7 @@ async fn search_index(
         })?;
     let hidden_archived = page.hidden_archived;
     let more_unseen = page.more_unseen;
+    let rerank_outcome = page.rerank_outcome;
     let mut hits = page.hits;
     super::offset::skip_offset(&mut hits, offset);
     let mut out = rooted_search_response(
@@ -1581,6 +1586,7 @@ async fn search_index(
         &mut out,
         &hits,
         crate::retrieval::client::RetrievalClient::dense_only(&client.config, client.lite),
+        &rerank_outcome,
     );
     if hits.is_empty() && library_id.is_none() {
         // Fail-soft: a failed lookup leaves the empty page as it was, never an error.
