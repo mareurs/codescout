@@ -131,7 +131,7 @@ async fn in_its_own_sqlite_directory_a_project_keeps_its_points() {
 /// list too, so a file one level below a directory tells whether a walk listed that directory.
 // mutation: make `member_in` take its members from `resolve_projects`.
 #[test]
-fn the_command_does_not_walk_the_siblings_of_the_project() {
+fn the_command_does_not_walk_the_trees_beside_the_project() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = std::fs::canonicalize(tmp.path()).unwrap();
     let above = dir.join("above");
@@ -144,8 +144,9 @@ fn the_command_does_not_walk_the_siblings_of_the_project() {
     )
     .unwrap();
     let (deep, deeper) = (sibling.join("deep"), sibling.join("deep/deeper"));
-    std::fs::create_dir_all(&deeper).unwrap();
-    for walked in [&above, &member, &sibling, &deep, &deeper] {
+    let deepest = deeper.join("deepest");
+    std::fs::create_dir_all(&deepest).unwrap();
+    for walked in [&sibling, &deep, &deeper, &deepest] {
         std::fs::write(walked.join(".gitignore"), "*.tmp\n").unwrap();
     }
     let read_in = |log: &str, at: &Path| {
@@ -157,7 +158,7 @@ fn the_command_does_not_walk_the_siblings_of_the_project() {
 
     // No manifest: the project is not a member, and no directory beside its path is listed.
     let (_, log) = migrate_logged(&dir, &member, None, PREVIEW, "debug");
-    assert!(read_in(&log, &above) > 0, "the control: {log}");
+    assert!(read_in(&log, &sibling) > 0, "the control: {log}");
     assert_eq!(read_in(&log, &deep), 0, "{log}");
 
     // A member at the second level: a directory beside its parent is listed, because a project
@@ -166,4 +167,16 @@ fn the_command_does_not_walk_the_siblings_of_the_project() {
     let (_, log) = migrate_logged(&dir, &member, None, PREVIEW, "debug");
     assert!(read_in(&log, &deep) > 0, "the control: {log}");
     assert_eq!(read_in(&log, &deeper), 0, "{log}");
+
+    // A member only an entry declares, in a workspace of depth 3: a project on any level can hold
+    // the id. On the third level only a directory whose name fits the id is listed.
+    std::fs::remove_file(member.join("Cargo.toml")).unwrap();
+    std::fs::write(
+        above.join(".codescout/workspace.toml"),
+        "[workspace]\nname = \"above\"\n\n[[project]]\nid = \"svc\"\nroot = \"group/svc\"\n",
+    )
+    .unwrap();
+    let (_, log) = migrate_logged(&dir, &member, None, PREVIEW, "debug");
+    assert!(read_in(&log, &deeper) > 0, "the control: {log}");
+    assert_eq!(read_in(&log, &deepest), 0, "{log}");
 }

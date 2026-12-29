@@ -18,9 +18,8 @@ pub(crate) async fn server_tool_ctx(root: &Path) -> anyhow::Result<crate::tools:
 /// own call (the door's `search_by_description` without a `project_id`). The members are the
 /// root and the `[[project]]` entries of `workspace.toml`, and the member id comes from the
 /// entries the ancestors declare. A member nobody declares is keyed by its directory name, not
-/// by the manifest walk's id (they differ only when two member directories share a name): the
-/// walk of every ancestor workspace is seconds, and a linked worktree, which no ancestor
-/// declares, would pay it on every call.
+/// by the manifest walk's id (they differ only when two member directories share a name): to find
+/// that id, `workspace_member_id` lists directories of the ancestor workspaces on every call.
 pub(crate) async fn lookup_tool_ctx(root: &Path) -> anyhow::Result<crate::tools::ToolContext> {
     tool_ctx_for(
         crate::agent::Agent::new_without_walk(Some(root.to_path_buf())).await?,
@@ -135,10 +134,9 @@ mod tests {
     }
 
     // A member the manifest walk names differently from its directory: two `app` directories,
-    // so the walk calls the second `b-app`. Nothing declares it. The lookup context does not walk
-    // the ancestors (a linked worktree, which no ancestor declares, would pay the walk of every
-    // ancestor, seconds), so it keys the member by its directory name; `server_tool_ctx` keys it
-    // by the walk's id.
+    // so the walk calls the second `b-app`. Nothing declares it. The lookup context looks for no
+    // manifest in the ancestors, so it keys the member by its directory name; `server_tool_ctx`
+    // keys it by the walk's id.
     // mutation: make `tool_ctx_for` ask `workspace_member_id` when no entry declares the member.
     #[tokio::test]
     async fn a_lookup_context_keys_an_undeclared_member_by_its_directory_name() {

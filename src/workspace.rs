@@ -25,11 +25,14 @@ fn read_file_capped(path: &Path, max_bytes: u64) -> std::io::Result<String> {
     Ok(buf)
 }
 
+/// The name of a directory whose own name is not UTF-8.
+const UNNAMED: &str = "unnamed";
+
 /// The name of the directory at `path`, as an id is made from it.
 fn directory_name(path: &Path) -> String {
     path.file_name()
         .and_then(|n| n.to_str())
-        .unwrap_or("unnamed")
+        .unwrap_or(UNNAMED)
         .to_string()
 }
 
@@ -408,10 +411,10 @@ fn add_declared_projects(
 /// canonical.
 ///
 /// Whether the walk lists a directory depends on the directories above it only, so the first read
-/// enters just those, and a directory that is no member costs nothing more. The id also depends on
-/// the members that come first, because a repeated name gets a longer id. So for a member a second
-/// read enters every directory above the deepest level that can hold such a rival, and on that
-/// level only one whose name occurs in the id. It scans no languages.
+/// enters just those, and a directory that is neither listed nor declared costs nothing more. The
+/// id also depends on the members that come first, because a repeated name gets a longer id. So
+/// for any other directory a second read enters every directory above the deepest level that can
+/// hold such a rival, and on that level only one whose name fits the id. It scans no languages.
 pub(crate) fn member_at(
     workspace_root: &Path,
     member: &Path,
@@ -469,15 +472,28 @@ pub(crate) fn member_at(
 }
 
 /// Can the project at `dir` get one of `ids`, or one of them with a number? Every id of
-/// [`unused_member_id`] ends with the directory's name, or with that name and a number, so the
-/// name without a final number occurs in the id. `true` for a directory that cannot is harmless:
-/// it is read and gets an id nobody asked for.
+/// [`unused_member_id`] is the directory's name, or ends with `-` and that name, and can have a
+/// number after it. The names are compared without a final number and with `-` for `\\`, as
+/// [`path_id`] writes it. A name that is not UTF-8 is `unnamed` in one id and lossy text in the
+/// next, so both that directory and one called `unnamed` are accepted. To accept a directory too
+/// many is harmless: it is read and gets an id nobody asked for.
 fn can_take_an_id_of(dir: &Path, ids: &[String]) -> bool {
+    fn comparable(name: &str) -> String {
+        name.replace('\\', "-")
+            .trim_end_matches(|c: char| c == '-' || c.is_ascii_digit())
+            .to_string()
+    }
     let Some(name) = dir.file_name().and_then(|n| n.to_str()) else {
         return true;
     };
-    let name = name.trim_end_matches(|c: char| c == '-' || c.is_ascii_digit());
-    ids.iter().any(|id| id.contains(name))
+    let name = comparable(name);
+    name.is_empty()
+        || name == UNNAMED
+        || ids.iter().any(|id| {
+            comparable(id)
+                .strip_suffix(&name)
+                .is_some_and(|before| before.is_empty() || before.ends_with('-'))
+        })
 }
 
 /// A declared root as a clean relative path, or `None` when it cannot name a directory below
@@ -2342,6 +2358,11 @@ mod member_lookup_tests {
     // enter the declared roots.
     #[test]
     fn a_member_lookup_sees_a_rival_whose_name_is_not_the_id() {
+        // The control: a name that only occurs in the id is no rival, so it is not entered.
+        for name in ["s50", "sv", "vc", "group"] {
+            let ids = ["svc".to_string(), "ws-group-svc".to_string()];
+            assert!(!can_take_an_id_of(Path::new(name), &ids), "{name}");
+        }
         let entry = |id: &str, root: &str| crate::config::workspace::ProjectEntry {
             id: id.into(),
             root: root.into(),
@@ -2379,6 +2400,59 @@ mod member_lookup_tests {
             assert_eq!(at(&list, &root, &path), expected, "the control");
             assert_eq!(member_at(&root, &path, 2, &[], &declared), expected);
         }
+    }
+
+    /// A path id is not always made of the names in it: `\\` becomes `-`, and a name that is not
+    /// UTF-8 is `unnamed` as a name and lossy text in a path.
+    // mutation: compare the names as they are in `can_take_an_id_of`; reject `unnamed` there, or a
+    // name that is not UTF-8.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_member_lookup_sees_a_rival_whose_name_changes_in_the_id() {
+        use std::os::unix::ffi::OsStrExt;
+        let not_utf8 = Path::new(std::ffi::OsStr::from_bytes(b"p/\xff"));
+        let backslash = [Path::new("o/x\\y"), Path::new("p/x\\y")];
+        for (projects, member, id) in [
+            (&backslash[..], "q/p-x-y", "q-p-x-y"),
+            (
+                &[Path::new("a/unnamed"), not_utf8],
+                "q/p-\u{fffd}",
+                "q-p-\u{fffd}",
+            ),
+            (&[not_utf8], "q/unnamed", "q-unnamed"),
+        ] {
+            let host = tempdir().unwrap();
+            let root = fs::canonicalize(host.path()).unwrap().join("ws");
+            let path = root.join(member);
+            for project in projects.iter().map(|p| root.join(p)).chain([path.clone()]) {
+                fs::create_dir_all(&project).unwrap();
+                fs::write(project.join("go.mod"), "").unwrap();
+            }
+            let expected = Some((id.to_string(), PathBuf::from(member)));
+            assert_eq!(at(&listed(&root, 2, &[], &[]), &root, &path), expected);
+            assert_eq!(member_at(&root, &path, 2, &[], &[]), expected);
+        }
+    }
+
+    /// In a linked worktree the longest id starts with the name of the main checkout.
+    // mutation: use `directory_name` for `checkout_name` in `member_at`.
+    #[test]
+    fn a_member_lookup_in_a_linked_worktree_uses_the_name_of_the_main_checkout() {
+        let host = tempdir().unwrap();
+        let host = fs::canonicalize(host.path()).unwrap();
+        let (main, root) = (host.join("main"), host.join("feature"));
+        let admin = main.join(".git/worktrees/feature");
+        fs::create_dir_all(&admin).unwrap();
+        for project in ["a", "b/q-a", "b/main-q-a", "q/a"] {
+            fs::create_dir_all(root.join(project)).unwrap();
+            fs::write(root.join(project).join("go.mod"), "").unwrap();
+        }
+        fs::write(root.join(".git"), format!("gitdir: {}\n", admin.display())).unwrap();
+
+        let member = root.join("q/a");
+        let expected = Some(("main-q-a-2".to_string(), PathBuf::from("q/a")));
+        assert_eq!(at(&listed(&root, 2, &[], &[]), &root, &member), expected);
+        assert_eq!(member_at(&root, &member, 2, &[], &[]), expected);
     }
 
     /// The directories a walk of `root` entered, for a rule that says which to enter.
