@@ -6570,8 +6570,9 @@ mod tests {
     /// pairs of slack, more than any single tool's entire alias set, so a member
     /// shrink (e.g. `edit_code`'s hand-written 5-pair array collapsed to the shared
     /// 3-pair `PATH_PARAM_ALIAS_MAP` "for consistency") reds nothing under it — a
-    /// POPULATION assertion cannot verify a per-MEMBER claim. Counts derived directly
-    /// from each tool's `param_aliases()` body this session, not transcribed from any
+    /// POPULATION assertion cannot verify a per-MEMBER claim. The table below holds
+    /// the current counts. The history that follows starts at 2026-09-10 and was derived
+    /// from each tool's `param_aliases()` body, not transcribed from any
     /// plan or prior report: `edit_file`/`call_graph`/`references`/`create_file` each
     /// return the shared 3-pair `PATH_PARAM_ALIAS_MAP`; `edit_code` and `read_file`
     /// each carry an independent 5-pair array. `grep` and `symbol_at` were widened on
@@ -6593,14 +6594,14 @@ mod tests {
     /// shape `8b396343` removed for `is_name_path`. The mode now comes from the VALUE
     /// (`/` present) with a boolean `exact` as the two-way override. 4*3 + 2*5 + 1*5 +
     /// 1*4 + 1*2 + 1*3 = 36 until `edit_file` gained `("content", "body")` on 2026-09-12,
-    /// which is the same rename `edit_code` already carries and makes the count 37 —
-    /// row for row the table below, and entry for entry `EXPECTED_ALIAS_PAIRS`' 37.
+    /// which is the same rename `edit_code` already carries. The current counts are the
+    /// table below, entry for entry `EXPECTED_ALIAS_PAIRS`.
     /// The rule is derivable rather than a vocabulary: a tool's text parameter is
     /// `body` when the tool also takes a contrasting sibling (`frontmatter` on
     /// `edit_file` and `doc`, `attributes` on `edit_code`), `content` otherwise
     /// (`create_file`, `memory`). `edit_file` was the one tool on the wrong side.
     ///
-    /// This sentence read `= 37` until 2026-09-11, then `= 35`. `8b396343`'s own commit
+    /// The sum above read `= 37` until 2026-09-11, then `= 35`. `8b396343`'s own commit
     /// message reported its change as "35 -> 37" when the pre-collapse population was 33 over
     /// nine tools, and both numbers were transcribed here rather than derived. **Nothing
     /// caught it because no assertion reads this comment:**
@@ -6619,6 +6620,7 @@ mod tests {
         ("read_file", 5),
         ("doc", 2),
         ("symbols", 3),
+        ("tree", 1),
     ];
 
     /// The honesty gate, inverted. A name in `param_aliases()` must NOT also be a
@@ -6854,9 +6856,9 @@ mod tests {
     /// The table below is transcribed by hand from each tool's live
     /// `param_aliases()` body this session (`src/tools/symbol/edit_code.rs`,
     /// `src/tools/read_file.rs`, `src/fs/mod.rs`'s `PATH_PARAM_ALIAS_MAP` for the
-    /// other six) — the same population `EXPECTED_ALIAS_PAIR_COUNTS_BY_TOOL`
-    /// counts (37 pairs, 10 tools) — so a live-array mutation and this table now
-    /// disagree, which is what makes the check non-vacuous.
+    /// tools that return it, and so on) — the same population
+    /// `EXPECTED_ALIAS_PAIR_COUNTS_BY_TOOL` counts — so a live-array mutation and this
+    /// table now disagree, which is what makes the check non-vacuous.
     ///
     /// For each hardcoded `(tool, received, canonical)` triple: feed a synthetic
     /// single-key input through `normalize_params`, driven by the tool's CURRENT
@@ -6929,6 +6931,7 @@ mod tests {
         ("symbols", "query", "name"),
         ("symbols", "symbol", "name"),
         ("symbols", "name_path", "name"),
+        ("tree", "depth", "max_depth"),
     ];
 
     #[tokio::test]
@@ -7425,7 +7428,7 @@ mod tests {
     /// copies against each other and cannot see this one. A narrowing of the COUNT (e.g.
     /// collapsing this 5-pair array down to the shared 3-pair `PATH_PARAM_ALIAS_MAP`) is
     /// now caught above, by `every_declared_alias_is_absent_from_the_schema`'s per-tool
-    /// table (`EXPECTED_ALIAS_PAIR_COUNTS_BY_TOOL`, true population 37 — derived from each
+    /// table (`EXPECTED_ALIAS_PAIR_COUNTS_BY_TOOL`, derived from each
     /// tool's `param_aliases()` body, not transcribed): `read_file` is asserted to declare
     /// exactly 5 pairs, so dropping either extra pair reds it directly. What a COUNT
     /// cannot catch is a same-count KEY-IDENTITY substitution — e.g. `("output_id",

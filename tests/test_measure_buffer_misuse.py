@@ -19,7 +19,8 @@ SPEC.loader.exec_module(mbm)
 SCHEMA = """CREATE TABLE tool_calls (
     id INTEGER PRIMARY KEY AUTOINCREMENT, tool_name TEXT NOT NULL,
     called_at TEXT NOT NULL, outcome TEXT NOT NULL, overflowed INTEGER NOT NULL DEFAULT 0,
-    error_msg TEXT, codescout_sha TEXT, err_family TEXT, agent_id TEXT)"""
+    error_msg TEXT, codescout_sha TEXT, err_family TEXT, agent_id TEXT,
+    emitted_output_id TEXT)"""
 
 
 def make_db(rows):
@@ -60,6 +61,15 @@ class CountTests(unittest.TestCase):
         self.assertEqual(got[0]["overflowed"], 2)
         self.assertEqual(got[0]["misuse"], 2)
         self.assertEqual(got[0]["by_family"], {"json_path_key_miss": 1, "buffer_ref_expired": 1})
+
+    def test_a_background_start_is_no_exposure_in_any_build(self):
+        # Builds before the recorder fix marked an `@bg_` start as overflowed. A row from before the
+        # handle column existed has no handle and stays counted.
+        conn = make_db([("aaa", "2026-11-10 01:00:00", 1, None, None)] * 4)
+        for row_id, handle in [(1, "@bg_00000001"), (2, "@cmd_00000001"), (3, "@tool_00000001"), (4, None)]:
+            conn.execute("UPDATE tool_calls SET emitted_output_id = ? WHERE id = ?", (handle, row_id))
+        got = mbm.per_build_counts(conn, since="2026-11-01", agent="all")
+        self.assertEqual(got[0]["overflowed"], 3)
 
     def test_the_window_and_the_agent_filter_apply(self):
         conn = make_db(

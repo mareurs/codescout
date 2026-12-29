@@ -2106,13 +2106,14 @@ pub trait Tool: Send + Sync {
                     // or the tool itself pre-buffered (e.g. `run_command` storing a
                     // `@cmd_*` ref and returning a small envelope with
                     // `output_id`). Both signal the agent should learn the
-                    // progressive-disclosure pattern.
+                    // progressive-disclosure pattern. A `@bg_*` handle names a job
+                    // that was just started, not output that did not fit.
                     overflowing: exceeds_inline_limit(&json)
                         || val
                             .as_object()
                             .and_then(|o| o.get("output_id"))
                             .and_then(|v| v.as_str())
-                            .is_some(),
+                            .is_some_and(|id| !id.starts_with("@bg_")),
                     // `run_post` runs no path engine; `deliver_path_for` below reads the path.
                     anchored_path: None,
                     anchored: &[],

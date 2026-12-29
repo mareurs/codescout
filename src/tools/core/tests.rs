@@ -5805,3 +5805,90 @@ async fn an_unknown_key_is_named_on_a_failed_call_too() {
         serde_json::json!(["bogus_key"])
     );
 }
+
+// ---- Which `output_id` counts as an overflow for the guide ----
+
+/// Returns a small envelope that carries only the given handle.
+struct HandleTool(&'static str);
+
+#[async_trait::async_trait]
+impl Tool for HandleTool {
+    fn name(&self) -> &str {
+        "run_command"
+    }
+    fn description(&self) -> &str {
+        "d"
+    }
+    fn input_schema(&self) -> serde_json::Value {
+        serde_json::json!({ "type": "object" })
+    }
+    fn relevant_guide_topic(&self, _result: &serde_json::Value) -> Option<&str> {
+        Some("progressive-disclosure")
+    }
+    async fn call(
+        &self,
+        _input: serde_json::Value,
+        _ctx: &ToolContext,
+    ) -> anyhow::Result<serde_json::Value> {
+        Ok(serde_json::json!({ "output_id": self.0 }))
+    }
+}
+
+const OVERFLOW_GUIDE_MARKER: &str = "auto-injected get_guide('progressive-disclosure')";
+
+#[tokio::test]
+async fn a_small_envelope_with_a_buffer_handle_ships_the_overflow_guide() {
+    for handle in ["@cmd_00000001", "@tool_00000001", "@file_00000001"] {
+        let ctx = bare_ctx().await;
+        let out = HandleTool(handle)
+            .call_content(serde_json::json!({}), &ctx)
+            .await
+            .unwrap();
+        let t = text_of(&out);
+        assert!(t.contains(OVERFLOW_GUIDE_MARKER), "{handle}: {t}");
+    }
+}
+
+/// A background start returns its job handle in `output_id`, but nothing overflowed. The guide
+/// must wait for the first real overflow, and the start must not use up its one delivery.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_background_start_ships_no_overflow_guide_and_the_next_overflow_does() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join(".codescout")).unwrap();
+    let mut ctx = bare_ctx().await;
+    ctx.agent = crate::agent::Agent::new(Some(dir.path().to_path_buf()))
+        .await
+        .unwrap();
+    let tool = crate::tools::run_command::RunCommand;
+
+    let started = tool
+        .call_content(
+            serde_json::json!({ "command": "true", "run_in_background": true }),
+            &ctx,
+        )
+        .await
+        .unwrap();
+    let t = text_of(&started);
+    assert!(
+        t.contains("@bg_"),
+        "the start must return its job handle: {t}"
+    );
+    assert!(!t.contains(OVERFLOW_GUIDE_MARKER), "{t}");
+
+    let big = tool
+        .call_content(
+            serde_json::json!({ "command": "yes filler | head -2000" }),
+            &ctx,
+        )
+        .await
+        .unwrap();
+    let t = text_of(&big);
+    assert!(t.contains("@cmd_"), "the second call must overflow: {t}");
+    for section in ["Output budgets", "Reading a buffer"] {
+        assert!(
+            t.contains(&format!("{OVERFLOW_GUIDE_MARKER} § {section}")),
+            "the first real overflow must ship {section:?}: {t}"
+        );
+    }
+}

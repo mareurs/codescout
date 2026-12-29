@@ -23,15 +23,16 @@ pub(crate) struct PostCtx<'a> {
     /// `Tool::relevant_guide_topic(value)`.
     pub content_topic: Option<&'a str>,
     /// Whether the progressive-disclosure gate fires:
-    /// `exceeds_inline_limit(&json) || output_id is a STRING`, exactly as
-    /// computed where `call_content` builds this struct — the `overflowing:`
-    /// field of its `PostCtx { … }` literal. Precomputed because deciding it
-    /// requires the serialised JSON, which the coordinator does not hold.
+    /// `exceeds_inline_limit(&json) || output_id is a STRING`, where a `@bg_*`
+    /// string does not count (it names a job that was started, not output that
+    /// did not fit), exactly as computed where `call_content` builds this
+    /// struct — the `overflowing:` field of its `PostCtx { … }` literal.
+    /// Precomputed because deciding it requires the serialised JSON, which the coordinator does not hold.
     ///
     /// Read `is a string` literally: the gate is `.and_then(|v| v.as_str())`,
     /// so a present-but-non-string `output_id` does **not** fire it. No
-    /// producer emits a non-string today, which is what makes transcribing
-    /// this as `get("output_id").is_some()` a divergence nothing would catch.
+    /// producer emits a non-string today, so no test would catch a gate that
+    /// drops the string check and keeps the `@bg_*` exclusion.
     ///
     /// **Not** the same condition as the separate buffering decision —
     /// `call_content`'s `let primary = if exceeds_inline_limit(&json) &&

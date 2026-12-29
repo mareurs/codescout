@@ -448,7 +448,8 @@ impl<'a> From<&'a str> for BuildProvenance<'a> {
 
 /// The buffer handles a call emitted and referenced, travelling as one value.
 ///
-/// A `@ref` handle is how a buffered (overflowed) result is retrieved later. Linking the
+/// A `@ref` handle is how a buffered (overflowed) result, or the log of a background job
+/// (`@bg_*`, no overflow), is retrieved later. Linking the
 /// call that HANDED OUT a handle to the calls that later NAMED it is what turns "was an
 /// elided result retrieved?" into a join. Before these columns the only available answer
 /// was a heuristic over the immediately-following call, which both missed retrieval at a
@@ -461,7 +462,7 @@ impl<'a> From<&'a str> for BuildProvenance<'a> {
 /// transposition type-checks. Named fields make that unrepresentable rather than unlikely.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct BufferLinkage<'a> {
-    /// The handle this call handed out, read from its own overflow envelope.
+    /// The handle this call handed out, read from its own response envelope.
     pub emitted: Option<&'a str>,
     /// JSON array of the handles this call named in its arguments, normalized and
     /// deduplicated. See `usage::extract_read_output_ids` for the gap between *named*

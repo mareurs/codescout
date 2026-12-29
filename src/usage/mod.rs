@@ -477,11 +477,9 @@ impl UsageRecorder {
         // columns rather than something a query derives. With debug off, neither the
         // emitted handle nor the referenced ones survive anywhere else, and the join
         // loses both of its sides.
-        let emitted_output_id = if overflowed {
-            extract_emitted_output_id(result)
-        } else {
-            None
-        };
+        // Not behind `overflowed` either: a background start hands out an `@bg_*` handle and
+        // is no overflow.
+        let emitted_output_id = extract_emitted_output_id(result);
         let read_output_ids = extract_read_output_ids(input);
 
         // Recorded with or without `--debug` (decided 2026-11-02, bug 20d94ebc7deec094): a row
@@ -687,9 +685,11 @@ pub(crate) fn classify_content_result(
                 if let Some(msg) = recoverable_message(&v) {
                     return ("recoverable_error", false, Some(msg.to_string()));
                 }
-                if v.get("output_id").is_some() {
-                    return ("success", true, None);
-                }
+                // An `@bg_*` handle names a job that was started: nothing was buffered.
+                let overflowed = v
+                    .get("output_id")
+                    .is_some_and(|id| !id.as_str().is_some_and(|s| s.starts_with("@bg_")));
+                return ("success", overflowed, None);
             }
             ("success", false, None)
         }
@@ -803,7 +803,8 @@ fn extract_friction_target(input: &Value) -> Option<String> {
     None
 }
 
-/// The `@ref` handle an overflowed call handed out, from its own response envelope.
+/// The `@ref` handle a call handed out, from its own response envelope: the buffer of an
+/// overflowed result, or the `@bg_*` handle of a job it started.
 ///
 /// Free to extract: `extract_overflow_tokens` above already deserializes exactly this
 /// JSON object to read `buffered_bytes`, and discarded the sibling `output_id` — its own
@@ -1040,12 +1041,18 @@ mod content_tests {
 
     #[test]
     fn classify_detects_overflow_by_output_id_not_legacy_key() {
-        // real overflow envelope marker
-        let real = Ok(vec![Content::text(
-            r#"{"output_id":"@tool_abc","summary":"...","buffered_bytes":12000}"#.to_string(),
-        )]);
-        let (_outcome, overflowed, _) = classify_content_result(&real);
-        assert!(overflowed, "output_id envelope must set overflowed=true");
+        // real overflow envelope markers: the framework's own buffer, and `run_command`'s
+        for real in [
+            r#"{"output_id":"@tool_abc","summary":"...","buffered_bytes":12000}"#,
+            r#"{"output_id":"@cmd_abc","stdout":"...","exit_code":0}"#,
+        ] {
+            let (_outcome, overflowed, _) =
+                classify_content_result(&Ok(vec![Content::text(real.to_string())]));
+            assert!(
+                overflowed,
+                "output_id envelope must set overflowed=true: {real}"
+            );
+        }
 
         // legacy key must NOT trigger (guards the exact wrong-key regression)
         let legacy = Ok(vec![Content::text(r#"{"overflow":true}"#.to_string())]);
@@ -2385,6 +2392,47 @@ mod content_tests {
             Some(r#"["@cmd_prior1"]"#),
             "the handle this call named — a DIFFERENT value, so a field swap reds here"
         );
+    }
+
+    /// A background start hands out a job handle, but no output was buffered. The row must not
+    /// count as an overflow, and it must still name the handle: a later read joins on it.
+    #[tokio::test]
+    async fn a_background_start_is_recorded_with_its_handle_and_not_as_an_overflow() {
+        use serde_json::json;
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join(".codescout")).unwrap();
+        let agent = crate::agent::Agent::new(Some(dir.path().to_path_buf()))
+            .await
+            .unwrap();
+        let recorder = UsageRecorder::new(
+            agent.clone(),
+            false,
+            "test-session".to_string(),
+            "cc-test".to_string(),
+            None,
+            None,
+        );
+
+        let input = json!({"command": "true", "run_in_background": true});
+        let _ = recorder
+            .record_content("run_command", &input, None, || async {
+                Ok(vec![Content::text(
+                    r#"{"output_id":"@bg_00000001","hint":"Started"}"#.to_string(),
+                )])
+            })
+            .await;
+
+        let conn = crate::usage::db::open_db(dir.path()).unwrap();
+        let (outcome, overflowed, emitted): (String, i64, Option<String>) = conn
+            .query_row(
+                "SELECT outcome, overflowed, emitted_output_id FROM tool_calls",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(outcome, "success");
+        assert_eq!(emitted.as_deref(), Some("@bg_00000001"));
+        assert_eq!(overflowed, 0, "a started job is not an overflow");
     }
 
     /// Record-only wiring: the client asserted a `claudecode/toolUseId` on this call
