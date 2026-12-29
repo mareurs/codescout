@@ -173,6 +173,20 @@ An unnamed disk lease that finds the pool full (`CODESCOUT_GATE_POOL_MAX`), or o
 
 A slot is emptied when its build settings change. Cargo puts the debug level and the incremental switch into the hash of every unit. After a change, a tree keeps the old outputs beside the new ones. A small crate held 71 MB after the change, and 55 MB when built cold with the new settings (2026-12-15). Each unnamed lease, RAM or disk, records the two values in `<slot>/.codescout-build-env`. It empties the slot, except the `.codescout-*` stamps, when the record differs. It does the same when the slot holds files and has no record, which is a slot that an older version built. A fresh slot is only stamped. A named slot (`--slot N`) is never emptied for this. `RUSTFLAGS` is not in the record: its effect was not measured.
 
+### One machine, one profile
+
+Every value below is local to a machine, and no checkout holds one. A machine that sets none of them builds on disk. Do not copy the files of a machine with much memory to one with little.
+
+| Setting | Where | Little memory (a laptop) | Much memory (measured on a desktop with 125 GiB) |
+|---|---|---|---|
+| RAM tier | `~/.config/codescout/gate-pool.env` | No `CODESCOUT_GATE_RAM_POOL`: no RAM tier | `CODESCOUT_GATE_RAM_SLOTS=6`, `CODESCOUT_GATE_RAM_INCR_SLOTS=4`, `CODESCOUT_GATE_RAM_IDLE_MIN=240` |
+| Builds at a time | the same file | `CODESCOUT_GATE_ONE_BUILD=1` | not set |
+| Wait for a busy RAM tier | the same file | no effect without the tier | `CODESCOUT_GATE_RAM_WAIT_S=300` (the default) |
+| Temp files of the agents | `TMPDIR` in the `env` of each `settings.json` of Claude Code | a folder on disk | `/tmp`, a tmpfs of 32 GiB that a timer empties |
+| Temp files of the tests | `.cargo/config.local.toml`, `[env] TMPDIR` (not in git) | a folder on disk | no file: the gate uses `/dev/shm` |
+| Swap in RAM | `/etc/systemd/zram-generator.conf`, `zram-size` of `[zram0]` | the value of the distribution | 48 GiB |
+| Hugepages | `/etc/tmpfiles.d/`, `transparent_hugepage/enabled` | not measured | `madvise`: on `always` the kernel swapped 12 to 28 GB in 5 minutes with tens of GiB free |
+
 ## 4. The evictor timer (as your user)
 
 A lease empties idle RAM slots only when a gate runs. Something else must run when no gate does. `scripts/gate-ram-evict.sh` is that script. It takes no arguments. Point the timer at your main checkout, not at a worktree that you may delete.
