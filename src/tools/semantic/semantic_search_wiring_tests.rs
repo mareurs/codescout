@@ -178,7 +178,7 @@ enum Index {
     /// `FLOOD` archived chunks at the query vector and one live document away from it:
     /// every window of a `limit=1` query for documents holds archived chunks only.
     Flood,
-    /// Higher-ranked live chunks before one archived match.
+    /// Higher-ranked live documents before one archived match.
     LiveBeforeArchive(usize),
 }
 
@@ -200,7 +200,7 @@ async fn run(fx: &Fixture, root: &Path, extra: Value, index: Index) -> Value {
         }
         Index::LiveBeforeArchive(count) => {
             for i in 0..count {
-                seed(&store, &format!("src/live{i}.rs"), "rust").await;
+                seed(&store, &format!("docs/live{i}.md"), "markdown").await;
             }
             seed_with(&store, ARCHIVED, "markdown", vec![0.0, 1.0, 0.0]).await;
         }
@@ -395,6 +395,18 @@ async fn archive_only_refetches_past_higher_ranked_live_hits() {
     .await;
     assert_eq!(files(&out), vec![ARCHIVED.to_string()], "{out}");
     assert_eq!(out["truncated"], false, "{out}");
+}
+
+#[tokio::test]
+async fn archive_only_is_not_starved_by_code() {
+    let fx = linked_worktree_with_main_index();
+    let store = SqliteVecCodeStore::at(fx.store_dir.clone());
+    for i in 0..FLOOD {
+        seed(&store, &format!("src/live{i}.rs"), "rust").await;
+    }
+    seed_with(&store, ARCHIVED, "markdown", vec![0.0, 1.0, 0.0]).await;
+    let out = main_search(&fx, json!({ "archived": "only", "limit": 1 })).await;
+    assert_eq!(files(&out), vec![ARCHIVED.to_string()], "{out}");
 }
 
 #[tokio::test]

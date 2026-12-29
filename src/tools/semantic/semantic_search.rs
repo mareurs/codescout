@@ -1,7 +1,7 @@
 //! SemanticSearch tool — vector + BM25 hybrid search.
 
 use super::super::format::overflow_head;
-use super::super::{parse_bool_param, Tool, ToolContext};
+use super::super::{parse_bool_param, Tool, ToolContext, COMPACT_SUMMARY_HARD_MAX_BYTES};
 use crate::retrieval::archived::{is_document_path, ArchiveMode};
 use crate::retrieval::code_store::ChunkKind;
 use crate::retrieval::search::Chunks;
@@ -757,7 +757,7 @@ impl Tool for SemanticSearch {
                 "offset": { "type": "integer", "description": "Skip N results; offset+limit<=500" },
                 "archived": { "type": "string", "enum": ["exclude", "only", "include"], "default": "exclude", "description": "Markdown under archive/: leave out, search only it, or include it." },
                 "project_id": { "type": "string", "description": "Filter to a workspace project ID." },
-                "include_docs": { "type": "boolean", "default": true, "description": "Include indexed Markdown, including docs and trackers: up to half of `limit`, after the code." }
+                "include_docs": { "type": "boolean", "default": true, "description": "Include indexed Markdown, including docs and trackers, listed after the code." }
             }
         })
     }
@@ -1317,7 +1317,7 @@ async fn search_index(
         rerank: true,
         chunks: match (archived, include_docs) {
             // Archived chunks are documents, whatever `include_docs` says.
-            (ArchiveMode::Only, _) => Chunks::One(ChunkKind::Any),
+            (ArchiveMode::Only, _) => Chunks::One(ChunkKind::Documents),
             (_, true) => Chunks::CodeAndDocuments,
             (_, false) => Chunks::One(ChunkKind::Code),
         },
@@ -1677,7 +1677,7 @@ pub(crate) fn format_search_result_item(
 }
 
 /// Shape the final `{results, total, truncated, truncated_hint?}` envelope
-/// from a score-ordered hit list. Used by both the worktree branch (on the
+/// from the hits of one page, in page order. Used by both the worktree branch (on the
 /// merged hits) and the plain path (on `search_code`'s hits directly) so a
 /// field added to one response shape can't land in only one -- the exact bug
 /// class that hit `format_semantic_search` one function over.
@@ -2000,23 +2000,16 @@ pub(crate) fn format_semantic_search(val: &Value) -> String {
     let is_document = |r: &Value| r["file_path"].as_str().is_some_and(is_document_path);
     let first_document = results.iter().position(is_document).filter(|at| *at > 0);
 
-    for (at, (location, preview)) in rows.iter().enumerate() {
-        if first_document.is_some() && at == 0 {
-            out.push_str("\n  Code:");
-        } else if first_document == Some(at) {
-            out.push_str("\n  Documents:");
-        }
-        out.push('\n');
-        out.push_str("  ");
-        out.push_str(location);
-        if !preview.is_empty() {
-            let loc_pad = max_loc_len - location.len();
-            for _ in 0..loc_pad {
-                out.push(' ');
-            }
-            out.push_str("  ");
-            out.push_str(preview);
-        }
+    let lines: Vec<String> = rows
+        .iter()
+        .map(|(location, preview)| match preview.as_str() {
+            "" => format!("\n  {location}"),
+            _ => format!("\n  {location:max_loc_len$}  {preview}"),
+        })
+        .collect();
+    match first_document {
+        None => out.extend(lines),
+        Some(at) => push_two_groups(&mut out, &lines[..at], &lines[at..]),
     }
 
     // Git sync info (informational only — does not affect result quality)
@@ -3547,6 +3540,95 @@ mod worktree_search_tests {
             truncated.contains("SUSPECT-MARKER-MUST-SURVIVE"),
             "state field must survive truncation from the tail: {truncated}"
         );
+    }
+
+    /// Documents come last, and `truncate_compact` cuts the tail: the rows left out must come
+    /// from both groups.
+    #[test]
+    fn a_shortened_summary_keeps_rows_of_both_groups() {
+        use crate::tools::core::types::truncate_compact;
+        let row = |file: String| {
+            serde_json::json!({
+                "file_path": file, "start_line": 1, "end_line": 2, "content": "x".repeat(200),
+            })
+        };
+        let page = |code: usize, documents: usize| {
+            let results: Vec<serde_json::Value> = (0..code)
+                .map(|i| row(format!("src/some/module/code_{i:02}.rs")))
+                .chain((0..documents).map(|i| row(format!("docs/some/folder/page_{i:02}.md"))))
+                .collect();
+            let val = serde_json::json!({ "results": results, "total": code + documents });
+            truncate_compact(&format_semantic_search(&val), 2_000, 3_000)
+        };
+        let rows = |text: &str, prefix: &str| text.matches(prefix).count();
+
+        let even = page(25, 25);
+        let (code, documents) = (rows(&even, "src/some"), rows(&even, "docs/some"));
+        assert!(code > 5 && code.abs_diff(documents) <= 1, "{even}");
+        assert!(
+            even.contains(&format!("Code (first {code} of 25):")),
+            "{even}"
+        );
+        assert!(
+            even.contains(&format!("Documents (first {documents} of 25):")),
+            "{even}"
+        );
+        assert!(
+            even.contains("code_00.rs") && even.contains("page_00.md"),
+            "{even}"
+        );
+
+        // A group whose rows all fit keeps its plain heading.
+        let few = page(47, 3);
+        assert_eq!(rows(&few, "docs/some"), 3, "{few}");
+        assert!(few.contains("\n  Documents:\n"), "{few}");
+    }
+}
+
+/// Append the rows of code, then those of documents, each group under its heading.
+///
+/// `truncate_compact` cuts a long summary at its tail, and there it would take documents only. So
+/// when the rows do not fit, both groups give up rows: they enter in turns while there is room,
+/// and the heading says how many of a group are shown.
+fn push_two_groups(out: &mut String, code: &[String], documents: &[String]) {
+    /// Room for the two headings and the newline at the end.
+    const HEADINGS: usize = 80;
+    let room = COMPACT_SUMMARY_HARD_MAX_BYTES.saturating_sub(out.len() + HEADINGS);
+    let groups = [code, documents];
+    let mut shown = [code.len(), documents.len()];
+    if groups
+        .iter()
+        .flat_map(|g| g.iter())
+        .map(String::len)
+        .sum::<usize>()
+        > room
+    {
+        shown = [0, 0];
+        let mut used = 0;
+        'fill: for turn in 0..code.len().max(documents.len()) {
+            for (group, shown) in groups.iter().zip(&mut shown) {
+                let Some(line) = group.get(turn) else {
+                    continue;
+                };
+                used += line.len();
+                if used > room {
+                    break 'fill;
+                }
+                *shown += 1;
+            }
+        }
+    }
+    for ((name, group), shown) in ["Code", "Documents"].iter().zip(groups).zip(shown) {
+        if shown == group.len() {
+            out.push_str(&format!("\n  {name}:"));
+        } else {
+            out.push_str(&format!("\n  {name} (first {shown} of {}):", group.len()));
+        }
+        out.extend(group[..shown].iter().map(String::as_str));
+    }
+    if shown != [code.len(), documents.len()] {
+        // `truncate_compact` cuts at the last newline: this one, not the last row.
+        out.push('\n');
     }
 }
 

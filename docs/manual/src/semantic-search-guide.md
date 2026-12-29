@@ -196,7 +196,9 @@ locating the canonical version of a pattern:
 
 ### Interpreting Scores
 
-Each result includes a `score` between 0 and 1 (cosine similarity):
+A result has a `score` when the stack has one to give. The hybrid stack ranks by
+rank fusion and gives none unless a reranker runs; `score_note` then says so. A
+dense-only stack gives a similarity between 0 and 1:
 
 | Score range | Interpretation |
 |-------------|----------------|
@@ -204,8 +206,9 @@ Each result includes a `score` between 0 and 1 (cosine similarity):
 | 0.6 – 0.85 | Related — the concept is present but may not be the primary focus |
 | < 0.6 | Tangential — treat as background context at best |
 
-The top result is not always the most useful one. Scan the top five results
-before drilling into any single chunk.
+The top result is not always the most useful one. Code comes first and documents
+follow, each group in its own order, so scan the top of both groups before
+drilling into any single chunk.
 
 ### Recommended Workflow
 

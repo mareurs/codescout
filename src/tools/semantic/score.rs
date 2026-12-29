@@ -21,7 +21,7 @@ use serde_json::{json, Value};
 pub(super) const NO_SCORE_NOTE: &str = "results carry no score: this stack ranks by rank fusion (RRF), where a score depends only on rank position and cannot tell a match from filler. Set CODESCOUT_RERANK=1 to rank with a cross-encoder, which gives each result a relevance score at the cost of extra latency per query.";
 
 /// Why a rerank that the operator asked for left no trace on the page.
-const RERANK_FAILED: &str = "the rerank did not run: CODESCOUT_RERANK is on, but the reranker at CODESCOUT_RERANKER_URL gave no answer";
+const RERANK_FAILED: &str = "the rerank did not run: CODESCOUT_RERANK is on, but no reranker answered (CODESCOUT_RERANKER_URL)";
 
 /// Add `score` to each item of `out["results"]` when the hits carry a relevance score, else
 /// add `score_note`. `hits` must be the hits `out` was built from, in the same order.
