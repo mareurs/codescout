@@ -6167,13 +6167,20 @@ mod tests {
             }
         };
 
-        // 1. Clean JS file-level IIFE anchored via `#helper` succeeds.
+        // 1. Clean JS file-level IIFE anchored via `#helper` succeeds and stores the canonical
+        //    `<function>/helper` name path in frontmatter.
         let out = run_box(
             "reaffirm",
             &["2026-11-01-keep-helper", "--anchor", "path/file.js#helper"],
         )
         .await;
         assert_eq!(out.code, 0, "{out:?}");
+        let stored =
+            std::fs::read_to_string(root.join("docs/boxes/d/d/2026-11-01-keep-helper.md")).unwrap();
+        assert!(
+            stored.contains("path/file.js#<function>/helper sha256:"),
+            "{stored}"
+        );
 
         // 2. Non-existent symbol on clean committed file omits `"commit the file first"`.
         let out = run_box(

@@ -167,6 +167,7 @@ pub enum AnchorError {
         name_path: String,
     },
     SymbolAmbiguous {
+        path: String,
         name_path: String,
         lines: Vec<u32>,
         candidates: Vec<String>,
@@ -206,6 +207,7 @@ impl fmt::Display for AnchorError {
                 write!(f, "symbol `{name_path}` not found in the file")
             }
             AnchorError::SymbolAmbiguous {
+                path,
                 name_path,
                 lines,
                 candidates,
@@ -214,6 +216,14 @@ impl fmt::Display for AnchorError {
                     write!(
                         f,
                         "symbol `{name_path}` is ambiguous: defined at lines {}",
+                        join_lines(lines)
+                    )
+                } else if candidates.iter().all(|c| c == &candidates[0]) {
+                    write!(
+                        f,
+                        "symbol `{name_path}` is ambiguous: matches `{}` at lines {} (they share \
+                         one name path; anchor the whole file with `{path}`)",
+                        candidates[0],
                         join_lines(lines)
                     )
                 } else {
@@ -417,15 +427,48 @@ impl Source {
         }
     }
 
-    /// The text of `target` in this file, as [`target_text`] cuts it.
+    /// The text of `target` in this file, as [`target_text`] cuts it (exact symbol matching only,
+    /// so verifying stored anchors never silently rebinds a removed top-level symbol to a nested
+    /// member of the same name).
     pub fn cut(&self, target: &AnchorTarget) -> Result<String, AnchorError> {
         match target {
             AnchorTarget::File { .. } => Ok(self.text.clone()),
             AnchorTarget::Symbol {
                 path, name_path, ..
-            } => self.symbol_text(path, name_path),
+            } => self
+                .symbol_text(path, name_path, false)
+                .map(|(_, text)| text),
             AnchorTarget::Heading { heading, .. } => heading_text(&self.text, heading),
             AnchorTarget::Segment { name, .. } => segment_cut(&self.text, name),
+        }
+    }
+
+    /// Resolve `target` at anchor-creation time (`prepare`): like [`Self::cut`], except that a
+    /// symbol bare name or trailing segment suffix that uniquely matches a nested symbol in the
+    /// file (e.g. `helper` matching `<function>/helper` inside a file-level IIFE) resolves to that
+    /// symbol and returns the canonical [`AnchorTarget`] carrying its full `name_path`.
+    pub(crate) fn resolve_cut(
+        &self,
+        target: &AnchorTarget,
+    ) -> Result<(AnchorTarget, String), AnchorError> {
+        match target {
+            AnchorTarget::Symbol {
+                path,
+                name_path,
+                scope,
+            } => {
+                let (canonical, text) = self.symbol_text(path, name_path, true)?;
+                let resolved = match canonical {
+                    Some(canonical_name_path) => AnchorTarget::Symbol {
+                        path: path.clone(),
+                        name_path: canonical_name_path,
+                        scope: *scope,
+                    },
+                    None => target.clone(),
+                };
+                Ok((resolved, text))
+            }
+            _ => self.cut(target).map(|text| (target.clone(), text)),
         }
     }
 
@@ -434,7 +477,12 @@ impl Source {
         self.parses.get()
     }
 
-    fn symbol_text(&self, path: &str, name_path: &str) -> Result<String, AnchorError> {
+    fn symbol_text(
+        &self,
+        path: &str,
+        name_path: &str,
+        allow_suffix: bool,
+    ) -> Result<(Option<String>, String), AnchorError> {
         let file = Path::new(path);
         let has_grammar = crate::ast::detect_language(file)
             .is_some_and(crate::ast::parser::supports_symbol_extraction);
@@ -467,23 +515,30 @@ impl Source {
             // extractor names it `Type/method`: read the printed form as the type it is about.
             collect_named(symbols, &plain, &mut found);
         }
-        if found.is_empty() {
-            // A bare name (or trailing path suffix) resolves when it uniquely matches a nested
-            // symbol in the file — e.g. `helper` matching `<function>/helper` inside a file-level
-            // IIFE. When several nested symbols share that suffix, refuse and name every match.
+        let mut resolved_via_suffix = false;
+        if allow_suffix && found.is_empty() {
+            // At anchor-creation time, a bare name (or trailing path suffix) resolves when it
+            // uniquely matches a nested symbol in the file — e.g. `helper` matching
+            // `<function>/helper` inside a file-level IIFE. When several nested symbols share that
+            // suffix, refuse and name every match.
             collect_by_suffix(symbols, &plain, &mut found);
+            resolved_via_suffix = !found.is_empty();
         }
         match found.as_slice() {
             [] => Err(AnchorError::SymbolNotFound {
                 name_path: name_path.to_string(),
             }),
             // `SymbolInfo` lines are 0-indexed and inclusive at both ends.
-            [(_, start, end)] => Ok(source
-                .lines()
-                .skip(*start as usize)
-                .take(end.saturating_sub(*start) as usize + 1)
-                .collect::<Vec<_>>()
-                .join("\n")),
+            [(matched_np, start, end)] => {
+                let text = source
+                    .lines()
+                    .skip(*start as usize)
+                    .take(end.saturating_sub(*start) as usize + 1)
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                let canonical = resolved_via_suffix.then(|| (*matched_np).to_string());
+                Ok((canonical, text))
+            }
             many => {
                 let lines = many.iter().map(|(_, start, _)| start + 1).collect();
                 let candidates = if many.iter().any(|(np, _, _)| *np != name_path) {
@@ -492,6 +547,7 @@ impl Source {
                     Vec::new()
                 };
                 Err(AnchorError::SymbolAmbiguous {
+                    path: path.to_string(),
                     name_path: name_path.to_string(),
                     lines,
                     candidates,
@@ -757,6 +813,7 @@ mod tests {
         assert_eq!(
             e,
             AnchorError::SymbolAmbiguous {
+                path: "src/x.rs".into(),
                 name_path: "S/new".into(),
                 lines: vec![2, 3],
                 candidates: vec![],
@@ -1060,7 +1117,10 @@ mod tests {
         let js = "(() => {\n    function helper() {\n        return 1;\n    }\n    function other() {\n        return 2;\n    }\n})();\n";
         let bare = parse_target("path/file.js#helper").unwrap();
         let full = parse_target("path/file.js#<function>/helper").unwrap();
-        let bare_cut = target_text(js, &bare).unwrap();
+
+        // Prepare-time `resolve_cut` resolves the unique bare name to the canonical full path.
+        let (canonical, bare_cut) = Source::new(js).resolve_cut(&bare).unwrap();
+        assert_eq!(canonical, full);
         let full_cut = target_text(js, &full).unwrap();
         assert_eq!(
             bare_cut,
@@ -1072,12 +1132,12 @@ mod tests {
         // editing `helper` does.
         let other_edited = js.replace("return 2;", "return 20;");
         assert_eq!(
-            hash_text(&target_text(&other_edited, &bare).unwrap()),
+            hash_text(&target_text(&other_edited, &canonical).unwrap()),
             hash_text(&bare_cut)
         );
         let helper_edited = js.replace("return 1;", "return 99;");
         assert_ne!(
-            hash_text(&target_text(&helper_edited, &bare).unwrap()),
+            hash_text(&target_text(&helper_edited, &canonical).unwrap()),
             hash_text(&bare_cut)
         );
 
@@ -1090,10 +1150,33 @@ mod tests {
     }
 
     #[test]
+    fn exact_target_text_does_not_silently_rebind_removed_top_level_symbol_to_nested_method() {
+        // If a spec is anchored to top-level `src/a.rs#run` and `src/a.rs` also has
+        // `impl S { fn run() {} }`, deleting top-level `run` MUST report `SymbolNotFound`
+        // rather than silently rebinding to `S/run`.
+        let after_delete = "struct S;\nimpl S {\n    fn run() {}\n}\n";
+        let stored = parse_target("src/a.rs#run").unwrap();
+        let err = target_text(after_delete, &stored).unwrap_err();
+        assert_eq!(
+            err,
+            AnchorError::SymbolNotFound {
+                name_path: "run".into()
+            }
+        );
+        // Exact full name path still cuts `S/run`.
+        let method = parse_target("src/a.rs#S/run").unwrap();
+        assert_eq!(
+            target_text(after_delete, &method).unwrap(),
+            "    fn run() {}"
+        );
+    }
+
+    #[test]
     fn an_ambiguous_bare_name_refuses_and_lists_candidate_name_paths() {
         let named_scopes = "(function first() {\n    function helper() { return 1; }\n})();\n(function second() {\n    function helper() { return 2; }\n})();\n";
-        let err =
-            target_text(named_scopes, &parse_target("path/file.js#helper").unwrap()).unwrap_err();
+        let err = Source::new(named_scopes)
+            .resolve_cut(&parse_target("path/file.js#helper").unwrap())
+            .unwrap_err();
         assert!(
             matches!(err, AnchorError::SymbolAmbiguous { ref lines, .. } if lines == &[2, 5]),
             "{err:?}"
@@ -1112,17 +1195,21 @@ mod tests {
         .unwrap();
         assert!(picked.contains("return 2;"), "{picked}");
 
-        // Two anonymous IIFEs defining the same bare name also refuse as ambiguous and name both lines.
+        // Two anonymous IIFEs defining the same bare name share one name path: refuse and suggest
+        // anchoring the whole file instead of listing two identical unselectable paths.
         let anon_scopes = "(() => {\n    function helper() { return 1; }\n})();\n(() => {\n    function helper() { return 2; }\n})();\n";
-        let err =
-            target_text(anon_scopes, &parse_target("path/file.js#helper").unwrap()).unwrap_err();
+        let err = Source::new(anon_scopes)
+            .resolve_cut(&parse_target("path/file.js#helper").unwrap())
+            .unwrap_err();
         assert!(
             matches!(err, AnchorError::SymbolAmbiguous { ref lines, .. } if lines == &[2, 5]),
             "{err:?}"
         );
         let msg = err.to_string();
         assert!(
-            msg.contains("<function>/helper") && msg.contains("2") && msg.contains("5"),
+            msg.contains("<function>/helper")
+                && msg.contains("2, 5")
+                && msg.contains("anchor the whole file with `path/file.js`"),
             "{msg}"
         );
     }

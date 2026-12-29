@@ -85,6 +85,34 @@ fn commit_hint_if_needed(err: &PrepareError) -> Option<String> {
     err.needs_commit().then(|| COMMIT_THE_TARGET.to_string())
 }
 
+/// Hint for a stored anchor that could not be re-hashed during `reaffirm`:
+/// - `Untracked` / `Differs`: commit first, or replace the stored anchors.
+/// - `Anchor` / `Missing` / `Outside` / `Ignored`: the stored target itself needs replacing.
+/// - `Unwatched` / `Git` / `Unreadable`: the error text already states the cause/fix; omit
+///   misleading commit or replacement advice.
+fn stored_anchor_hint(box_key: &str, entry_key: &str, err: &PrepareError) -> Option<String> {
+    if err.needs_commit() {
+        Some(format!(
+            "commit the target, then repeat the call; or replace the stored anchors with those \
+             the entry should keep: codescout box {box_key} reaffirm {entry_key} --anchor \
+             <target>; a target is hashed from a file committed as it is"
+        ))
+    } else if matches!(
+        err,
+        PrepareError::Anchor { .. }
+            | PrepareError::Missing { .. }
+            | PrepareError::Outside { .. }
+            | PrepareError::Ignored { .. }
+    ) {
+        Some(format!(
+            "replace the stored anchors with those the entry should keep: codescout box \
+             {box_key} reaffirm {entry_key} --anchor <target>"
+        ))
+    } else {
+        None
+    }
+}
+
 /// That the box `key`, which declares `declared`, does not take entries of `kind`, or `None`.
 fn undeclared_kind(key: &str, declared: &Declared, kind: &str) -> Option<String> {
     (!declared.entry_kinds.iter().any(|k| k == kind)).then(|| {
@@ -497,6 +525,7 @@ pub(crate) async fn box_supersede_tracked(
         return Err(refusal);
     }
     let hashed = prepared(root, anchors, commit_hint_if_needed)?;
+    let canonical_anchors: Vec<String> = hashed.iter().map(|a| a.target.to_string()).collect();
 
     let mut body = String::new();
     for old in &resolved {
@@ -525,7 +554,7 @@ pub(crate) async fn box_supersede_tracked(
     };
     let replaces: Vec<&str> = resolved.iter().map(|o| o.key.as_str()).collect();
     let sup_ctx = AddContext {
-        anchors,
+        anchors: &canonical_anchors,
         distinct_from,
         replaces: &replaces,
         ..AddContext::default()
@@ -806,31 +835,15 @@ pub(crate) async fn box_reaffirm_tracked(
     };
     let hashed = prepared(root, &targets, |err| {
         if stored {
-            if err.needs_commit() {
-                // A file that was only edited needs a commit, so that is the first road; replacing
-                // the anchors is the road for a target that is gone or no longer wanted.
-                Some(format!(
-                    "commit the target, then repeat the call; or replace the stored anchors with \
-                     those the entry should keep: codescout box {box_key} reaffirm {} --anchor \
-                     <target>; a target is hashed from a file committed as it is",
-                    at.key
-                ))
-            } else {
-                // The file already equals HEAD (or is missing/unusable), so a commit changes
-                // nothing: point directly to replacing the stored anchors.
-                Some(format!(
-                    "replace the stored anchors with those the entry should keep: codescout box \
-                     {box_key} reaffirm {} --anchor <target>",
-                    at.key
-                ))
-            }
+            stored_anchor_hint(box_key, &at.key, err)
         } else {
             commit_hint_if_needed(err)
         }
     })?;
+    let canonical_targets: Vec<String> = hashed.iter().map(|a| a.target.to_string()).collect();
 
     let overlay_ctx_pre = super::boxes::door_overlay_ctx(door);
-    if !targets.is_empty() {
+    if !canonical_targets.is_empty() {
         if let Ok(coll) = load_collection_dir(root, &declared.dir) {
             let box_addr = declared.dir.strip_prefix("docs/boxes/").unwrap_or(box_key);
             let current_body = frontmatter::parse(&text).map(|(_, b)| b).unwrap_or("");
@@ -841,7 +854,7 @@ pub(crate) async fn box_reaffirm_tracked(
                 Some(&at.key),
                 &meta.entry_kind,
                 &meta.status,
-                &targets,
+                &canonical_targets,
                 current_body,
                 distinct_from,
                 &[],
@@ -939,7 +952,7 @@ pub(crate) async fn box_reaffirm_tracked(
                     entry_kind: &meta.entry_kind,
                     status: &meta.status,
                     title: &meta.title,
-                    anchors: &targets,
+                    anchors: &canonical_targets,
                     conflicts_with: &conflicts,
                     distinct_from: &merged_distinct,
                 },
@@ -966,7 +979,7 @@ pub(crate) async fn box_reaffirm_tracked(
                 self_is_judged: is_judged_kind,
                 title: &meta.title,
                 body: &final_body,
-                anchors: &targets,
+                anchors: &canonical_targets,
                 exclude_keys: &exclude_keys,
             },
             Some(&overlay_ctx),
@@ -1039,8 +1052,9 @@ pub(crate) async fn file_decision(
         return Err(refusal);
     }
     let hashed = prepared(door.root(), anchors, commit_hint_if_needed)?;
+    let canonical_anchors: Vec<String> = hashed.iter().map(|a| a.target.to_string()).collect();
     let ctx = super::boxes::AddContext {
-        anchors,
+        anchors: &canonical_anchors,
         distinct_from,
         planned,
         ..super::boxes::AddContext::default()
@@ -1088,7 +1102,7 @@ pub(crate) async fn file_decision(
                             entry_kind: kind,
                             status: eff_status,
                             title: entry.title,
-                            anchors,
+                            anchors: &canonical_anchors,
                             conflicts_with: &conflicts,
                             distinct_from: &merged_distinct,
                         },
@@ -2650,7 +2664,8 @@ mod tests {
         put(&c.root, "docs/note.md", note_md);
         commit_all(&c.root);
 
-        // 1. Committed JS file-level IIFE anchored via bare `#helper` succeeds and checks fresh.
+        // 1. Committed JS file-level IIFE anchored via bare `#helper` canonicalizes to
+        //    `path/file.js#<function>/helper` in frontmatter and checks fresh via exact lookup.
         box_reaffirm(
             &door,
             "a",
@@ -2661,27 +2676,48 @@ mod tests {
         .await
         .unwrap_or_else(|e| panic!("reaffirm bare IIFE helper: {e:#}"));
         assert!(
-            frontmatter_of(&read(&c.root, &rel)).contains("path/file.js#helper sha256:"),
+            frontmatter_of(&read(&c.root, &rel)).contains("path/file.js#<function>/helper sha256:"),
             "{}",
             read(&c.root, &rel)
         );
         assert_eq!(state_of(&c, &key), State::Fresh);
 
-        // 2. Anchoring via explicit `#<function>/helper` also succeeds, round-trips through YAML,
-        //    and checks fresh.
+        // 2. Filing a second decision with the explicit `#<function>/helper` spelling (or bare
+        //    `#helper`) detects the anchor clash against the first decision.
+        for spelling in ["path/file.js#<function>/helper", "path/file.js#helper"] {
+            let second = NewBoxEntry {
+                kind: Some("decision"),
+                ..new_entry("Second decision on helper", "Body.\n")
+            };
+            let err = file_decision(&door, "a", &second, &[spelling.to_string()], &[], &[])
+                .await
+                .unwrap_err();
+            let near = err
+                .downcast_ref::<crate::memory::intent::boxes::NearDuplicate>()
+                .unwrap_or_else(|| panic!("{spelling} should clash as NearDuplicate: {err:#}"));
+            assert_eq!(near.matches[0].key, key, "{spelling}: {near}");
+        }
+
+        // 2b. Anchoring via explicit `#<function>/helper` in `reaffirm` also succeeds and checks
+        //     fresh (and deduplicates when both spellings are passed together).
         box_reaffirm(
             &door,
             "a",
             &key,
-            Some(&["path/file.js#<function>/helper".to_string()]),
+            Some(&[
+                "path/file.js#helper".to_string(),
+                "path/file.js#<function>/helper".to_string(),
+            ]),
             None,
         )
         .await
         .unwrap_or_else(|e| panic!("reaffirm full IIFE name_path: {e:#}"));
-        assert!(
-            frontmatter_of(&read(&c.root, &rel)).contains("path/file.js#<function>/helper sha256:"),
-            "{}",
-            read(&c.root, &rel)
+        let entry_text = read(&c.root, &rel);
+        let fm = frontmatter_of(&entry_text);
+        assert_eq!(
+            fm.matches("path/file.js#<function>/helper sha256:").count(),
+            1,
+            "duplicate spellings must collapse to one stored anchor: {fm}"
         );
         assert_eq!(state_of(&c, &key), State::Fresh);
 
@@ -2807,5 +2843,73 @@ mod tests {
             .expect("untracked file must keep commit hint")
             .text();
         assert!(hint.contains("commit the file first"), "{hint}");
+
+        // 7. Stored-anchor reaffirm on `Unwatched` (git assume-unchanged) omits both `"commit the
+        //    target"` and `"replace the stored anchors"` — the error itself gives the git command.
+        git(&c.root, &["checkout", "--", "path/file.js"]);
+        git(
+            &c.root,
+            &["update-index", "--assume-unchanged", "path/file.js"],
+        );
+        let err = box_reaffirm(&door, "a", &key, None, None)
+            .await
+            .unwrap_err();
+        let rec = err
+            .downcast_ref::<RecoverableError>()
+            .expect("recoverable error");
+        assert!(
+            rec.message.contains("--no-assume-unchanged"),
+            "{}",
+            rec.message
+        );
+        assert!(
+            rec.guidance.is_none(),
+            "unwatched stored anchor must omit replace/commit hint: {:?}",
+            rec.guidance
+        );
+        git(
+            &c.root,
+            &["update-index", "--no-assume-unchanged", "path/file.js"],
+        );
+    }
+
+    #[test]
+    fn stored_anchor_hint_omits_replace_advice_for_unwatched_git_and_unreadable() {
+        let t = || "src/lib.rs#alpha".to_string();
+        for err in [
+            PrepareError::Unwatched { target: t() },
+            PrepareError::Git {
+                target: t(),
+                why: "bad revision 'HEAD'".into(),
+            },
+            PrepareError::Unreadable {
+                target: t(),
+                why: "permission denied".into(),
+            },
+        ] {
+            assert_eq!(
+                stored_anchor_hint("a", "2026-11-01-k", &err),
+                None,
+                "{err:?}"
+            );
+        }
+        for err in [
+            PrepareError::Missing { target: t() },
+            PrepareError::Outside { target: t() },
+            PrepareError::Ignored { target: t() },
+            PrepareError::Anchor {
+                target: t(),
+                error: crate::librarian::lifecycle::anchor::AnchorError::SymbolNotFound {
+                    name_path: "alpha".into(),
+                },
+            },
+        ] {
+            let hint = stored_anchor_hint("a", "2026-11-01-k", &err)
+                .unwrap_or_else(|| panic!("expected replace hint for {err:?}"));
+            assert!(
+                hint.contains("replace the stored anchors") && !hint.contains("commit the target"),
+                "{err:?}: {hint}"
+            );
+        }
     }
 }

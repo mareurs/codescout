@@ -5,7 +5,7 @@
 use std::fmt;
 use std::path::Path;
 
-use super::{hash_text, parse_target, target_text, Anchor, AnchorError};
+use super::{hash_text, parse_target, Anchor, AnchorError, Source};
 use crate::librarian::lifecycle::scan::git;
 use crate::librarian::read_door;
 use crate::util::gitignore::{build_root_gitignore, is_machine_local};
@@ -113,15 +113,23 @@ pub fn prepare(root: &Path, targets: &[String]) -> Result<Vec<Anchor>, PrepareEr
     let ignore = build_root_gitignore(root);
     let door = read_door::for_project(root);
     let real_root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
-    let mut seen = std::collections::HashSet::new();
-    targets
-        .iter()
+    let mut seen_raw = std::collections::HashSet::new();
+    let mut seen_resolved = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for raw in targets {
         // One file spelled two ways is one anchor: the key is the parsed spelling when it parses.
-        .filter(|raw| {
-            seen.insert(parse_target(raw).map_or_else(|_| (*raw).clone(), |t| t.to_string()))
-        })
-        .map(|raw| prepare_one(root, &real_root, ignore.as_ref(), &door, raw))
-        .collect()
+        let key = parse_target(raw).map_or_else(|_| raw.clone(), |t| t.to_string());
+        if !seen_raw.insert(key) {
+            continue;
+        }
+        let anchor = prepare_one(root, &real_root, ignore.as_ref(), &door, raw)?;
+        // Also deduplicate after canonical resolution (e.g. `file.js#helper` and
+        // `file.js#<function>/helper` resolve to the same canonical target).
+        if seen_resolved.insert(anchor.target.to_string()) {
+            out.push(anchor);
+        }
+    }
+    Ok(out)
 }
 
 fn prepare_one(
@@ -197,7 +205,9 @@ fn prepare_one(
             target: target_string(),
             why: e.to_string(),
         })?;
-    let cut = target_text(&text, &target).map_err(anchor_error)?;
+    let (target, cut) = Source::new(&text)
+        .resolve_cut(&target)
+        .map_err(anchor_error)?;
     Ok(Anchor {
         target,
         hash: hash_text(&cut),
@@ -586,6 +596,7 @@ mod tests {
             PrepareError::Anchor {
                 target: t(),
                 error: AnchorError::SymbolAmbiguous {
+                    path: "src/a.rs".into(),
                     name_path: "f".into(),
                     lines: vec![1, 2],
                     candidates: vec!["A/f".into(), "B/f".into()],
@@ -634,5 +645,36 @@ mod tests {
         for err in clean_or_non_commit {
             assert!(!err.needs_commit(), "should not suggest commit: {err:?}");
         }
+    }
+
+    #[test]
+    fn prepare_canonicalizes_and_deduplicates_bare_and_full_iife_spellings() {
+        let (_tmp, root) = repo();
+        write(
+            &root,
+            "path/file.js",
+            "(() => {\n    function helper() {\n        return 1;\n    }\n})();\n",
+        );
+        run_git(&root, &["add", "path/file.js"]);
+        run_git(&root, &["commit", "-q", "-m", "add iife"]);
+
+        let got = prepare(
+            &root,
+            &[
+                "path/file.js#helper".to_string(),
+                "path/file.js#<function>/helper".to_string(),
+            ],
+        )
+        .unwrap();
+        assert_eq!(
+            got.len(),
+            1,
+            "both spellings collapse to one anchor: {got:?}"
+        );
+        assert_eq!(got[0].target.to_string(), "path/file.js#<function>/helper");
+        assert_eq!(
+            got[0].hash,
+            hash_text("    function helper() {\n        return 1;\n    }")
+        );
     }
 }

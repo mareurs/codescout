@@ -1722,32 +1722,31 @@ fn extract_ts_symbols_into(
             // File-level IIFE (`(() => { ... })()`, `(function () { ... })()`,
             // `(function () { ... }())`, `!function () { ... }()`,
             // `(function () { ... }).call(this)`): extract its declarations under its
-            // explicit name or `<function>` (matching `typescript-language-server`).
+            // explicit name or `<function>` (matching `typescript-language-server`). Always
+            // emit the container even when empty so removing the sole child inside an IIFE
+            // does not cause the container symbol to vanish and trip `edit_code`'s sibling
+            // drop guard.
             "call_expression"
             | "parenthesized_expression"
             | "unary_expression"
             | "await_expression" => {
                 if let Some((callee, body)) = iife_function(child, source) {
-                    let explicit_name = child_name(callee, source, "name");
-                    let name = explicit_name
-                        .clone()
+                    let name = child_name(callee, source, "name")
                         .unwrap_or_else(|| "<function>".to_string());
                     let np = make_name_path(prefix, &name);
                     let children = extract_ts_symbols(body, source, file, &np, data_consts);
-                    if explicit_name.is_some() || !children.is_empty() {
-                        symbols.push(SymbolInfo {
-                            name_path: np,
-                            name,
-                            kind: SymbolKind::Function,
-                            file: file.clone(),
-                            start_line: callee.start_position().row as u32,
-                            end_line: callee.end_position().row as u32,
-                            start_col: callee.start_position().column as u32,
-                            children,
-                            range_start_line: None,
-                            detail: None,
-                        });
-                    }
+                    symbols.push(SymbolInfo {
+                        name_path: np,
+                        name,
+                        kind: SymbolKind::Function,
+                        file: file.clone(),
+                        start_line: callee.start_position().row as u32,
+                        end_line: callee.end_position().row as u32,
+                        start_col: callee.start_position().column as u32,
+                        children,
+                        range_start_line: None,
+                        detail: None,
+                    });
                 }
             }
             _ => {}
@@ -1757,6 +1756,16 @@ fn extract_ts_symbols_into(
     symbols
 }
 
+/// First named child of `node` that is not a comment (tree-sitter-typescript exposes
+/// `/* ... */` / `/** ... */` / `// ...` as named `"comment"` nodes).
+fn first_non_comment_named_child(node: Node<'_>) -> Option<Node<'_>> {
+    let mut cursor = node.walk();
+    let found = node
+        .named_children(&mut cursor)
+        .find(|child| child.kind() != "comment");
+    found
+}
+
 /// Unwrap an immediately-invoked function expression (`(() => { ... })()`,
 /// `(function () { ... })()`, `(function () { ... }())`, `!function () { ... }()`,
 /// `(function () { ... }).call(this)`) to its `(callee, statement_block)` pair.
@@ -1764,7 +1773,7 @@ fn iife_function<'a>(mut node: Node<'a>, source: &str) -> Option<(Node<'a>, Node
     loop {
         match node.kind() {
             "parenthesized_expression" | "await_expression" => {
-                node = node.named_child(0)?;
+                node = first_non_comment_named_child(node)?;
             }
             "unary_expression" => {
                 node = node.child_by_field_name("argument")?;
@@ -1777,7 +1786,7 @@ fn iife_function<'a>(mut node: Node<'a>, source: &str) -> Option<(Node<'a>, Node
     }
     let mut callee = node.child_by_field_name("function")?;
     while callee.kind() == "parenthesized_expression" {
-        callee = callee.named_child(0)?;
+        callee = first_non_comment_named_child(callee)?;
     }
     if callee.kind() == "member_expression" {
         let prop = callee
@@ -1786,7 +1795,7 @@ fn iife_function<'a>(mut node: Node<'a>, source: &str) -> Option<(Node<'a>, Node
         if matches!(prop, Some("call" | "apply")) {
             callee = callee.child_by_field_name("object")?;
             while callee.kind() == "parenthesized_expression" {
-                callee = callee.named_child(0)?;
+                callee = first_non_comment_named_child(callee)?;
             }
         }
     }
@@ -2917,8 +2926,27 @@ abstract class Base {
                 &["<function>", "<function>/helper"],
                 &["<function>", "<function>/helper"],
             ),
-            // An IIFE with no extractable declarations does not emit an empty `<function>` node.
-            ("empty.js", "(() => {\n    doStuff();\n})();\n", &[], &[]),
+            (
+                "comment_led.js",
+                "(/** doc */ function () {\n    function helper() {}\n})();\n",
+                &["<function>", "<function>/helper"],
+                &["<function>", "<function>/helper"],
+            ),
+            // An empty IIFE still emits `<function>` (matching `typescript-language-server`), so
+            // removing its sole child does not make `<function>` vanish in `edit_code`.
+            (
+                "empty.js",
+                "(() => {\n    doStuff();\n})();\n",
+                &["<function>"],
+                &["<function>"],
+            ),
+            // A regular function call passing a callback is NOT an IIFE and extracts nothing.
+            (
+                "non_iife.js",
+                "foo(() => {\n    function x() {}\n});\n",
+                &[],
+                &[],
+            ),
         ];
 
         fn paths(syms: &[SymbolInfo], out: &mut Vec<String>) {
