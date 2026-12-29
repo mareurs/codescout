@@ -338,8 +338,8 @@ fn collection_dir_of(
 
 /// What a flush would do with `chain` against the commit `base` and the working file: the one
 /// judgment of the flush and of the views. A path that cannot be read is stuck, with a reason that
-/// says so. A stuck reason that sends the caller to the diff also names the path's last commit
-/// ([`batch::naming_last_commit`]), because [`batch::judge`] is pure and cannot ask git. A new
+/// says so. When HEAD is no point of the chain, a stuck reason that sends the caller to the diff also
+/// names the path's last commit ([`batch::naming_last_commit`]), because [`batch::judge`] is pure and cannot ask git. A new
 /// entry (`head == Blob::Absent`) whose collection or box readme is not yet in `base` is stuck
 /// with the same refusal line as `commit: new-entries` ([`uncommitted_readme_refusal`]). Edits to
 /// entries already in `base` are not blocked by an untracked readme. `work_blob` reads the
@@ -368,9 +368,12 @@ pub(super) fn verdict_of(
                 )),
             },
             Verdict::Eligible => Verdict::Eligible,
-            Verdict::Stuck(why) => Verdict::Stuck(batch::naming_last_commit(why, path, || {
-                batch::last_commit(root, base, path)
-            })),
+            Verdict::Stuck(why) if chain.since(&head).is_none() => {
+                Verdict::Stuck(batch::naming_last_commit(why, path, || {
+                    batch::last_commit(root, base, path)
+                }))
+            }
+            Verdict::Stuck(why) => Verdict::Stuck(why),
             Verdict::Done => Verdict::Done,
         },
         (Err(e), _) | (_, Err(e)) => Verdict::Stuck(format!(
@@ -1163,6 +1166,127 @@ mod tests {
         assert_eq!(run_session(&t, "s1").committed, vec![A.to_string()]);
     }
 
+    /// The `git diff` and the hand commit that the one stuck reason of a flush prints.
+    #[cfg(unix)]
+    fn printed(t: &T) -> (String, String, String) {
+        let report = run_session(t, "s1");
+        assert_eq!(report.stuck.len(), 1, "{report:?}");
+        let why = report.stuck[0].1.clone();
+        let (_, rest) = why.split_once("read `").expect(&why);
+        let (diff, rest) = rest.split_once("`, then commit").expect(&why);
+        let (_, commit) = rest.split_once("settle it: ").expect(&why);
+        (why.clone(), diff.to_string(), commit.to_string())
+    }
+
+    /// What the printed `line` prints. `git diff --no-index` ends with 1 when the files differ.
+    #[cfg(unix)]
+    fn sh(t: &T, line: &str) -> String {
+        let out = std::process::Command::new("sh")
+            .args(["-c", line])
+            .current_dir(t.repo.path())
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success() || (line.contains("--no-index") && out.status.code() == Some(1)),
+            "{line}: {out:?}"
+        );
+        String::from_utf8(out.stdout).unwrap()
+    }
+
+    // Each state in which a write of a peer is in the working file and in no record. The printed
+    // commands are run as they stand: the diff shows that write, and the commit settles the path.
+    // mutation: diff against the index (empty for a new entry), against the last record in a gap
+    // (hides the write), or against a blob when the file is gone (git fails).
+    #[cfg(unix)]
+    #[test]
+    fn the_diff_a_stuck_reason_prints_shows_the_unrecorded_write_in_every_state() {
+        let edit = |t: &T, rel: &str, text: Option<&str>, n: u64| {
+            write_as(t, "s1", Some(8), "bugs", "edit", rel, text, n);
+        };
+        type State<'a> = (&'a str, &'a str, &'a str, Box<dyn Fn(&T) + 'a>);
+        let states: Vec<State> = vec![
+            (
+                "a new entry, edited",
+                A,
+                "\n+a peer's\n",
+                Box::new(|t| {
+                    add(t, "s1", A, "recorded\n", 1);
+                    t.write(A, "recorded\na peer's\n");
+                }),
+            ),
+            (
+                "a new entry with a recorded write after the edit",
+                A,
+                "\n+a peer's\n+last\n",
+                Box::new(|t| {
+                    add(t, "s1", A, "recorded\n", 1);
+                    t.write(A, "recorded\na peer's\n");
+                    edit(t, A, Some("recorded\na peer's\nlast\n"), 2);
+                }),
+            ),
+            (
+                "a committed entry, its edit staged",
+                OLD,
+                "\n+a peer's\n",
+                Box::new(|t| {
+                    edit(t, OLD, Some("recorded\n"), 1);
+                    t.write(OLD, "recorded\na peer's\n");
+                    t.g(&["add", "--", OLD]);
+                }),
+            ),
+            (
+                "a gap, then the file is deleted",
+                OLD,
+                "\ndeleted file mode",
+                Box::new(|t| {
+                    edit(t, OLD, Some("recorded\n"), 1);
+                    t.write(OLD, "recorded\na peer's\n");
+                    edit(t, OLD, Some("last\n"), 2);
+                    std::fs::remove_file(t.repo.path().join(OLD)).unwrap();
+                }),
+            ),
+            (
+                "a new entry removed in a record, then made again",
+                A,
+                "\n+a peer's\n",
+                Box::new(|t| {
+                    add(t, "s1", A, "recorded\n", 1);
+                    edit(t, A, None, 2);
+                    t.write(A, "a peer's\n");
+                }),
+            ),
+            (
+                "a committed entry whose removal a peer committed",
+                OLD,
+                "\n+a peer's\n",
+                Box::new(|t| {
+                    edit(t, OLD, Some("recorded\n"), 1);
+                    t.g(&["rm", "-q", "--cached", "--", OLD]);
+                    t.g(&["commit", "-q", "-m", "peer"]);
+                    t.write(OLD, "recorded\na peer's\n");
+                }),
+            ),
+        ];
+        for (state, rel, shows, make) in states {
+            let t = repo();
+            make(&t);
+            let (why, diff, commit) = printed(&t);
+            let shown = sh(&t, &diff);
+            assert!(shown.contains(shows), "{state}: {diff}: {shown}");
+            assert!(!shown.contains("\n+recorded"), "{state}: {diff}: {shown}");
+            // Only a commit that no record explains is named.
+            assert_eq!(
+                why.contains("the last commit of"),
+                state.contains("a peer committed"),
+                "{state}: {why}"
+            );
+            sh(&t, &commit);
+            let report = run_session(&t, "s1");
+            assert!(report.stuck.is_empty(), "{state}: {rel}: {report:?}");
+            assert_eq!(file_text(&t, "s1"), None, "{state}");
+        }
+    }
+
     // mutation: a stuck path is told to be committed by hand on the branch whose commits are refused.
     #[test]
     fn a_stuck_path_on_a_spent_branch_has_no_commit_line() {
@@ -1174,12 +1298,16 @@ mod tests {
             report.stuck[0].1.contains("git commit"),
             "control: {report:?}"
         );
+        assert!(
+            !report.stuck[0].1.contains("the last commit of"),
+            "HEAD is a point of the chain: {report:?}"
+        );
         super::super::guard::tests::spend(t.repo.path());
         let report = run_session(&t, "s1");
         assert_eq!(report.stuck.len(), 1, "{report:?}");
         let why = &report.stuck[0].1;
         assert!(
-            why.starts_with("the working file changed after its last record; "),
+            why.starts_with("the working file changed after its last record; read `git diff "),
             "{why}"
         );
         assert!(why.contains("work is spent: "), "{why}");

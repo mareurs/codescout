@@ -108,6 +108,38 @@ pub(super) fn read(root: &Path) -> Pending {
     out
 }
 
+/// The root view's line for one stuck path, at most [`ROOT_LINE_BYTES`]. A line that is too long
+/// gives up words, never a part of the hand commit: `git commit -m …` without its `-- <path>`
+/// commits what a peer staged. What is wrong is clipped first; when the path leaves no room for the
+/// command, the line says where both commands are, and names no `git diff` of its own: a plain one is
+/// empty for a new entry. Each form with a hand commit says that the diff comes first.
+fn root_stuck_line(path: &str, why: &str) -> String {
+    let whole = format!("stuck: {path}: {why}");
+    if whole.len() <= ROOT_LINE_BYTES {
+        return one_line_bytes(&whole, ROOT_LINE_BYTES);
+    }
+    let head = format!("stuck: {path}: ");
+    let Some((what, diff, commit)) = batch::split_advice(why, path) else {
+        let line = format!("{head}{}", batch::with_short_diff(why, path));
+        return one_line_bytes(&line, ROOT_LINE_BYTES);
+    };
+    let pointer = "read its diff, then commit: commands in codescout box --json";
+    let command = format!("read {diff}, then: {commit}");
+    let fits = |way: &&str| head.len() + way.len() <= ROOT_LINE_BYTES;
+    let way = [command.as_str(), pointer]
+        .into_iter()
+        .find(fits)
+        .unwrap_or(pointer);
+    // Less room than this shows no word of what is wrong.
+    const LEAST: usize = 16;
+    let room = ROOT_LINE_BYTES.saturating_sub(head.len() + way.len() + "; ".len());
+    let line = match room >= LEAST {
+        true => format!("{head}{}; {way}", one_line_bytes(what, room)),
+        false => format!("{head}{way}"),
+    };
+    one_line_bytes(&line, ROOT_LINE_BYTES)
+}
+
 impl Pending {
     /// What the last flush of `sid` left unsaid to the agent, when it did not end clean.
     fn failure_of(&self, sid: &str) -> Option<&str> {
@@ -133,10 +165,10 @@ impl Pending {
         )
     }
 
-    /// The lines of the root view: `pending:` per session, `stuck:` per path, the torn lines and
-    /// the notes, each group bounded ([`ROOT_SHOWN`] lines, each clipped), so the root view's byte
-    /// cap holds; a group that has more says how many it left out, and the root view's JSON has
-    /// them all. Empty when nothing waits.
+    /// The lines of the root view: `pending:` per session, `stuck:` per path ([`root_stuck_line`]),
+    /// the torn lines and the notes, each group bounded ([`ROOT_SHOWN`] lines, each clipped), so the
+    /// root view's byte cap holds; a group that has more says how many it left out, and the root
+    /// view's JSON has them all. Empty when nothing waits.
     pub(super) fn root_text(&self) -> String {
         let mut t = String::new();
         for (sid, n) in self.sessions.iter().take(ROOT_SHOWN) {
@@ -158,8 +190,7 @@ impl Pending {
             t.push_str(&format!("pending: and {more} more sessions\n"));
         }
         for (path, why) in self.stuck.iter().take(ROOT_SHOWN) {
-            let line = format!("stuck: {path}: {why}");
-            t.push_str(&format!("{}\n", one_line_bytes(&line, ROOT_LINE_BYTES)));
+            t.push_str(&format!("{}\n", root_stuck_line(path, why)));
         }
         if let Some(more) = self.stuck.len().checked_sub(ROOT_SHOWN).filter(|n| *n > 0) {
             t.push_str(&format!(
@@ -440,6 +471,180 @@ mod tests {
 
     fn commits(t: &T) -> usize {
         t.g(&["rev-list", "--count", "HEAD"]).parse().unwrap()
+    }
+
+    // ---- the stuck lines ------------------------------------------------------------------------
+
+    /// The three reasons that end in the hand commit, for `path`, as [`batch::judge`] and
+    /// [`batch::naming_last_commit`] write them.
+    fn reasons_with_commit(path: &str) -> Vec<String> {
+        use crate::cli::boxes::batch::{BatchRecord, Blob, Chain};
+        let id = |s: &str| Blob::Id(s.repeat(40));
+        let chain = |links: &[(&str, &str)]| Chain {
+            path: path.to_string(),
+            records: links
+                .iter()
+                .map(|(pre, post)| BatchRecord {
+                    box_key: "l".into(),
+                    path: path.to_string(),
+                    verb: "edit".into(),
+                    pre: id(pre),
+                    post: id(post),
+                    session: "s1".into(),
+                    pid: None,
+                    at: batch::record_time(std::time::UNIX_EPOCH),
+                })
+                .collect(),
+        };
+        [
+            (chain(&[("h", "a")]), "h", "e"),
+            (chain(&[("h", "a")]), "p", "a"),
+            (chain(&[("h", "a"), ("x", "b")]), "h", "b"),
+        ]
+        .into_iter()
+        .map(
+            |(c, head, work)| match batch::judge(&c, &id(head), &id(work), &|_| false) {
+                Verdict::Stuck(why) if c.since(&id(head)).is_none() => {
+                    batch::naming_last_commit(why, path, || {
+                        Some("abc1234 2026-12-10 docs: a subject of some length".to_string())
+                    })
+                }
+                Verdict::Stuck(why) => why,
+                other => panic!("{other:?}"),
+            },
+        )
+        .collect()
+    }
+
+    fn root_stuck_line(path: &str, why: &str) -> String {
+        let pending = Pending {
+            stuck: vec![(path.to_string(), why.to_string())],
+            ..Pending::default()
+        };
+        let text = pending.root_text();
+        let line = text.strip_suffix('\n').expect("one line").to_string();
+        assert!(!line.contains('\n'), "{text}");
+        assert!(
+            line.len() <= ROOT_LINE_BYTES,
+            "{} bytes: {line}",
+            line.len()
+        );
+        line
+    }
+
+    // mutation: clip the line from its end, clip the command in the middle, or drop the `git diff`.
+    // A cut command is worse than none: without its `-- <path>` it commits what a peer staged.
+    #[test]
+    fn a_root_stuck_line_keeps_the_whole_command_or_says_where_it_is() {
+        // The longest path of an entry in this repository on 2026-12-29.
+        const LONGEST: usize = 166;
+        let (mut whole, mut pointed) = (0, 0);
+        for len in 8..=300 {
+            for unit in ["a", "ă", "a b"] {
+                let path = format!("d/{}.md", unit.repeat(len / unit.len()));
+                let quoted = super::super::promote::quoted(&path);
+                let message = super::super::promote::quoted(&format!("docs: {path}"));
+                let commit = format!("git add -- {quoted} && git commit -m {message} -- {quoted}");
+                for why in reasons_with_commit(&path) {
+                    assert!(why.ends_with(&commit), "control: {why}");
+                    let line = root_stuck_line(&path, &why);
+                    if line.contains("git add") {
+                        assert!(line.ends_with(&commit), "{line}");
+                        assert!(line.contains("`git diff"), "{line}");
+                        assert!(line.starts_with(&format!("stuck: {path}: ")), "{line}");
+                        whole += 1;
+                    } else if path.len() <= LONGEST {
+                        assert!(line.starts_with(&format!("stuck: {path}: ")), "{line}");
+                        assert!(line.contains("read its diff, then commit: "), "{line}");
+                        assert!(line.ends_with("codescout box --json"), "{line}");
+                        assert!(!line.contains("git diff"), "a plain one: {line}");
+                        // The command is left out only where it has no room.
+                        let diff = match why.contains("`git diff a") {
+                            true => "its `git diff aaaaaaaaaaaa`",
+                            false => "its `git diff`",
+                        };
+                        let least = format!("stuck: {path}: read {diff}, then: {commit}");
+                        assert!(least.len() > ROOT_LINE_BYTES, "{line}");
+                        pointed += 1;
+                    } else {
+                        assert!(line.starts_with("stuck: d/"), "{line}");
+                    }
+                    assert!(
+                        !line.contains("git commit") || line.ends_with(&commit),
+                        "{line}"
+                    );
+                }
+            }
+        }
+        assert!(whole > 100 && pointed > 100, "{whole} {pointed}");
+    }
+
+    // The path of a usual entry is about 100 bytes long: its line has no room for the command, and
+    // still says what is wrong, that the diff comes first, and where the command is.
+    #[test]
+    fn a_root_stuck_line_of_a_usual_entry_path_says_what_is_wrong() {
+        let path =
+            "docs/boxes/quality/frictions/2026-12-18-box-flush-leaves-stuck-an-entry-whose-head-\
+                    version-came-from.md";
+        assert_eq!(
+            root_stuck_line(path, &reasons_with_commit(path)[0]),
+            format!(
+                "stuck: {path}: the working file changed after its last record; read its diff, \
+                 then commit: commands in codescout box --json"
+            )
+        );
+    }
+
+    // mutation: add the pointer or a command to a reason that has none, or let the diff of a spent
+    // branch's reason, which names the path again, push the cause off the line.
+    #[test]
+    fn a_root_stuck_line_without_a_command_is_clipped_at_its_end() {
+        let path =
+            "docs/boxes/quality/frictions/2026-12-18-box-flush-leaves-stuck-an-entry-whose-head-\
+                    version-came-from.md";
+        let why = format!("{path} is kept: {}", "ă".repeat(200));
+        let line = root_stuck_line(path, &why);
+        assert!(
+            line.starts_with(&format!("stuck: {path}: {path} is kept: ")),
+            "{line}"
+        );
+        assert!(line.ends_with('…'), "{line}");
+        assert_eq!(
+            root_stuck_line(path, "short"),
+            format!("stuck: {path}: short")
+        );
+
+        let t = repo();
+        write_as(&t, "s1", A, Some("a\n"), 1);
+        t.write(A, "edited\n");
+        crate::cli::boxes::guard::tests::spend(t.repo.path());
+        let spent = read(t.repo.path()).stuck[0].1.replace(A, path);
+        assert!(!spent.contains("git commit"), "control: {spent}");
+        let line = root_stuck_line(path, &spent);
+        assert!(
+            line.contains("read its `git diff ") && line.contains("`; work is spent: "),
+            "{line}"
+        );
+    }
+
+    // mutation: clip the lines of a box's view like the root view's.
+    #[test]
+    fn the_box_view_and_both_json_views_print_the_reason_whole() {
+        let path = format!("docs/boxes/l/l/{}.md", "a".repeat(150));
+        for why in reasons_with_commit(&path) {
+            let pending = Pending {
+                stuck: vec![(path.clone(), why.clone())],
+                ..Pending::default()
+            };
+            let dir = "docs/boxes/l/l";
+            assert_eq!(pending.box_text(dir), format!("stuck: {path}: {why}\n"));
+            let (mut root, mut of_box) = (json!({}), json!({}));
+            pending.root_json(&mut root);
+            pending.box_json(dir, &mut of_box);
+            for v in [root, of_box] {
+                assert_eq!(v["stuck"][0]["reason"], json!(why), "{v}");
+            }
+        }
     }
 
     // mutation: skip the sweep (return no lines before flush), or flush with `Flusher::Session`.

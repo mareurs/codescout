@@ -10153,8 +10153,21 @@ fn the_views_show_pending_records_and_stuck_paths_through_the_binary() {
     std::fs::write(fx.root.join(&rel), "edited by hand\n").unwrap();
     let root = text(&boxed(&fx, &[]).stdout);
     assert!(root.contains(&format!("stuck: {rel}: ")), "{root}");
-    assert!(root.contains(&format!("commit {rel} by hand")), "{root}");
+    let record: serde_json::Value = serde_json::from_str(entry.trim()).unwrap();
+    let post = record["post"].as_str().unwrap();
+    let commit = format!("git add -- {rel} && git commit -m 'docs: {rel}' -- {rel}");
+    assert!(
+        root.contains(&format!(
+            "read its `git diff {}`, then: {commit}\n",
+            &post[..12]
+        )),
+        "{root}"
+    );
+    let whole = format!(
+        "read `git diff {post} -- {rel}`, then commit the path by hand to settle it: {commit}"
+    );
     let view = text(&boxed(&fx, &["l"]).stdout);
+    assert!(view.contains(&whole), "{view}");
     assert_eq!(
         view.trim_end()
             .lines()
@@ -10166,6 +10179,8 @@ fn the_views_show_pending_records_and_stuck_paths_through_the_binary() {
     let v: serde_json::Value =
         serde_json::from_str(&text(&boxed(&fx, &["l", "--json"]).stdout)).unwrap();
     assert_eq!(v["stuck"][0]["path"], rel.as_str(), "{v}");
+    let reason = v["stuck"][0]["reason"].as_str().unwrap();
+    assert!(reason.ends_with(&whole), "{v}");
 }
 
 // mutation: run `pending::sweep` after the view is built (after the dispatch in `run`): the root
