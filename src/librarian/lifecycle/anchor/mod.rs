@@ -213,9 +213,7 @@ impl fmt::Display for AnchorError {
                 candidates,
             } => {
                 if candidates.is_empty() {
-                    let has_anon_iife = name_path == "<function>"
-                        || name_path.starts_with("<function>/")
-                        || name_path.contains("/<function>/");
+                    let has_anon_iife = name_path.split('/').any(|seg| seg == "<function>");
                     if has_anon_iife {
                         write!(
                             f,
@@ -1238,6 +1236,20 @@ mod tests {
                 && explicit_msg.contains("2, 5")
                 && explicit_msg.contains("anchor the whole file with `path/file.js`"),
             "{explicit_msg}"
+        );
+
+        // Trailing `<function>` segment (e.g. `outer/<function>`) also gets the whole-file hint.
+        let trailing_msg = AnchorError::SymbolAmbiguous {
+            path: "path/file.js".into(),
+            name_path: "outer/<function>".into(),
+            lines: vec![2, 5],
+            candidates: vec![],
+        }
+        .to_string();
+        assert!(
+            trailing_msg.contains("outer/<function>")
+                && trailing_msg.contains("anchor the whole file with `path/file.js`"),
+            "{trailing_msg}"
         );
     }
 }

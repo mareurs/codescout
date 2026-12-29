@@ -1721,15 +1721,15 @@ fn extract_ts_symbols_into(
             }
             // File-level IIFE (`(() => { ... })()`, `(function () { ... })()`,
             // `(function () { ... }())`, `!function () { ... }()`,
-            // `(function () { ... }).call(this)`): extract its declarations under its
-            // explicit name or `<function>`. Only emit an anonymous `<function>` container
-            // when it holds at least one extracted declaration, so empty IIFEs (e.g.
-            // `var Lib = {}; (function () { Lib.a = 1; })();`) do not pollute symbol
-            // listings or suppress LSP fallback.
+            // `(function () { ... }).call(this)`): anchorable-only (`data_consts`), matching
+            // how top-level data consts stay out of plain symbol listings so `symbols.rs` LSP
+            // fallback and `edit_code` stay unaffected.
             "call_expression"
             | "parenthesized_expression"
             | "unary_expression"
-            | "await_expression" => {
+            | "await_expression"
+                if data_consts =>
+            {
                 if let Some((callee, body)) = iife_function(child, source) {
                     let explicit_name = child_name(callee, source, "name");
                     let name = explicit_name
@@ -2877,46 +2877,44 @@ abstract class Base {
 
     #[test]
     fn js_and_ts_file_level_iife_declarations_are_extracted() {
+        // IIFE extraction is anchorable-only (`extract_anchorable_symbols_from_source`): plain
+        // `extract_symbols_from_source` returns `[]` so `symbols.rs` LSP fallback and `edit_code`
+        // keep their exact behavior on IIFE-wrapped scripts.
         let cases: &[(&str, &str, &[&str], &[&str])] = &[
             (
                 "arrow.js",
                 "(() => {\n    const DATA = 1;\n    function helper() {}\n})();\n",
-                &["<function>", "<function>/helper"],
+                &[],
                 &["<function>", "<function>/DATA", "<function>/helper"],
             ),
             (
                 "fn_expr.js",
                 "(function () {\n    function helper() {}\n})();\n",
-                &["<function>", "<function>/helper"],
+                &[],
                 &["<function>", "<function>/helper"],
             ),
             (
                 "named.js",
                 "(function init() {\n    function helper() {}\n})();\n",
-                &["init", "init/helper"],
+                &[],
                 &["init", "init/helper"],
             ),
             (
                 "crockford.js",
                 "(function () {\n    function helper() {}\n}());\n",
-                &["<function>", "<function>/helper"],
+                &[],
                 &["<function>", "<function>/helper"],
             ),
             (
                 "unary.js",
                 "!function () {\n    function helper() {}\n}();\n",
-                &["<function>", "<function>/helper"],
+                &[],
                 &["<function>", "<function>/helper"],
             ),
             (
                 "async.ts",
                 "(async () => {\n    const run = () => {};\n    class Box { open() {} }\n})();\n",
-                &[
-                    "<function>",
-                    "<function>/run",
-                    "<function>/Box",
-                    "<function>/Box/open",
-                ],
+                &[],
                 &[
                     "<function>",
                     "<function>/run",
@@ -2927,23 +2925,30 @@ abstract class Base {
             (
                 "call_this.js",
                 "(function () {\n    function helper() {}\n}).call(this);\n",
-                &["<function>", "<function>/helper"],
+                &[],
                 &["<function>", "<function>/helper"],
             ),
             (
                 "comment_led.js",
                 "(/** doc */ function () {\n    function helper() {}\n})();\n",
-                &["<function>", "<function>/helper"],
+                &[],
                 &["<function>", "<function>/helper"],
             ),
-            // An anonymous IIFE with no extracted declarations emits nothing, so empty IIFEs and
-            // property-assignment IIFEs do not pollute symbol listings or suppress LSP fallback.
+            // An anonymous IIFE with no extracted declarations emits nothing even in anchorable mode.
             ("empty.js", "(() => {\n    doStuff();\n})();\n", &[], &[]),
+            // Both named and helper-bearing IIFEs with a `var Lib = {}` wrapper stay empty in
+            // listing mode so `symbols.rs` falls back to LSP instead of hiding `Lib`.
             (
-                "lib_assign.js",
-                "var Lib = {};\n(function () {\n    Lib.a = 1;\n})();\n",
+                "lib_named.js",
+                "var Lib = {};\n(function init() {\n    Lib.a = 1;\n})();\n",
                 &[],
-                &["Lib"],
+                &["Lib", "init"],
+            ),
+            (
+                "lib_helper.js",
+                "var Lib = {};\n(function () {\n    function helper() {}\n    Lib.a = helper;\n})();\n",
+                &[],
+                &["Lib", "<function>", "<function>/helper"],
             ),
             // A regular function call passing a callback is NOT an IIFE and extracts nothing.
             (
