@@ -313,6 +313,8 @@ async fn an_in_place_refresh_leaves_the_points_of_the_other_project() {
     assert_eq!((dry.upserted, dry.refreshed.len()), (1, 0), "{dry:?}");
     let real = m.migrate(&m.a, false).await;
     assert_eq!((real.upserted, real.refreshed.len()), (1, 0), "{real:?}");
+    let records = std::fs::read_dir(m.owners().memory).unwrap();
+    assert_eq!(records.count(), 2, "one record for each project, no marker");
     assert_eq!(m.under(&b_key).await, before);
 
     let real = m.migrate(&m.b, false).await;

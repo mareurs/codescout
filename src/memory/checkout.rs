@@ -212,7 +212,7 @@ impl CheckoutKeys {
 
     /// Remember that the facts were copied, so that a later run does not bring back a forgotten one.
     pub fn set_copied(&self) {
-        let Some(holder) = &self.holder else {
+        let Some(holder) = self.holder.as_ref().filter(|_| self.base() != self.name) else {
             return;
         };
         let marker = self.copied_marker(holder);
