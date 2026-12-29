@@ -100,7 +100,7 @@ relocate_tmp() {
 
 if [ $# -eq 0 ]; then
     cat >&2 <<'EOF'
-usage: scripts/with-slot.sh [--slot N | --slot ram-N] <command> [args...]
+usage: scripts/with-slot.sh [--slot N | --slot ram-N | --ram] <command> [args...]
   Runs the command with CARGO_TARGET_DIR set to a build tree leased from the gate's pool
   (~/.cache/codescout-gate, or a free slot of the opt-in RAM tier when this machine configures
   one). The lease ends when the command exits. Take one lease per checkout: a change of checkout
@@ -111,12 +111,18 @@ usage: scripts/with-slot.sh [--slot N | --slot ram-N] <command> [args...]
   --slot ram-N does the same for RAM slot-N. A named slot never falls back to the other
   tier: it also refuses, with exit 2 and nothing run, when the RAM tier is not configured or
   not admitted, or N is outside 0 ... CODESCOUT_GATE_RAM_SLOTS-1.
+  --ram takes a free RAM slot, never a disk one: with none, the command runs with no lease and cargo
+  builds in the target/ of its checkout. scripts/mutation-probe.sh runs cargo this way.
 EOF
     exit 2
 fi
 
 slot=
-if [ "$1" = "--slot" ]; then
+SLOT_RAM_ONLY=0
+if [ "$1" = "--ram" ]; then
+    [ $# -ge 2 ] || { echo "with-slot.sh: --ram wants a command" >&2; exit 2; }
+    SLOT_RAM_ONLY=1; shift
+elif [ "$1" = "--slot" ]; then
     [ $# -ge 3 ] || { echo "with-slot.sh: --slot wants a slot number and a command" >&2; exit 2; }
     slot="$2"; shift 2
     # Honouring the preset would run the command in a tree the caller did not ask for.
@@ -159,7 +165,9 @@ prefers_incr_slot() {
 SLOT_PREFER_INCR=0
 [ -n "$slot" ] || ! prefers_incr_slot "$@" || SLOT_PREFER_INCR=1
 
-lease_gate_target with-slot.sh "$slot" || exit 2
+lease_gate_target with-slot.sh "$slot"; rc=$?
+[ "$rc" -ne 3 ] || { relocate_tmp; sccache_server_fix "$1"; exec "$@"; }
+[ "$rc" -eq 0 ] || exit 2
 echo "with-slot.sh: CARGO_TARGET_DIR=$CARGO_TARGET_DIR (leased until this command exits)" >&2
 relocate_tmp
 sccache_server_fix "$1"

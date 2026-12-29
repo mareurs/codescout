@@ -1363,6 +1363,8 @@ gate_turn_take() {
 #   ram-N    exactly RAM slot-N. Returns 2, running nothing, when the tier is not configured or
 #            not admitted, N is outside 0 … RAM_SLOTS-1, or the slot is held or absent: a named
 #            slot never falls back to the other tier.
+# With SLOT_RAM_ONLY=1 (with-slot.sh --ram) an unnamed lease takes a RAM slot or none: it returns 3, holding nothing and
+# exporting nothing, where it would go to the disk pool.
 # A disk lease is tended; an UNNAMED RAM lease empties its own slot over RAM_CEILING_MB (ram_slot_ceiling); both tiers evict build scripts and workspace crates compiled for
 # another checkout. An UNNAMED RAM lease is then admitted against the pool budget (ram_pool_fits), idle
 # RAM slots being emptied oldest lease first to make room; when it still does not fit, it releases the
@@ -1422,7 +1424,7 @@ ram_lease_wait() {
     until ram_lease_unnamed "$who"; do
         [ "$RAM_BUSY" -eq 1 ] && [ "$waited" -lt "$RAM_WAIT_S" ] || return 1
         [ "$waited" -gt 0 ] ||
-            echo "${RAM_SKIP/RAM tier skipped/RAM tier busy}; waiting up to ${RAM_WAIT_S}s for it, then the disk pool (CODESCOUT_GATE_RAM_WAIT_S), no slot held" >&2
+            echo "${RAM_SKIP/RAM tier skipped/RAM tier busy}; waiting up to ${RAM_WAIT_S}s for it, then going on without it (CODESCOUT_GATE_RAM_WAIT_S), no slot held" >&2
         sleep "$POOL_POLL_S"; waited=$((waited + POOL_POLL_S))
     done
     [ "$waited" -gt 0 ] || return 0
@@ -1483,6 +1485,7 @@ lease_gate_target() {
     # A NAMED slot (--slot ram-N) is the operator's explicit choice, often to repair or inspect that
     # very tree: it is never budgeted, never empties a neighbour and is never refused for budget.
     [ "$GATE_TIER" != ram ] || [ -z "$slot" ] || lease_evict_lessee "$who"
+    [ "$GATE_TIER" = ram ] || [ "${SLOT_RAM_ONLY:-0}" != 1 ] || return 3
     if [ "$GATE_TIER" != ram ]; then
         # The pool holds at most CODESCOUT_GATE_POOL_MAX unnamed leases at once (default 2; 0 = no bound). The
         # budget below bounds the SUM of the slots, and nothing else bounded their number: on 2026-12-20 two held

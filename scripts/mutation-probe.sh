@@ -366,6 +366,12 @@ echo "mutation-probe: ARMED  mode=$MODE  file=$FILE  tree=$TREE" >&2
 # and the cheapest way to keep a long `cargo test` streaming rather than appearing all
 # at once when it finishes. `PIPESTATUS[0]` is the command's own status; `pipefail`
 # would otherwise hand us `tee`'s.
+#
+# cargo builds in a RAM slot of the gate pool when this machine has one free, so the build does not go to the disk; the
+# tree of the probe, and with it the isolation, stays where it is. With no RAM slot cargo keeps the target/ of that
+# tree, and never takes a disk slot of the gate: there the probe and the session's own runs would empty each other's
+# incremental state. Any other command (a script, a wrapper) leases for itself or not, as before.
+[ "${1##*/}" != cargo ] || set -- "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/with-slot.sh" --ram "$@"
 ( cd "$TREE" && "$@" ) 2>&1 | tee "$RUNLOG"
 rc=${PIPESTATUS[0]}
 
