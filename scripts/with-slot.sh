@@ -135,7 +135,7 @@ manifest_outside_checkout() {
     local here there p dir
     here=$(checkout_of .) || return 1
     p=$(cargo_manifest_arg "$@") || return 1
-    dir=$(cd "$(dirname -- "$p")" 2>/dev/null && pwd -P) || return 1
+    dir=$(CDPATH='' cd -- "$(dirname -- "$p")" 2>/dev/null && pwd -P) || return 1
     there=$(checkout_of "$dir") || there="no git tree"
     [ "$there" != "$here" ] || return 1
     printf '%s (%s) is not in %s' "$p" "$there" "$here"
@@ -165,7 +165,7 @@ relocate_tmp
 sccache_server_fix "$1"
 # cargo itself builds the checkout the lease was just made for. Any other command may run cargo in several checkouts.
 if [ "${1##*/}" != cargo ]; then
-    # The slot was free, so every run on record there has ended.
+    # The slot was free, so every run on record that kept the lease's lock has ended.
     rm -rf -- "$SLOT_DIR/.codescout-cargo"
     export CODESCOUT_SLOT_DIR="$SLOT_DIR"
     PATH="$(CDPATH='' cd -- "$(dirname "${BASH_SOURCE[0]}")" && pwd)/slot-bin:$PATH"

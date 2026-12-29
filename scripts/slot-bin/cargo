@@ -12,7 +12,9 @@
 # prefix and the pool script is read in a subshell, because an assignment would change an exported one of the caller.
 set -u
 _slotbin="$(CDPATH='' cd -- "$(dirname "${BASH_SOURCE[0]}")" && pwd)" || exit 2
-if [ -n "${CODESCOUT_SLOT_DIR:-}" ] && [ "${CARGO_TARGET_DIR:-}" -ef "$CODESCOUT_SLOT_DIR" ]; then
+# Equal by name too: `-ef` is false while neither exists, which is the state that `cargo clean` leaves.
+if [ -n "${CODESCOUT_SLOT_DIR:-}" ] && { [ "${CARGO_TARGET_DIR:-}" = "$CODESCOUT_SLOT_DIR" ] \
+    || [ "${CARGO_TARGET_DIR:-}" -ef "$CODESCOUT_SLOT_DIR" ]; }; then
     ( . "$_slotbin/../slot-pool.sh" && SLOT_DIR="$CODESCOUT_SLOT_DIR" && slot_cargo_enter with-slot.sh "$@" ) || exit 2
 fi
 unset CODESCOUT_SLOT_DIR

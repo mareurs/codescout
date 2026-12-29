@@ -1671,9 +1671,9 @@ cargo_builds() {
 }
 
 # slot_cargo_enter <who> <cargo args...> — call it in a leased slot (SLOT_DIR), from the process (or a subshell of the
-# process) that then `exec`s cargo with these arguments, or a command that runs it. When cargo builds another checkout than the slot's owner on record, the slot changes
-# hands as at a lease (lease_evict_lessee). The checkout is the git toplevel of the manifest's directory, so a
-# subdirectory is the same one, and nothing is evicted there.
+# process) that then `exec`s cargo with these arguments, or a command that runs it. When cargo builds another checkout
+# than the slot's owner on record, the slot changes hands as at a lease (lease_evict_lessee). The checkout is the git
+# toplevel of the manifest's directory, so a subdirectory is the same one, and nothing is evicted there.
 #
 # TWO CHECKOUTS AT THE SAME TIME cannot share a slot: cargo holds no lock while the tests run, so the second build
 # would replace the binary under the first run. While a cargo of the owner still runs, this returns 2 and says so. It

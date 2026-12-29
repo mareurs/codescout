@@ -1026,7 +1026,7 @@ else
     # scripts/in-canon-ns.sh mounts the slot at another path and every checkout at one path, so a cargo inside cannot
     # tell the checkouts apart: the script itself enters the slot, before the namespaces start.
     if unshare -Urm true 2>/dev/null; then
-        export CODESCOUT_NS_BASE="$WORK/canon" CN="$(dirname "$GATE")/in-canon-ns.sh"
+        export CODESCOUT_NS_BASE="$WORK/canon" CN="$(dirname "$GATE")/in-canon-ns.sh" CN_OWN="$WORK/q25own"
         POOL="$WORK/pool-q25"
         q2_run q25 '"$CN" cargo test --offline --lib; cd ../qb; "$CN" cargo test --offline --lib; "$CN" cargo test --offline --lib'
         eq "in-canon-ns.sh in two checkouts of one lease runs each tree's test" "$(q2_seen q25)" "only_in_qa only_in_qb only_in_qb "
@@ -1036,9 +1036,13 @@ else
         q2_run q25c '"$CN" cargo test --offline --lib'
         eq "a second lease of the same checkout evicts nothing" "$(grep -c 'evicted' "$WORK/out-q25c")" "0"
         q2_run q25d '"$CN" sleep 4 & for _ in $(seq 1 60); do [ -s "$CARGO_TARGET_DIR/.codescout-cargo/$!" ] && break; sleep 0.05; done
-            cd ../qb; cargo test --offline --lib; echo "rc:$?"; wait'
+            cd ../qb; cargo test --offline --lib; echo "rc:$?"; "$CN" true; echo "cn:$?"; wait'
         eq "another checkout is refused while in-canon-ns.sh runs" "$(grep '^rc:' "$WORK/out-q25d")" "rc:2"
-        unset CODESCOUT_NS_BASE CN
+        eq "and so is in-canon-ns.sh in that checkout" "$(grep '^cn:' "$WORK/out-q25d")" "cn:2"
+        mkdir -p "$WORK/q25own"
+        q2_run q25e 'cd ../qb; CARGO_TARGET_DIR="$CN_OWN" "$CN" true'
+        eq "in-canon-ns.sh with a target directory of its own leaves the slot's owner" "$(cat "$POOL/slot-0/.codescout-lessee")" "$WORKP/qa"
+        unset CODESCOUT_NS_BASE CN CN_OWN
     else
         echo "  SKIP  no unprivileged user namespaces"
     fi
@@ -1082,6 +1086,9 @@ eq "a lease of cargo itself does not go through the shim" "$(grep '^path:' "$WOR
 POOL="$WORK/pool-q3s"
 q3_run q33c CDPATH=".:$WORK" bash -c 'cd "$1" && exec bash scripts/with-slot.sh bash -c "command -v cargo"' _ "$(dirname "$(dirname "$GATE")")"
 eq "an exported CDPATH does not lose the shim" "$(tail -n 1 "$WORK/out-q33c")" "$SLOTBIN/cargo"
+mkdir -p "$WORK/q3a/sub"
+q3_run q33d CDPATH=".:$WORK" bash "$WITH" cargo test --manifest-path sub/Cargo.toml
+eq "nor does it refuse a manifest inside the checkout" "$?" "0"
 q3_run q34 bash "$WITH" bash -c 'cd ../q3b; CARGO_TARGET_DIR=/elsewhere cargo test; env -u CARGO_TARGET_DIR cargo test'
 eq "a cargo that builds outside the slot leaves the slot's owner" "$(q3_stamp)" "$WORKP/q3a"
 q3_run q34b bash "$WITH" bash -c 'cd ../q3b; CARGO_TARGET_DIR="$CARGO_TARGET_DIR/" cargo test'
@@ -1144,6 +1151,13 @@ q3_run q45 bash "$WITH" bash -c '
     sleep 1; [ -e "$WORK/hold-q45.started" ]; echo "locked:$?"
     exec {l}>&-; wait "$p"; [ -e "$WORK/hold-q45.started" ]; echo "free:$?"'
 eq "a cargo waits while another one enters the slot, then runs" "$(grep -E '^(locked|free):' "$WORK/out-q45" | tr '\n' ' ')" "locked:1 free:0 "
+# `cargo clean` removes the slot's directory; the next cargo still enters the slot, and is on record.
+: > "$WORK/hold-q47"
+q3_run q47 bash "$WITH" bash -c '
+    rm -rf "$CARGO_TARGET_DIR"; Q3_HOLD="$WORK/hold-q47" cargo test one & p=$!
+    for _ in $(seq 1 100); do [ -e "$WORK/hold-q47.started" ] && break; sleep 0.1; done
+    ( cd ../q3b && cargo test two ); echo "clean:$?"; rm -f "$WORK/hold-q47"; wait "$p"'
+eq "after a cargo clean another checkout is still refused" "$(grep '^clean:' "$WORK/out-q47")" "clean:2"
 q3_run q46 bash "$WITH" bash -c 'cargo test; chmod 500 "$CARGO_TARGET_DIR/.codescout-cargo"; cargo test unrecorded; echo "rc:$?"; chmod 700 "$CARGO_TARGET_DIR/.codescout-cargo"'
 if [ "$(id -u)" != 0 ]; then
     eq "a cargo whose run cannot be recorded is not started" "$(grep '^rc:' "$WORK/out-q46")$(grep -c 'unrecorded' "$WORK/out-q46")" "rc:20"
