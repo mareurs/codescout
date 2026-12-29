@@ -20,6 +20,16 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use uuid::Uuid;
 
+const DB_SUFFIX: &str = ".memories.db";
+const DDL: &str = "CREATE TABLE IF NOT EXISTS memory_item (
+    point_id   TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL,
+    bucket     TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    json       TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_memory_project ON memory_item(project_id);";
+
 pub struct SqliteVecSemanticMemoryStore {
     dir: PathBuf,
     conns: Mutex<HashMap<String, Arc<Mutex<Connection>>>>,
@@ -34,19 +44,18 @@ impl SqliteVecSemanticMemoryStore {
     }
 
     fn conn_for(&self, project_id: &str) -> Result<Arc<Mutex<Connection>>> {
-        crate::sqlite_vec_ext::open_conn(
+        crate::sqlite_vec_ext::open_conn(&self.dir, &self.conns, project_id, DB_SUFFIX, DDL)
+    }
+
+    /// The connection of a search, a list or a delete: it creates no file
+    /// ([`crate::sqlite_vec_ext::open_existing_conn`]).
+    fn conn_if_present(&self, project_id: &str) -> Result<Arc<Mutex<Connection>>> {
+        crate::sqlite_vec_ext::open_existing_conn(
             &self.dir,
             &self.conns,
             project_id,
-            ".memories.db",
-            "CREATE TABLE IF NOT EXISTS memory_item (
-                 point_id   TEXT PRIMARY KEY,
-                 project_id TEXT NOT NULL,
-                 bucket     TEXT NOT NULL,
-                 updated_at TEXT NOT NULL,
-                 json       TEXT NOT NULL
-             );
-             CREATE INDEX IF NOT EXISTS idx_memory_project ON memory_item(project_id);",
+            DB_SUFFIX,
+            DDL,
         )
     }
 
@@ -142,7 +151,7 @@ impl SemanticMemoryStore for SqliteVecSemanticMemoryStore {
         top_n: usize,
         bucket: Option<&str>,
     ) -> Result<Vec<MemoryHit>> {
-        let conn = self.conn_for(project_id)?;
+        let conn = self.conn_if_present(project_id)?;
         let conn = conn.lock();
         if !Self::vec_table_present(&conn) {
             return Ok(Vec::new());
@@ -192,7 +201,7 @@ impl SemanticMemoryStore for SqliteVecSemanticMemoryStore {
     }
 
     async fn delete(&self, project_id: &str, id: Uuid) -> Result<()> {
-        let conn = self.conn_for(project_id)?;
+        let conn = self.conn_if_present(project_id)?;
         let conn = conn.lock();
         let pid = id.to_string();
         conn.execute(
@@ -209,7 +218,7 @@ impl SemanticMemoryStore for SqliteVecSemanticMemoryStore {
     }
 
     async fn list(&self, project_id: &str, filter: MemoryFilter) -> Result<Vec<MemoryHit>> {
-        let conn = self.conn_for(project_id)?;
+        let conn = self.conn_if_present(project_id)?;
         let conn = conn.lock();
         let rows: Vec<(String, String)> = if let Some(b) = filter.bucket.as_deref() {
             let mut stmt = conn.prepare(
@@ -354,6 +363,42 @@ mod tests {
         let hits = store.search("p", &[1.0, 0.0], 10, None).await.unwrap();
         assert!(hits.is_empty());
     }
+
+    #[tokio::test]
+    async fn a_project_without_memories_gets_no_file_from_a_search_a_list_or_a_delete() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("embeddings");
+        let store = SqliteVecSemanticMemoryStore::at(dir.clone());
+
+        let hits = store.search("p", &[1.0, 0.0], 10, None).await.unwrap();
+        assert!(hits.is_empty());
+        assert!(!dir.exists(), "search");
+        let all = store.list("p", MemoryFilter::default()).await.unwrap();
+        assert!(all.is_empty());
+        assert!(!dir.exists(), "list");
+        store.delete("p", Uuid::nil()).await.unwrap();
+        assert!(!dir.exists(), "delete");
+
+        // The empty answers above are not kept: the first write makes the file and is found.
+        store
+            .upsert(&mem("p", "notes", "n1", None), &[1.0, 0.0])
+            .await
+            .unwrap();
+        assert!(dir.join("p.memories.db").exists());
+        let hits = store.search("p", &[1.0, 0.0], 10, None).await.unwrap();
+        assert_eq!(hits.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_memory_store_that_cannot_be_reached_is_an_error_not_an_empty_one() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("file");
+        std::fs::write(&file, "").unwrap();
+        let store = SqliteVecSemanticMemoryStore::at(file.join("embeddings"));
+        assert!(store.search("p", &[1.0, 0.0], 10, None).await.is_err());
+        assert!(store.list("p", MemoryFilter::default()).await.is_err());
+    }
+
     /// The premise the in-memory test store's scoped `delete` models: the sqlite-vec store
     /// opens `project_id`'s own database, so a key naming another project deletes nothing there.
     #[tokio::test]

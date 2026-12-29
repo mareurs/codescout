@@ -428,23 +428,9 @@ impl SqliteVecCodeStore {
         crate::sqlite_vec_ext::open_conn(&self.dir, &self.conns, project_id, ".db", DDL)
     }
 
-    /// The connection of a read. A project with no file gets an empty database in memory, so
-    /// that a search leaves nothing behind in the project that it asks about. A file that went
-    /// missing takes its cached connection with it, so that the next write makes a new one.
+    /// The connection of a read: it creates no file ([`crate::sqlite_vec_ext::open_existing_conn`]).
     fn conn_to_read(&self, project_id: &str) -> Result<Arc<Mutex<Connection>>> {
-        let stem = crate::sqlite_vec_ext::sanitize_db_name(project_id);
-        let path = self.dir.join(format!("{stem}.db"));
-        // Not `exists()`: it calls a file that it cannot reach a missing one.
-        let found = path
-            .try_exists()
-            .with_context(|| format!("look for sqlite-vec db {}", path.display()))?;
-        if found {
-            return self.conn_for(project_id);
-        }
-        self.conns.lock().remove(project_id);
-        let conn = Connection::open_in_memory().context("open an empty index")?;
-        conn.execute_batch(DDL).context("create code_chunk")?;
-        Ok(Arc::new(Mutex::new(conn)))
+        crate::sqlite_vec_ext::open_existing_conn(&self.dir, &self.conns, project_id, ".db", DDL)
     }
 
     /// Ensure the `code_vec` virtual table exists with the given dim. Validates

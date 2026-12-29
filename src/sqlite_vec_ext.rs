@@ -120,6 +120,31 @@ pub fn open_conn(
     Ok(arc)
 }
 
+/// The connection of a call that adds nothing: a read or a delete. A project with no file gets an
+/// empty database in memory, so that the call leaves nothing behind in the project that it asks
+/// about. A file that went missing takes its cached connection with it, so that the next write
+/// makes a new one. The arguments are those of [`open_conn`].
+pub fn open_existing_conn(
+    dir: &Path,
+    conns: &Mutex<HashMap<String, Arc<Mutex<Connection>>>>,
+    project_id: &str,
+    db_suffix: &str,
+    ddl: &str,
+) -> Result<Arc<Mutex<Connection>>> {
+    let path = dir.join(format!("{}{}", sanitize_db_name(project_id), db_suffix));
+    // Not `exists()`: it calls a file that it cannot reach a missing one.
+    let found = path
+        .try_exists()
+        .with_context(|| format!("look for sqlite-vec db {}", path.display()))?;
+    if found {
+        return open_conn(dir, conns, project_id, db_suffix, ddl);
+    }
+    conns.lock().remove(project_id);
+    let conn = Connection::open_in_memory().context("open an empty sqlite-vec db")?;
+    conn.execute_batch(ddl).context("create sqlite-vec table")?;
+    Ok(Arc::new(Mutex::new(conn)))
+}
+
 /// Little-endian f32 blob for a `vec0` embedding column / `vec_f32()` argument.
 pub fn dense_blob(v: &[f32]) -> Vec<u8> {
     v.iter().flat_map(|f| f.to_le_bytes()).collect()
