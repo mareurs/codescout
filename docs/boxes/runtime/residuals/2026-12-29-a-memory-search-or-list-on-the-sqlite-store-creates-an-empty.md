@@ -9,7 +9,9 @@ log:
 status_since: 2026-12-29
 ---
 
-Read in the code on 2026-12-29 (`68d89194e`), not run.
+Reproduced on 2026-12-29 with a default-feature build of `50950c93e`: in a new git repository with no database, one `memory(action="read", query="how the build works")` answered 0 results and left `.codescout/embeddings/proj.memories.db`. The `list` path is read in the code, not run.
+
+**What stops it:** it is no part of the search change that found it, and no reader gets a wrong answer from it; it waits for its own small change.
 
 `search` (line 138) and `list` (line 211) of `src/memory/sqlite_semantic_store.rs` get their connection from `conn_for`, which calls `sqlite_vec_ext::open_conn`. That function makes the folder, its `.gitignore` and the database file. So a read in a project without a memory database leaves one behind. The code store had the same fault; `1683c8760` and `7d5635f57` fixed it there.
 
