@@ -1035,7 +1035,7 @@ else
         eq "and so does the next lease" "$(q2_seen q25b)" "only_in_qa "
         q2_run q25c '"$CN" cargo test --offline --lib'
         eq "a second lease of the same checkout evicts nothing" "$(grep -c 'evicted' "$WORK/out-q25c")" "0"
-        q2_run q25d '"$CN" sleep 4 & for _ in $(seq 1 60); do [ -s "$CARGO_TARGET_DIR/.codescout-cargo/$!" ] && break; sleep 0.05; done
+        q2_run q25d '"$CN" sleep 4 & for _ in $(seq 1 60); do [ -s "${CARGO_TARGET_DIR%/*}/cargo-runs-0/$!" ] && break; sleep 0.05; done
             cd ../qb; cargo test --offline --lib; echo "rc:$?"; "$CN" true; echo "cn:$?"; wait'
         eq "another checkout is refused while in-canon-ns.sh runs" "$(grep '^rc:' "$WORK/out-q25d")" "rc:2"
         eq "and so is in-canon-ns.sh in that checkout" "$(grep '^cn:' "$WORK/out-q25d")" "cn:2"
@@ -1082,7 +1082,7 @@ q3_run q33 CARGO_TARGET_DIR="$WORK/q3preset" bash "$WITH" bash -c 'command -v ca
 eq "a preset CARGO_TARGET_DIR gets no shim" "$(tail -n 1 "$WORK/out-q33")" "$WORK/q3bin/cargo"
 POOL="$WORK/pool-q3d"
 q3_run q33b bash "$WITH" cargo test
-eq "a lease of cargo itself does not go through the shim" "$(grep '^path:' "$WORK/out-q33b")$([ -e "$POOL/slot-0/.codescout-cargo" ] && echo recorded)" "path:$WORK/q3bin:$PATH"
+eq "a lease of cargo itself does not go through the shim" "$(grep '^path:' "$WORK/out-q33b")$([ -e "$POOL/cargo-runs-0" ] && echo recorded)" "path:$WORK/q3bin:$PATH"
 POOL="$WORK/pool-q3s"
 q3_run q33c CDPATH=".:$WORK" bash -c 'cd "$1" && exec bash scripts/with-slot.sh bash -c "command -v cargo"' _ "$(dirname "$(dirname "$GATE")")"
 eq "an exported CDPATH does not lose the shim" "$(tail -n 1 "$WORK/out-q33c")" "$SLOTBIN/cargo"
@@ -1131,8 +1131,8 @@ eq "and owns the slot" "$(q3_stamp)" "$WORKP/q3b"
 # The record is the pid AND its start time: a pid used again by another process, or one nobody has reaped, is no run.
 POOL="$WORK/pool-q42"
 q3_run q42 bash "$WITH" bash -c '
-    cargo test; r="$CARGO_TARGET_DIR/.codescout-cargo"
-    sleep 60 & p=$!; echo 1 > "$r/$p"
+    cargo test; r="${CARGO_TARGET_DIR%/*}/cargo-runs-0"
+    sleep 60 & p=$!; printf "1\n\n%s\n" "$(readlink /proc/self/ns/pid)" > "$r/$p"
     ( cd ../q3b && cargo test ); echo "reused:$?"; kill "$p"
     [ -e "$r/$p" ]; echo "record:$?"'
 eq "a record whose pid now names another process refuses nothing" "$(grep '^reused:' "$WORK/out-q42")" "reused:0"
@@ -1142,11 +1142,11 @@ import subprocess, time
 p = subprocess.Popen(["cargo", "test", "one"], cwd="'"$WORK"'/q3a"); time.sleep(2) # ended, and not reaped
 print("zombie:%d" % subprocess.run(["cargo", "test", "two"], cwd="'"$WORK"'/q3b").returncode)'
 eq "a cargo that ended but was not reaped refuses nothing" "$(grep '^zombie:' "$WORK/out-q43")" "zombie:0"
-q3_run q44 bash "$WITH" bash -c 'ls "$CARGO_TARGET_DIR/.codescout-cargo" 2>/dev/null | wc -l'
+q3_run q44 bash "$WITH" bash -c 'ls "${CARGO_TARGET_DIR%/*}/cargo-runs-0" 2>/dev/null | wc -l'
 eq "a lease starts with no record of an earlier one" "$(tail -n 1 "$WORK/out-q44")" "0"
 # The look and the record are one step under a lock, or two that start together would both run.
 q3_run q45 bash "$WITH" bash -c '
-    cargo test; exec {l}> "$CARGO_TARGET_DIR/.codescout-cargo/lock"; flock "$l"
+    cargo test; exec {l}> "${CARGO_TARGET_DIR%/*}/cargo-runs-0/lock"; flock "$l"
     Q3_HOLD="$WORK/hold-q45" cargo test held {l}>&- & p=$!
     sleep 1; [ -e "$WORK/hold-q45.started" ]; echo "locked:$?"
     exec {l}>&-; wait "$p"; [ -e "$WORK/hold-q45.started" ]; echo "free:$?"'
@@ -1158,7 +1158,36 @@ q3_run q47 bash "$WITH" bash -c '
     for _ in $(seq 1 100); do [ -e "$WORK/hold-q47.started" ] && break; sleep 0.1; done
     ( cd ../q3b && cargo test two ); echo "clean:$?"; rm -f "$WORK/hold-q47"; wait "$p"'
 eq "after a cargo clean another checkout is still refused" "$(grep '^clean:' "$WORK/out-q47")" "clean:2"
-q3_run q46 bash "$WITH" bash -c 'cargo test; chmod 500 "$CARGO_TARGET_DIR/.codescout-cargo"; cargo test unrecorded; echo "rc:$?"; chmod 700 "$CARGO_TARGET_DIR/.codescout-cargo"'
+# ... also when the clean comes while a cargo runs: the records are beside the slot, not in it, and each names its
+# checkout, because the owner stamp goes with the directory.
+: > "$WORK/hold-q48"
+q3_run q48 bash "$WITH" bash -c '
+    Q3_HOLD="$WORK/hold-q48" cargo test one & p=$!
+    for _ in $(seq 1 100); do [ -e "$WORK/hold-q48.started" ] && break; sleep 0.1; done
+    rm -rf "$CARGO_TARGET_DIR"
+    ( cd ../q3b && cargo test two ); echo "other:$?"
+    cargo test three; echo "same:$?"
+    rm -f "$WORK/hold-q48"; wait "$p"; ( cd ../q3b && cargo test four ); echo "after:$?"'
+eq "a cargo clean during a run does not let another checkout in" "$(grep '^other:' "$WORK/out-q48")" "other:2"
+eq "and the message names the checkout that runs" "$(grep -c "still runs in this slot for $WORKP/q3a, so cargo for $WORKP/q3b" "$WORK/out-q48")" "1"
+eq "nor does it keep out the checkout that runs" "$(grep '^same:' "$WORK/out-q48")" "same:0"
+eq "and when the run has ended the other checkout runs" "$(grep '^after:' "$WORK/out-q48")" "after:0"
+# A pid means something in its own PID namespace only: a record of another one is neither believed nor removed.
+if unshare -Urpf --mount-proc true 2>/dev/null; then
+    q3_run q49 bash "$WITH" bash -c 'unshare -Urpf cargo test; ( cd ../q3b && cargo test ); echo "ended:$?"'
+    eq "a cargo that ended in a PID namespace of its own refuses nothing" "$(grep '^ended:' "$WORK/out-q49")" "ended:0"
+    : > "$WORK/hold-q49b"
+    q3_run q49b bash "$WITH" bash -c '
+        Q3_HOLD="$WORK/hold-q49b" cargo test one & p=$!
+        for _ in $(seq 1 100); do [ -e "$WORK/hold-q49b.started" ] && break; sleep 0.1; done
+        unshare -Urpf --mount-proc cargo test same; echo "same:$?"
+        ( cd ../q3b && cargo test two ); echo "other:$?"; rm -f "$WORK/hold-q49b"; wait "$p"'
+    eq "a cargo in a PID namespace of its own runs beside one of its checkout" "$(grep '^same:' "$WORK/out-q49b")" "same:0"
+    eq "and leaves the record of that one, so another checkout is still refused" "$(grep '^other:' "$WORK/out-q49b")" "other:2"
+else
+    echo "  SKIP  no unprivileged PID namespaces"
+fi
+q3_run q46 bash "$WITH" bash -c 'cargo test; chmod 500 "${CARGO_TARGET_DIR%/*}/cargo-runs-0"; cargo test unrecorded; echo "rc:$?"; chmod 700 "${CARGO_TARGET_DIR%/*}/cargo-runs-0"'
 if [ "$(id -u)" != 0 ]; then
     eq "a cargo whose run cannot be recorded is not started" "$(grep '^rc:' "$WORK/out-q46")$(grep -c 'unrecorded' "$WORK/out-q46")" "rc:20"
 fi

@@ -166,7 +166,7 @@ sccache_server_fix "$1"
 # cargo itself builds the checkout the lease was just made for. Any other command may run cargo in several checkouts.
 if [ "${1##*/}" != cargo ]; then
     # The slot was free, so every run on record that kept the lease's lock has ended.
-    rm -rf -- "$SLOT_DIR/.codescout-cargo"
+    rm -rf -- "${SLOT_DIR%/*}/cargo-runs-${SLOT_DIR##*-}"
     export CODESCOUT_SLOT_DIR="$SLOT_DIR"
     PATH="$(CDPATH='' cd -- "$(dirname "${BASH_SOURCE[0]}")" && pwd)/slot-bin:$PATH"
 fi

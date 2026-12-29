@@ -684,7 +684,9 @@ slot_evict_foreign_build_scripts() {
 # the command rebuilt, one that a test or a build script starts, one that reaches the slot by `--target-dir` or in a
 # subdirectory of it, and one that is sent elsewhere by `-C`. `cargo run <arg> --manifest-path <path>`, where the path
 # is the program's own argument, stamps the wrong checkout. A tree outside git evicts nothing, and two workspaces in
-# one checkout with equal package names are one owner. One lease per checkout stays the rule.
+# one checkout with equal package names are one owner. A cargo in a PID namespace of its own evicts as any
+# other, but neither side can see whether the other one's pid still runs, so two checkouts at the same time are not
+# refused there. One lease per checkout stays the rule.
 #
 # COST. One lease that changes lessee reads the dep-info of every unit and removes the
 # workspace ones, with no per-unit `find` or fork: measured on a copy of a real slot, see
@@ -1676,11 +1678,13 @@ cargo_builds() {
 # toplevel of the manifest's directory, so a subdirectory is the same one, and nothing is evicted there.
 #
 # TWO CHECKOUTS AT THE SAME TIME cannot share a slot: cargo holds no lock while the tests run, so the second build
-# would replace the binary under the first run. While a cargo of the owner still runs, this returns 2 and says so. It
-# does not wait, because that run may be a server the caller stops only after the second one. Each run is recorded as
-# `.codescout-cargo/<pid>` with its start time, not as a held lock, which a daemon it leaves behind would keep.
+# would replace the binary under the first run. While a cargo of another checkout still runs, this returns 2 and says
+# so. It does not wait, because that run may be a server the caller stops only after the second one. Each run is
+# recorded as `<pool>/cargo-runs-<N>/<pid>`: its start time, its checkout and its PID namespace. It is not a held
+# lock, which a daemon that the run leaves behind would keep. It is beside the slot, not in it, because `cargo clean`
+# removes the slot's directory, and the owner stamp with it: a run on record names the owner before the stamp does.
 slot_cargo_enter() {
-    local who="$1" dir=. runs="$SLOT_DIR/.codescout-cargo" here owner="" manifest fd run pid
+    local who="$1" dir=. runs="${SLOT_DIR%/*}/cargo-runs-${SLOT_DIR##*-}" here owner="" manifest fd run live="" start of ns in
     shift
     cargo_builds "$@" || return 0
     if manifest=$(cargo_manifest_arg "$@"); then dir=$(dirname -- "$manifest"); fi
@@ -1691,20 +1695,24 @@ slot_cargo_enter() {
         return 2
     }
     [ -r "$SLOT_DIR/.codescout-lessee" ] && IFS= read -r owner < "$SLOT_DIR/.codescout-lessee"
+    ns=$(readlink /proc/self/ns/pid 2>/dev/null)
+    for run in "$runs"/[0-9]*; do
+        [ -e "$run" ] || continue
+        start=""; of=""; in=""
+        { IFS= read -r start; IFS= read -r of; IFS= read -r in; } < "$run"
+        [ "$in" = "$ns" ] || continue # its pid names nothing here
+        if [ -n "$start" ] && [ "$(proc_started "${run##*/}")" = "$start" ]; then live="${run##*/}"; owner="$of"
+        else rm -f -- "$run"; fi
+    done
     if [ "$owner" != "$here" ]; then
-        for run in "$runs"/[0-9]*; do
-            [ -e "$run" ] || continue
-            pid="${run##*/}"
-            if [ -s "$run" ] && [ "$(proc_started "$pid")" = "$(cat "$run")" ]; then
-                echo "$who: cargo (pid $pid) still runs in this slot for ${owner:-a tree outside git}, so cargo for ${here:-a tree outside git} was not started: it would replace the binaries under that run. Run one after the other, or lease one slot per checkout" >&2
-                exec {fd}>&-
-                return 2
-            fi
-            rm -f -- "$run"
-        done
+        if [ -n "$live" ]; then
+            echo "$who: cargo (pid $live) still runs in this slot for ${owner:-a tree outside git}, so cargo for ${here:-a tree outside git} was not started: it would replace the binaries under that run. Run one after the other, or lease one slot per checkout" >&2
+            exec {fd}>&-
+            return 2
+        fi
         ( CDPATH='' cd -- "$dir" && lease_evict_lessee "$who" )
     fi
-    proc_started "$$" > "$runs/$$" || {
+    printf '%s\n%s\n%s\n' "$(proc_started "$$")" "$here" "$ns" > "$runs/$$" || {
         echo "$who: cannot record this cargo run in $runs; it was not started" >&2
         return 2
     }
