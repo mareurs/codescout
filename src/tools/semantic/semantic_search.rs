@@ -707,7 +707,8 @@ impl Tool for SemanticSearch {
                  Each result has `file_path`, `start_line`, `end_line`, and `content`. `source` is\n\
                  present only when it is not `\"project\"`. `score` is present only\n\
                  when it measures relevance (a cross-encoder, `CODESCOUT_RERANK=1`, or a dense-only\n\
-                 stack); otherwise `score_note` says why there is none. Use `symbols` or\n\
+                 stack); when there is none — or when `CODESCOUT_RERANK=1` failed and fell back —\n\
+                 `score_note` says why. Use `symbols` or\n\
                  `read_file(start_line=N, end_line=M)` for more context\n\
                  around the chunk.\n\
                  \n\

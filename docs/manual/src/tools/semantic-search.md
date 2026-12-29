@@ -101,7 +101,8 @@ comes last.
 
 **There is no `language` field, and `score` is present only when it measures
 relevance** (a cross-encoder with `CODESCOUT_RERANK=1`, or a dense-only stack);
-otherwise `score_note` says why there is none. The default hybrid stack omits it
+when there is none — or when `CODESCOUT_RERANK=1` failed and search fell back
+to un-reranked order — `score_note` says why. The default hybrid stack omits it
 deliberately rather than by oversight: fused ranks come from Reciprocal Rank Fusion,
 which sums `1/(k + rank)` across legs. Those values are **rank-derived, not
 similarity-derived** — they are not comparable across queries and carry no

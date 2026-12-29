@@ -173,14 +173,83 @@ fn build_query_filter(
     }
 }
 
-/// Decode Qdrant scored points into `Hit` values and sort deterministically.
+/// Build the Qdrant `QueryPoints` request for `hybrid_query`.
+///
+/// Extracted as a pure function so the outer fusion limit and dense-only tie
+/// margin are unit-testable without a live Qdrant:
+///
+/// - **Hybrid RRF (`disable_sparse == false`)**: keeps both prefetch limits
+///   unchanged (`dense_limit = limit`, `sparse_limit = ceil(limit * max(bm25_boost, 0.1))`),
+///   and raises the outer fusion limit to `dense_limit + sparse_limit` — the full
+///   fused union of both prefetch legs — so Qdrant never cuts an RRF tie group
+///   before [`decode_query_hits`] sorts deterministically and truncates to `limit`.
+/// - **Dense-only (`disable_sparse == true`)**: adds a small tie-margin
+///   (`min(limit, 16)`) so small cosine tie groups at the `limit` cut are seen
+///   before [`decode_query_hits`] sorts and truncates to `limit`.
+fn build_query_points(
+    collection: &str,
+    filter: Filter,
+    dense: &[f32],
+    sparse: &crate::retrieval::embedder::SparseVector,
+    limit: usize,
+    bm25_boost: f32,
+    disable_sparse: bool,
+) -> qdrant_client::qdrant::QueryPoints {
+    let dense_limit = limit as u64;
+    if disable_sparse {
+        // Pure dense ANN — no fusion, no sparse leg. Add a small tie-margin so
+        // equal cosine scores at the `limit` cut can be tie-broken in Rust.
+        let tie_margin = dense_limit.min(16);
+        QueryPointsBuilder::new(collection)
+            .query(Query::new_nearest(VectorInput::new_dense(dense.to_vec())))
+            .using("dense")
+            .filter(filter)
+            .limit(dense_limit.saturating_add(tie_margin))
+            .with_payload(true)
+            .build()
+    } else {
+        let sparse_limit = ((limit as f32) * bm25_boost.max(0.1)).ceil() as u64;
+        // Request the entire fused union of both prefetch legs so Qdrant never
+        // cuts an RRF tie group arbitrarily before Rust sorts and truncates.
+        let outer_limit = dense_limit.saturating_add(sparse_limit);
+
+        let dense_prefetch = PrefetchQueryBuilder::default()
+            .query(Query::new_nearest(VectorInput::new_dense(dense.to_vec())))
+            .using("dense")
+            .filter(filter.clone())
+            .limit(dense_limit)
+            .build();
+
+        let sparse_prefetch = PrefetchQueryBuilder::default()
+            .query(Query::new_nearest(VectorInput::new_sparse(
+                sparse.indices.clone(),
+                sparse.values.clone(),
+            )))
+            .using("sparse")
+            .filter(filter)
+            .limit(sparse_limit)
+            .build();
+
+        QueryPointsBuilder::new(collection)
+            .add_prefetch(dense_prefetch)
+            .add_prefetch(sparse_prefetch)
+            .query(Query::new_fusion(Fusion::Rrf))
+            .limit(outer_limit)
+            .with_payload(true)
+            .build()
+    }
+}
+
+/// Decode Qdrant scored points into `Hit` values, sort deterministically, and
+/// truncate to `limit`.
 ///
 /// Qdrant returns points with identical RRF scores (e.g. `0.5`) in varying
 /// order across identical calls. Sorting by `(score desc, file_path asc,
-/// start_line asc, end_line asc, chunk_id asc)` stabilizes both the hybrid RRF
-/// and dense-only legs.
+/// start_line asc, end_line asc, chunk_id asc)` before truncating to `limit`
+/// stabilizes both the hybrid RRF and dense-only legs.
 fn decode_query_hits(
     points: Vec<qdrant_client::qdrant::ScoredPoint>,
+    limit: usize,
 ) -> Vec<crate::retrieval::search::Hit> {
     let mut hits: Vec<crate::retrieval::search::Hit> = points
         .into_iter()
@@ -199,6 +268,7 @@ fn decode_query_hits(
         })
         .collect();
     crate::retrieval::search::sort_hits_by_score(&mut hits);
+    hits.truncate(limit);
     hits
 }
 
@@ -618,51 +688,23 @@ impl QdrantWrap {
             filter.must.push(Condition::matches("file_path", paths));
         }
 
-        let resp = if disable_sparse {
-            // Pure dense ANN — no fusion, no sparse leg.
-            let req = QueryPointsBuilder::new(collection)
-                .query(Query::new_nearest(VectorInput::new_dense(dense.to_vec())))
-                .using("dense")
-                .filter(filter)
-                .limit(limit as u64)
-                .with_payload(true)
-                .build();
-            self.client
-                .query(req)
-                .await
-                .context("hybrid_query (dense-only)")?
+        let req = build_query_points(
+            collection,
+            filter,
+            dense,
+            sparse,
+            limit,
+            bm25_boost,
+            disable_sparse,
+        );
+        let ctx_label = if disable_sparse {
+            "hybrid_query (dense-only)"
         } else {
-            let sparse_limit = ((limit as f32) * bm25_boost.max(0.1)).ceil() as u64;
-
-            let dense_prefetch = PrefetchQueryBuilder::default()
-                .query(Query::new_nearest(VectorInput::new_dense(dense.to_vec())))
-                .using("dense")
-                .filter(filter.clone())
-                .limit(limit as u64)
-                .build();
-
-            let sparse_prefetch = PrefetchQueryBuilder::default()
-                .query(Query::new_nearest(VectorInput::new_sparse(
-                    sparse.indices.clone(),
-                    sparse.values.clone(),
-                )))
-                .using("sparse")
-                .filter(filter.clone())
-                .limit(sparse_limit)
-                .build();
-
-            let req = QueryPointsBuilder::new(collection)
-                .add_prefetch(dense_prefetch)
-                .add_prefetch(sparse_prefetch)
-                .query(Query::new_fusion(Fusion::Rrf))
-                .limit(limit as u64)
-                .with_payload(true)
-                .build();
-
-            self.client.query(req).await.context("hybrid_query")?
+            "hybrid_query"
         };
+        let resp = self.client.query(req).await.context(ctx_label)?;
 
-        Ok(decode_query_hits(resp.result))
+        Ok(decode_query_hits(resp.result, limit))
     }
 
     async fn matching_indexed_paths(
@@ -1563,8 +1605,8 @@ mod tests {
     ///   `hybrid_query` calls fused by `merge_hits`). Qdrant's RRF score is
     ///   `1/(1 + rank)` — a function of rank position only — so the delta's
     ///   6-chunk ranking produces the same score ladder as main's 12-chunk one
-    ///   and a stable score sort interleaves them. The delta takes roughly half
-    ///   the page whatever it contains.
+    ///   and a score sort interleaves them across each tied rank rung. The delta
+    ///   takes roughly half the page whatever it contains.
     /// - the union query ranks all 18 chunks once, and the five irrelevant
     ///   delta chunks sink below main's.
     ///
@@ -1856,12 +1898,61 @@ mod tests {
         permutations.push(swapped);
 
         for (idx, input) in permutations.into_iter().enumerate() {
-            let decoded = decode_query_hits(input);
+            let decoded = decode_query_hits(input.clone(), expected.len());
             let ids: Vec<&str> = decoded.iter().map(|h| h.chunk_id.as_str()).collect();
             assert_eq!(
                 ids, expected,
                 "permutation {idx} produced nondeterministic order"
             );
+
+            // Truncating mid-tie-group (limit = 3 cuts right inside the five 0.5 ties)
+            // must also return the exact same prefix across every permutation.
+            let truncated = decode_query_hits(input, 3);
+            let trunc_ids: Vec<&str> = truncated.iter().map(|h| h.chunk_id.as_str()).collect();
+            assert_eq!(
+                trunc_ids,
+                &expected[..3],
+                "permutation {idx} produced nondeterministic truncated prefix"
+            );
         }
+    }
+
+    /// Pure request-shape test for [`build_query_points`] — no Qdrant required.
+    ///
+    /// Pins that the hybrid RRF arm keeps prefetch limits unchanged while raising
+    /// the outer fusion limit to `dense_limit + sparse_limit` so Qdrant returns
+    /// the entire fused union and never cuts an RRF tie group before Rust sorts.
+    #[test]
+    fn build_query_points_raises_outer_limit_so_qdrant_does_not_cut_ties_before_sorting() {
+        let sparse = crate::retrieval::embedder::SparseVector {
+            indices: vec![1, 2],
+            values: vec![0.5, 0.25],
+        };
+        let filter = build_query_filter("proj", None, &[], &[]);
+
+        // Hybrid arm: limit = 10, bm25_boost = 2.0 -> dense=10, sparse=20, outer=30.
+        let hybrid = build_query_points(
+            "code_chunks",
+            filter.clone(),
+            &[1.0, 0.0],
+            &sparse,
+            10,
+            2.0,
+            false,
+        );
+        assert_eq!(hybrid.prefetch.len(), 2);
+        assert_eq!(hybrid.prefetch[0].limit, Some(10));
+        assert_eq!(hybrid.prefetch[1].limit, Some(20));
+        assert_eq!(
+            hybrid.limit,
+            Some(30),
+            "outer fusion limit must cover the full dense+sparse union so Qdrant cannot cut ties"
+        );
+
+        // Dense-only arm: limit = 10 -> outer = 10 + min(10, 16) = 20.
+        let dense_only =
+            build_query_points("code_chunks", filter, &[1.0, 0.0], &sparse, 10, 2.0, true);
+        assert!(dense_only.prefetch.is_empty());
+        assert_eq!(dense_only.limit, Some(20));
     }
 }

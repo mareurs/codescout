@@ -164,11 +164,17 @@ pub(crate) fn sort_hits_by_score(hits: &mut [Hit]) {
 }
 
 /// Pair reranker scores with their candidate hits, sort by cross-encoder score
-/// descending with deterministic tie-breaking, and truncate to `limit`.
+/// descending, preserving retrieval `Hit::score` on cross-encoder ties before
+/// falling back to `(file_path, start_line, end_line, chunk_id)` ascending, and
+/// truncate to `limit`.
 #[cfg_attr(not(feature = "remote-embed"), allow(dead_code))]
 fn order_reranked_hits(candidates: Vec<Hit>, scores: Vec<f32>, limit: usize) -> Vec<Hit> {
     let mut zipped: Vec<(Hit, f32)> = candidates.into_iter().zip(scores).collect();
-    zipped.sort_by(|a, b| cmp_score_desc(a.1, b.1).then_with(|| cmp_hit_tie_break(&a.0, &b.0)));
+    zipped.sort_by(|a, b| {
+        cmp_score_desc(a.1, b.1)
+            .then_with(|| cmp_score_desc(a.0.score, b.0.score))
+            .then_with(|| cmp_hit_tie_break(&a.0, &b.0))
+    });
     zipped
         .into_iter()
         .take(limit)
@@ -413,9 +419,9 @@ impl RetrievalClient {
 ///   Measured on the live collection: 0.5, 0.333, 0.25, 0.2, 0.167 … =
 ///   `1 / (1 + rank)`, identical whether the queried project holds three
 ///   chunks or half a million. Feeding two such lists in here sorts a
-///   3-chunk delta's top-3 level with a 500k-chunk index's top-3; the sort
-///   is stable, so the result is literally `a[0], b[0], a[1], b[1], …` and
-///   the smaller source takes half of every page regardless of relevance.
+///   3-chunk delta's top-3 level with a 500k-chunk index's top-3; ties at
+///   each rank rung break by file path rather than relevance, so the smaller
+///   source still claims roughly half of every page regardless of relevance.
 ///
 /// So: only call this on lists whose scores mean the same thing. Cross-project
 /// code search goes through
@@ -645,24 +651,30 @@ mod merge_tests {
 
     #[test]
     fn order_reranked_hits_breaks_tied_cross_encoder_scores_deterministically() {
-        let mk = |id: &str, file: &str, start: i64| Hit {
+        let mk = |id: &str, file: &str, start: i64, retrieval_score: f32| Hit {
             chunk_id: id.to_string(),
             file_path: file.to_string(),
             start_line: start,
             end_line: start + 5,
             content: String::new(),
-            score: 0.5,
+            score: retrieval_score,
             rerank_score: None,
         };
+        // Tied cross-encoder scores must preserve retrieval Hit::score order before
+        // falling back to (file_path, start_line, end_line, chunk_id):
+        // src/z.rs with retrieval 0.9 beats src/a.rs with retrieval 0.1;
+        // equal retrieval 0.5 ties break by (file_path, start_line).
         let cands = vec![
-            mk("b", "src/b.rs", 1),
-            mk("a2", "src/a.rs", 20),
-            mk("a1", "src/a.rs", 5),
+            mk("low-a", "src/a.rs", 1, 0.1),
+            mk("mid-b", "src/b.rs", 1, 0.5),
+            mk("mid-a2", "src/a.rs", 20, 0.5),
+            mk("mid-a1", "src/a.rs", 5, 0.5),
+            mk("high-z", "src/z.rs", 99, 0.9),
         ];
-        let scores = vec![0.8, 0.8, 0.8];
-        let ordered = order_reranked_hits(cands, scores, 3);
+        let scores = vec![0.8, 0.8, 0.8, 0.8, 0.8];
+        let ordered = order_reranked_hits(cands, scores, 5);
         let ids: Vec<&str> = ordered.iter().map(|h| h.chunk_id.as_str()).collect();
-        assert_eq!(ids, vec!["a1", "a2", "b"]);
+        assert_eq!(ids, vec!["high-z", "mid-a1", "mid-a2", "mid-b", "low-a"]);
         assert!(ordered.iter().all(|h| h.rerank_score == Some(0.8)));
     }
 }

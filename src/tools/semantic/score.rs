@@ -10,7 +10,8 @@
 //!   depends on rank position only, so it is `1 / (1 + rank)` for an index of three chunks
 //!   and for one of half a million. It cannot tell a match from filler, so it is not shown.
 //!
-//! When no result carries a score, the response says why in `score_note`.
+//! When no result carries a score — or when `CODESCOUT_RERANK=1` was active but the
+//! reranker failed and fell back — the response says why in `score_note`.
 //! Finding A-014 (`docs/issues/archive/2026-11-17-semantic-search-limit-has-no-clamp-or-refusal-and-results-carry-no-score.md`).
 
 use crate::retrieval::search::{Hit, RerankOutcome};
@@ -19,9 +20,48 @@ use serde_json::{json, Value};
 /// Why a response has no `score` on its results when reranking is disabled.
 pub(super) const NO_SCORE_NOTE: &str = "results carry no score: this stack ranks by rank fusion (RRF), where a score depends only on rank position and cannot tell a match from filler. Set CODESCOUT_RERANK=1 to rank with a cross-encoder, which gives each result a relevance score at the cost of extra latency per query.";
 
+/// Strip `user:pass@` credentials from any URL authority (`scheme://...@host`)
+/// without disturbing non-URL `@` tokens such as worktree ids (`proj@wt`).
+fn strip_url_credentials(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(scheme_end) = rest.find("://") {
+        let authority_start = scheme_end + 3;
+        out.push_str(&rest[..authority_start]);
+        let after_scheme = &rest[authority_start..];
+        let authority_len = after_scheme
+            .find(|c: char| matches!(c, '/' | '?' | '#' | ')' | '"' | '\'') || c.is_whitespace())
+            .unwrap_or(after_scheme.len());
+        let authority = &after_scheme[..authority_len];
+        match authority.rfind('@') {
+            Some(at) => out.push_str(&authority[at + 1..]),
+            None => out.push_str(authority),
+        }
+        rest = &after_scheme[authority_len..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Normalize a reranker failure chain for display in `score_note`: collapse
+/// newlines and whitespace runs to single spaces, strip URL credentials, and
+/// cap cleanly at 200 characters.
+fn sanitize_rerank_reason(raw: &str) -> String {
+    let single_line = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    let scrubbed = strip_url_credentials(&single_line);
+    if scrubbed.chars().count() > 200 {
+        let mut capped: String = scrubbed.chars().take(197).collect();
+        capped.push_str("...");
+        capped
+    } else {
+        scrubbed
+    }
+}
+
 /// Honest `score_note` when `CODESCOUT_RERANK=1` is enabled, but the reranker
 /// failed and search fell back to un-reranked order.
 pub(super) fn rerank_failed_note(reason: &str, dense_only: bool) -> String {
+    let reason = sanitize_rerank_reason(reason);
     if dense_only {
         format!(
             "CODESCOUT_RERANK=1 is enabled, but the reranker failed ({reason}); \
@@ -261,5 +301,30 @@ mod tests {
             &RerankOutcome::Failed("rerank send".into()),
         );
         assert!(out.get("score_note").is_none());
+    }
+
+    #[test]
+    fn rerank_failed_note_collapses_newlines_strips_url_credentials_and_caps_length() {
+        let noisy = "rerank send:\nerror sending request for url \
+                     (http://alice:s3cr3t@127.0.0.1:8083/rerank)\r\nfor proj@wt";
+        let note = rerank_failed_note(noisy, false);
+        assert!(!note.contains('\n') && !note.contains('\r'), "note: {note}");
+        assert!(
+            !note.contains("alice") && !note.contains("s3cr3t"),
+            "credentials must be stripped: {note}"
+        );
+        assert!(
+            note.contains("http://127.0.0.1:8083/rerank"),
+            "host and path must survive credential stripping: {note}"
+        );
+        assert!(
+            note.contains("proj@wt"),
+            "non-URL @ must be preserved: {note}"
+        );
+
+        let long_reason = "é".repeat(260);
+        let sanitized = sanitize_rerank_reason(&long_reason);
+        assert_eq!(sanitized.chars().count(), 200);
+        assert!(sanitized.ends_with("..."), "got: {sanitized}");
     }
 }

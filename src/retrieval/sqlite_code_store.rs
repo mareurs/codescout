@@ -272,15 +272,12 @@ fn query_within_path(
         |r| r.get::<_, i64>(0),
     )? as usize;
     let ratio = total_count.saturating_add(scoped_count - 1) / scoped_count;
-    let headroom = if exclude_languages.is_empty() && exclude_paths.is_empty() && ratio == 1 {
-        1
+    let initial_k = if exclude_languages.is_empty() && exclude_paths.is_empty() && ratio == 1 {
+        limit.saturating_add(1)
     } else {
-        4
-    };
-    let initial_k = limit
-        .saturating_mul(ratio)
-        .saturating_mul(headroom)
-        .clamp(1, VEC0_K_MAX);
+        limit.saturating_mul(ratio).saturating_mul(4)
+    }
+    .clamp(1, VEC0_K_MAX);
 
     if let Some(hits) = knn_query(
         conn,
@@ -309,10 +306,18 @@ fn query_within_path(
 }
 
 /// Run the `vec0` KNN loop, post-filtering by exclusions and optional `path`.
-/// Returns `Some(hits)` when the result is guaranteed complete (`kept.len() >= limit`
-/// or `fetched < k`), or `None` if `k` hit `VEC0_K_MAX` with fewer than `limit` hits
-/// (only returned as `None` when `path` is `Some`, so the caller can fall back to an
-/// exact sequential scan; when `path` is `None`, returns `Some(kept)` at the ceiling).
+///
+/// Returns `Some(hits)` when the result is guaranteed complete:
+/// - `fetched < k` (the index is exhausted), or
+/// - `kept.len() >= limit` AND `kept[limit - 1]` has a strictly smaller distance
+///   than the last row of the `k`-batch (so no equal-distance tie spans the `k`
+///   boundary and pagination across `offset` cannot duplicate or skip tied rows).
+///
+/// Otherwise `k` doubles up to `VEC0_K_MAX`. At `VEC0_K_MAX`, a scoped query
+/// (`path.is_some()`) returns `None` so the caller falls back to an exact
+/// sequential scan; an unscoped query returns `Some(kept)` truncated to `limit`
+/// (meaning a single equal-distance tie group larger than `VEC0_K_MAX` = 4096
+/// rows is bounded by sqlite-vec's own `k` ceiling).
 #[allow(clippy::too_many_arguments)]
 fn knn_query(
     conn: &Connection,
@@ -324,6 +329,9 @@ fn knn_query(
     exclude_paths: &[String],
     path: Option<&str>,
 ) -> Result<Option<Vec<Hit>>> {
+    if limit == 0 {
+        return Ok(Some(Vec::new()));
+    }
     let mut stmt = conn.prepare(
         "SELECT v.distance, c.chunk_id, c.file_path, c.language, c.start_line, c.end_line, c.content
            FROM code_vec v JOIN code_chunk c ON c.chunk_id = v.chunk_id
@@ -354,25 +362,28 @@ fn knn_query(
             )?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         let fetched = rows.len();
-        let mut kept: Vec<Hit> = rows
+        let boundary_dist = rows.last().map(|(d, _, _)| *d);
+        let mut kept: Vec<(f64, Hit)> = rows
             .into_iter()
             .filter(|(_, hit, lang)| {
                 path.is_none_or(|p| path_matches(&hit.file_path, p))
                     && !exclude_languages.contains(lang)
                     && !exclude_paths.contains(&hit.file_path)
             })
-            .map(|(_, hit, _)| hit)
+            .map(|(d, hit, _)| (d, hit))
             .collect();
-        if kept.len() >= limit || fetched < k {
+        let no_tie_at_cut = kept.len() >= limit
+            && boundary_dist.is_some_and(|boundary| kept[limit - 1].0 < boundary);
+        if fetched < k || no_tie_at_cut {
             kept.truncate(limit);
-            return Ok(Some(kept));
+            return Ok(Some(kept.into_iter().map(|(_, hit)| hit).collect()));
         }
         if k >= VEC0_K_MAX {
             if path.is_some() {
                 return Ok(None);
             }
             kept.truncate(limit);
-            return Ok(Some(kept));
+            return Ok(Some(kept.into_iter().map(|(_, hit)| hit).collect()));
         }
         k = k.saturating_mul(2).clamp(1, VEC0_K_MAX);
     }
@@ -630,9 +641,11 @@ impl CodeVectorStore for SqliteVecCodeStore {
         if limit == 0 {
             return Ok(Vec::new());
         }
-        // Exclusions usually need headroom: start at 4x, as the fixed version did.
+        // Ask for `limit + 1` on the first round when there are no exclusions so a
+        // non-tied cut sees a strictly farther boundary row in a single round, while a
+        // tie spanning the cut triggers `k` expansion. Exclusions start at 4x headroom.
         let initial_k = if exclude_languages.is_empty() && exclude_paths.is_empty() {
-            limit
+            limit.saturating_add(1)
         } else {
             limit.saturating_mul(4)
         }
@@ -1560,6 +1573,96 @@ mod tests {
             assert_eq!(ids(&pt), expected, "point_lookup reversed={reversed}");
             assert_eq!(ids(&seq), expected, "sequential_scan reversed={reversed}");
             assert_eq!(ids(&knn), expected, "knn_query reversed={reversed}");
+        }
+    }
+
+    /// When more equal-distance rows exist than initial `k`, `knn_query` must widen
+    /// `k` past the tie boundary so both insertion orders and multi-page pagination
+    /// (`offset=0` vs `offset=limit`) yield identical, duplicate-free, skip-free pages.
+    #[tokio::test]
+    async fn knn_query_expands_k_past_ties_at_the_cut_for_stable_pagination() {
+        let make = |i: usize, vec: Vec<f32>| {
+            let file = format!("src/f{i:02}.rs");
+            (
+                CodePayload {
+                    project_id: "proj".into(),
+                    file_path: file.clone(),
+                    language: "rust".into(),
+                    start_line: 1,
+                    end_line: 5,
+                    ast_header: String::new(),
+                    content: format!("fn f{i:02}() {{}}"),
+                    content_hash: format!("h{i:02}"),
+                    last_indexed_commit: String::new(),
+                    chunk_id: format!("id-{i:02}"),
+                },
+                embed(vec),
+            )
+        };
+
+        // 15 chunks all at exact distance 0.0 from [1.0, 0.0, 0.0], plus 5 farther
+        // chunks at [0.0, 1.0, 0.0]. With limit=4 (initial_k=5), the tie group
+        // spans far past initial_k.
+        let mut base: Vec<_> = (0..15).map(|i| make(i, vec![1.0, 0.0, 0.0])).collect();
+        base.extend((15..20).map(|i| make(i, vec![0.0, 1.0, 0.0])));
+
+        let expected_page1: Vec<String> = (0..4).map(|i| format!("src/f{i:02}.rs")).collect();
+        let expected_page2: Vec<String> = (4..8).map(|i| format!("src/f{i:02}.rs")).collect();
+
+        for reversed in [false, true] {
+            let tmp = tempfile::tempdir().unwrap();
+            let store = SqliteVecCodeStore::at(tmp.path().to_path_buf());
+            let mut batch = base.clone();
+            if reversed {
+                batch.reverse();
+            }
+            store.upsert_chunks("c", &batch).await.unwrap();
+
+            // Page 1: limit = 4 (offset 0)
+            let p1 = store
+                .query(
+                    "c",
+                    "proj",
+                    &[1.0, 0.0, 0.0],
+                    &empty_sparse(),
+                    4,
+                    1.0,
+                    true,
+                    &[],
+                    &[],
+                    None,
+                )
+                .await
+                .unwrap();
+            let p1_files: Vec<String> = p1.into_iter().map(|h| h.file_path).collect();
+            assert_eq!(p1_files, expected_page1, "page 1 reversed={reversed}");
+
+            // Page 2: limit + offset = 8, then skip offset=4
+            let p2_all = store
+                .query(
+                    "c",
+                    "proj",
+                    &[1.0, 0.0, 0.0],
+                    &empty_sparse(),
+                    8,
+                    1.0,
+                    true,
+                    &[],
+                    &[],
+                    None,
+                )
+                .await
+                .unwrap();
+            let p2_files: Vec<String> = p2_all.into_iter().skip(4).map(|h| h.file_path).collect();
+            assert_eq!(p2_files, expected_page2, "page 2 reversed={reversed}");
+
+            // Zero overlap between page 1 and page 2.
+            for f in &p1_files {
+                assert!(
+                    !p2_files.contains(f),
+                    "duplicate {f} across pages (reversed={reversed})"
+                );
+            }
         }
     }
 }
