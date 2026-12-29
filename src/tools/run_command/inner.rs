@@ -197,6 +197,30 @@ pub(super) fn resolve_work_dir(
     })
 }
 
+/// Enforce `security.shell_command_mode` (`"disabled"` and unknown modes are refused).
+/// Shared by both the non-interactive (`inner.rs`) and interactive (`interactive.rs`) paths.
+pub(super) fn check_shell_command_mode(
+    security: &crate::util::path_security::PathSecurityConfig,
+) -> anyhow::Result<()> {
+    match security.shell_command_mode.as_str() {
+        "disabled" => Err(RecoverableError::with_hint(
+            "shell commands are disabled",
+            format!(
+                "Set security.shell_command_mode = \"warn\" or \"unrestricted\" in \
+                 .codescout/project.toml. {}",
+                crate::config::project::CONFIG_IS_CACHED_REMEDY
+            ),
+        )
+        .into()),
+        "unrestricted" | "warn" | "" => Ok(()),
+        other => Err(RecoverableError::with_hint(
+            format!("unknown shell_command_mode: '{}'", other),
+            "Use \"warn\", \"unrestricted\", or \"disabled\".",
+        )
+        .into()),
+    }
+}
+
 /// Refuse a command that would work in a half-made worktree ([`half_made_worktree`]): in `work_dir`,
 /// or in the folder its leading `cd`s enter. A folder that cannot be told refuses nothing.
 ///
@@ -221,6 +245,25 @@ fn refuse_half_made_worktree(command: &str, work_dir: &Path) -> anyhow::Result<(
         ),
     )
     .into())
+}
+
+/// Enforce the half-made worktree gate for `command` starting in `cwd_param` under `root`.
+/// An unreadable or escaping `cwd` is skipped here so [`resolve_work_dir`] reports its own
+/// refusal. Shared by both the non-interactive (`inner.rs`) and interactive (`interactive.rs`)
+/// paths.
+pub(super) fn check_half_made_worktree(
+    command: &str,
+    root: &Path,
+    cwd_param: Option<&str>,
+) -> anyhow::Result<()> {
+    let work_dir = match cwd_param {
+        Some(rel) => contained_cwd(root, rel).ok(),
+        None => Some(root.to_path_buf()),
+    };
+    if let Some(work_dir) = work_dir {
+        refuse_half_made_worktree(command, &work_dir)?;
+    }
+    Ok(())
 }
 
 /// The start hint for a subagent, which no wake reaches: the companion's wake hooks exit when their
@@ -938,13 +981,7 @@ pub(crate) async fn run_command_inner(
     // `git reset --hard` there would reach the main checkout with this reason never shown. A `cwd`
     // that does not resolve gets its own refusal at step 4.
     if !buffer_only && !acknowledge_risk {
-        let work_dir = match cwd_param {
-            Some(rel) => contained_cwd(root, rel).ok(),
-            None => Some(root.to_path_buf()),
-        };
-        if let Some(work_dir) = work_dir {
-            refuse_half_made_worktree(resolved_command, &work_dir)?;
-        }
+        check_half_made_worktree(resolved_command, root, cwd_param)?;
     }
 
     // --- Step 2: Dangerous command gate ---
@@ -1098,27 +1135,7 @@ pub(crate) async fn run_command_inner(
 
     // --- Step 3: Shell command mode check (skip for buffer-only queries) ---
     if !buffer_only {
-        match security.shell_command_mode.as_str() {
-            "disabled" => {
-                return Err(RecoverableError::with_hint(
-                    "shell commands are disabled",
-                    format!(
-                        "Set security.shell_command_mode = \"warn\" or \"unrestricted\" in \
-                         .codescout/project.toml. {}",
-                        crate::config::project::CONFIG_IS_CACHED_REMEDY
-                    ),
-                )
-                .into());
-            }
-            "unrestricted" | "warn" | "" => {} // allowed
-            other => {
-                return Err(RecoverableError::with_hint(
-                    format!("unknown shell_command_mode: '{}'", other),
-                    "Use \"warn\", \"unrestricted\", or \"disabled\".",
-                )
-                .into());
-            }
-        }
+        check_shell_command_mode(security)?;
     }
 
     // --- Step 4: Resolve working directory ---
