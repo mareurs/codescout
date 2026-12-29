@@ -1166,11 +1166,12 @@ q3_run q48 bash "$WITH" bash -c '
     for _ in $(seq 1 100); do [ -e "$WORK/hold-q48.started" ] && break; sleep 0.1; done
     rm -rf "$CARGO_TARGET_DIR"
     ( cd ../q3b && cargo test two ); echo "other:$?"
-    cargo test three; echo "same:$?"
+    cargo test three; echo "same:$?"; echo "stamp:$(cat "$CARGO_TARGET_DIR/.codescout-lessee")"
     rm -f "$WORK/hold-q48"; wait "$p"; ( cd ../q3b && cargo test four ); echo "after:$?"'
 eq "a cargo clean during a run does not let another checkout in" "$(grep '^other:' "$WORK/out-q48")" "other:2"
 eq "and the message names the checkout that runs" "$(grep -c "still runs in this slot for $WORKP/q3a, so cargo for $WORKP/q3b" "$WORK/out-q48")" "1"
 eq "nor does it keep out the checkout that runs" "$(grep '^same:' "$WORK/out-q48")" "same:0"
+eq "which stamps the slot again, or gate-ram-evict.sh would empty it" "$(grep '^stamp:' "$WORK/out-q48")" "stamp:$WORKP/q3a"
 eq "and when the run has ended the other checkout runs" "$(grep '^after:' "$WORK/out-q48")" "after:0"
 # A pid means something in its own PID namespace only: a record of another one is neither believed nor removed.
 if unshare -Urpf --mount-proc true 2>/dev/null; then

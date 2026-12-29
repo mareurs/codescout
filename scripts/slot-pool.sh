@@ -1711,6 +1711,9 @@ slot_cargo_enter() {
             return 2
         fi
         ( CDPATH='' cd -- "$dir" && lease_evict_lessee "$who" )
+    elif [ -n "$live" ] && [ -n "$here" ] && [ ! -e "$SLOT_DIR/.codescout-lessee" ]; then
+        # A clean during that run took the stamp. The units are this checkout's, so nothing is evicted.
+        mkdir -p "$SLOT_DIR" && printf '%s\n' "$here" > "$SLOT_DIR/.codescout-lessee"
     fi
     printf '%s\n%s\n%s\n' "$(proc_started "$$")" "$here" "$ns" > "$runs/$$" || {
         echo "$who: cannot record this cargo run in $runs; it was not started" >&2
