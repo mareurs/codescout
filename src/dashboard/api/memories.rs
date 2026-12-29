@@ -1,5 +1,9 @@
 use super::super::routes::DashboardState;
+use crate::cli::tool_ctx::server_tool_ctx;
+use crate::error::RecoverableError;
 use crate::memory::MemoryStore;
+use crate::tools::memory::Memory;
+use crate::tools::{Tool, ToolContext};
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::Json;
@@ -126,23 +130,32 @@ pub async fn write_memory(
     }
 }
 
-/// Delete a memory and its anchor sidecar.
-///
-/// This called `store.delete` directly until 2026-09-11, which left the `.anchors.toml`
-/// sidecar orphaned — the MCP delete removes it precisely so a deleted topic stops
-/// surfacing in staleness scans. Same mechanism as the write gap above: a second caller
-/// added beside the guarded one.
+/// Delete a memory with the memory tool's own `delete`, so that the anchor sidecar and the point
+/// of the topic in the semantic store go with the file. A handler with steps of its own missed
+/// first the one and then the other.
 pub async fn delete_memory(
     State(state): State<DashboardState>,
     Path(topic): Path<String>,
 ) -> (StatusCode, Json<Value>) {
-    let store = match MemoryStore::open(&state.project_root) {
-        Ok(s) => s,
-        Err(e) => return internal_error("MemoryStore::open (delete)", e),
-    };
-    match crate::memory::guarded::guarded_delete(&store, &topic) {
-        Ok(()) => (StatusCode::OK, Json(json!("ok"))),
-        Err(e) => internal_error("memory delete", e),
+    match server_tool_ctx(&state.project_root).await {
+        Ok(ctx) => delete_in(&ctx, &topic).await,
+        Err(e) => internal_error("project context (delete)", e),
+    }
+}
+
+/// [`delete_memory`] in a given context: a test passes one whose store is not this machine's own.
+async fn delete_in(ctx: &ToolContext, topic: &str) -> (StatusCode, Json<Value>) {
+    let input = json!({ "action": "delete", "topic": topic });
+    match Memory.call(input, ctx).await {
+        Ok(answer) => (StatusCode::OK, Json(answer)),
+        // 409 as for a refused write: the state on disk is the reason.
+        Err(e) => match e.downcast_ref::<RecoverableError>() {
+            Some(refusal) => (
+                StatusCode::CONFLICT,
+                Json(json!({ "error": "delete refused", "detail": refusal.to_string() })),
+            ),
+            None => internal_error("memory delete", e),
+        },
     }
 }
 
@@ -150,6 +163,9 @@ pub async fn delete_memory(
 mod tests {
     use super::*;
     use crate::memory::anchors::anchor_path_for_topic;
+    use crate::memory::semantic_store::test_support::InMemorySemanticMemoryStore;
+    use crate::memory::semantic_store::{MemoryFilter, SemanticMemoryStore};
+    use std::sync::Arc;
 
     /// These test the HANDLERS, not `memory::guarded`.
     ///
@@ -179,6 +195,19 @@ mod tests {
         )
         .await;
         (code, v)
+    }
+
+    /// The context that the delete handler builds, over a store that is not this machine's own.
+    async fn isolated_ctx(
+        root: &tempfile::TempDir,
+    ) -> (ToolContext, Arc<InMemorySemanticMemoryStore>) {
+        let ctx = server_tool_ctx(root.path()).await.unwrap();
+        let store = Arc::new(InMemorySemanticMemoryStore::new());
+        ctx.agent
+            .set_semantic_memory_store_for_test(store.clone() as Arc<dyn SemanticMemoryStore>)
+            .map_err(|_| ())
+            .expect("set store");
+        (ctx, store)
     }
 
     /// The regression. Before 2026-09-11 this returned 200 and the long content was gone.
@@ -299,7 +328,8 @@ mod tests {
         // depend on the seeding heuristic would couple it to an unrelated mechanism.
         std::fs::write(&sidecar, "anchors = []\n").unwrap();
 
-        let (code, _) = delete_memory(State(st.clone()), Path("doomed".to_string())).await;
+        let (ctx, _store) = isolated_ctx(&root).await;
+        let (code, _) = delete_in(&ctx, "doomed").await;
         assert_eq!(code, StatusCode::OK);
         assert!(
             !sidecar.exists(),
@@ -315,12 +345,71 @@ mod tests {
         let st = state(&root);
         write(&st, "plain", "content\n", false).await;
 
-        let (code, _) = delete_memory(State(st.clone()), Path("plain".to_string())).await;
+        let (ctx, _store) = isolated_ctx(&root).await;
+        let (code, _) = delete_in(&ctx, "plain").await;
         assert_eq!(code, StatusCode::OK);
         assert!(MemoryStore::open(root.path())
             .unwrap()
             .read("plain")
             .unwrap()
             .is_none());
+    }
+
+    /// A point that outlives its file is still an answer of a search by meaning.
+    #[tokio::test]
+    async fn a_ui_delete_removes_the_index_point() {
+        let root = tempfile::tempdir().unwrap();
+        write(&state(&root), "doomed", "content\n", false).await;
+        let (ctx, store) = isolated_ctx(&root).await;
+        let key = ctx.agent.checkout_keys(None, None).await.unwrap().own;
+        let point = crate::retrieval::memory_payload::SemanticMemory {
+            project_id: key.clone(),
+            bucket: "structured".into(),
+            title: "doomed".into(),
+            content: "content".into(),
+            anchors: Vec::new(),
+            created_at: "0".into(),
+            updated_at: "0".into(),
+        };
+        store.upsert(&point, &[1.0, 0.0]).await.unwrap();
+
+        let (code, Json(body)) = delete_in(&ctx, "doomed").await;
+
+        assert_eq!((code, body), (StatusCode::OK, json!("ok")));
+        let left = store.list(&key, MemoryFilter::default()).await.unwrap();
+        assert!(left.is_empty(), "the point of the deleted topic stayed");
+    }
+
+    /// The tool's refusal reaches the caller with its text: a 500 would hide what to do.
+    #[tokio::test]
+    async fn a_refused_ui_delete_is_a_409_that_says_why() {
+        let main = tempfile::tempdir().unwrap();
+        write(&state(&main), "only-in-main", "content\n", false).await;
+        let worktree = tempfile::tempdir().unwrap();
+        let pointer = format!("gitdir: {}/.git/worktrees/wt\n", main.path().display());
+        std::fs::write(worktree.path().join(".git"), pointer).unwrap();
+        let (ctx, _store) = isolated_ctx(&worktree).await;
+
+        let (code, Json(body)) = delete_in(&ctx, "only-in-main").await;
+
+        assert_eq!(code, StatusCode::CONFLICT, "{body}");
+        let detail = body["detail"].as_str().unwrap();
+        assert!(detail.contains("held by the main checkout"), "{body}");
+    }
+
+    /// The route itself, which the tests above do not call because it opens the store of this
+    /// machine. A config that cannot be read stops it before that, as it stops a write.
+    #[tokio::test]
+    async fn the_delete_route_goes_through_the_memory_tool() {
+        let root = tempfile::tempdir().unwrap();
+        let st = state(&root);
+        write(&st, "keepme", "content\n", false).await;
+        std::fs::write(root.path().join(".codescout/project.toml"), "not toml [").unwrap();
+
+        let (code, _) = delete_memory(State(st), Path("keepme".to_string())).await;
+
+        assert_eq!(code, StatusCode::INTERNAL_SERVER_ERROR);
+        let store = MemoryStore::open(root.path()).unwrap();
+        assert!(store.read("keepme").unwrap().is_some());
     }
 }

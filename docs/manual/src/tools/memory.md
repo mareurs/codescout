@@ -218,7 +218,7 @@ Remove a memory topic that is no longer accurate or needed.
 { "action": "delete", "topic": "debugging/lsp-timeouts" }
 ```
 
-**Output:** `"ok"`
+**Output:** `"ok"`, or `{ "status": "ok", "warnings": [...] }` when the topic file is deleted but something of the topic stays: its point in the semantic store could not be removed, or another copy of the file is still read (in the main checkout of a linked worktree, or in a workspace member's own `.codescout/memories/`). Each warning says what stays and how to remove it.
 
 **Tips:** Delete memories when a refactor changes the architecture they describe, or when a bug they document has been fixed. Stale memories are worse than no memories. Deleting a topic that does not exist is a no-op. To remove one section of a topic, use `drop`.
 
@@ -359,7 +359,7 @@ Pass `private: true` to any topic action to target the gitignored private store 
 
 ## Semantic store maintenance
 
-A topic write embeds the topic into the semantic store, which is what `read` with `query` searches. The index coverage report lists a stored point whose topic file is gone (an orphan) and names the `forget` action, which deletes one stored point by the UUID in its `id`. `forget` takes only that `id`; a point that does not exist is a no-op.
+A topic write embeds the topic into the semantic store, which is what `read` with `query` searches. The index coverage report lists a stored point whose topic file is gone (an orphan); `memory(action: "delete", topic: ...)` in the checkout that owns the point removes it. The `forget` action deletes one stored point by the UUID in its `id`. `forget` takes only that `id`; a point that does not exist is a no-op.
 
 ---
 
