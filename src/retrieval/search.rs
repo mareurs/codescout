@@ -100,6 +100,19 @@ impl Default for SearchOpts {
     }
 }
 
+/// Outcome of the cross-encoder rerank step for a [`SearchPage`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RerankOutcome {
+    /// Reranking was not attempted (`CODESCOUT_RERANK` is off, the caller
+    /// suppressed it, the lite stack runs no reranker, or there were zero candidates).
+    Disabled,
+    /// The cross-encoder reranked the candidates and populated `Hit::rerank_score`.
+    Applied,
+    /// `CODESCOUT_RERANK=1` was active and reranking was attempted, but failed
+    /// (or this build has no HTTP transport), so hits fell back to vector-query order.
+    Failed(String),
+}
+
 /// One page of search results and what the archived-path rule hid from it.
 #[derive(Debug, Clone)]
 pub struct SearchPage {
@@ -108,8 +121,8 @@ pub struct SearchPage {
     pub hidden_archived: usize,
     /// The page is short and the bounded refetch did not reach all eligible hits.
     pub more_unseen: bool,
-    /// The rerank was asked for and did not run: the hits stand in the store's order.
-    pub rerank_failed: bool,
+    /// Whether the cross-encoder reranker was disabled, applied, or failed and degraded.
+    pub rerank_outcome: RerankOutcome,
 }
 
 /// Upper bound on the extra fetches `search_in` makes when dropping archived hits
@@ -169,6 +182,56 @@ pub struct Hit {
     pub rerank_score: Option<f32>,
 }
 
+/// Compare two scores descending, placing `NaN` last and equating `-0.0` with
+/// `+0.0` so `slice::sort_by` always sees a strict weak order and never panics.
+pub(crate) fn cmp_score_desc(a: f32, b: f32) -> std::cmp::Ordering {
+    let norm = |x: f32| if x == 0.0 { 0.0 } else { x };
+    match (a.is_nan(), b.is_nan()) {
+        (true, true) => std::cmp::Ordering::Equal,
+        (true, false) => std::cmp::Ordering::Greater,
+        (false, true) => std::cmp::Ordering::Less,
+        (false, false) => norm(b).total_cmp(&norm(a)),
+    }
+}
+
+/// Deterministic tie-breaker for two hits with equal scores:
+/// `(file_path, start_line, end_line, chunk_id)` ascending.
+pub(crate) fn cmp_hit_tie_break(a: &Hit, b: &Hit) -> std::cmp::Ordering {
+    a.file_path
+        .cmp(&b.file_path)
+        .then_with(|| a.start_line.cmp(&b.start_line))
+        .then_with(|| a.end_line.cmp(&b.end_line))
+        .then_with(|| a.chunk_id.cmp(&b.chunk_id))
+}
+
+/// Sort hits by `score` descending, breaking ties deterministically by
+/// `(file_path, start_line, end_line, chunk_id)` ascending.
+pub(crate) fn sort_hits_by_score(hits: &mut [Hit]) {
+    hits.sort_by(|a, b| cmp_score_desc(a.score, b.score).then_with(|| cmp_hit_tie_break(a, b)));
+}
+
+/// Pair reranker scores with their candidate hits, sort by cross-encoder score
+/// descending, preserving retrieval `Hit::score` on cross-encoder ties before
+/// falling back to `(file_path, start_line, end_line, chunk_id)` ascending, and
+/// truncate to `limit`.
+#[cfg_attr(not(feature = "remote-embed"), allow(dead_code))]
+fn order_reranked_hits(candidates: Vec<Hit>, scores: Vec<f32>, limit: usize) -> Vec<Hit> {
+    let mut zipped: Vec<(Hit, f32)> = candidates.into_iter().zip(scores).collect();
+    zipped.sort_by(|a, b| {
+        cmp_score_desc(a.1, b.1)
+            .then_with(|| cmp_score_desc(a.0.score, b.0.score))
+            .then_with(|| cmp_hit_tie_break(&a.0, &b.0))
+    });
+    zipped
+        .into_iter()
+        .take(limit)
+        .map(|(mut h, s)| {
+            h.rerank_score = Some(s);
+            h
+        })
+        .collect()
+}
+
 impl RetrievalClient {
     /// The rerank tail of [`Self::search_in`], split out so a build with no HTTP
     /// transport has no `RerankerHttp` call to compile.
@@ -179,35 +242,33 @@ impl RetrievalClient {
     /// `[retrieval].rerank = true` still arrives here. It returns the
     /// vector-query order, which is exactly what the `Err` arm of the
     /// remote-embed version does when the reranker is unreachable at runtime.
-    /// Returns every candidate, and whether the rerank ran.
+    ///
+    /// Returns every candidate, not one page: [`Self::search_in`] splits the two groups first, and
+    /// a cut before that would drop a group that the cross-encoder ranks low.
     #[cfg(feature = "remote-embed")]
     async fn rerank_or_passthrough(
         &self,
         query: &str,
         candidates: Vec<Hit>,
         mut timer: crate::perf::PhaseTimer,
-    ) -> (Vec<Hit>, bool) {
+    ) -> (Vec<Hit>, RerankOutcome) {
         let texts: Vec<String> = candidates.iter().map(|h| h.content.clone()).collect();
         match self.reranker.rerank(query, &texts).await {
             Ok(scores) => {
                 timer.lap("rerank");
                 timer.finish();
-                let mut zipped: Vec<(Hit, f32)> = candidates.into_iter().zip(scores).collect();
-                zipped.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
-                let ranked = zipped
-                    .into_iter()
-                    .map(|(mut h, s)| {
-                        h.rerank_score = Some(s);
-                        h
-                    })
-                    .collect();
-                (ranked, true)
+                let all = candidates.len();
+                (
+                    order_reranked_hits(candidates, scores, all),
+                    RerankOutcome::Applied,
+                )
             }
             Err(e) => {
                 timer.lap("rerank_degraded");
                 timer.finish();
-                tracing::warn!("reranker degraded: {e}");
-                (candidates, false)
+                let reason = format!("{e:#}");
+                tracing::warn!("reranker degraded: {reason}");
+                (candidates, RerankOutcome::Failed(reason))
             }
         }
     }
@@ -218,9 +279,15 @@ impl RetrievalClient {
         _query: &str,
         candidates: Vec<Hit>,
         timer: crate::perf::PhaseTimer,
-    ) -> (Vec<Hit>, bool) {
+    ) -> (Vec<Hit>, RerankOutcome) {
         timer.finish();
-        (candidates, false)
+        (
+            candidates,
+            RerankOutcome::Failed(
+                "this build has no HTTP reranker transport (remote-embed feature disabled)"
+                    .to_string(),
+            ),
+        )
     }
 
     /// Core helper: embed → query (hybrid or dense-only) → optional rerank.
@@ -277,10 +344,10 @@ impl RetrievalClient {
         let mut hits = rerank_pool(candidates, opts.overfetch, opts.limit);
         timer.lap("vector_query");
 
-        let mut rerank_failed = false;
+        let mut rerank_outcome = RerankOutcome::Disabled;
         if should_rerank(opts.rerank, self.config.rerank, self.lite, hits.len()) {
-            let (ranked, ran) = self.rerank_or_passthrough(query, hits, timer).await;
-            rerank_failed = !ran;
+            let (ranked, outcome) = self.rerank_or_passthrough(query, hits, timer).await;
+            rerank_outcome = outcome;
             hits = match opts.chunks {
                 Chunks::One(_) => ranked,
                 Chunks::CodeAndDocuments => {
@@ -298,7 +365,7 @@ impl RetrievalClient {
             hits,
             hidden_archived,
             more_unseen,
-            rerank_failed,
+            rerank_outcome,
         })
     }
 
@@ -364,15 +431,12 @@ struct Group {
 impl Source<'_> {
     /// One ranked store query for `count` hits. An overlay stays one query per kind: see
     /// [`crate::retrieval::code_store::CodeVectorStore::query_overlay`].
-    ///
-    /// Equal scores are ordered by place in the project, because Qdrant returns them in an order
-    /// that varies from call to call. A tie at the store's own cut can still vary.
     async fn fetch(&self, kind: ChunkKind, count: usize) -> Result<Vec<Hit>> {
         let store = &self.client.code_store;
         let config = &self.client.config;
         let (dense, sparse) = (&self.query.dense, &self.query.sparse);
         let path = self.opts.path.as_deref();
-        let mut hits = match self.overlay_project_id {
+        match self.overlay_project_id {
             Some(overlay) => {
                 store
                     .query_overlay(
@@ -388,7 +452,7 @@ impl Source<'_> {
                         &self.opts.exclude_paths,
                         path,
                     )
-                    .await?
+                    .await
             }
             None => {
                 store
@@ -404,16 +468,9 @@ impl Source<'_> {
                         &self.opts.exclude_paths,
                         path,
                     )
-                    .await?
+                    .await
             }
-        };
-        hits.sort_by(|a, b| {
-            let place = |h: &Hit| (h.file_path.clone(), h.start_line, h.chunk_id.clone());
-            b.score
-                .total_cmp(&a.score)
-                .then_with(|| place(a).cmp(&place(b)))
-        });
-        Ok(hits)
+        }
     }
 
     /// Apply the archived rule before paging. If it leaves fewer than `places` hits, widen the
@@ -481,9 +538,9 @@ impl Source<'_> {
 ///   Measured on the live collection: 0.5, 0.333, 0.25, 0.2, 0.167 … =
 ///   `1 / (1 + rank)`, identical whether the queried project holds three
 ///   chunks or half a million. Feeding two such lists in here sorts a
-///   3-chunk delta's top-3 level with a 500k-chunk index's top-3; the sort
-///   is stable, so the result is literally `a[0], b[0], a[1], b[1], …` and
-///   the smaller source takes half of every page regardless of relevance.
+///   3-chunk delta's top-3 level with a 500k-chunk index's top-3; ties at
+///   each rank rung break by file path rather than relevance, so the smaller
+///   source still claims roughly half of every page regardless of relevance.
 ///
 /// So: only call this on lists whose scores mean the same thing. Cross-project
 /// code search goes through
@@ -493,11 +550,7 @@ impl Source<'_> {
 /// right default for the score-comparable stores and is overridden by Qdrant.
 pub fn merge_hits(a: Vec<Hit>, b: Vec<Hit>, limit: usize) -> Vec<Hit> {
     let mut all: Vec<Hit> = a.into_iter().chain(b).collect();
-    all.sort_by(|x, y| {
-        y.score
-            .partial_cmp(&x.score)
-            .unwrap_or(std::cmp::Ordering::Equal)
-    });
+    sort_hits_by_score(&mut all);
     all.truncate(limit);
     all
 }
@@ -621,6 +674,127 @@ mod merge_tests {
             1,
             "must not pad or panic when sources are short"
         );
+    }
+
+    #[test]
+    fn merge_breaks_tied_scores_deterministically_regardless_of_input_order() {
+        let mk = |id: &str, file: &str, start: i64, end: i64, score: f32| Hit {
+            chunk_id: id.to_string(),
+            file_path: file.to_string(),
+            start_line: start,
+            end_line: end,
+            content: String::new(),
+            score,
+            rerank_score: None,
+        };
+        let a = vec![
+            mk("z", "src/b.rs", 1, 5, 0.5),
+            mk("m", "src/a.rs", 20, 30, 0.5),
+        ];
+        let b = vec![
+            mk("a", "src/a.rs", 10, 15, 0.5),
+            mk("b", "src/a.rs", 10, 20, 0.5),
+        ];
+
+        let m1: Vec<String> = merge_hits(a.clone(), b.clone(), 4)
+            .into_iter()
+            .map(|h| h.chunk_id)
+            .collect();
+        let m2: Vec<String> = merge_hits(b, a, 4)
+            .into_iter()
+            .map(|h| h.chunk_id)
+            .collect();
+        assert_eq!(m1, vec!["a", "b", "m", "z"]);
+        assert_eq!(m2, m1);
+    }
+
+    #[test]
+    fn sort_hits_by_score_is_permutation_invariant_and_nan_safe() {
+        let mk = |id: &str, file: &str, start: i64, end: i64, score: f32| Hit {
+            chunk_id: id.to_string(),
+            file_path: file.to_string(),
+            start_line: start,
+            end_line: end,
+            content: String::new(),
+            score,
+            rerank_score: None,
+        };
+
+        // All 24 permutations of 4 tied-score items must yield the exact same order.
+        let items = [
+            mk("c1", "src/a.rs", 5, 10, 0.5),
+            mk("c2", "src/a.rs", 5, 12, 0.5),
+            mk("c3", "src/a.rs", 20, 25, 0.5),
+            mk("c4", "src/b.rs", 1, 2, 0.5),
+        ];
+        let expected = vec!["c1", "c2", "c3", "c4"];
+        let mut idx = [0usize, 1, 2, 3];
+        // Generate all 4! = 24 permutations via Heap's algorithm.
+        fn permute(k: usize, a: &mut [usize], out: &mut Vec<Vec<usize>>) {
+            if k == 1 {
+                out.push(a.to_vec());
+                return;
+            }
+            permute(k - 1, a, out);
+            for i in 0..(k - 1) {
+                if k.is_multiple_of(2) {
+                    a.swap(i, k - 1);
+                } else {
+                    a.swap(0, k - 1);
+                }
+                permute(k - 1, a, out);
+            }
+        }
+        let mut perms = Vec::new();
+        permute(4, &mut idx, &mut perms);
+        assert_eq!(perms.len(), 24);
+        for perm in perms {
+            let mut v: Vec<Hit> = perm.into_iter().map(|i| items[i].clone()).collect();
+            sort_hits_by_score(&mut v);
+            let got: Vec<&str> = v.iter().map(|h| h.chunk_id.as_str()).collect();
+            assert_eq!(got, expected);
+        }
+
+        // NaN sorts last without panicking; -0.0 and +0.0 tie deterministically.
+        let mut with_specials = vec![
+            mk("nan-b", "src/b.rs", 1, 2, f32::NAN),
+            mk("zero-b", "src/b.rs", 1, 2, 0.0),
+            mk("top", "src/z.rs", 1, 2, 0.9),
+            mk("nan-a", "src/a.rs", 1, 2, f32::NAN),
+            mk("zero-a", "src/a.rs", 1, 2, -0.0),
+        ];
+        sort_hits_by_score(&mut with_specials);
+        let ids: Vec<&str> = with_specials.iter().map(|h| h.chunk_id.as_str()).collect();
+        assert_eq!(ids, vec!["top", "zero-a", "zero-b", "nan-a", "nan-b"]);
+    }
+
+    #[test]
+    fn order_reranked_hits_breaks_tied_cross_encoder_scores_deterministically() {
+        let mk = |id: &str, file: &str, start: i64, retrieval_score: f32| Hit {
+            chunk_id: id.to_string(),
+            file_path: file.to_string(),
+            start_line: start,
+            end_line: start + 5,
+            content: String::new(),
+            score: retrieval_score,
+            rerank_score: None,
+        };
+        // Tied cross-encoder scores must preserve retrieval Hit::score order before
+        // falling back to (file_path, start_line, end_line, chunk_id):
+        // src/z.rs with retrieval 0.9 beats src/a.rs with retrieval 0.1;
+        // equal retrieval 0.5 ties break by (file_path, start_line).
+        let cands = vec![
+            mk("low-a", "src/a.rs", 1, 0.1),
+            mk("mid-b", "src/b.rs", 1, 0.5),
+            mk("mid-a2", "src/a.rs", 20, 0.5),
+            mk("mid-a1", "src/a.rs", 5, 0.5),
+            mk("high-z", "src/z.rs", 99, 0.9),
+        ];
+        let scores = vec![0.8, 0.8, 0.8, 0.8, 0.8];
+        let ordered = order_reranked_hits(cands, scores, 5);
+        let ids: Vec<&str> = ordered.iter().map(|h| h.chunk_id.as_str()).collect();
+        assert_eq!(ids, vec!["high-z", "mid-a1", "mid-a2", "mid-b", "low-a"]);
+        assert!(ordered.iter().all(|h| h.rerank_score == Some(0.8)));
     }
 }
 
@@ -1037,16 +1211,7 @@ mod archived_filter_tests {
     }
 
     impl CannedStore {
-        /// `hits` in the order given: each scores below the one before it.
-        fn new(mut hits: Vec<Hit>) -> Arc<Self> {
-            for (i, hit) in hits.iter_mut().enumerate() {
-                hit.score = 1.0 / (1.0 + i as f32);
-            }
-            Self::answering(hits)
-        }
-
-        /// `hits` with the scores they carry.
-        fn answering(hits: Vec<Hit>) -> Arc<Self> {
+        fn new(hits: Vec<Hit>) -> Arc<Self> {
             Arc::new(Self {
                 hits,
                 endless: false,
@@ -1405,33 +1570,8 @@ mod archived_filter_tests {
         );
         let page = c.search_code("p", "q", two_groups(4)).await.unwrap();
         assert_eq!(ids(&page), ["code3", "doc3", "code2", "doc2"]);
-        assert!(!page.rerank_failed);
+        assert_eq!(page.rerank_outcome, RerankOutcome::Applied);
         assert!(page.hits.iter().all(|h| h.rerank_score.is_some()));
-    }
-
-    #[tokio::test]
-    async fn tied_hits_come_back_in_one_order_whatever_order_the_store_gives() {
-        // What Qdrant does with three points of one RRF score: the order changes per call.
-        let tied = |id: &str, file: &str, start_line: i64, score: f32| Hit {
-            start_line,
-            score,
-            ..hit(id, file)
-        };
-        let mut hits = vec![
-            tied("top", "src/z.rs", 1, 0.8),
-            tied("b9", "src/b.rs", 9, 0.5),
-            tied("a", "src/a.rs", 40, 0.5),
-            tied("b30", "src/b.rs", 30, 0.5),
-            tied("low", "src/a.rs", 1, 0.3),
-        ];
-        for _ in 0..3 {
-            let page = client(CannedStore::answering(hits.clone()))
-                .search_code("p", "q", SearchOpts::new(5))
-                .await
-                .unwrap();
-            assert_eq!(ids(&page), ["top", "a", "b9", "b30", "low"]);
-            hits[1..4].rotate_left(1);
-        }
     }
 
     #[test]
@@ -1465,5 +1605,104 @@ mod archived_filter_tests {
         // The tool passes `limit + offset` as the limit; here 5 stands for that sum.
         let page = c.search_code("p", "q", SearchOpts::new(5)).await.unwrap();
         assert_eq!(ids(&page), ["live0", "live1", "live2", "live3", "live4"]);
+        assert_eq!(page.rerank_outcome, RerankOutcome::Disabled);
+    }
+
+    #[cfg(feature = "remote-embed")]
+    #[tokio::test]
+    async fn rerank_outcome_distinguishes_disabled_applied_and_failed() {
+        use crate::retrieval::reranker::{Protocol, RerankerHttp};
+
+        let hits = vec![
+            Hit {
+                chunk_id: "b".into(),
+                file_path: "src/b.rs".into(),
+                start_line: 1,
+                end_line: 2,
+                content: "fn b() {}".into(),
+                score: 0.5,
+                rerank_score: None,
+            },
+            Hit {
+                chunk_id: "a".into(),
+                file_path: "src/a.rs".into(),
+                start_line: 1,
+                end_line: 2,
+                content: "fn a() {}".into(),
+                score: 0.5,
+                rerank_score: None,
+            },
+        ];
+
+        // 1. Disabled (`config.rerank = false`): no reranker call, Disabled outcome.
+        let c_disabled = client(CannedStore::new(hits.clone()));
+        let page_disabled = c_disabled
+            .search_code("p", "q", SearchOpts::new(2))
+            .await
+            .unwrap();
+        assert_eq!(page_disabled.rerank_outcome, RerankOutcome::Disabled);
+        assert!(page_disabled.hits.iter().all(|h| h.rerank_score.is_none()));
+
+        // 2. Applied (`config.rerank = true` + HTTP 200 with tied cross-encoder scores):
+        //    Applied outcome, rerank_score populated, ties broken deterministically.
+        let mut server = mockito::Server::new_async().await;
+        server
+            .mock("POST", "/rerank")
+            .with_status(200)
+            .with_body(r#"[{"index":0,"score":0.9},{"index":1,"score":0.9}]"#)
+            .create_async()
+            .await;
+        let mut c_applied = client(CannedStore::new(hits.clone()));
+        c_applied.config.rerank = true;
+        c_applied.reranker = RerankerHttp::with_protocol(server.url(), Protocol::Tei, None);
+        let page_applied = c_applied
+            .search_code("p", "q", SearchOpts::new(2))
+            .await
+            .unwrap();
+        assert_eq!(page_applied.rerank_outcome, RerankOutcome::Applied);
+        assert_eq!(ids(&page_applied), ["a", "b"]);
+        assert!(page_applied
+            .hits
+            .iter()
+            .all(|h| h.rerank_score == Some(0.9)));
+
+        // 3. Failed (`config.rerank = true` + HTTP 500): degrades to fallback order and
+        //    reports Failed(reason) carrying the error chain.
+        let mut err_server = mockito::Server::new_async().await;
+        err_server
+            .mock("POST", "/rerank")
+            .with_status(500)
+            .create_async()
+            .await;
+        let mut c_failed = client(CannedStore::new(hits));
+        c_failed.config.rerank = true;
+        c_failed.reranker = RerankerHttp::with_protocol(err_server.url(), Protocol::Tei, None);
+        let page_failed = c_failed
+            .search_code("p", "q", SearchOpts::new(2))
+            .await
+            .unwrap();
+        match &page_failed.rerank_outcome {
+            RerankOutcome::Failed(reason) => {
+                assert!(
+                    reason.contains("rerank status") && reason.contains("500"),
+                    "expected error chain with status, got: {reason}"
+                );
+            }
+            other => panic!("expected Failed outcome, got: {other:?}"),
+        }
+        assert!(page_failed.hits.iter().all(|h| h.rerank_score.is_none()));
+    }
+
+    #[cfg(not(feature = "remote-embed"))]
+    #[tokio::test]
+    async fn lean_build_with_rerank_enabled_reports_failed_outcome() {
+        let mut c = client(CannedStore::new(vec![hit("a", "src/a.rs")]));
+        c.config.rerank = true;
+        let page = c.search_code("p", "q", SearchOpts::new(1)).await.unwrap();
+        assert!(
+            matches!(page.rerank_outcome, RerankOutcome::Failed(_)),
+            "expected Failed outcome in no-HTTP build, got: {:?}",
+            page.rerank_outcome
+        );
     }
 }

@@ -712,8 +712,8 @@ impl Tool for SemanticSearch {
                  Each result has `file_path`, `start_line`, `end_line`, and `content`. `source` is\n\
                  present only when it is not `\"project\"`. `score` is present only\n\
                  when it measures relevance (a cross-encoder, `CODESCOUT_RERANK=1`, or a dense-only\n\
-                 stack); otherwise `score_note` says why there is none. The note also says when\n\
-                 a rerank was asked for and did not run. Use `symbols` or\n\
+                 stack); when there is none — or when `CODESCOUT_RERANK=1` failed and fell back —\n\
+                 `score_note` says why. Use `symbols` or\n\
                  `read_file(start_line=N, end_line=M)` for more context\n\
                  around the chunk.\n\
                  \n\
@@ -1434,7 +1434,7 @@ async fn search_index(
                         })?;
                     let hidden_archived = page.hidden_archived;
                     let more_unseen = page.more_unseen;
-                    let rerank_failed = page.rerank_failed;
+                    let rerank_outcome = page.rerank_outcome;
                     let mut hits = page.hits;
                     super::offset::turn_to_page(&mut hits, offset);
                     let mut out = search_response(&hits, limit);
@@ -1445,7 +1445,7 @@ async fn search_index(
                             &client.config,
                             client.lite,
                         ),
-                        rerank_failed,
+                        &rerank_outcome,
                     );
                     if let Some(note) = &limit_note {
                         out["limit_note"] = serde_json::json!(note);
@@ -1540,7 +1540,7 @@ async fn search_index(
             };
             let hidden_archived = page.hidden_archived;
             let more_unseen = page.more_unseen;
-            let rerank_failed = page.rerank_failed;
+            let rerank_outcome = page.rerank_outcome;
             let mut hits = page.hits;
 
             super::offset::turn_to_page(&mut hits, offset);
@@ -1549,7 +1549,7 @@ async fn search_index(
                 &mut out,
                 &hits,
                 crate::retrieval::client::RetrievalClient::dense_only(&client.config, client.lite),
-                rerank_failed,
+                &rerank_outcome,
             );
             if let Some(note) = &limit_note {
                 out["limit_note"] = serde_json::json!(note);
@@ -1576,7 +1576,7 @@ async fn search_index(
         })?;
     let hidden_archived = page.hidden_archived;
     let more_unseen = page.more_unseen;
-    let rerank_failed = page.rerank_failed;
+    let rerank_outcome = page.rerank_outcome;
     let mut hits = page.hits;
     super::offset::turn_to_page(&mut hits, offset);
     let mut out = rooted_search_response(
@@ -1593,7 +1593,7 @@ async fn search_index(
         &mut out,
         &hits,
         crate::retrieval::client::RetrievalClient::dense_only(&client.config, client.lite),
-        rerank_failed,
+        &rerank_outcome,
     );
     if hits.is_empty() && library_id.is_none() {
         // Fail-soft: a failed lookup leaves the empty page as it was, never an error.

@@ -112,9 +112,8 @@ comes last.
 
 **There is no `language` field, and `score` is present only when it measures
 relevance** (a cross-encoder with `CODESCOUT_RERANK=1`, or a dense-only stack);
-otherwise `score_note` says why there is none. With `CODESCOUT_RERANK=1` and a reranker
-that does not answer, `score_note` says that the rerank did not run, and the results keep
-the order of the store. The default hybrid stack omits it
+when there is none — or when `CODESCOUT_RERANK=1` failed and search fell back
+to un-reranked order — `score_note` says why. The default hybrid stack omits it
 deliberately rather than by oversight: fused ranks come from Reciprocal Rank Fusion,
 which sums `1/(k + rank)` across legs. Those values are **rank-derived, not
 similarity-derived** — they are not comparable across queries and carry no
@@ -418,9 +417,18 @@ Two details worth knowing before reading the numbers:
   is this tool's primary subject, and an outage in the secondary one must not turn its
   report into an error.
 
+`stale_count` counts the topics whose point holds another text than their file. A file that
+git changes (a merge, a pull, a checkout) does not change the point, so a read by `query`
+answers with the text from before. A workspace member can have files in two directories; a
+point that equals either file is current.
+
 For a single checkout, the hint points to `codescout migrate-memories --in-place`
-for missing points and `memory(action='delete', topic=<name>)` for orphaned topics.
+for missing points and different texts, and `memory(action='delete', topic=<name>)` for
+orphaned topics. The command takes the text of the files, also after a checkout of an older
+branch, and keeps the anchors. It skips an empty or unreadable file. Projects with the same
+id share their points, so read the `refreshed` list of its `--dry-run` before you run it.
 
 In a linked worktree, the report covers both checkouts. Run `codescout index --verify`
 from the main checkout to check its memory index separately. Apply repairs in the
-checkout that owns the affected topics.
+checkout that owns the affected topics. The texts are not compared there: `stale_count`
+is `null`.

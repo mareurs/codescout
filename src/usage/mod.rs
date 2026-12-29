@@ -50,6 +50,14 @@ pub(crate) fn dropped_row_line(
     format!("{started_at}\t{tool_name}\t{pin}\t{chain}\t{pid}\t{build}\t{wait_ms}\n")
 }
 
+/// Failure from [`UsageRecorder::write_content`], carrying the resolved database root when
+/// project resolution succeeded so [`UsageRecorder::note_dropped_row`] writes beside the exact
+/// `usage.db` that lost the row without re-resolving.
+struct WriteFailure {
+    db_root: Option<std::path::PathBuf>,
+    error: anyhow::Error,
+}
+
 pub struct UsageRecorder {
     agent: Agent,
     debug: bool,
@@ -92,6 +100,10 @@ pub struct UsageRecorder {
     /// The `clientInfo.name` of the MCP client that made the call, set by the server through
     /// `with_client`. Record-only; `None` when the caller did not set it.
     client_name: Option<String>,
+    /// Test-only override for `db::open_db`'s 5 s busy wait so lock-contention tests
+    /// exercise the real SQLite busy-timeout and retry path without waiting 10 s each.
+    #[cfg(test)]
+    open_wait: Option<std::time::Duration>,
 }
 
 impl UsageRecorder {
@@ -111,7 +123,32 @@ impl UsageRecorder {
             agent_id,
             tool_use_id,
             client_name: None,
+            #[cfg(test)]
+            open_wait: None,
         }
+    }
+
+    #[cfg(test)]
+    fn with_open_wait(mut self, wait: std::time::Duration) -> Self {
+        self.open_wait = Some(wait);
+        self
+    }
+
+    /// The root whose `.codescout/usage.db` owns telemetry for `project_root`:
+    /// the main checkout when `project_root` is a linked worktree (a worktree is deleted at the
+    /// end of its life, taking its own `.codescout/` with it), else `project_root` itself.
+    /// docs/issues/archive/2026-08-20-worktree-removal-deletes-its-usage-telemetry.md
+    fn db_root_of(project_root: &std::path::Path) -> std::path::PathBuf {
+        crate::util::path_security::worktree_main_root(project_root)
+            .unwrap_or_else(|| project_root.to_path_buf())
+    }
+
+    fn open_db(&self, db_root: &std::path::Path) -> Result<rusqlite::Connection> {
+        #[cfg(test)]
+        if let Some(wait) = self.open_wait {
+            return db::open_db_waiting(db_root, wait);
+        }
+        db::open_db(db_root)
     }
     /// Name the MCP client that made this call (`clientInfo.name` from the `initialize`
     /// handshake), so the row says which harness produced it. A builder method, not a `new`
@@ -204,7 +241,7 @@ impl UsageRecorder {
         // Best-effort — never let recording fail the tool call. A failed write still leaves a
         // trace: a silent gap makes every rate over `tool_calls` wrong with no sign of it.
         let attempt = std::time::Instant::now();
-        if let Err(e) = self
+        if let Err(failure) = self
             .write_content(
                 tool_name,
                 &started_at,
@@ -224,7 +261,8 @@ impl UsageRecorder {
                 tool_name,
                 &started_at,
                 workspace_override,
-                &e,
+                failure.db_root,
+                &failure.error,
                 attempt.elapsed().as_millis(),
             )
             .await;
@@ -253,7 +291,7 @@ impl UsageRecorder {
     ) {
         let result: Result<Vec<Content>> = Err(error);
         let attempt = std::time::Instant::now();
-        if let Err(e) = self
+        if let Err(failure) = self
             .write_content(
                 tool_name,
                 started_at,
@@ -273,7 +311,8 @@ impl UsageRecorder {
                 tool_name,
                 started_at,
                 workspace_override,
-                &e,
+                failure.db_root,
+                &failure.error,
                 attempt.elapsed().as_millis(),
             )
             .await;
@@ -283,18 +322,26 @@ impl UsageRecorder {
     /// Leave a trace of a row that could not be written. The call itself is untouched.
     ///
     /// Two sinks, both best-effort: a `warn!` (stderr, which the MCP client captures) and one
-    /// line in `<home project>/.codescout/usage-dropped-rows.log`, a plain file a person can
-    /// read when the database is the thing that failed. The line is `started_at`, tool, pin
-    /// (`-` when none), the error chain with its newlines folded, then three fields that name
-    /// the writer: the process id, the build (`sha`, with `+dirty` when the tree was not
-    /// clean) and `wait_ms`, the total elapsed recording time, including any retry.
-    /// A database error includes the failed attempt's start time and stage in its chain.
+    /// line in `<db root>/.codescout/usage-dropped-rows.log`, beside the `usage.db` that lost
+    /// the row — a plain file a person can read when the database is the thing that failed.
+    /// `<db root>` is resolved the same way `write_content` picks the database (honoring
+    /// `workspace_override` and resolving a linked worktree to its main checkout), falling back
+    /// to the focused project's database root when the pinned workspace itself could not be
+    /// resolved. Never creates `.codescout/` or any parent directory.
+    ///
+    /// The line is `started_at`, tool, pin (`-` when none), the error chain with its newlines
+    /// folded, then three fields that name the writer: the process id, the build (`sha`, with
+    /// `+dirty` when the tree was not clean) and `wait_ms`, the total elapsed recording time,
+    /// including any retry. A database error includes the failed attempt's start time and stage
+    /// in its chain.
     /// docs/boxes/quality/bugs/2026-11-22-concurrent-calls-that-carry-a-workspace-pin-leave-no-usage.md
+    /// docs/boxes/quality/bugs/2026-12-28-a-dropped-usage-row-s-line-goes-to-the-focused-project-s.md
     async fn note_dropped_row(
         &self,
         tool_name: &str,
         started_at: &str,
         workspace_override: Option<&std::path::Path>,
+        resolved_db_root: Option<std::path::PathBuf>,
         error: &anyhow::Error,
         wait_ms: u128,
     ) {
@@ -308,9 +355,19 @@ impl UsageRecorder {
             build = %build,
             "usage row dropped: the call answered but its row was not written"
         );
-        let Some(root) = self.agent.project_root().await else {
-            return;
+        let db_root = match resolved_db_root {
+            Some(root) => root,
+            None => {
+                let Some(focused) = self.agent.project_root().await else {
+                    return;
+                };
+                Self::db_root_of(&focused)
+            }
         };
+        let dir = db_root.join(".codescout");
+        if !tokio::fs::metadata(&dir).await.is_ok_and(|m| m.is_dir()) {
+            return;
+        }
         let line = dropped_row_line(
             started_at,
             tool_name,
@@ -323,7 +380,7 @@ impl UsageRecorder {
         let Ok(mut file) = tokio::fs::OpenOptions::new()
             .create(true)
             .append(true)
-            .open(root.join(".codescout").join("usage-dropped-rows.log"))
+            .open(dir.join("usage-dropped-rows.log"))
             .await
         else {
             return;
@@ -353,21 +410,24 @@ impl UsageRecorder {
         attribution: Option<attribution_outcome::Recorded>,
         cause: Option<completeness_cause::Cause>,
         concept: Option<&crate::concept_search::Decision>,
-    ) -> Result<()> {
+    ) -> std::result::Result<(), WriteFailure> {
         let (project_root, head_sha) = self
             .agent
             .with_project_at(workspace_override, |p| {
                 Ok((p.root.clone(), p.head_sha.clone()))
             })
-            .await?;
+            .await
+            .map_err(|error| WriteFailure {
+                db_root: None,
+                error,
+            })?;
         // A worktree is deleted at the end of its life, taking its OWN
         // `.codescout/usage.db` with it — durable telemetry cannot live there.
         // Write it into the main checkout's db instead, tagged with the
         // worktree's own root in the `project_root` column below (unchanged),
         // so it stays distinguishable and queryable after the worktree is gone.
         // docs/issues/archive/2026-08-20-worktree-removal-deletes-its-usage-telemetry.md
-        let db_root = crate::util::path_security::worktree_main_root(&project_root)
-            .unwrap_or_else(|| project_root.clone());
+        let db_root = Self::db_root_of(&project_root);
         let (outcome, overflowed, error_msg) = classify_content_result(result);
 
         // Friction fields (Phase 1 of the legibility probe).
@@ -424,7 +484,7 @@ impl UsageRecorder {
 
         let write = || -> Result<_> {
             let attempt_started_at = db::now_timestamp();
-            let conn = db::open_db(&db_root).with_context(|| {
+            let conn = self.open_db(&db_root).with_context(|| {
                 format!("opening usage database (attempt started {attempt_started_at} UTC)")
             })?;
             db::write_record(
@@ -503,10 +563,14 @@ impl UsageRecorder {
                 // The row was not inserted. Give a competing writer a chance to release
                 // the lock before allowing one more attempt, without re-running the tool.
                 tokio::time::sleep(std::time::Duration::from_millis(25)).await;
-                write()?
+                write()
             }
-            result => result?,
-        };
+            result => result,
+        }
+        .map_err(|error| WriteFailure {
+            db_root: Some(db_root.clone()),
+            error,
+        })?;
         // A background start: the job ends later, so its row cannot hold the exit now. Hand the
         // row to `job_ends`, which writes the exit when the supervisor reports it, or now when
         // the job has already ended.
@@ -2901,5 +2965,377 @@ mod content_tests {
             .query_row("SELECT query FROM concept_searches", [], |r| r.get(0))
             .unwrap();
         assert_eq!(q.as_deref(), Some("how does retry work"));
+    }
+
+    /// Create a real git repository (`main/`) and a real linked worktree (`wt/`) inside a
+    /// temporary directory, returning `(tempdir, canon_main, canon_wt)`.
+    fn create_git_repo_with_linked_worktree(
+    ) -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf) {
+        let host = tempfile::tempdir().unwrap();
+        let main = host.path().join("main");
+        let wt = host.path().join("wt");
+        std::fs::create_dir(&main).unwrap();
+
+        let empty_gitconfig = host.path().join(".gitconfig-empty");
+        std::fs::write(&empty_gitconfig, "").unwrap();
+
+        let run_git = |cwd: &std::path::Path, args: &[&str]| {
+            let out = std::process::Command::new("git")
+                .env_remove("GIT_DIR")
+                .env_remove("GIT_WORK_TREE")
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("GIT_CONFIG_GLOBAL", &empty_gitconfig)
+                .current_dir(cwd)
+                .args(args)
+                .output()
+                .expect("spawn git");
+            assert!(
+                out.status.success(),
+                "git {:?} failed: {}",
+                args,
+                String::from_utf8_lossy(&out.stderr)
+            );
+        };
+        run_git(&main, &["init", "-q"]);
+        run_git(&main, &["config", "user.email", "test@example.com"]);
+        run_git(&main, &["config", "user.name", "Test"]);
+        run_git(&main, &["config", "commit.gpgsign", "false"]);
+        run_git(&main, &["commit", "-q", "--allow-empty", "-m", "init"]);
+        run_git(
+            &main,
+            &["worktree", "add", "-q", "-b", "feat", wt.to_str().unwrap()],
+        );
+
+        let canon_main = std::fs::canonicalize(&main).unwrap();
+        let canon_wt = std::fs::canonicalize(&wt).unwrap();
+        (host, canon_main, canon_wt)
+    }
+
+    /// Regression for
+    /// docs/boxes/quality/bugs/2026-12-28-a-dropped-usage-row-s-line-goes-to-the-focused-project-s.md:
+    /// when the focused project is a linked worktree and the main checkout's `usage.db` is locked
+    /// past the busy timeout, the dropped-row line must land beside the main checkout's database,
+    /// not inside the worktree's `.codescout/`.
+    #[tokio::test]
+    async fn dropped_row_for_focused_worktree_writes_beside_main_checkouts_db() {
+        let (_host, canon_main, canon_wt) = create_git_repo_with_linked_worktree();
+        // Load-bearing: creating `<wt>/.codescout/` ensures the old buggy path (writing under
+        // `self.agent.project_root()`) would have succeeded here instead of failing on NotFound,
+        // so the absence assertion on `<wt>` below is non-vacuous.
+        std::fs::create_dir_all(canon_wt.join(".codescout")).unwrap();
+
+        let locker = db::open_db(&canon_main).unwrap();
+        locker.execute_batch("BEGIN EXCLUSIVE").unwrap();
+
+        let agent = crate::agent::Agent::new(Some(canon_wt.clone()))
+            .await
+            .unwrap();
+        let recorder = UsageRecorder::new(
+            agent,
+            false,
+            "wt-session".to_string(),
+            "cc-wt".to_string(),
+            None,
+            None,
+        )
+        .with_open_wait(std::time::Duration::from_millis(25));
+
+        let answer = recorder
+            .record_content(
+                "symbols",
+                &serde_json::json!({"query": "x"}),
+                None,
+                || async { Ok(vec![Content::text("ok")]) },
+            )
+            .await;
+        recorder
+            .record_abandoned(
+                "read_file",
+                "2026-12-28 12:00:00.000",
+                500,
+                &serde_json::json!({"path": "src/lib.rs"}),
+                None,
+                anyhow::anyhow!("timed out"),
+            )
+            .await;
+
+        locker.execute_batch("ROLLBACK").unwrap();
+        drop(locker);
+
+        assert!(answer.is_ok(), "dropped row must not fail the tool answer");
+        let main_log = canon_main.join(".codescout").join("usage-dropped-rows.log");
+        let wt_log = canon_wt.join(".codescout").join("usage-dropped-rows.log");
+        let text = std::fs::read_to_string(&main_log)
+            .expect("dropped-row lines must land beside the main checkout's usage.db");
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(
+            lines.len(),
+            2,
+            "expected record_content + record_abandoned: {text:?}"
+        );
+        let cols0: Vec<&str> = lines[0].split('\t').collect();
+        assert_eq!(cols0.len(), 7, "{text:?}");
+        assert_eq!(cols0[1], "symbols", "{text:?}");
+        assert_eq!(cols0[2], "-", "{text:?}");
+        assert!(
+            cols0[3].to_lowercase().contains("locked") || cols0[3].to_lowercase().contains("busy"),
+            "error chain must report lock contention: {text:?}"
+        );
+        let cols1: Vec<&str> = lines[1].split('\t').collect();
+        assert_eq!(cols1.len(), 7, "{text:?}");
+        assert_eq!(cols1[0], "2026-12-28 12:00:00.000", "{text:?}");
+        assert_eq!(cols1[1], "read_file", "{text:?}");
+        assert_eq!(cols1[2], "-", "{text:?}");
+        assert!(
+            !wt_log.exists(),
+            "dropped-row log must never be written in the linked worktree's .codescout/"
+        );
+        assert!(
+            !canon_wt.join(".codescout").join("usage.db").exists(),
+            "the linked worktree must never get its own usage.db"
+        );
+    }
+
+    /// Regression for
+    /// docs/boxes/quality/bugs/2026-12-28-a-dropped-usage-row-s-line-goes-to-the-focused-project-s.md:
+    /// when a call carries a `workspace=` pin and the pinned project's `usage.db` is locked past
+    /// the busy timeout, the dropped-row line must land beside the pinned project's database, not
+    /// in the focused project.
+    #[tokio::test]
+    async fn dropped_row_for_workspace_pin_writes_beside_pinned_projects_db() {
+        let dir_a = tempfile::tempdir().unwrap();
+        let dir_b = tempfile::tempdir().unwrap();
+        let canon_a = std::fs::canonicalize(dir_a.path()).unwrap();
+        let canon_b = std::fs::canonicalize(dir_b.path()).unwrap();
+        // Load-bearing: creating `<A>/.codescout/` ensures the old buggy path would have written
+        // to `<A>/.codescout/usage-dropped-rows.log` instead of failing on NotFound.
+        std::fs::create_dir_all(canon_a.join(".codescout")).unwrap();
+
+        let locker = db::open_db(&canon_b).unwrap();
+        locker.execute_batch("BEGIN EXCLUSIVE").unwrap();
+
+        let agent = crate::agent::Agent::new(Some(canon_a.clone()))
+            .await
+            .unwrap();
+        let recorder = UsageRecorder::new(
+            agent,
+            false,
+            "pin-session".to_string(),
+            "cc-pin".to_string(),
+            None,
+            None,
+        )
+        .with_open_wait(std::time::Duration::from_millis(25));
+
+        let answer = recorder
+            .record_content(
+                "symbols",
+                &serde_json::json!({"query": "x"}),
+                Some(&canon_b),
+                || async { Ok(vec![Content::text("ok")]) },
+            )
+            .await;
+
+        locker.execute_batch("ROLLBACK").unwrap();
+        drop(locker);
+
+        assert!(answer.is_ok());
+        let log_b = canon_b.join(".codescout").join("usage-dropped-rows.log");
+        let log_a = canon_a.join(".codescout").join("usage-dropped-rows.log");
+        let text = std::fs::read_to_string(&log_b)
+            .expect("dropped-row line must land beside the pinned project's usage.db");
+        let cols: Vec<&str> = text.lines().next().unwrap().split('\t').collect();
+        assert_eq!(cols.len(), 7, "{text:?}");
+        assert_eq!(cols[1], "symbols", "{text:?}");
+        assert_eq!(cols[2], canon_b.display().to_string(), "{text:?}");
+        assert!(
+            !log_a.exists(),
+            "focused project A must not receive a dropped-row line for a call pinned to B"
+        );
+    }
+
+    /// When a call is pinned to a linked worktree of project B, the database belongs to B's main
+    /// checkout — so a dropped row's line must land in B's main checkout, not in focused project A
+    /// and not in B's linked worktree.
+    #[tokio::test]
+    async fn dropped_row_for_workspace_pin_into_worktree_writes_beside_pinned_main_db() {
+        let dir_a = tempfile::tempdir().unwrap();
+        let canon_a = std::fs::canonicalize(dir_a.path()).unwrap();
+        // Load-bearing: `<A>/.codescout/` exists so the old focused-project path would have
+        // written there if not fixed.
+        std::fs::create_dir_all(canon_a.join(".codescout")).unwrap();
+
+        let (_host_b, canon_b_main, canon_b_wt) = create_git_repo_with_linked_worktree();
+        let locker = db::open_db(&canon_b_main).unwrap();
+        locker.execute_batch("BEGIN EXCLUSIVE").unwrap();
+
+        let agent = crate::agent::Agent::new(Some(canon_a.clone()))
+            .await
+            .unwrap();
+        let recorder = UsageRecorder::new(
+            agent,
+            false,
+            "pin-wt-session".to_string(),
+            "cc-pin-wt".to_string(),
+            None,
+            None,
+        )
+        .with_open_wait(std::time::Duration::from_millis(25));
+
+        let answer = recorder
+            .record_content(
+                "grep",
+                &serde_json::json!({"pattern": "x"}),
+                Some(&canon_b_wt),
+                || async { Ok(vec![Content::text("ok")]) },
+            )
+            .await;
+
+        locker.execute_batch("ROLLBACK").unwrap();
+        drop(locker);
+
+        assert!(answer.is_ok());
+        let log_b_main = canon_b_main
+            .join(".codescout")
+            .join("usage-dropped-rows.log");
+        let text = std::fs::read_to_string(&log_b_main)
+            .expect("dropped-row line must land beside B's main checkout usage.db");
+        let cols: Vec<&str> = text.lines().next().unwrap().split('\t').collect();
+        assert_eq!(cols.len(), 7, "{text:?}");
+        assert_eq!(cols[1], "grep", "{text:?}");
+        assert_eq!(cols[2], canon_b_wt.display().to_string(), "{text:?}");
+        assert!(
+            !canon_a
+                .join(".codescout")
+                .join("usage-dropped-rows.log")
+                .exists(),
+            "focused project A must not receive the pinned worktree's dropped-row line"
+        );
+        assert!(
+            !canon_b_wt
+                .join(".codescout")
+                .join("usage-dropped-rows.log")
+                .exists(),
+            "the pinned worktree must not receive a dropped-row log in its own .codescout/"
+        );
+        assert!(
+            !canon_b_wt.join(".codescout").join("usage.db").exists(),
+            "the pinned worktree must never get its own usage.db"
+        );
+    }
+
+    /// When `workspace_override` cannot be resolved (e.g. a missing directory), `note_dropped_row`
+    /// falls back to the focused project's `db_root` — resolving `worktree_main_root` when the
+    /// focused project is a linked worktree — and never creates `.codescout/` or the missing path.
+    #[tokio::test]
+    async fn dropped_row_with_unresolvable_workspace_pin_falls_back_to_focused_db_root() {
+        let host = tempfile::tempdir().unwrap();
+        let missing = host.path().join("does-not-exist");
+
+        // 1. Plain focused project A with `.codescout/` present: falls back to A.
+        let dir_a = tempfile::tempdir().unwrap();
+        let canon_a = std::fs::canonicalize(dir_a.path()).unwrap();
+        std::fs::create_dir_all(canon_a.join(".codescout")).unwrap();
+        let agent_a = crate::agent::Agent::new(Some(canon_a.clone()))
+            .await
+            .unwrap();
+        let recorder_a = UsageRecorder::new(
+            agent_a,
+            false,
+            "fb-a".to_string(),
+            "cc-fb-a".to_string(),
+            None,
+            None,
+        );
+        let ans = recorder_a
+            .record_content(
+                "symbols",
+                &serde_json::json!({}),
+                Some(&missing),
+                || async { Ok(vec![Content::text("ok")]) },
+            )
+            .await;
+        assert!(ans.is_ok());
+        assert!(!missing.exists(), "a missing pin must never be created");
+        let log_a =
+            std::fs::read_to_string(canon_a.join(".codescout").join("usage-dropped-rows.log"))
+                .expect("fallback must write to focused project A's .codescout/");
+        let cols_a: Vec<&str> = log_a.lines().next().unwrap().split('\t').collect();
+        assert_eq!(cols_a[1], "symbols", "{log_a:?}");
+        assert_eq!(cols_a[2], missing.display().to_string(), "{log_a:?}");
+
+        // 2. Focused linked worktree with `.codescout/` present in both main and worktree:
+        //    fallback still resolves `worktree_main_root` and writes to `<main>/.codescout/`.
+        let (_wt_host, canon_main, canon_wt) = create_git_repo_with_linked_worktree();
+        std::fs::create_dir_all(canon_main.join(".codescout")).unwrap();
+        // Load-bearing: `<wt>/.codescout/` exists so the old buggy path would have written there.
+        std::fs::create_dir_all(canon_wt.join(".codescout")).unwrap();
+        let agent_wt = crate::agent::Agent::new(Some(canon_wt.clone()))
+            .await
+            .unwrap();
+        let recorder_wt = UsageRecorder::new(
+            agent_wt,
+            false,
+            "fb-wt".to_string(),
+            "cc-fb-wt".to_string(),
+            None,
+            None,
+        );
+        let ans = recorder_wt
+            .record_content(
+                "symbols",
+                &serde_json::json!({}),
+                Some(&missing),
+                || async { Ok(vec![Content::text("ok")]) },
+            )
+            .await;
+        assert!(ans.is_ok());
+        assert!(!missing.exists());
+        let log_main =
+            std::fs::read_to_string(canon_main.join(".codescout").join("usage-dropped-rows.log"))
+                .expect("worktree fallback must write beside main checkout's database");
+        let cols_main: Vec<&str> = log_main.lines().next().unwrap().split('\t').collect();
+        assert_eq!(cols_main[1], "symbols", "{log_main:?}");
+        assert_eq!(cols_main[2], missing.display().to_string(), "{log_main:?}");
+        assert!(
+            !canon_wt
+                .join(".codescout")
+                .join("usage-dropped-rows.log")
+                .exists(),
+            "worktree fallback must not write into the linked worktree's .codescout/"
+        );
+
+        // 3. Focused project whose `.codescout/` directory is absent: best-effort, never panics,
+        //    never creates `.codescout/`.
+        let dir_c = tempfile::tempdir().unwrap();
+        let canon_c = std::fs::canonicalize(dir_c.path()).unwrap();
+        let agent_c = crate::agent::Agent::new(Some(canon_c.clone()))
+            .await
+            .unwrap();
+        // `Agent::new` may create `.codescout/` during workspace setup; remove it so this case
+        // actually exercises `note_dropped_row` with a missing `.codescout/` directory.
+        let _ = std::fs::remove_dir_all(canon_c.join(".codescout"));
+        assert!(!canon_c.join(".codescout").exists());
+        let recorder_c = UsageRecorder::new(
+            agent_c,
+            false,
+            "fb-c".to_string(),
+            "cc-fb-c".to_string(),
+            None,
+            None,
+        );
+        let ans = recorder_c
+            .record_content(
+                "symbols",
+                &serde_json::json!({}),
+                Some(&missing),
+                || async { Ok(vec![Content::text("ok")]) },
+            )
+            .await;
+        assert!(ans.is_ok());
+        assert!(
+            !canon_c.join(".codescout").exists(),
+            "note_dropped_row must not create .codescout/ when absent"
+        );
     }
 }

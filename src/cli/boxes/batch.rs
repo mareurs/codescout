@@ -105,7 +105,7 @@ fn check_rel(rel: &str) -> Result<()> {
 pub(super) fn git(root: &Path) -> Command {
     let mut c = Command::new("git");
     c.current_dir(root);
-    for var in ["GIT_DIR", "GIT_WORK_TREE", "GIT_PREFIX", "GIT_INDEX_FILE"] {
+    for var in crate::util::git_env::GIT_REDIRECTING_ENV {
         c.env_remove(var);
     }
     c

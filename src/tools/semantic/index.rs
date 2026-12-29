@@ -613,21 +613,27 @@ impl crate::tools::Tool for IndexVerify {
                 // SHARED topics only — `cross_embed_memory` runs under `if !private`,
                 // so private memories have no point BY DESIGN and would otherwise
                 // report as missing, every one of them, forever.
-                let (mut topics, dir) = ctx
+                let root = ctx
                     .agent
-                    .with_project_at(pin, |p| {
-                        Ok((p.memory.list()?, p.memory.dir().to_path_buf()))
-                    })
+                    .with_project_at(pin, |p| Ok(p.root.clone()))
                     .await?;
+                let disk = crate::agent::project_topic_files(&root).await;
+                let mut topics = disk.topics()?;
                 // A linked worktree also reads the main checkout's topics and points.
-                if let Some(twin) = crate::memory::checkout::main_twin(&dir) {
+                for twin in disk.dirs().filter_map(crate::memory::checkout::main_twin) {
                     if twin.path.is_dir() {
                         topics.extend(
                             crate::memory::MemoryStore::from_dir_readonly(twin.path).list()?,
                         );
                     }
                 }
-                match crate::memory::verify_memory_coverage(&topics, &store).await {
+                match crate::memory::verify_memory_coverage(
+                    &topics,
+                    &store,
+                    (!linked_memory_view).then_some(&disk),
+                )
+                .await
+                {
                     Ok(m) => json!({
                         "on_disk": m.on_disk,
                         "in_store": m.in_store,
@@ -635,6 +641,8 @@ impl crate::tools::Tool for IndexVerify {
                         "missing_sample": m.missing_sample,
                         "orphan_count": m.orphan_count,
                         "orphan_sample": m.orphan_sample,
+                        "stale_count": m.stale_count,
+                        "stale_sample": m.stale_sample,
                         "hint": memory_coverage_hint(&m, linked_memory_view),
                     }),
                     Err(e) => json!({"status": "unchecked", "reason": format!("{e:#}")}),
@@ -765,8 +773,19 @@ fn complete_hint(collection: &str) -> String {
 /// Both passes now run under that one flag, so the hint names one command rather than
 /// ruling one out.
 fn memory_coverage_hint(m: &crate::memory::MemoryIntegrity, linked_worktree: bool) -> String {
+    const NOT_COMPARED: &str = "The texts were not compared";
     if m.missing_count == 0 && m.orphan_count == 0 {
-        return "Every memory on disk has a point, and every point has a file.".to_string();
+        let clean = "Every memory on disk has a point, and every point has a file";
+        match m.stale_count {
+            Some(0) => return format!("{clean} with the same text."),
+            None => {
+                return format!(
+                "{clean}. {NOT_COMPARED}: run `codescout index --verify` from the main checkout \
+                     to compare those of main."
+            )
+            }
+            Some(_) => {}
+        }
     }
     let mut parts = Vec::new();
     if m.missing_count > 0 {
@@ -792,6 +811,16 @@ fn memory_coverage_hint(m: &crate::memory::MemoryIntegrity, linked_worktree: boo
             m.orphan_count,
             m.orphan_sample.join(", ")
         ));
+    }
+    match m.stale_count {
+        None => parts.push(format!("{NOT_COMPARED}.")),
+        Some(0) => {}
+        Some(stale) => parts.push(format!(
+            "{stale} point(s) hold another text than their file, so recall does not answer with the \
+             file's: {}. `codescout migrate-memories --in-place` takes the text of the files. Read \
+             `refreshed` in its `--dry-run` first: projects with the same id share their points.",
+            m.stale_sample.join(", ")
+        )),
     }
     if linked_worktree {
         parts.push(
@@ -942,7 +971,34 @@ mod integrity_verdict_tests {
             missing_sample: missing.iter().map(|s| (*s).to_string()).collect(),
             orphan_count: orphans.len(),
             orphan_sample: orphans.iter().map(|s| (*s).to_string()).collect(),
+            stale_count: Some(0),
+            stale_sample: Vec::new(),
         }
+    }
+
+    /// An old text must not read as clean: the names agree, so nothing else in the report shows
+    /// it. In a worktree the texts are not compared, and the hint must not claim they agree.
+    #[test]
+    fn hint_names_the_topics_with_an_old_text_and_their_repair() {
+        let mut m = mem_integrity(&[], &[]);
+        m.stale_count = Some(1);
+        m.stale_sample = vec!["gotchas".to_string()];
+        let h = super::memory_coverage_hint(&m, false);
+        assert!(
+            h.contains("gotchas") && h.contains("migrate-memories --in-place"),
+            "{h}"
+        );
+
+        m.stale_count = None;
+        m.stale_sample.clear();
+        let h = super::memory_coverage_hint(&m, true);
+        assert!(h.contains("not compared"), "{h}");
+        m.missing_count = 1;
+        let h = super::memory_coverage_hint(&m, true);
+        assert!(
+            h.contains("not compared"),
+            "beside another finding too: {h}"
+        );
     }
 
     /// The hint must name a repair the CALLER CAN ACTUALLY PERFORM, and must not name the

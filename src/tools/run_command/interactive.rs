@@ -57,6 +57,12 @@ pub(crate) async fn run_command_interactive(
 ) -> anyhow::Result<Value> {
     use tokio::io::AsyncWriteExt;
 
+    // Shell command mode gate — shared with `run_command_inner` so `disabled` and
+    // unknown modes cannot be bypassed via `interactive: true` (including on a
+    // `workspace`-pinned call). Checked before the elicitation gate so a shell-disabled
+    // project never tells a caller to retry without `interactive: true`.
+    super::inner::check_shell_command_mode(security)?;
+
     // Gate: elicitation must be available.
     if ctx.peer.is_none() {
         return Err(RecoverableError::with_hint(
@@ -65,6 +71,12 @@ pub(crate) async fn run_command_interactive(
         )
         .into());
     }
+
+    // Half-made worktree gate — shared with `run_command_inner` and checked before the
+    // dangerous-command gate so a command targeting a broken worktree always surfaces
+    // the worktree refusal (an invalid or escaping `cwd` still falls through to
+    // `resolve_work_dir` below).
+    super::inner::check_half_made_worktree(command, root, cwd_param, true)?;
 
     // Dangerous command check — block in interactive mode to keep the spike focused.
     if let Some(reason) = crate::util::path_security::is_dangerous_command(command, security) {
@@ -75,18 +87,10 @@ pub(crate) async fn run_command_interactive(
         .into());
     }
 
-    // Resolve working directory.
-    let work_dir = if let Some(rel) = cwd_param {
-        let candidate = root.join(rel);
-        candidate.canonicalize().map_err(|e| {
-            RecoverableError::with_hint(
-                format!("cwd '{rel}' is not a valid directory: {e}"),
-                "Provide a relative path to an existing subdirectory of the project.",
-            )
-        })?
-    } else {
-        root.to_path_buf()
-    };
+    // Working-directory containment — resolved through the shared helper used by
+    // `run_command_inner` so `cwd` stays within the project root or platform temp dir
+    // (alongside the shared `shell_command_mode` and half-made worktree gates above).
+    let work_dir = super::inner::resolve_work_dir(root, cwd_param)?;
 
     // Shell preflight — same contract as the non-interactive path: after the
     // policy gates, before the spawn. See WIN-36.

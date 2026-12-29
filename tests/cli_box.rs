@@ -20704,3 +20704,304 @@ fn box_help_shows_the_forms_that_read_the_words_and_the_dash() {
         assert!(said_by(&out).contains(form), "{args:?}: {}", said_by(&out));
     }
 }
+
+// `--attach` alone follows the same stdin rule as every other `edit` flag: without `-` it leaves
+// stdin unread (emits the note when bytes wait, never eats loop rows, never blocks on an open idle
+// pipe), and with `-` it reads the JSON change on stdin and attaches the file atomically.
+#[cfg(unix)]
+#[test]
+fn box_edit_attach_leaves_stdin_unread_without_dash_and_merges_with_dash() {
+    use std::process::Stdio;
+
+    // 1. `--attach` with and without `-` when JSON waits on stdin.
+    for dash in [true, false] {
+        let fx = flow_box(&["First"]);
+        let attach = fx.state.path().join("note.txt");
+        std::fs::write(&attach, "evidence\n").unwrap();
+        let attach_s = attach.to_str().unwrap();
+        let mut args = vec!["l", "edit", "First", "--attach", attach_s];
+        if dash {
+            args.push("-");
+        }
+        let out = boxed_stdin(&fx, &args, "{\"old\": \"Alpha\", \"new\": \"Gamma\"}\n");
+        let said = said_by(&out);
+        assert_eq!(out.status.code(), Some(0), "{args:?}: {said}");
+        let file = flow_entries(&fx);
+        assert_eq!(file.contains("Gamma beta"), dash, "{args:?}: {file}");
+        let key = entry_files(&fx, "l/l")[0]
+            .rsplit('/')
+            .next()
+            .unwrap()
+            .strip_suffix(".md")
+            .unwrap()
+            .to_string();
+        assert!(
+            fx.root
+                .join(format!("docs/boxes/l/l/files/{key}/note.txt"))
+                .is_file(),
+            "{said}"
+        );
+        assert_eq!(
+            said.matches(NOT_READ).count(),
+            usize::from(!dash),
+            "{args:?}: {said}"
+        );
+    }
+
+    // 2. `--attach` alone inside a `while read` loop leaves every row for the loop.
+    let fx = flow_box(&["Row one", "Row two", "Row three"]);
+    let attach = fx.state.path().join("loop.txt");
+    std::fs::write(&attach, "payload\n").unwrap();
+    let rows = fx.state.path().join("rows");
+    std::fs::write(&rows, "Row one\nRow two\nRow three\n").unwrap();
+    let mut sh = Command::new("sh");
+    sh.arg("-c")
+        .arg("while read -r row; do echo \"row $row\"; \"$0\" box l edit \"$row\" --attach \"$2\" || exit 1; done < \"$1\"")
+        .arg(env!("CARGO_BIN_EXE_codescout"))
+        .arg(&rows)
+        .arg(&attach)
+        .current_dir(&fx.root);
+    for (name, value) in box_command(&fx, &fx.root, None, &[]).get_envs() {
+        match value {
+            Some(value) => sh.env(name, value),
+            None => sh.env_remove(name),
+        };
+    }
+    let out = sh.output().unwrap();
+    let said = said_by(&out);
+    assert!(out.status.success(), "{said}");
+    assert_eq!(said.matches("row Row ").count(), 3, "{said}");
+    assert_eq!(said.matches("attached: ").count(), 3, "{said}");
+    assert_eq!(said.matches(NOT_READ).count(), 2, "{said}");
+
+    // 3. `--attach` alone with an open idle pipe on stdin does not block.
+    let fx = flow_box(&["First"]);
+    let attach = fx.state.path().join("idle.txt");
+    std::fs::write(&attach, "idle\n").unwrap();
+    let mut child = box_command(
+        &fx,
+        &fx.root,
+        None,
+        &["l", "edit", "First", "--attach", attach.to_str().unwrap()],
+    )
+    .stdin(Stdio::piped())
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped())
+    .spawn()
+    .unwrap();
+    let held = child.stdin.take().unwrap();
+    let started = std::time::Instant::now();
+    while child.try_wait().unwrap().is_none() {
+        assert!(
+            started.elapsed().as_secs() < 15,
+            "an idle stdin blocks `edit --attach`"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    drop(held);
+    let out = child.wait_with_output().unwrap();
+    let said = said_by(&out);
+    assert_eq!(out.status.code(), Some(0), "{said}");
+    assert!(!said.contains(NOT_READ), "{said}");
+    assert!(said.contains("attached: "), "{said}");
+}
+
+// A refused `box edit --attach F --hidden` leaves `.gitignore` and `.hidden/` untouched and makes
+// no commit; a valid call still appends `.hidden/` to `.gitignore` and attaches the file.
+#[test]
+fn box_edit_attach_hidden_leaves_gitignore_unchanged_when_refused_and_updates_when_valid() {
+    let fx = fixture();
+    opt_in_with(&fx, "/.codescout/derived.db*\n");
+    box_with_verb_in(
+        &fx,
+        "---\ntitle: L\nlifetime: ledger\nentry_kinds: [f]\nstatuses: {open: open, working: open, fixed: terminal}\ninitial_status: open\n---\nReadme.\n",
+        "none",
+        "",
+    );
+    let add = boxed_stdin(
+        &fx,
+        &[
+            "l", "add", "--kind", "f", "--title", "First", "--text", "body", "-",
+        ],
+        "Alpha beta.\n",
+    );
+    assert!(add.status.success(), "{}", said_by(&add));
+    commit_all(&fx);
+    let config_excludes = Command::new("git")
+        .arg("-C")
+        .arg(&fx.root)
+        .args(["config", "core.excludesFile", "/dev/null"])
+        .status()
+        .unwrap();
+    assert!(config_excludes.success());
+    assert_eq!(
+        git(&fx.root, &["config", "--get", "core.excludesFile"]),
+        "/dev/null"
+    );
+
+    let head_before = git(&fx.root, &["rev-parse", "HEAD"]);
+    let ignore_before = std::fs::read_to_string(fx.root.join(".gitignore")).unwrap();
+    assert!(!ignore_before.contains(".hidden/"), "{ignore_before}");
+    let attach = fx.state.path().join("secret.bin");
+    std::fs::write(&attach, "secret bytes\n").unwrap();
+    let attach_s = attach.to_str().unwrap();
+
+    // 1. `--title T2 --old <absent> --new x --attach F --hidden`: refused (exit 2), `.gitignore`
+    //    unchanged, no commit, no `.hidden/` folder.
+    let out = boxed_stdin(
+        &fx,
+        &[
+            "l", "edit", "First", "--title", "T2", "--old", "ABSENT", "--new", "x", "--attach",
+            attach_s, "--hidden",
+        ],
+        "",
+    );
+    let said = said_by(&out);
+    assert_eq!(out.status.code(), Some(2), "{said}");
+    assert!(said.contains("not found"), "{said}");
+    assert_eq!(
+        std::fs::read_to_string(fx.root.join(".gitignore")).unwrap(),
+        ignore_before,
+        "{said}"
+    );
+    assert_eq!(git(&fx.root, &["rev-parse", "HEAD"]), head_before);
+    assert_eq!(git(&fx.root, &["status", "--porcelain"]), "");
+    assert!(!fx.root.join("docs/boxes/l/l/.hidden").exists());
+
+    // 2. Undeclared field alongside `--attach F --hidden`: refused (exit 2), `.gitignore`
+    //    unchanged, no commit, no `.hidden/` folder.
+    let out = boxed_stdin(
+        &fx,
+        &[
+            "l",
+            "edit",
+            "First",
+            r#"{"fields": {"undeclared_field": "v"}}"#,
+            "--attach",
+            attach_s,
+            "--hidden",
+        ],
+        "",
+    );
+    let said = said_by(&out);
+    assert_eq!(out.status.code(), Some(2), "{said}");
+    assert!(said.contains("undeclared_field"), "{said}");
+    assert_eq!(
+        std::fs::read_to_string(fx.root.join(".gitignore")).unwrap(),
+        ignore_before,
+        "{said}"
+    );
+    assert_eq!(git(&fx.root, &["rev-parse", "HEAD"]), head_before);
+    assert_eq!(git(&fx.root, &["status", "--porcelain"]), "");
+    assert!(!fx.root.join("docs/boxes/l/l/.hidden").exists());
+
+    // 3. Valid `box l edit First --attach F --hidden`: appends `.hidden/` to `.gitignore` and
+    //    attaches the file cleanly.
+    let out = boxed_stdin(
+        &fx,
+        &["l", "edit", "First", "--attach", attach_s, "--hidden"],
+        "",
+    );
+    let said = said_by(&out);
+    assert_eq!(out.status.code(), Some(0), "{said}");
+    let ignore_after = std::fs::read_to_string(fx.root.join(".gitignore")).unwrap();
+    assert_eq!(ignore_after, format!("{ignore_before}.hidden/\n"));
+    let key = said.lines().next().unwrap().trim();
+    assert!(
+        fx.root
+            .join(format!("docs/boxes/l/l/.hidden/{key}/secret.bin"))
+            .is_file(),
+        "{said}"
+    );
+    assert!(
+        said.contains("added the line .hidden/ to .gitignore"),
+        "{said}"
+    );
+}
+
+// `check_hidden`'s scratch `git init` / `git config` must scrub `GIT_COMMON_DIR` (and the rest of
+// `GIT_REDIRECTING_ENV`), so an inherited `GIT_COMMON_DIR` never writes into an outer repo's config.
+#[test]
+fn box_edit_attach_hidden_does_not_leak_git_common_dir_into_outer_repo() {
+    let fx = fixture();
+    opt_in_with(&fx, "/.codescout/derived.db*\n");
+    box_with_verb_in(
+        &fx,
+        "---\ntitle: L\nlifetime: ledger\nentry_kinds: [f]\nstatuses: {open: open, working: open, fixed: terminal}\ninitial_status: open\n---\nReadme.\n",
+        "none",
+        "",
+    );
+    let add = boxed_stdin(
+        &fx,
+        &[
+            "l", "add", "--kind", "f", "--title", "First", "--text", "body", "-",
+        ],
+        "Alpha beta.\n",
+    );
+    assert!(add.status.success(), "{}", said_by(&add));
+    commit_all(&fx);
+    // Set `core.excludesFile` AFTER `box_with_verb_in` / `commit_all` so `scratch_override_after_append`
+    // genuinely runs `git config core.excludesFile ...` inside the scratch repo.
+    let config_excludes = Command::new("git")
+        .arg("-C")
+        .arg(&fx.root)
+        .args(["config", "core.excludesFile", "/dev/null"])
+        .status()
+        .unwrap();
+    assert!(config_excludes.success());
+    assert_eq!(
+        git(&fx.root, &["config", "--get", "core.excludesFile"]),
+        "/dev/null"
+    );
+
+    // Separate outer git repository whose `.git` is passed via `GIT_COMMON_DIR`.
+    let outer = fx.state.path().join("outer-repo");
+    std::fs::create_dir_all(&outer).unwrap();
+    let init = Command::new("git")
+        .arg("-C")
+        .arg(&outer)
+        .args(["init", "-q"])
+        .status()
+        .unwrap();
+    assert!(init.success());
+    let outer_git = outer.join(".git");
+    let outer_config_path = outer_git.join("config");
+    let outer_config_before = std::fs::read(&outer_config_path).unwrap();
+
+    let ignore_before = std::fs::read_to_string(fx.root.join(".gitignore")).unwrap();
+    let attach = fx.state.path().join("secret.bin");
+    std::fs::write(&attach, "secret bytes\n").unwrap();
+
+    let mut cmd = box_command(
+        &fx,
+        &fx.root,
+        None,
+        &[
+            "l",
+            "edit",
+            "First",
+            "--old",
+            "ABSENT",
+            "--new",
+            "x",
+            "--attach",
+            attach.to_str().unwrap(),
+            "--hidden",
+        ],
+    );
+    cmd.env("GIT_COMMON_DIR", &outer_git);
+    let out = cmd.output().unwrap();
+    let said = said_by(&out);
+    assert_eq!(out.status.code(), Some(2), "{said}");
+    assert!(said.contains("not found"), "{said}");
+    assert_eq!(
+        std::fs::read(&outer_config_path).unwrap(),
+        outer_config_before,
+        "GIT_COMMON_DIR leaked into outer repo's .git/config"
+    );
+    assert_eq!(
+        std::fs::read_to_string(fx.root.join(".gitignore")).unwrap(),
+        ignore_before
+    );
+    assert!(!fx.root.join("docs/boxes/l/l/.hidden").exists());
+}

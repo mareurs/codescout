@@ -641,7 +641,7 @@ mod tests {
             exclude_paths: &[String],
             path: Option<&str>,
         ) -> Result<Vec<Hit>> {
-            let mut scored: Vec<(f32, CodePayload)> = self
+            let mut hits: Vec<Hit> = self
                 .chunks
                 .lock()
                 .iter()
@@ -649,22 +649,19 @@ mod tests {
                 .filter(|(p, _)| kind.allows(&p.language))
                 .filter(|(p, _)| !exclude_paths.contains(&p.file_path))
                 .filter(|(p, _)| path.is_none_or(|scope| matches_path(scope, &p.file_path)))
-                .map(|(p, v)| (cosine(dense, v), p.clone()))
-                .collect();
-            scored.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
-            Ok(scored
-                .into_iter()
-                .take(limit)
-                .map(|(score, p)| Hit {
-                    chunk_id: p.chunk_id,
-                    file_path: p.file_path,
+                .map(|(p, v)| Hit {
+                    chunk_id: p.chunk_id.clone(),
+                    file_path: p.file_path.clone(),
                     start_line: p.start_line,
                     end_line: p.end_line,
-                    content: p.content,
-                    score,
+                    content: p.content.clone(),
+                    score: cosine(dense, v),
                     rerank_score: None,
                 })
-                .collect())
+                .collect();
+            crate::retrieval::search::sort_hits_by_score(&mut hits);
+            hits.truncate(limit);
+            Ok(hits)
         }
 
         async fn project_index_stats(

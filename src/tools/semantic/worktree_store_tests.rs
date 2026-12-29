@@ -506,6 +506,22 @@ async fn verify_in_a_linked_worktree_covers_memories_from_both_checkouts() {
     assert_eq!(r["memories"]["in_store"], 3, "{r}");
     assert_eq!(r["memories"]["missing_count"], 0, "{r}");
     assert_eq!(r["memories"]["orphan_count"], 0, "{r}");
+
+    // One name can have two files here, so the texts are compared from the main checkout only.
+    std::fs::write(
+        layout.main.join(".codescout/memories/gotchas.md"),
+        "merged\n",
+    )
+    .unwrap();
+    let r = verify(&layout.wt).await;
+    assert_eq!(r["memories"]["stale_count"], json!(null), "{r}");
+    let main = verify(&layout.main).await;
+    assert_eq!(main["memories"]["stale_count"], 1, "{main}");
+    assert_eq!(
+        main["memories"]["stale_sample"],
+        json!(["gotchas"]),
+        "{main}"
+    );
 }
 
 #[tokio::test]

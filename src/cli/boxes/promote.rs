@@ -1006,6 +1006,7 @@ fn hidden_ready(
         &format!("move them to files/{}/ to commit them", source.key),
         "nothing is filed",
     )
+    .map_err(|e| e.refusal)
 }
 
 /// The refusal of a promotion of an entry with local files in the linked worktree `wt`: a local file

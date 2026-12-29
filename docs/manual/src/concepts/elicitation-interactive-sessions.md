@@ -68,13 +68,19 @@ When the process is killed (user cancel, max rounds, or write error):
   editors, or programs expecting sub-second responses.
 - **Settle heuristic**: the 150 ms silence window may split a logical prompt
   across two rounds if the program emits output in bursts with longer pauses.
-- **Dangerous commands**: `interactive: true` refuses a dangerous command
-  outright (no elicitation confirmation): the built-in patterns only under
-  `CODESCOUT_GUARDS=strict`, patterns in `security.shell_dangerous_patterns` in
-  both modes (not under `profile = "root"`). Use the standard non-interactive
-  path with `acknowledge_risk: true` if needed.
+- **Policy and containment gates**: `interactive: true` enforces the same
+  `security.shell_command_mode` (`"disabled"` and unknown modes), working
+  directory containment (`cwd`), and half-made worktree gates as non-interactive
+  `run_command`, and refuses dangerous commands outright (no elicitation
+  confirmation; built-in patterns only under `CODESCOUT_GUARDS=strict`,
+  `security.shell_dangerous_patterns` in both modes, skipped under
+  `profile = "root"`). Because interactive mode does not accept
+  `acknowledge_risk: true`, use the standard non-interactive path with
+  `acknowledge_risk: true` when an override is needed.
 - **No elicitation fallback**: if the MCP client does not support elicitation,
   a `RecoverableError` is returned immediately. There is no non-interactive
   fallback — use `interactive: false` (the default) in that case.
-- **No test coverage**: integration testing requires a live MCP peer with
-  elicitation support.
+- **Test coverage**: end-to-end tests drive `interactive: true` through an
+  in-process MCP elicitation peer to cover `shell_command_mode`, `cwd`
+  containment (including `--locked-project` and `workspace` pins), and
+  half-made worktree enforcement.

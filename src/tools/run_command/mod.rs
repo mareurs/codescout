@@ -677,7 +677,8 @@ impl Tool for RunCommand {
     ///
     /// Purely an exposure trim — it saves the agent this tool's description and
     /// schema, and stops it reaching for a door that is bolted. The refusal in
-    /// `run_command_inner` (step 3) is the enforcement, and it stays: this gate
+    /// `inner::check_shell_command_mode` (shared by `run_command_inner` and
+    /// `run_command_interactive`) is the enforcement, and it stays: this gate
     /// reads the SESSION-DEFAULT project, while `call` reads the
     /// `workspace`-pinned one, so a pinned call into a shell-disabled project
     /// never passes through here at all. See `Availability::RequiresShell`.

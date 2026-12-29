@@ -886,7 +886,7 @@ fn declared_projects_only(root: &std::path::Path) -> Vec<DiscoveredProject> {
 /// and keeps the key the caller already has.
 /// docs/issues/archive/2026-10-31-the-cli-index-keys-a-declared-member-by-its-directory-name-not-its-declared-id.md
 pub async fn workspace_member_id(member_root: &std::path::Path) -> Option<String> {
-    member_id_in(member_root, true).await
+    member_in(member_root, true).await.map(|(id, _)| id)
 }
 
 /// [`workspace_member_id`] from the `[[project]]` entries the ancestors declare, with no manifest
@@ -896,10 +896,28 @@ pub async fn workspace_member_id(member_root: &std::path::Path) -> Option<String
 /// root the walk also finds under another id loses to the walk there; this read returns the
 /// declared id.
 pub async fn declared_member_id(member_root: &std::path::Path) -> Option<String> {
-    member_id_in(member_root, false).await
+    member_in(member_root, false).await.map(|(id, _)| id)
 }
 
-async fn member_id_in(member_root: &std::path::Path, walk: bool) -> Option<String> {
+/// The shared topic files of the project at `root`, for a command that opens a project by its
+/// directory: the write target of the memory tool, then the member's own
+/// `<member>/.codescout/memories`, which a call pinned to the member's root writes. A member whose
+/// workspace has no `workspace.toml` is not recognised, so only its own directory is read.
+pub async fn project_topic_files(root: &std::path::Path) -> crate::memory::TopicFiles {
+    let own = root.join(".codescout").join("memories");
+    let mut dirs: Vec<PathBuf> = member_in(root, true)
+        .await
+        .map(|(_, memory_dir)| memory_dir)
+        .into_iter()
+        .collect();
+    if !dirs.contains(&own) {
+        dirs.push(own);
+    }
+    crate::memory::TopicFiles::new(dirs)
+}
+
+/// The id and the memory directory of the workspace member at `member_root`.
+async fn member_in(member_root: &std::path::Path, walk: bool) -> Option<(String, PathBuf)> {
     let member = std::fs::canonicalize(member_root).ok()?;
     for ancestor in member.ancestors().skip(1) {
         if !crate::config::workspace::workspace_config_path(ancestor).is_file() {
@@ -920,7 +938,9 @@ async fn member_id_in(member_root: &std::path::Path, walk: bool) -> Option<Strin
                 == Some(member.as_path())
         });
         if let Some(p) = found {
-            return Some(p.id);
+            let memory_dir =
+                crate::workspace::member_memory_dir(ancestor, &p.id, Some(&p.relative_root));
+            return Some((p.id, memory_dir));
         }
     }
     None

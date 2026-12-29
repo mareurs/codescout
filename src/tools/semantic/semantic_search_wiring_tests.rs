@@ -636,32 +636,6 @@ async fn the_text_answer_names_the_two_groups() {
     assert!(!one.contains("Code:"), "one kind needs no heading: {one}");
 }
 
-#[tokio::test]
-async fn a_failed_rerank_is_named_and_the_switch_is_not_advised() {
-    let fx = linked_worktree_with_main_index();
-    seed_documents_above_code(&fx, PROJECT, 2, 2).await;
-    let store = Arc::new(SqliteVecCodeStore::at(fx.store_dir.clone()));
-    let mut client = client_with_store_and_embedder(store, Arc::new(ConstEmbedder), Some(3));
-    client.config.rerank = true;
-    #[cfg(feature = "remote-embed")]
-    {
-        // Port 1 refuses the connection at once.
-        client.reranker = crate::retrieval::reranker::RerankerHttp::new("http://127.0.0.1:1");
-    }
-    let ctx = ctx_for(&fx.main).await;
-    let input = json!({ "query": "anything" });
-    for dense_only in [false, true] {
-        client.config.disable_sparse = dense_only;
-        let prepared = prepare(&input, &ctx).await.unwrap();
-        let out = execute(&input, &ctx, &client, prepared).await.unwrap();
-        assert_eq!(files(&out).len(), 4, "the search still answers: {out}");
-        assert_eq!(out["results"][0]["score"].is_number(), dense_only, "{out}");
-        let note = out["score_note"].as_str().expect("score_note");
-        assert!(note.contains("rerank did not run"), "{note}");
-        assert!(!note.contains("Set CODESCOUT_RERANK=1"), "{note}");
-    }
-}
-
 /// A workspace `proj` with the members `worker`, `worker-old` and `proj` (named like the root),
 /// and an index of the root over the files of all of them. A root with no manifest is listed as
 /// `root`, and its index is stored under the project name.
@@ -1675,5 +1649,159 @@ async fn a_submodule_workspace_never_adopts_its_superprojects_index() {
     assert!(
         anchors.is_empty(),
         "submodule memory must never take anchors from superproject's index: {anchors:?}"
+    );
+}
+
+/// Bind an ephemeral localhost port and drop the listener immediately so any HTTP
+/// connection to it fails fast with ECONNREFUSED and zero DNS latency.
+#[cfg(feature = "remote-embed")]
+fn closed_localhost_url() -> String {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    drop(listener);
+    format!("http://{addr}")
+}
+
+/// End-to-end wiring test for all three rerank outcomes (`Disabled`, `Applied`, `Failed`)
+/// through `SemanticSearch`'s real `prepare` + `execute` path, including plain checkout,
+/// worktree approximate-main, and worktree overlay branches.
+#[cfg(feature = "remote-embed")]
+#[tokio::test]
+async fn score_note_reflects_disabled_applied_and_failed_reranker_across_all_search_paths() {
+    use crate::retrieval::reranker::{Protocol, RerankerHttp};
+
+    let fx = linked_worktree_with_main_index();
+    let store = Arc::new(SqliteVecCodeStore::at(fx.store_dir.clone()));
+    seed(&store, LIVE, "rust").await;
+    seed(&store, "src/other.rs", "rust").await;
+
+    let run_with_client = |root: PathBuf, client: crate::retrieval::client::RetrievalClient| async move {
+        let ctx = ctx_for(&root).await;
+        let input = json!({ "query": "anything" });
+        let prepared = prepare(&input, &ctx).await.unwrap();
+        execute(&input, &ctx, &client, prepared).await.unwrap()
+    };
+
+    // 1. Disabled (`rerank = false`, hybrid stack): emits standard NO_SCORE_NOTE
+    //    advising CODESCOUT_RERANK=1.
+    let c_disabled =
+        client_with_store_and_embedder(store.clone(), Arc::new(ConstEmbedder), Some(3));
+    let out_disabled = run_with_client(fx.main.clone(), c_disabled).await;
+    let note = out_disabled["score_note"]
+        .as_str()
+        .unwrap_or_else(|| panic!("expected score_note: {out_disabled}"));
+    assert!(
+        note.contains("Set CODESCOUT_RERANK=1"),
+        "disabled reranker must still explain how to opt in: {note}"
+    );
+    assert!(out_disabled["results"][0].get("score").is_none());
+
+    // 2. Applied (`rerank = true`, mockito 200): stamps cross-encoder scores and omits score_note.
+    let mut ok_server = mockito::Server::new_async().await;
+    ok_server
+        .mock("POST", "/rerank")
+        .with_status(200)
+        .with_body(r#"[{"index":0,"score":0.42},{"index":1,"score":0.95}]"#)
+        .create_async()
+        .await;
+    let mut c_applied =
+        client_with_store_and_embedder(store.clone(), Arc::new(ConstEmbedder), Some(3));
+    c_applied.config.rerank = true;
+    c_applied.reranker = RerankerHttp::with_protocol(ok_server.url(), Protocol::Tei, None);
+    let out_applied = run_with_client(fx.main.clone(), c_applied).await;
+    assert!(
+        out_applied.get("score_note").is_none(),
+        "successful rerank must omit score_note: {out_applied}"
+    );
+    assert_eq!(out_applied["results"][0]["score"].as_f64(), Some(0.95));
+    assert_eq!(out_applied["results"][1]["score"].as_f64(), Some(0.42));
+
+    // 3. Failed (`rerank = true`, unreachable reranker URL) on ALL three response paths:
+    //    plain checkout, worktree without delta (approximate-main), and worktree with delta (overlay).
+    let dead_url = closed_localhost_url();
+    let assert_honest_failure = |out: &Value, label: &str| {
+        assert!(
+            !out["results"].as_array().unwrap().is_empty(),
+            "{label}: fallback hits must still be returned: {out}"
+        );
+        assert!(
+            out["results"][0].get("score").is_none(),
+            "{label}: hybrid fallback must not emit RRF score: {out}"
+        );
+        let note = out["score_note"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{label}: expected score_note: {out}"));
+        assert!(
+            note.contains("CODESCOUT_RERANK=1 is enabled") && note.contains("reranker failed"),
+            "{label}: note must report reranker failure: {note}"
+        );
+        assert!(
+            note.contains("rerank send"),
+            "{label}: note must carry the failure cause: {note}"
+        );
+        assert!(
+            !note.contains("Set CODESCOUT_RERANK=1"),
+            "{label}: note must NOT advise setting CODESCOUT_RERANK=1: {note}"
+        );
+    };
+
+    // 3a. Plain checkout
+    let mut c_plain_fail =
+        client_with_store_and_embedder(store.clone(), Arc::new(ConstEmbedder), Some(3));
+    c_plain_fail.config.rerank = true;
+    c_plain_fail.reranker = RerankerHttp::with_protocol(&dead_url, Protocol::Tei, None);
+    let out_plain_fail = run_with_client(fx.main.clone(), c_plain_fail).await;
+    assert_honest_failure(&out_plain_fail, "plain checkout");
+
+    // 3b. Worktree without delta (approximate-main path)
+    let mut c_approx_fail =
+        client_with_store_and_embedder(store.clone(), Arc::new(ConstEmbedder), Some(3));
+    c_approx_fail.config.rerank = true;
+    c_approx_fail.reranker = RerankerHttp::with_protocol(&dead_url, Protocol::Tei, None);
+    let out_approx_fail = run_with_client(fx.wt.clone(), c_approx_fail).await;
+    assert!(
+        out_approx_fail["approximate_note"].is_string(),
+        "must have exercised the approximate-main branch: {out_approx_fail}"
+    );
+    assert_honest_failure(&out_approx_fail, "worktree approximate-main");
+
+    // 3c. Worktree with delta (overlay path)
+    crate::retrieval::index_state::write_index_state_with_dirty(
+        &fx.wt,
+        &[CHANGED.to_string()],
+        crate::retrieval::index_state::ModelStamp::Preserve,
+        &[],
+    )
+    .unwrap();
+    let mut c_overlay_fail =
+        client_with_store_and_embedder(store.clone(), Arc::new(ConstEmbedder), Some(3));
+    c_overlay_fail.config.rerank = true;
+    c_overlay_fail.reranker = RerankerHttp::with_protocol(&dead_url, Protocol::Tei, None);
+    let out_overlay_fail = run_with_client(fx.wt.clone(), c_overlay_fail).await;
+    assert!(
+        out_overlay_fail.get("approximate_note").is_none(),
+        "must have exercised the overlay branch: {out_overlay_fail}"
+    );
+    assert_honest_failure(&out_overlay_fail, "worktree overlay");
+
+    // 4. Failed reranker on dense-only stack (`disable_sparse = true`): keeps similarity scores
+    //    AND still emits the honest failure score_note.
+    let mut c_dense_fail = client_with_store_and_embedder(store, Arc::new(ConstEmbedder), Some(3));
+    c_dense_fail.config.rerank = true;
+    c_dense_fail.config.disable_sparse = true;
+    c_dense_fail.reranker = RerankerHttp::with_protocol(&dead_url, Protocol::Tei, None);
+    let out_dense_fail = run_with_client(fx.main.clone(), c_dense_fail).await;
+    assert!(
+        out_dense_fail["results"][0]["score"].as_f64().is_some(),
+        "dense-only fallback keeps similarity scores: {out_dense_fail}"
+    );
+    let note = out_dense_fail["score_note"]
+        .as_str()
+        .unwrap_or_else(|| panic!("expected score_note: {out_dense_fail}"));
+    assert!(
+        note.contains("CODESCOUT_RERANK=1 is enabled")
+            && note.contains("un-reranked dense similarity order")
+            && !note.contains("Set CODESCOUT_RERANK=1"),
+        "dense-only degraded note: {note}"
     );
 }

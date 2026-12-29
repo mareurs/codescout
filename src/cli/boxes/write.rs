@@ -1713,17 +1713,11 @@ async fn file(
             return refused(json, &r);
         }
     }
-    // `--hidden` needs git to ignore the box's `.hidden/`: settled before anything is filed.
-    let mut gitignore_added = false;
+    // `--hidden` needs git to ignore the box's `.hidden/`: check read-only before filing, and only
+    // write `.gitignore` (`prepare_hidden`) after all entry checks and filing pass.
     if let (true, Some((dir, _, _))) = (entry.hidden, &plan) {
-        match super::files::prepare_hidden(root, dir) {
-            Ok(added) => {
-                gitignore_added = added;
-                if gitignore_added {
-                    rec.note_written(".gitignore");
-                }
-            }
-            Err(r) => return refused(json, &r),
+        if let Err(r) = super::files::check_hidden(root, dir) {
+            return refused(json, &r);
         }
     }
     // A committed file that git ignores would be forced into the commit: refused before filing.
@@ -1742,18 +1736,7 @@ async fn file(
         if let Some((dir, schema, _)) = plan.as_mut() {
             match set_up_memory(door, dir, schema, &mut entry).await {
                 Ok(setup) => readme_setup = setup,
-                Err(r) => {
-                    return refused(
-                        json,
-                        &super::files::with_gitignore_note(
-                            r,
-                            key,
-                            gitignore_added,
-                            super::files::gitignore_dirty(root, gitignore_added),
-                            &guard,
-                        ),
-                    )
-                }
+                Err(r) => return refused(json, &r),
             }
         }
     }
@@ -1807,16 +1790,10 @@ async fn file(
                 }
                 Err(witness) => {
                     let (w_reason, w_hint) = witness.to_reason_and_hint();
-                    let refusal = super::files::with_gitignore_note(
-                        Refusal {
-                            reason: w_reason,
-                            hint: Some(w_hint),
-                        },
-                        key,
-                        gitignore_added,
-                        super::files::gitignore_dirty(root, gitignore_added),
-                        &guard,
-                    );
+                    let refusal = Refusal {
+                        reason: w_reason,
+                        hint: Some(w_hint),
+                    };
                     if let Some(setup) = &readme_setup {
                         let dir = setup.rel.strip_suffix("/readme.md").unwrap_or(&setup.rel);
                         if let Err(why) = update_readme(door, dir, &setup.undo).await {
@@ -1893,13 +1870,6 @@ async fn file(
                     }
                 }
             }
-            let refusal = super::files::with_gitignore_note(
-                refusal,
-                key,
-                gitignore_added,
-                super::files::gitignore_dirty(root, gitignore_added),
-                &guard,
-            );
             // A refusal writes nothing: the readme goes back to what it was before the set-up.
             if let Some(setup) = &readme_setup {
                 let dir = setup.rel.strip_suffix("/readme.md").unwrap_or(&setup.rel);
@@ -1967,12 +1937,35 @@ async fn file(
                 .collect()
         })
         .unwrap_or_default();
+    // All entry checks and filing passed: now settle `.hidden/` in `.gitignore` before copying
+    // hidden attachments.
+    let mut gitignore_added = false;
+    let mut hidden_failed: Option<super::files::HiddenError> = None;
+    if let (true, Some((dir, _, _))) = (entry.hidden, &plan) {
+        match super::files::prepare_hidden_after_write(root, dir) {
+            Ok(added) => {
+                gitignore_added = added;
+                if gitignore_added {
+                    rec.note_written(".gitignore");
+                }
+            }
+            Err(err) => {
+                if err.gitignore_changed {
+                    rec.note_written(".gitignore");
+                }
+                hidden_failed = Some(err);
+            }
+        }
+    }
     // The files of `--attach` go beside the filed entry. A batched box's flush records entries
     // only, so there the committed files get their own git line; elsewhere they join the entry.
     let batched = plan
         .as_ref()
         .is_some_and(|(_, schema, _)| schema.commit == CommitMode::Batched);
     let attach = (!entry.attach.is_empty()).then(|| {
+        if let Some(err) = hidden_failed {
+            return super::files::AttachStep::failed_hidden(root, err);
+        }
         let dir = plan.as_ref().map_or_else(
             || rel.rsplit_once('/').map_or("", |(d, _)| d).to_string(),
             |(dir, _, _)| dir.clone(),
@@ -6579,9 +6572,9 @@ mod tests {
         );
     }
 
-    // mutation: the refusal of an add after `prepare_hidden` appended the line says nothing of it.
+    // mutation: `prepare_hidden` runs before filing checks, so a refused add dirties `.gitignore`.
     #[tokio::test]
-    async fn add_refused_after_the_gitignore_line_was_added_names_the_line_and_its_commit() {
+    async fn a_refused_add_with_attach_hidden_leaves_gitignore_untouched() {
         let r = box_k(&["finding"], true);
         no_global_excludes(&r);
         entry_with(
@@ -6595,7 +6588,7 @@ mod tests {
         committed(&r);
         let (_d, src) = outside_file("s.pdf", "S");
         let door = FakeDoor::new(&r);
-        // A live entry has the title: the door refuses the add after `.hidden/` was settled.
+        // A live entry has the title: the door refuses the add, and `.gitignore` is untouched.
         let (out, notes) = add_through(
             &door,
             &[
@@ -6613,23 +6606,181 @@ mod tests {
         )
         .await;
         assert_eq!(out.code, 2, "{out:?} {notes}");
-        assert_eq!(
-            std::fs::read_to_string(r.path().join(".gitignore")).unwrap(),
-            ".hidden/\n"
-        );
         assert!(
-            out.stdout
-                .contains("this call added the line .hidden/ to .gitignore; it stays there"),
-            "{}",
-            out.stdout
+            !r.path().join(".gitignore").exists(),
+            "no .gitignore created"
         );
-        assert!(
-            out.stdout.contains(
-                "git add -- .gitignore && git commit -m 'docs(trackers): k: ignore .hidden/' -- .gitignore"
-            ),
-            "{}",
-            out.stdout
-        );
+        assert!(!out.stdout.contains(".gitignore"), "{}", out.stdout);
+    }
+
+    // mutation: heuristic override check misses `!*` or falsely blocks `!.hidden-example/` / `!.hidden/keep`.
+    #[tokio::test]
+    async fn add_attach_hidden_handles_wildcard_override_and_harmless_negations() {
+        let (_d, src) = outside_file("scan.pdf", "secret");
+
+        // 1. `docs/.gitignore` with `!*`: refused BEFORE filing, root `.gitignore` untouched.
+        let r = box_k(&["finding"], true);
+        no_global_excludes(&r);
+        r.write("docs/.gitignore", "!*\n");
+        committed(&r);
+        let door = FakeDoor::new(&r);
+        let (out, notes) = add_through(
+            &door,
+            &[
+                "--title",
+                "Wildcard blocked",
+                "--text",
+                "body",
+                "-",
+                "--attach",
+                &src,
+                "--hidden",
+            ],
+            "b\n",
+            false,
+        )
+        .await;
+        assert_eq!(out.code, 2, "{out:?} {notes}");
+        assert!(out.stdout.contains("docs/.gitignore"), "{}", out.stdout);
+        assert!(door.calls().is_empty(), "{:?}", door.calls());
+        assert!(!r.path().join(".gitignore").exists());
+        assert!(!r.path().join("docs/boxes/k/k/.hidden").exists());
+
+        // 2. Harmless negations `!.hidden-example/` and `!.hidden/keep`: allowed and succeed cleanly.
+        for pattern in ["!.hidden-example/\n", "!.hidden/keep\n"] {
+            let r = box_k(&["finding"], true);
+            no_global_excludes(&r);
+            r.write("docs/.gitignore", pattern);
+            committed(&r);
+            let door = FakeDoor::new(&r);
+            let (out, notes) = add_through(
+                &door,
+                &[
+                    "--title",
+                    "Harmless negation",
+                    "--text",
+                    "body",
+                    "-",
+                    "--attach",
+                    &src,
+                    "--hidden",
+                ],
+                "b\n",
+                false,
+            )
+            .await;
+            assert_eq!(out.code, 0, "{pattern:?}: {out:?} {notes}");
+            assert_eq!(
+                std::fs::read_to_string(r.path().join(".gitignore")).unwrap(),
+                ".hidden/\n",
+                "{pattern:?}"
+            );
+        }
+    }
+
+    // mutation: post-write `prepare_hidden` failure in `add` says `nothing is filed` or drops `.gitignore` tracking.
+    #[tokio::test]
+    async fn add_attach_hidden_post_write_prepare_hidden_failure_tracks_gitignore_and_words_cleanly(
+    ) {
+        struct SabotageAfterFileDoor {
+            inner: FakeDoor,
+        }
+        #[async_trait::async_trait]
+        impl DocDoor for SabotageAfterFileDoor {
+            fn root(&self) -> &Path {
+                self.inner.root()
+            }
+            async fn call(&self, input: Value) -> Result<Value> {
+                let res = self.inner.call(input).await?;
+                std::fs::write(self.inner.root().join("docs/.gitignore"), "!.hidden/\n")?;
+                Ok(res)
+            }
+        }
+
+        let (_d, src) = outside_file("scan.pdf", "secret");
+        for json in [false, true] {
+            let r = box_k(&["finding"], true);
+            no_global_excludes(&r);
+            let door = SabotageAfterFileDoor {
+                inner: FakeDoor::new(&r),
+            };
+            let rec = Recorder::none();
+            let (out, notes) = add_as(
+                &door,
+                &rec,
+                &[
+                    "--title",
+                    "Post write hidden fail",
+                    "--text",
+                    "body",
+                    "-",
+                    "--attach",
+                    &src,
+                    "--hidden",
+                ],
+                "b\n",
+                json,
+            )
+            .await;
+            assert_eq!(out.code, 1, "json={json}: {out:?} {notes}");
+            assert_eq!(
+                std::fs::read_to_string(r.path().join(".gitignore")).unwrap(),
+                ".hidden/\n"
+            );
+            assert!(
+                rec.written_paths().contains(&".gitignore".to_string()),
+                "written_paths must record .gitignore: {:?}",
+                rec.written_paths()
+            );
+            assert!(
+                !out.stdout.contains("nothing is filed"),
+                "must not contradict the entry write: {}",
+                out.stdout
+            );
+            assert!(
+                out.stdout.contains("no hidden file is copied"),
+                "{}",
+                out.stdout
+            );
+            if json {
+                let v: Value = serde_json::from_str(out.stdout.trim()).unwrap();
+                assert_eq!(v["done"], false, "{v}");
+                assert!(
+                    v["not_done"]
+                        .as_str()
+                        .unwrap()
+                        .contains("is filed (docs/boxes/k/k/"),
+                    "{v}"
+                );
+                assert_eq!(v["gitignore"]["path"], ".gitignore", "{v}");
+                assert!(
+                    v["gitignore"]["commit"]
+                        .as_str()
+                        .unwrap()
+                        .contains("git add -- .gitignore"),
+                    "{v}"
+                );
+            } else {
+                assert!(
+                    out.stdout.contains("is filed (docs/boxes/k/k/")
+                        && out.stdout.contains(") without its files:"),
+                    "{}",
+                    out.stdout
+                );
+                assert!(
+                    out.stdout.contains("added the line .hidden/ to .gitignore"),
+                    "{}",
+                    out.stdout
+                );
+                assert!(
+                    out.stdout.contains(
+                        "git add -- .gitignore && git commit -m 'docs(trackers): k: ignore .hidden/' -- .gitignore"
+                    ),
+                    "{}",
+                    out.stdout
+                );
+            }
+        }
     }
 
     // mutation: `add --attach` takes the next flag as its path.
@@ -6861,7 +7012,7 @@ mod tests {
             let head = git(r.path(), &["rev-parse", "HEAD"]);
             let (_d, src) = outside_file("scan.pdf", "secret");
             let door = FakeDoor::new(&r);
-            for attempt in 0..2 {
+            for _attempt in 0..2 {
                 let (out, notes) = add_as(
                     &door,
                     &rec("s1"),
@@ -6882,10 +7033,9 @@ mod tests {
                 assert_eq!(out.code, 2, "{mode:?} {out:?} {notes}");
                 assert!(out.stdout.starts_with("NOT DONE — "), "{}", out.stdout);
                 assert!(out.stdout.contains("docs/.gitignore"), "{}", out.stdout);
-                assert_eq!(
-                    out.stdout
+                assert!(
+                    !out.stdout
                         .contains("this call added the line .hidden/ to .gitignore"),
-                    attempt == 0,
                     "{}",
                     out.stdout
                 );
@@ -6896,10 +7046,9 @@ mod tests {
                 "{mode:?}: no .hidden folder"
             );
             assert_eq!(files_of_box_k(&r), ["readme.md"], "{mode:?}");
-            assert_eq!(
-                std::fs::read_to_string(r.path().join(".gitignore")).unwrap(),
-                ".hidden/\n",
-                "{mode:?}: one line after two attempts"
+            assert!(
+                !r.path().join(".gitignore").exists(),
+                "{mode:?}: root .gitignore untouched on refusal"
             );
             assert_eq!(git(r.path(), &["rev-parse", "HEAD"]), head, "{mode:?}");
             assert!(records_or_none(r.path()).is_empty(), "{mode:?}");
