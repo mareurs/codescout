@@ -18,6 +18,12 @@
 # `cargo test --lib` (or nextest) is offered disk slot 1 first, the slot that keeps rustc's incremental state;
 # every other command is offered slot 0 first (SLOT_INCR_N in scripts/slot-pool.sh; CODESCOUT_GATE_INCR_SLOT=off).
 #
+# ONE LEASE PER CHECKOUT. Two worktrees share the names of their compiled crates, so cargo can take the binary of one for
+# the other. When the leased command is a shell or a script, it finds scripts/slot-bin/cargo first on PATH: a cargo for
+# another checkout first evicts the crates of the one before, which makes it compile them again, and is refused with
+# exit 2 while a cargo of the other checkout still runs. A cargo started by its absolute path is not seen
+# (slot_evict_foreign_members in scripts/slot-pool.sh, LIMIT), so lease one slot per checkout.
+#
 # A preset CARGO_TARGET_DIR is honoured untouched, as in gate.sh: whoever set it chose.
 #
 # TMPDIR. Test code that takes any `.git` it finds for a repository root fails when the temp
@@ -97,7 +103,8 @@ if [ $# -eq 0 ]; then
 usage: scripts/with-slot.sh [--slot N | --slot ram-N] <command> [args...]
   Runs the command with CARGO_TARGET_DIR set to a build tree leased from the gate's pool
   (~/.cache/codescout-gate, or a free slot of the opt-in RAM tier when this machine configures
-  one). The lease ends when the command exits.
+  one). The lease ends when the command exits. Take one lease per checkout: a change of checkout
+  inside a lease compiles the workspace crates again.
   --slot N leases exactly disk slot-N, to repair or inspect that tree (for example
   `--slot 0 cargo clean -p codescout`). It refuses, running nothing, when slot-N is held
   or does not exist, rather than falling back to another slot.
@@ -122,22 +129,16 @@ fi
 # manifest_outside_checkout <args...> — the lease is recorded for the checkout of the working directory
 # (scripts/slot-pool.sh, lease_evict_lessee). A cargo command whose --manifest-path (before any `--`) lies in
 # another git tree, or in none, would build that tree in this checkout's slot and leave units the next real run
-# in the slot takes as fresh. Prints one line and returns 0 for the first such path; returns 1 otherwise.
+# in the slot takes as fresh. Prints one line and returns 0 for such a path; returns 1 otherwise.
 # A manifest whose directory does not exist, or a working directory outside git, is not checked.
 manifest_outside_checkout() {
-    local here there a p="" want=0 dir
-    here=$(git rev-parse --show-toplevel 2>/dev/null) || return 1
-    for a in "$@"; do
-        [ "$a" = -- ] && break
-        if [ "$want" = 1 ]; then p="$a"; want=0
-        elif [ "$a" = --manifest-path ]; then want=1; continue
-        elif [ "${a#--manifest-path=}" != "$a" ]; then p="${a#--manifest-path=}"
-        else continue; fi
-        dir=$(cd "$(dirname -- "$p")" 2>/dev/null && pwd -P) || continue
-        there=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null) || there="no git tree"
-        [ "$there" = "$here" ] || { printf '%s (%s) is not in %s' "$p" "$there" "$here"; return 0; }
-    done
-    return 1
+    local here there p dir
+    here=$(checkout_of .) || return 1
+    p=$(cargo_manifest_arg "$@") || return 1
+    dir=$(CDPATH='' cd -- "$(dirname -- "$p")" 2>/dev/null && pwd -P) || return 1
+    there=$(checkout_of "$dir") || there="no git tree"
+    [ "$there" != "$here" ] || return 1
+    printf '%s (%s) is not in %s' "$p" "$there" "$here"
 }
 if why=$(manifest_outside_checkout "$@"); then
     echo "with-slot.sh: --manifest-path $why; the slot is leased for the checkout of the working directory, so a scratch build would leave units there that the next real run takes as fresh. Run it from inside the scratch directory; nothing was run." >&2
@@ -162,4 +163,11 @@ lease_gate_target with-slot.sh "$slot" || exit 2
 echo "with-slot.sh: CARGO_TARGET_DIR=$CARGO_TARGET_DIR (leased until this command exits)" >&2
 relocate_tmp
 sccache_server_fix "$1"
+# cargo itself builds the checkout the lease was just made for. Any other command may run cargo in several checkouts.
+if [ "${1##*/}" != cargo ]; then
+    # The slot was free, so every run on record that kept the lease's lock has ended.
+    rm -rf -- "${SLOT_DIR%/*}/cargo-runs-${SLOT_DIR##*-}"
+    export CODESCOUT_SLOT_DIR="$SLOT_DIR"
+    PATH="$(CDPATH='' cd -- "$(dirname "${BASH_SOURCE[0]}")" && pwd)/slot-bin:$PATH"
+fi
 exec "$@"

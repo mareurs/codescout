@@ -52,6 +52,15 @@ if ! unshare -Urm true 2>/dev/null; then
     exec "$@"
 fi
 
+# Inside the namespaces every checkout is $BASE/src, so scripts/slot-bin/cargo cannot tell two of them apart there. The
+# slot changes hands here instead, at the real path, and the run is on record until this process ends (friction
+# 2026-12-28: a second checkout in one lease ran the first one's tests).
+if [ -n "${CODESCOUT_SLOT_DIR:-}" ] && [ "$CARGO_TARGET_DIR" -ef "$CODESCOUT_SLOT_DIR" ]; then
+    ( . "$(dirname "${BASH_SOURCE[0]}")/slot-pool.sh" && SLOT_DIR="$CODESCOUT_SLOT_DIR" \
+        && slot_cargo_enter in-canon-ns.sh build ) || exit 2
+fi
+unset CODESCOUT_SLOT_DIR
+
 export CODESCOUT_NS_BASE_DIR="$base" HOST_UID="$(id -u)" HOST_GID="$(id -g)"
 export SCCACHE_SERVER_PORT="${SCCACHE_SERVER_PORT:-$((20000 + RANDOM % 20000))}"
 # The marker tells scripts/slot-pool.sh that this slot builds at one constant path, so the incremental

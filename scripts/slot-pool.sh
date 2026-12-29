@@ -678,10 +678,15 @@ slot_evict_foreign_build_scripts() {
 # stamp (every slot that predates this) is treated as foreign once. The stamp is compared
 # whole, never as a prefix: a worktree nested under the stamped checkout is another lessee.
 #
-# LIMIT. The lessee is the git toplevel of the CWD of the leasing command, which is what
-# `with-slot.sh` and `gate.sh` build in the usual case. A command that builds another tree
-# (`--manifest-path ../other/Cargo.toml`, or a `cd` inside `bash -c`) is stamped as the CWD's
-# checkout, and the tree it built stays unprotected until the next lease from that CWD.
+# LIMIT. At the lease, the lessee is the git toplevel of the CWD of the leasing command. A cargo that the leased
+# command starts later, in another checkout or for another `--manifest-path`, goes through scripts/slot-bin/cargo and
+# slot_cargo_enter below, which call this again. Not seen: a cargo started by its absolute path or under a PATH that
+# the command rebuilt, one that a test or a build script starts, one that reaches the slot by `--target-dir` or in a
+# subdirectory of it, and one that is sent elsewhere by `-C`. `cargo run <arg> --manifest-path <path>`, where the path
+# is the program's own argument, stamps the wrong checkout. A tree outside git evicts nothing, and two workspaces in
+# one checkout with equal package names are one owner. A cargo in a PID namespace of its own evicts as any
+# other, but neither side can see whether the other one's pid still runs, so two checkouts at the same time are not
+# refused there. One lease per checkout stays the rule.
 #
 # COST. One lease that changes lessee reads the dep-info of every unit and removes the
 # workspace ones, with no per-unit `find` or fork: measured on a copy of a real slot, see
@@ -1615,16 +1620,106 @@ slot_drop_failed_rustc() {
     echo "$who: removed $info: it held a failed rustc call, which cargo would replay in every run" >&2
 }
 
+# checkout_of <dir> — print the git toplevel that <dir> lies in, or nothing outside git. An exported GIT_DIR or
+# GIT_WORK_TREE (a git hook, a script) would name one tree for every directory, and cargo does not read them.
+checkout_of() { env -u GIT_DIR -u GIT_WORK_TREE git -C "$1" rev-parse --show-toplevel 2>/dev/null; }
+
 # lease_evict_lessee <who> — call it holding a lease. The lessee is whichever checkout the command
 # will build, which is the cwd's, not the one this script lives in. Outside a git tree there is
 # none, and nothing is evicted.
 lease_evict_lessee() {
-    slot_evict_foreign_build_scripts "$1" "$SLOT_DIR" \
-        "$(git rev-parse --show-toplevel 2>/dev/null)" "${CARGO_HOME:-$HOME/.cargo}"
-    slot_evict_foreign_members "$1" "$SLOT_DIR" \
-        "$(git rev-parse --show-toplevel 2>/dev/null)" "${CARGO_HOME:-$HOME/.cargo}"
+    slot_evict_foreign_build_scripts "$1" "$SLOT_DIR" "$(checkout_of .)" "${CARGO_HOME:-$HOME/.cargo}"
+    slot_evict_foreign_members "$1" "$SLOT_DIR" "$(checkout_of .)" "${CARGO_HOME:-$HOME/.cargo}"
     slot_drop_pins "$1" "$SLOT_DIR"
     slot_drop_failed_rustc "$1" "$SLOT_DIR"
+}
+
+# cargo_manifest_arg <args...> — print the value of `--manifest-path`, in either form and before any `--`; returns 1
+# when there is none.
+cargo_manifest_arg() {
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --) return 1 ;;
+            --manifest-path) [ $# -ge 2 ] || return 1; printf '%s' "$2"; return 0 ;;
+            --manifest-path=*) printf '%s' "${1#--manifest-path=}"; return 0 ;;
+        esac
+        shift
+    done
+    return 1
+}
+
+# proc_started <pid> — print the start time of a running process; nothing for one that is gone or a zombie. With the
+# pid it names one process, and `exec` keeps both. Without /proc it prints nothing.
+proc_started() {
+    local line
+    { IFS= read -r line < "/proc/$1/stat"; } 2>/dev/null || return 0
+    set -- ${line##*) } # the fields after the command name: the state is the first, the start time the 20th
+    [ "$1" = Z ] || printf '%s' "${20}"
+}
+
+# cargo_builds <cargo args...> — false when the subcommand is one that writes no compiled unit, or there is none
+# (`cargo --version`). An unknown subcommand counts as a build.
+cargo_builds() {
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --color|--config|-C|-Z) shift ;; # cargo's global options with a separate value
+            +*|-*) ;;
+            fmt|metadata|locate-project|tree|fetch|update|generate-lockfile|version|help) return 1 ;;
+            *) return 0 ;;
+        esac
+        [ $# -eq 0 ] || shift
+    done
+    return 1
+}
+
+# slot_cargo_enter <who> <cargo args...> — call it in a leased slot (SLOT_DIR), from the process (or a subshell of the
+# process) that then `exec`s cargo with these arguments, or a command that runs it. When cargo builds another checkout
+# than the slot's owner on record, the slot changes hands as at a lease (lease_evict_lessee). The checkout is the git
+# toplevel of the manifest's directory, so a subdirectory is the same one, and nothing is evicted there.
+#
+# TWO CHECKOUTS AT THE SAME TIME cannot share a slot: cargo holds no lock while the tests run, so the second build
+# would replace the binary under the first run. While a cargo of another checkout still runs, this returns 2 and says
+# so. It does not wait, because that run may be a server the caller stops only after the second one. Each run is
+# recorded as `<pool>/cargo-runs-<N>/<pid>`: its start time, its checkout and its PID namespace. It is not a held
+# lock, which a daemon that the run leaves behind would keep. It is beside the slot, not in it, because `cargo clean`
+# removes the slot's directory, and the owner stamp with it: a run on record names the owner before the stamp does.
+slot_cargo_enter() {
+    local who="$1" dir=. runs="${SLOT_DIR%/*}/cargo-runs-${SLOT_DIR##*-}" here owner="" manifest fd run live="" start of ns in
+    shift
+    cargo_builds "$@" || return 0
+    if manifest=$(cargo_manifest_arg "$@"); then dir=$(dirname -- "$manifest"); fi
+    [ -d "$dir" ] || dir=. # cargo itself reports the bad path
+    here=$(checkout_of "$dir")
+    mkdir -p "$runs" && { exec {fd}> "$runs/lock"; } && flock "$fd" || {
+        echo "$who: cannot record this cargo run in $runs; it was not started" >&2
+        return 2
+    }
+    [ -r "$SLOT_DIR/.codescout-lessee" ] && IFS= read -r owner < "$SLOT_DIR/.codescout-lessee"
+    ns=$(readlink /proc/self/ns/pid 2>/dev/null)
+    for run in "$runs"/[0-9]*; do
+        [ -e "$run" ] || continue
+        start=""; of=""; in=""
+        { IFS= read -r start; IFS= read -r of; IFS= read -r in; } < "$run"
+        [ "$in" = "$ns" ] || continue # its pid names nothing here
+        if [ -n "$start" ] && [ "$(proc_started "${run##*/}")" = "$start" ]; then live="${run##*/}"; owner="$of"
+        else rm -f -- "$run"; fi
+    done
+    if [ "$owner" != "$here" ]; then
+        if [ -n "$live" ]; then
+            echo "$who: cargo (pid $live) still runs in this slot for ${owner:-a tree outside git}, so cargo for ${here:-a tree outside git} was not started: it would replace the binaries under that run. Run one after the other, or lease one slot per checkout" >&2
+            exec {fd}>&-
+            return 2
+        fi
+        ( CDPATH='' cd -- "$dir" && lease_evict_lessee "$who" )
+    elif [ -n "$live" ] && [ -n "$here" ] && [ ! -e "$SLOT_DIR/.codescout-lessee" ]; then
+        # A clean during that run took the stamp. The units are this checkout's, so nothing is evicted.
+        mkdir -p "$SLOT_DIR" && printf '%s\n' "$here" > "$SLOT_DIR/.codescout-lessee"
+    fi
+    printf '%s\n%s\n%s\n' "$(proc_started "$$")" "$here" "$ns" > "$runs/$$" || {
+        echo "$who: cannot record this cargo run in $runs; it was not started" >&2
+        return 2
+    }
+    exec {fd}>&-
 }
 
 # test_tmp_base — print the TMPDIR that this machine's git-ignored .cargo/config.local.toml gives cargo
