@@ -1207,8 +1207,7 @@ pub(super) async fn rewrite(
                     counted(text.trim().len(), "byte")
                 ));
             }
-            // A set that moved the status says so after the key, as `provenance` does; a `ref`
-            // value it read as a bare key is named on a line of its own.
+            // A set that moved the status says so after the key, as `provenance` does.
             if let Change::Set { .. } = &change {
                 let mut said = match size.take() {
                     Value::Object(sized) => sized,
@@ -1216,9 +1215,6 @@ pub(super) async fn rewrite(
                 };
                 if let Some(s) = answer["status"].as_str() {
                     said.insert("status".to_string(), json!(s));
-                }
-                if !answer["understood"].is_null() {
-                    said.insert("understood".to_string(), answer["understood"].clone());
                 }
                 if !said.is_empty() {
                     size = Value::Object(said);
@@ -1228,7 +1224,12 @@ pub(super) async fn rewrite(
                 change,
                 Change::Edit { .. } | Change::ReplaceBody { .. } | Change::Set { .. }
             ) {
-                for key_name in ["possible_conflicts", "peer_activity", "candidate_links"] {
+                for key_name in [
+                    "understood",
+                    "possible_conflicts",
+                    "peer_activity",
+                    "candidate_links",
+                ] {
                     if !answer[key_name].is_null() {
                         match &mut size {
                             Value::Object(map) => {

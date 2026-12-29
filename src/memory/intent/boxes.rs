@@ -155,6 +155,27 @@ pub(super) fn merge_distinct_keys(
     out
 }
 
+pub(super) fn append_understood(val: &mut Value, notes: &[String]) {
+    if notes.is_empty() {
+        return;
+    }
+    let mut combined: Vec<String> = val["understood"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(str::to_owned)
+        .collect();
+    for note in notes {
+        if !combined.contains(note) {
+            combined.push(note.clone());
+        }
+    }
+    if !combined.is_empty() {
+        val["understood"] = json!(combined);
+    }
+}
+
 fn local_taken_holder_session(root: &Path, entry_path: &Path) -> Option<String> {
     let raw = crate::librarian::read_door::for_project(root)
         .text(entry_path)
@@ -493,7 +514,17 @@ pub(crate) async fn file_entry_in(
         .strip_prefix("docs/boxes/")
         .unwrap_or(&bx.key);
     let overlay_ctx = door_overlay_ctx(door);
-    let (mut clashes, related) = near_entries(&bx, &kind, effective_status, entry, ctx);
+    let (resolved_distinct, distinct_understood) =
+        crate::librarian::kg::hydrate::resolve_distinct_from_targets(
+            door.root(),
+            ctx.distinct_from,
+            Some(&overlay_ctx),
+        )?;
+    let eff_ctx = AddContext {
+        distinct_from: &resolved_distinct,
+        ..*ctx
+    };
+    let (mut clashes, related) = near_entries(&bx, &kind, effective_status, entry, &eff_ctx);
     for c in crate::librarian::kg::hydrate::check_judged_anchor_clashes_with_overlay(
         door.root(),
         box_addr,
@@ -501,10 +532,10 @@ pub(crate) async fn file_entry_in(
         None,
         &kind,
         effective_status,
-        ctx.anchors,
+        eff_ctx.anchors,
         entry.body,
-        ctx.distinct_from,
-        ctx.replaces,
+        eff_ctx.distinct_from,
+        eff_ctx.replaces,
         Some(&overlay_ctx),
     ) {
         if !clashes.iter().any(|m| m.key == c.key) {
@@ -567,11 +598,11 @@ pub(crate) async fn file_entry_in(
         let (reason, hint) = witness.to_reason_and_hint();
         return Err(refuse(reason, hint));
     }
-    let spliced_distinct = if !ctx.distinct_from.is_empty() {
+    let spliced_distinct = if !eff_ctx.distinct_from.is_empty() {
         let s = crate::librarian::kg::hydrate::splice_distinct_from_relations(
             door.root(),
             entry.body,
-            ctx.distinct_from,
+            eff_ctx.distinct_from,
             Some(&overlay_ctx),
         );
         if bx.entry_cap.is_none_or(|cap| {
@@ -626,6 +657,7 @@ pub(crate) async fn file_entry_in(
     if !related.is_empty() {
         created["related"] = json!(related);
     }
+    append_understood(&mut created, &distinct_understood);
     let abs = created_path(door.root(), &created);
     let created_rel = Path::new(&abs)
         .strip_prefix(door.root())
@@ -635,7 +667,7 @@ pub(crate) async fn file_entry_in(
         .as_str()
         .map(str::to_owned)
         .unwrap_or_else(|| entry_key_of(&abs));
-    let mut exclude_keys: std::collections::BTreeSet<String> = ctx
+    let mut exclude_keys: std::collections::BTreeSet<String> = eff_ctx
         .distinct_from
         .iter()
         .map(|s| {
@@ -692,7 +724,7 @@ pub(crate) async fn file_entry_in(
             bx.schema.relations.keys().cloned().collect();
         let conflicts = extract_conflicts_with_keys(effective_entry.body, &custom_rels);
         let merged_distinct =
-            merge_distinct_keys(effective_entry.body, &custom_rels, ctx.distinct_from);
+            merge_distinct_keys(effective_entry.body, &custom_rels, eff_ctx.distinct_from);
         let _ = crate::librarian::kg::overlay::upsert_decision(
             door.root(),
             &crate::librarian::kg::overlay::UpsertDecision {
@@ -2021,7 +2053,13 @@ pub(crate) async fn box_rewrite_with_distinct(
     let entry_kind = entry.kind.clone();
     let entry_status = entry.status.clone();
     let entry_anchors = entry.anchor_targets.clone();
-    let distinct_owned: Vec<String> = distinct_from.to_vec();
+    let overlay_for_closure = door_overlay_ctx(door);
+    let (distinct_owned, distinct_understood) =
+        crate::librarian::kg::hydrate::resolve_distinct_from_targets(
+            &root,
+            distinct_from,
+            Some(&overlay_for_closure),
+        )?;
     let is_live = entry.live;
     let can_supersede_in_box = bx.entry_kinds.iter().any(|k| k == "decision")
         && bx.statuses.get("superseded").map(String::as_str) == Some("terminal");
@@ -2033,7 +2071,6 @@ pub(crate) async fn box_rewrite_with_distinct(
     let entry_kind_for_closure = entry_kind.clone();
     let entry_anchors_for_closure = entry_anchors.clone();
     let distinct_for_closure = distinct_owned.clone();
-    let overlay_for_closure = door_overlay_ctx(door);
     let mut final_body = String::new();
     let bytes = rewrite(door, &bx, &entry, None, |body| {
         let mut next = change(body)?;
@@ -2105,6 +2142,7 @@ pub(crate) async fn box_rewrite_with_distinct(
     })
     .await?;
     let mut out = written(&bx, &entry, Some(bytes));
+    append_understood(&mut out, &distinct_understood);
     let overlay_ctx = door_overlay_ctx(door);
     if is_live {
         let entry_rel = Path::new(&entry.path)
@@ -2305,6 +2343,13 @@ pub(crate) async fn box_set_with_tags_relations_distinct_and_force(
     }
 
     let overlay_ctx = door_overlay_ctx(door);
+    let (resolved_distinct, distinct_understood) =
+        crate::librarian::kg::hydrate::resolve_distinct_from_targets(
+            door.root(),
+            distinct_from,
+            Some(&overlay_ctx),
+        )?;
+    let distinct_from = resolved_distinct.as_slice();
     // The body as it was and as this write leaves it, when the call touches the body.
     let mut rewritten: Option<(String, String)> = None;
     let wants_rel_edit = relations.is_some_and(|r| !r.adds.is_empty() || !r.removes.is_empty())
@@ -2526,6 +2571,11 @@ pub(crate) async fn box_set_with_tags_relations_distinct_and_force(
             if !all_understood.contains(note) {
                 all_understood.push(note.clone());
             }
+        }
+    }
+    for note in &distinct_understood {
+        if !all_understood.contains(note) {
+            all_understood.push(note.clone());
         }
     }
     if !all_understood.is_empty() {

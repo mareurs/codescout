@@ -11142,4 +11142,119 @@ mod tests {
         );
         assert!(door_alias.calls().is_empty());
     }
+
+    #[tokio::test]
+    async fn add_relates_to_accepts_address_qualified_key_and_gives_actionable_remedy_for_invalid_targets(
+    ) {
+        let r = Repo::new();
+        r.write(
+            "docs/boxes/k/k/readme.md",
+            "---\nkind: collection\ntitle: Bugs\nlifetime: ledger\nentry_kinds: [bug]\n\
+             statuses: {open: open, fixed: terminal}\ninitial_status: open\n---\nBugs.\n",
+        );
+        r.write(
+            "docs/boxes/quality/frictions/readme.md",
+            "---\nkind: collection\ntitle: Frictions\nlifetime: ledger\nentry_kinds: [friction]\n\
+             statuses: {inbox: open, done: terminal}\ninitial_status: inbox\n---\nFrictions.\n",
+        );
+        r.write(
+            "docs/boxes/quality/frictions/2026-12-26-sample-friction.md",
+            "---\nkind: entry\nentry_kind: friction\ntitle: Sample friction\nstatus: inbox\n\
+             status_since: 2026-12-26\ncreated: 2026-12-26\n---\nFriction detail.\n",
+        );
+        let door = FakeDoor::new(&r);
+
+        // 1. Valid `<box>/<collection>/<key>` on `--relates-to` succeeds, splices bare `[[key]]`,
+        //    and prints an `understood:` line teaching the bare key.
+        let (ok, _) = add_through(
+            &door,
+            &[
+                "--title",
+                "Linked bug",
+                "--kind",
+                "bug",
+                "--relates-to",
+                "quality/frictions/2026-12-26-sample-friction",
+                "--text",
+                "body",
+                "-",
+            ],
+            "Detail.\n",
+            false,
+        )
+        .await;
+        assert_eq!(ok.code, 0, "{ok:?}");
+        assert!(
+            ok.stdout.contains(
+                "understood: relates_to: quality/frictions/2026-12-26-sample-friction read as 2026-12-26-sample-friction"
+            ),
+            "{}",
+            ok.stdout
+        );
+        let key = ok.stdout.lines().next().unwrap();
+        let written =
+            std::fs::read_to_string(r.path().join(format!("docs/boxes/k/k/{key}.md"))).unwrap();
+        assert!(
+            written.contains("**Relates to:** [[2026-12-26-sample-friction]]"),
+            "{written}"
+        );
+
+        // 2. `--rel relates_to=<box>/<collection>/<key>` works identically to `--relates-to`.
+        let (ok_rel, _) = add_through(
+            &door,
+            &[
+                "--title",
+                "Linked bug via rel",
+                "--kind",
+                "bug",
+                "--rel",
+                "relates_to=quality/frictions/2026-12-26-sample-friction",
+                "--text",
+                "body",
+                "-",
+            ],
+            "Detail.\n",
+            false,
+        )
+        .await;
+        assert_eq!(ok_rel.code, 0, "{ok_rel:?}");
+        assert!(
+            ok_rel.stdout.contains(
+                "understood: relates_to: quality/frictions/2026-12-26-sample-friction read as 2026-12-26-sample-friction"
+            ),
+            "{}",
+            ok_rel.stdout
+        );
+
+        // 3. Wrong box prefix refuses honestly and tells the agent to drop the address prefix
+        //    and names the actual collection (`quality/frictions`), not the wrong prefix.
+        let (wrong_box, _) = add_through(
+            &door,
+            &[
+                "--title",
+                "Wrong box bug",
+                "--kind",
+                "bug",
+                "--relates-to",
+                "k/k/2026-12-26-sample-friction",
+                "--text",
+                "body",
+                "-",
+            ],
+            "Detail.\n",
+            false,
+        )
+        .await;
+        assert_eq!(wrong_box.code, 2, "{wrong_box:?}");
+        assert!(
+            wrong_box.stdout.contains("[graph.broken_relation_target]")
+                && wrong_box.stdout.contains("drop")
+                && wrong_box.stdout.contains("2026-12-26-sample-friction")
+                && wrong_box
+                    .stdout
+                    .contains("codescout box quality/frictions list"),
+            "{}",
+            wrong_box.stdout
+        );
+    }
 }
