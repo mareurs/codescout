@@ -21415,4 +21415,91 @@ fn box_reaffirm_with_address_qualified_distinct_from_clears_cross_box_anchor_cla
         law_final.contains(&format!("**Relates to:** [[{rule_key}]]")),
         "second reaffirm must persist explicit distinct_from link:\n{law_final}"
     );
+    commit_if_dirty(&fx);
+
+    // 8. CLI `edit --unrel` reading from disk: removes a stale bare link via qualified address
+    //    even after the target entry has been deleted from disk!
+    let doomed_add = boxed_stdin_slice2(
+        &fx,
+        &[
+            "--json",
+            "knowledge/laws",
+            "add",
+            "--kind",
+            "law",
+            "--title",
+            "Temporary law to delete",
+            "--text",
+            "body",
+            "-",
+        ],
+        "Temporary.\n",
+    );
+    assert_eq!(
+        doomed_add.status.code(),
+        Some(0),
+        "{}",
+        text(&doomed_add.stdout)
+    );
+    let doomed_j: serde_json::Value = serde_json::from_slice(&doomed_add.stdout).unwrap();
+    let doomed_key = doomed_j["key"].as_str().unwrap().to_owned();
+    let doomed_path = root.join(doomed_j["path"].as_str().unwrap());
+    commit_if_dirty(&fx);
+
+    // Link `law_key` -> `knowledge/laws/<doomed_key>` via `edit --relates-to`.
+    let link_doomed = boxed(
+        &fx,
+        &[
+            "knowledge/laws",
+            "edit",
+            &law_key,
+            "--relates-to",
+            &format!("knowledge/laws/{doomed_key}"),
+        ],
+    );
+    assert_eq!(
+        link_doomed.status.code(),
+        Some(0),
+        "{}",
+        text(&link_doomed.stdout)
+    );
+    assert!(
+        std::fs::read_to_string(&law_path)
+            .unwrap()
+            .contains(&format!("**Relates to:** [[{doomed_key}]]")),
+        "linked target must be written on disk"
+    );
+
+    // Delete the target file so `doomed_key` is gone, then remove the stale link using qualified
+    // `--unrel relates_to=knowledge/laws/<doomed_key>` reading `law_key` from disk.
+    std::fs::remove_file(&doomed_path).unwrap();
+    commit_if_dirty(&fx);
+    let unrel_gone = boxed(
+        &fx,
+        &[
+            "knowledge/laws",
+            "edit",
+            &law_key,
+            "--unrel",
+            &format!("relates_to=knowledge/laws/{doomed_key}"),
+        ],
+    );
+    let unrel_txt = text(&unrel_gone.stdout);
+    assert_eq!(
+        unrel_gone.status.code(),
+        Some(0),
+        "edit --unrel of deleted target by qualified address must succeed: {unrel_txt}"
+    );
+    assert!(
+        unrel_txt.contains(&format!(
+            "understood: relates_to: knowledge/laws/{doomed_key} read as {doomed_key}"
+        )),
+        "{unrel_txt}"
+    );
+    assert!(
+        !std::fs::read_to_string(&law_path)
+            .unwrap()
+            .contains(&format!("[[{doomed_key}]]")),
+        "stale link to deleted target must be removed from disk"
+    );
 }

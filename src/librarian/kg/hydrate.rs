@@ -1659,6 +1659,26 @@ enum QualifiedTarget {
     },
 }
 
+fn shared_stem_locations(kg: &KgInput, key_str: &str) -> Vec<String> {
+    kg.docs
+        .iter()
+        .filter(|d| {
+            !d.has_key
+                && key_of(&d.rel_path)
+                    .ok()
+                    .is_some_and(|k| k.as_str() == key_str)
+        })
+        .map(|d| match &d.collection {
+            Some(coll) => format!("`{coll}` ({})", d.rel_path),
+            None => d.rel_path.clone(),
+        })
+        .collect()
+}
+
+fn collection_matches_prefix(collection: &str, prefix: &str) -> bool {
+    collection == prefix || collection.ends_with(&format!("/{prefix}"))
+}
+
 fn resolve_qualified_target(
     root: &Path,
     kg: &KgInput,
@@ -1681,6 +1701,16 @@ fn resolve_qualified_target(
         _ => return QualifiedTarget::NotAddressQualified,
     };
 
+    // Check local shared-stem collisions BEFORE sibling-worktree overlay lookup so an active
+    // sibling decision cannot hide local stem ambiguity.
+    let shared_locations = shared_stem_locations(kg, &key_str);
+    if !shared_locations.is_empty() {
+        return QualifiedTarget::AmbiguousKey {
+            key: key_str,
+            locations: shared_locations,
+        };
+    }
+
     let actual_collection = kg
         .docs
         .iter()
@@ -1692,29 +1722,6 @@ fn resolve_qualified_target(
                 .find(|s| s.entry_key == key_str)
                 .map(|s| s.box_key.clone())
         });
-
-    if actual_collection.is_none() {
-        let shared_locations: Vec<String> = kg
-            .docs
-            .iter()
-            .filter(|d| {
-                !d.has_key
-                    && key_of(&d.rel_path)
-                        .ok()
-                        .is_some_and(|k| k.as_str() == key_str)
-            })
-            .map(|d| match &d.collection {
-                Some(coll) => format!("`{coll}` ({})", d.rel_path),
-                None => d.rel_path.clone(),
-            })
-            .collect();
-        if !shared_locations.is_empty() {
-            return QualifiedTarget::AmbiguousKey {
-                key: key_str,
-                locations: shared_locations,
-            };
-        }
-    }
 
     let mut known_collections: BTreeSet<String> = collection_addresses(root)
         .into_iter()
@@ -1729,42 +1736,6 @@ fn resolve_qualified_target(
         known_collections.insert(s.box_key.clone());
     }
 
-    let matched_collection = if multi_slash {
-        known_collections
-            .contains(prefix)
-            .then(|| prefix.to_owned())
-    } else {
-        crate::librarian::lifecycle::collection::resolve(root, prefix)
-            .ok()
-            .map(|a| a.to_string())
-            .or_else(|| {
-                let hits: BTreeSet<&String> = known_collections
-                    .iter()
-                    .filter(|c| c.rsplit('/').next() == Some(prefix))
-                    .collect();
-                (hits.len() == 1).then(|| (*hits.iter().next().unwrap()).clone())
-            })
-    };
-
-    if let Some(resolved_coll) = matched_collection {
-        return match actual_collection {
-            Some(actual) if actual == resolved_coll => QualifiedTarget::Resolved {
-                normalized: tail.to_owned(),
-            },
-            Some(actual) => QualifiedTarget::WrongCollection {
-                given_prefix: prefix.to_owned(),
-                key: key_str,
-                bare_target: tail.to_owned(),
-                actual_collection: actual,
-            },
-            None => QualifiedTarget::MissingInCollection {
-                given_prefix: resolved_coll,
-                key: key_str,
-                bare_target: tail.to_owned(),
-            },
-        };
-    }
-
     let is_address_shaped = if multi_slash {
         matches!(
             crate::librarian::lifecycle::address::parse_target(prefix),
@@ -1773,8 +1744,18 @@ fn resolve_qualified_target(
     } else {
         Key::parse(prefix).is_ok()
     };
+
     if let Some(actual) = actual_collection {
-        if is_address_shaped {
+        if collection_matches_prefix(&actual, prefix) {
+            return QualifiedTarget::Resolved {
+                normalized: tail.to_owned(),
+            };
+        }
+        if known_collections
+            .iter()
+            .any(|c| collection_matches_prefix(c, prefix))
+            || is_address_shaped
+        {
             return QualifiedTarget::WrongCollection {
                 given_prefix: prefix.to_owned(),
                 key: key_str,
@@ -1782,6 +1763,26 @@ fn resolve_qualified_target(
                 actual_collection: actual,
             };
         }
+        return QualifiedTarget::NotAddressQualified;
+    }
+
+    let suffix_matches: Vec<&String> = known_collections
+        .iter()
+        .filter(|c| collection_matches_prefix(c, prefix))
+        .collect();
+    if let [only] = suffix_matches.as_slice() {
+        return QualifiedTarget::MissingInCollection {
+            given_prefix: (*only).clone(),
+            key: key_str,
+            bare_target: tail.to_owned(),
+        };
+    }
+    if suffix_matches.len() > 1 {
+        return QualifiedTarget::MissingInCollection {
+            given_prefix: prefix.to_owned(),
+            key: key_str,
+            bare_target: tail.to_owned(),
+        };
     }
     if is_address_shaped {
         QualifiedTarget::UnknownCollection {
@@ -2451,8 +2452,9 @@ pub fn validate_and_prepare_relations_on_edit(
             && !inner.chars().any(char::is_whitespace)
             && !inner.contains(['[', ']']))
         .then(|| format!("[[{inner}]]"));
-        let form = if let Some(lit) =
-            literal_form.filter(|f| body_holds_literal_relation(existing_body, &labels, f))
+        let form = if let Some(lit) = literal_form
+            .as_ref()
+            .filter(|f| body_holds_literal_relation(existing_body, &labels, f))
         {
             if had_brackets {
                 let note = format!("{}: {trimmed} read as {inner}", resolved.target_rel);
@@ -2460,16 +2462,17 @@ pub fn validate_and_prepare_relations_on_edit(
                     prepared.understood.push(note);
                 }
             }
-            lit
+            lit.clone()
         } else {
-            let (_, form) = resolve_relation_target(
+            let mut unrel_notes = Vec::new();
+            let (_, resolved_form) = resolve_relation_target(
                 root,
                 &kg,
                 &siblings,
                 box_address,
                 raw_target,
                 &resolved.target_rel,
-                &mut prepared.understood,
+                &mut unrel_notes,
                 true,
             )
             .map_err(|err| {
@@ -2484,7 +2487,37 @@ pub fn validate_and_prepare_relations_on_edit(
                     format!("codescout box {box_address} show {entry_key} --full"),
                 ))
             })?;
-            form
+            // If `--unrel` passed a multi-slash `<box>/<collection>/<tail>` whose target entry
+            // was deleted, moved, or became ambiguous (so `resolve_relation_target` fell through
+            // to the literal form), check whether the body holds `[[<tail>]]` literally and
+            // remove that stale bare link with an `understood:` note.
+            let tail_fallback = (literal_form.as_deref() == Some(resolved_form.as_str()))
+                .then(|| inner.rsplit_once('/'))
+                .flatten()
+                .filter(|(prefix, tail)| {
+                    prefix.contains('/')
+                        && !tail.is_empty()
+                        && !tail.chars().any(char::is_whitespace)
+                        && !tail.contains(['[', ']'])
+                })
+                .and_then(|(_, tail)| {
+                    let tf = format!("[[{tail}]]");
+                    body_holds_literal_relation(existing_body, &labels, &tf).then_some((tail, tf))
+                });
+            if let Some((tail, tf)) = tail_fallback {
+                let note = format!("{}: {trimmed} read as {tail}", resolved.target_rel);
+                if !prepared.understood.contains(&note) {
+                    prepared.understood.push(note);
+                }
+                tf
+            } else {
+                for note in unrel_notes {
+                    if !prepared.understood.contains(&note) {
+                        prepared.understood.push(note);
+                    }
+                }
+                resolved_form
+            }
         };
         prepared.removes.push((labels, form));
     }
@@ -2639,6 +2672,26 @@ fn check_simulated_kg(
             Reference::File { repo, key } | Reference::Entry { repo, key, .. } => {
                 let is_foreign = repo.as_ref().is_some_and(|r| own_repo.as_ref() != Some(r));
                 if !is_foreign && key.as_str() != sim_key && !valid_keys.contains(key.as_str()) {
+                    let shared_locations = shared_stem_locations(kg, key.as_str());
+                    if !shared_locations.is_empty() {
+                        return Err(Box::new(FailureWitness::new(
+                            "graph.broken_relation_target",
+                            display_subject.to_owned(),
+                            vec![
+                                display_subject.to_owned(),
+                                format!("{written_rel} -> {bare}"),
+                            ],
+                            format!(
+                                "unique document key for `{written_rel}` (`{}` is shared by multiple documents: {})",
+                                key.as_str(),
+                                shared_locations.join(", ")
+                            ),
+                            format!(
+                                "rename one of the files sharing key `{}` so its key is unique, then link the bare key",
+                                key.as_str()
+                            ),
+                        )));
+                    }
                     return Err(Box::new(FailureWitness::new(
                         "graph.broken_relation_target",
                         display_subject.to_owned(),
@@ -3843,6 +3896,121 @@ mod tests {
                 "relates_to: w/refs/archived-ref read as archived-ref".to_owned(),
                 "depends_on: harness/evals/cm/nested-item read as nested-item".to_owned(),
             ]
+        );
+
+        // 6. `--unrel` with a qualified address for a DELETED/gone target (`w/refs/gone` and
+        //    `[[w/refs/gone:F-1]]`) removes the stale bare `[[gone]]` / `[[gone:F-1]]` from body!
+        let stale_body =
+            "Body.\n\n## Relations\n\n**Relates to:** [[gone]]\n\n**Depends on:** [[gone:F-1]]\n";
+        let prep_gone = validate_and_prepare_relations_on_edit(
+            &wt_root,
+            "w/tasks",
+            &schema,
+            "entry-b",
+            "docs/boxes/w/tasks/entry-b.md",
+            "task",
+            "open",
+            "open",
+            None,
+            &[],
+            &[
+                ("relates_to".to_owned(), "w/refs/gone".to_owned()),
+                ("depends_on".to_owned(), "[[w/refs/gone:F-1]]".to_owned()),
+            ],
+            None,
+            Some(stale_body),
+        )
+        .expect("unrel of deleted target by qualified address must succeed");
+        assert_eq!(
+            prep_gone.understood,
+            vec![
+                "relates_to: w/refs/gone read as gone".to_owned(),
+                "depends_on: [[w/refs/gone:F-1]] read as gone:F-1".to_owned(),
+            ]
+        );
+        let after_gone = apply_relation_edits_to_body(stale_body, &prep_gone).unwrap();
+        assert!(
+            !after_gone.contains("[[gone]]") && !after_gone.contains("[[gone:F-1]]"),
+            "stale bare links must be removed:\n{after_gone}"
+        );
+
+        // 7. Bare `--relates-to shared-dup` refuses honestly as shared/ambiguous (naming colliding
+        //    locations) instead of claiming no document has this key.
+        let bare_dup = validate_and_apply_relations_on_add(
+            &wt_root,
+            "w/tasks",
+            &schema,
+            "Bare dup",
+            "task",
+            "open",
+            "Body.\n",
+            &[("relates_to".to_owned(), "shared-dup".to_owned())],
+            None,
+        )
+        .expect_err("bare shared-stem target must refuse as ambiguous");
+        assert!(
+            bare_dup.expected.contains("shared by multiple documents")
+                && bare_dup.expected.contains("w/refs")
+                && bare_dup.expected.contains("w/tasks")
+                && !bare_dup.expected.contains("no document or entry"),
+            "bare shared-stem must not report missing entry: {bare_dup:?}"
+        );
+
+        // 8. Partial nested collection suffix (`evals/cm/nested-item`) resolves cleanly, and
+        //    `evals/cm/no-such-key` reports `MissingInCollection` (naming `harness/evals/cm`),
+        //    not `UnknownCollection`!
+        let (suffix_body, suffix_notes) = validate_and_apply_relations_on_add(
+            &wt_root,
+            "w/tasks",
+            &schema,
+            "Suffix link",
+            "task",
+            "open",
+            "Body.\n",
+            &[("relates_to".to_owned(), "evals/cm/nested-item".to_owned())],
+            None,
+        )
+        .expect("partial collection suffix evals/cm/nested-item must resolve");
+        assert!(
+            suffix_body.contains("**Relates to:** [[nested-item]]"),
+            "{suffix_body}"
+        );
+        assert_eq!(
+            suffix_notes,
+            vec!["relates_to: evals/cm/nested-item read as nested-item".to_owned()]
+        );
+        let suffix_missing = validate_and_apply_relations_on_add(
+            &wt_root,
+            "w/tasks",
+            &schema,
+            "Suffix missing",
+            "task",
+            "open",
+            "Body.\n",
+            &[("relates_to".to_owned(), "evals/cm/no-such-key".to_owned())],
+            None,
+        )
+        .expect_err("missing key under partial collection suffix must refuse");
+        assert!(
+            suffix_missing.expected.contains("no entry in `harness/evals/cm`")
+                && suffix_missing
+                    .remedy
+                    .contains("codescout box harness/evals/cm list")
+                && !suffix_missing.expected.contains("no collection"),
+            "partial suffix missing key must report MissingInCollection, not UnknownCollection: {suffix_missing:?}"
+        );
+
+        // 9. One-slash `--distinct-from refs/ref-1` resolves cleanly even when TWO boxes have a
+        //    `refs` collection, because `ref-1` uniquely lives in `w/refs`!
+        std::fs::create_dir_all(wt_root.join("docs/boxes/other/refs")).unwrap();
+        std::fs::write(wt_root.join("docs/boxes/other/refs/readme.md"), refs_readme).unwrap();
+        let (dup_leaf_df, dup_leaf_notes) =
+            resolve_distinct_from_targets(&wt_root, &["refs/ref-1".to_owned()], None)
+                .expect("refs/ref-1 must resolve when ref-1 uniquely lives in w/refs");
+        assert_eq!(dup_leaf_df, vec!["ref-1"]);
+        assert_eq!(
+            dup_leaf_notes,
+            vec!["distinct_from: refs/ref-1 read as ref-1".to_owned()]
         );
     }
 }
