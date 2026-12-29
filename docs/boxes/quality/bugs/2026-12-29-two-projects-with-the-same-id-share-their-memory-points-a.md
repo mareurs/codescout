@@ -22,4 +22,4 @@ anchors:
 
 **Today:** the hint and the manual say to read the `refreshed` list of `--dry-run` first.
 
-**A fix would be:** a key that is unique for each checkout, with a migration of the stored points. The code index had the same defect and is fixed: `2026-12-01-the-code-index-is-keyed-on-project-name-alone...`.
+**Proposed fix (not decided, not built):** [[knowledge/adr/2026-12-29-one-name-has-one-owner-directory-memory-points-follow-the]]: memories follow the owner record of the code index; no stored point moves. It replaces the first idea here, a unique key for each checkout, which would lose remembered facts when a directory moves. The code index had the same defect and is fixed: `2026-12-01-the-code-index-is-keyed-on-project-name-alone...`.
