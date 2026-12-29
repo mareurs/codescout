@@ -17,3 +17,10 @@ tool: run_command
 **Cause, read in the code 2026-12-29 (7d5635f57):** `src/tools/core/types.rs`, the `overflowing:` field of `PostCtx`: it is true when the reply holds a string `output_id`. A background start sets `output_id` to `@bg_…` (`src/tools/run_command/inner.rs:507`), so it passes for an overflow.
 
 **Fix:** a handle that starts with `@bg_` is not an overflow. Test: a background start on a fresh ledger ships no `progressive-disclosure` section, and the next real overflow does.
+
+## Now
+
+Fixed on `experiments` in merge `6ed2b1e03` (`tree-depth-and-bg-overflow`, commits `6cf06cffb`, `317bcbd8c`):
+- `PostCtx::overflowing` (`src/tools/core/types.rs`) and `LibrarianAdapter::relevant_guide_topic` (`src/tools/librarian_adapter.rs`) no longer treat `@bg_` handles as overflow, so a background start on a fresh ledger ships no `progressive-disclosure` guide section while the next real overflow (`@cmd_`/`@tool_`/`@file_`) still does.
+- Also fixed `src/usage/mod.rs` (`overflowed = 0` for `@bg_` starts while preserving `emitted_output_id`) and `scripts/measure_buffer_misuse.py` (NULL-safe exclusion of `@bg_` rows for cross-build comparability; `12` Python tests green).
+- Pending: live verification on an installed release binary to close `fixed-verified`.

@@ -17,3 +17,10 @@ tool: tree
 **Now (2026-12-29, installed 6bff2da3e):** `tree(path="docs/boxes", depth=2)` answers `'depth' is not a parameter of tree — not applied.` and lists one level, so it costs a second call. `symbols` calls the same thing `depth`.
 
 **Fix:** `param_aliases` of `src/tools/tree.rs` maps `depth` to `max_depth`. A client that checks the schema before it sends (Code Mode) still refuses the name; declaring `depth` there instead would help it too.
+
+## Now
+
+Fixed on `experiments` in merge `6ed2b1e03` (`tree-depth-and-bg-overflow`, commits `6cf06cffb`, `317bcbd8c`):
+- Added `("depth", "max_depth")` to `Tree::param_aliases()` in `src/tools/tree.rs` (plus `EXPECTED_ALIAS_PAIR_COUNTS_BY_TOOL` / `EXPECTED_ALIAS_PAIRS` in `src/server.rs`), so `tree(depth=2)` lists 2 levels deep with an alias correction note and `depth` + `max_depth` obeys ADR Ruling 6 (`max_depth` wins with note).
+- Verified with `552` lib tests, `clippy --lib --tests -D warnings`, `--no-default-features`, and 2 Opus review passes.
+- Pending: live verification on an installed release binary to close `fixed-verified`.
