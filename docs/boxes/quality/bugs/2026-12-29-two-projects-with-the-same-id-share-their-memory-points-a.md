@@ -22,4 +22,4 @@ anchors:
 
 **Today:** the hint and the manual say to read the `refreshed` list of `--dry-run` first.
 
-**Proposed fix (not decided, not built):** [[knowledge/adr/2026-12-29-one-name-has-one-owner-directory-memory-points-follow-the]]: memories follow the owner record of the code index; no stored point moves. It replaces the first idea here, a unique key for each checkout, which would lose remembered facts when a directory moves. The code index had the same defect and is fixed: `2026-12-01-the-code-index-is-keyed-on-project-name-alone...`.
+**Fix in work (not merged on 2026-12-29):** the branch `memory-key-isolation`: the owner keeps the name, and a second directory gets `name~<hash of its path>`. Chosen over a refusal, see [[knowledge/adr/2026-12-29-one-name-has-one-owner-directory-memory-points-follow-the]]. Conditions: an independent review before the merge, and no copy of the `preferences` bucket. The code index had the same defect and is fixed: `2026-12-01-the-code-index-is-keyed-on-project-name-alone...`.

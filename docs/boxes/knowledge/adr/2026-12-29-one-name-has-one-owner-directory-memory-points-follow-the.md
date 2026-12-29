@@ -1,13 +1,14 @@
 ---
 kind: entry
-status: proposed
+status: dropped
 title: 'One name has one owner directory: memory points follow the owner record of the code index'
+closed: 2026-12-29
 confidence: med
 created: 2026-12-29
 entry_kind: proposal
 log:
 - '2026-12-29 proposed created codescout:11524cc6-514a-433f-9da3-1e332885a596'
-revisit_when: ruling on proposal
+- '2026-12-29 proposed -> dropped codescout:11524cc6-514a-433f-9da3-1e332885a596'
 status_since: 2026-12-29
 ---
 
@@ -66,3 +67,7 @@ status_since: 2026-12-29
 **Revisit-when:** refusals for member names become frequent (then the member key, for code and memories in one move), a project with facts must be renamed (then a command that moves points by name), or one Qdrant serves several machines.
 
 **Evidence:** `src/memory/checkout.rs` `checkout_keys`; `src/retrieval/memory_payload.rs` `point_id_for`; `src/agent/mod.rs` `checkout_keys_and_dir`; `src/retrieval/index_owner.rs` `claim`, `other_owner`; `src/retrieval/sync.rs` `sync_project`. Nothing is built.
+
+## Closed
+
+Not chosen, 2026-12-29. The choice is the split key: the owner keeps the name and a second directory gets `name~<hash of its path>`, built on the branch `memory-key-isolation`. Reason: 13 names on the measured machine belong to unrelated directories, most of them common member names, so a refusal would ask for a rename often. Two conditions: an independent review before the merge, and the migration does not copy the `preferences` bucket. The measurements above stay valid; the decision entry comes with the code.
