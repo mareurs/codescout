@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# The `cargo` that a command leased by scripts/with-slot.sh finds first on PATH (never installed, never run by hand).
+#
+# WHY. A slot belongs to one checkout at a time (slot_evict_foreign_members, scripts/slot-pool.sh). The lease settles
+# that for the directory it starts in, but `with-slot.sh bash -c 'cd A && cargo test; cd B && cargo test'` changes the
+# checkout afterwards, and cargo then ran A's test binary for B and printed a green verdict (friction 2026-12-28). Only
+# a look before cargo starts can see it: cargo calls the stale unit fresh, so it starts no rustc and no RUSTC_WRAPPER.
+#
+# It makes the slot this cargo's own (slot_cargo_enter) and then `exec`s the real cargo with this directory taken off
+# PATH, so cargo, its build scripts and the tests see the caller's environment, and a cargo they start is not looked at.
+# A cargo that builds outside the slot (another CARGO_TARGET_DIR) goes straight through. The variables here carry a
+# prefix and the pool script is read in a subshell, because an assignment would change an exported one of the caller.
+set -u
+_slotbin="$(CDPATH='' cd -- "$(dirname "${BASH_SOURCE[0]}")" && pwd)" || exit 2
+if [ -n "${CODESCOUT_SLOT_DIR:-}" ] && [ "${CARGO_TARGET_DIR:-}" -ef "$CODESCOUT_SLOT_DIR" ]; then
+    ( . "$_slotbin/../slot-pool.sh" && SLOT_DIR="$CODESCOUT_SLOT_DIR" && slot_cargo_enter with-slot.sh "$@" ) || exit 2
+fi
+unset CODESCOUT_SLOT_DIR
+_slotbin_path=":$PATH:"
+while [ "${_slotbin_path/":$_slotbin:"/:}" != "$_slotbin_path" ]; do
+    _slotbin_path="${_slotbin_path/":$_slotbin:"/:}"
+done
+_slotbin_path="${_slotbin_path#:}"; PATH="${_slotbin_path%:}"
+# The same directory under another spelling would start this file again, for ever.
+_slotbin_cargo="$(command -v cargo)" && ! [ "$_slotbin_cargo" -ef "$_slotbin/cargo" ] || {
+    echo "with-slot.sh: no cargo on PATH behind $_slotbin" >&2
+    exit 127
+}
+exec "$_slotbin_cargo" "$@"

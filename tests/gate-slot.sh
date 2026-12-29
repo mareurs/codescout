@@ -29,6 +29,8 @@
 # gate cannot reach (an interrupted eviction, a nested checkout, an empty cargo-home, no
 # checkout), and Q is the half only cargo can answer, in three shapes: a member whose output
 # differs, a build script whose OUT_DIR differs, and the E0432 itself.
+# Q2 to Q4 cover the same hole inside ONE lease, whose command runs cargo in two checkouts
+# (friction 2026-12-28): the shim scripts/slot-bin/cargo, with real cargo, a stub, and two at once.
 #
 # The suite sets no CARGO_HOME of its own for the scripts it drives: `run_gate` and `run_with`
 # unset it, so an exported one cannot move the registry exemption the fixtures assume. They
@@ -60,6 +62,10 @@
 # (bug-fix-session-log:F-173).
 
 set -u
+
+# Run in a lease, the suite would find scripts/slot-bin first on PATH; its cases compare PATH and start their own leases.
+unset CODESCOUT_SLOT_DIR
+PATH="$(printf '%s' "$PATH" | tr ':' '\n' | grep -v '/scripts/slot-bin$' | paste -sd: -)"
 
 # sccache_server_fix (scripts/slot-pool.sh) starts and restarts the sccache server of the machine. No case
 # here may touch it, so every driven script gets the opt-out; case AH turns it on with a port of its own.
@@ -974,6 +980,173 @@ else
     realc "$WORK/ce-b" q7 test --offline --workspace --no-run; rc=$?
     eq "tree B's test build, leasing A's slot, does not hit E0432 on its own module" "$(grep -c 'E0432' "$WORK/out-q7")" "0"
     eq "and succeeds" "$rc" "0"
+fi
+
+echo "Q2. one lease, cargo in two checkouts: each builds from its own tree"
+# The lessee stamp named the checkout of the leasing command, so a `cd` between two cargo runs gave the second
+# checkout the first one's test binary, printed as a green verdict (friction 2026-12-28). A leased command that is not
+# cargo itself therefore finds scripts/slot-bin/cargo first on PATH.
+SLOTBIN="$(dirname "$GATE")/slot-bin"
+WORKP="$(cd "$WORK" && pwd -P)" # git names a toplevel by its physical path
+if [ -z "$REAL_CARGO" ]; then
+    echo "  SKIP  no cargo on PATH"
+else
+    q2_run() { # q2_run <tag> <script> — the script runs in qa, under one lease, with real cargo
+        WITH_CWD="$WORK/qa" run_with "$1" CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}" \
+            RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}" PATH="$PATH" bash "$WITH" bash -c "$2"; }
+    q2_seen() { grep -oE 'only_in_q[ab]' "$WORK/out-$1" | tr '\n' ' '; }
+    for t in qa qb; do
+        mkdir -p "$WORK/$t/src"
+        printf '[package]\nname = "qprobe"\nversion = "0.0.0"\nedition = "2021"\n\n[workspace]\n' > "$WORK/$t/Cargo.toml"
+        printf '#[test] fn only_in_%s() {}\n' "$t" > "$WORK/$t/src/lib.rs"
+        git init -q "$WORK/$t"
+        find "$WORK/$t" -path '*/.git' -prune -o -type f -exec touch -d 2020-01-01 {} +
+    done
+    POOL="$WORK/pool-q21"
+    q2_run q21 'cargo test --offline; cd ../qb; cargo test --offline; cd ../qa; cargo test --offline'
+    eq "each run of A, B, A in one lease runs its own tree's test" "$(q2_seen q21)" "only_in_qa only_in_qb only_in_qa "
+    eq "each change of checkout is one line that names both trees" \
+        "$(grep -c "last leased for $WORKP/qa, not for $WORKP/qb\|last leased for $WORKP/qb, not for $WORKP/qa" "$WORK/out-q21")" "2"
+    POOL="$WORK/pool-q22"
+    q2_run q22 'cd ../qb; cargo test --offline'
+    q2_run q22b 'cargo test --offline'
+    eq "control: a lease from A builds B after a cd" "$(q2_seen q22)" "only_in_qb "
+    eq "the next lease from A runs A's test, not B's" "$(q2_seen q22b)" "only_in_qa "
+    q2_run q22c 'cd ../qb; cargo test --offline'
+    WITH_CWD="$WORK/qa" run_with q22d CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}" RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}" \
+        PATH="$PATH" bash "$WITH" cargo test --offline
+    eq "and so does a lease of cargo itself" "$(q2_seen q22d)" "only_in_qa "
+    POOL="$WORK/pool-q23"
+    q2_run q23 'cargo test --offline; cargo test --offline --manifest-path ../qb/Cargo.toml; cd ..; cargo test --offline --manifest-path=qa/Cargo.toml'
+    eq "--manifest-path names the checkout, in both forms" "$(q2_seen q23)" "only_in_qa only_in_qb only_in_qa "
+    POOL="$WORK/pool-q24"
+    q2_run q24 'cargo test --offline; mkdir -p sub; cd sub; cargo test --offline'
+    eq "a second run in the same checkout compiles nothing again" "$(grep -c 'Compiling' "$WORK/out-q24")" "1"
+    eq "and evicts nothing" "$(grep -c 'evicted' "$WORK/out-q24")" "0"
+    # scripts/in-canon-ns.sh mounts the slot at another path and every checkout at one path, so a cargo inside cannot
+    # tell the checkouts apart: the script itself enters the slot, before the namespaces start.
+    if unshare -Urm true 2>/dev/null; then
+        export CODESCOUT_NS_BASE="$WORK/canon" CN="$(dirname "$GATE")/in-canon-ns.sh"
+        POOL="$WORK/pool-q25"
+        q2_run q25 '"$CN" cargo test --offline --lib; cd ../qb; "$CN" cargo test --offline --lib; "$CN" cargo test --offline --lib'
+        eq "in-canon-ns.sh in two checkouts of one lease runs each tree's test" "$(q2_seen q25)" "only_in_qa only_in_qb only_in_qb "
+        eq "and evicts once, for the change of checkout" "$(grep -c 'evicted' "$WORK/out-q25")" "1"
+        q2_run q25b '"$CN" cargo test --offline --lib'
+        eq "and so does the next lease" "$(q2_seen q25b)" "only_in_qa "
+        q2_run q25c '"$CN" cargo test --offline --lib'
+        eq "a second lease of the same checkout evicts nothing" "$(grep -c 'evicted' "$WORK/out-q25c")" "0"
+        q2_run q25d '"$CN" sleep 4 & for _ in $(seq 1 60); do [ -s "$CARGO_TARGET_DIR/.codescout-cargo/$!" ] && break; sleep 0.05; done
+            cd ../qb; cargo test --offline --lib; echo "rc:$?"; wait'
+        eq "another checkout is refused while in-canon-ns.sh runs" "$(grep '^rc:' "$WORK/out-q25d")" "rc:2"
+        unset CODESCOUT_NS_BASE CN
+    else
+        echo "  SKIP  no unprivileged user namespaces"
+    fi
+fi
+
+echo "Q3. the shim changes nothing else"
+# A stub cargo that prints what the real one would see.
+mkdir -p "$WORK/q3bin" "$WORK/q3a" "$WORK/q3b"; git init -q "$WORK/q3a"; git init -q "$WORK/q3b"
+cat > "$WORK/q3bin/cargo" <<'EOS'
+#!/usr/bin/env bash
+printf 'args:'; printf ' [%s]' "$@"; echo
+echo "path:$PATH"
+echo "marker:${CODESCOUT_SLOT_DIR-<unset>}"
+echo "vars:${path-} ${real-} ${bin-} ${slot-} ${SLOT_DIR-}"
+[ -z "${Q3_HOLD:-}" ] || { : > "$Q3_HOLD.started"; while [ -e "$Q3_HOLD" ]; do sleep 0.1; done; }
+exit "${Q3_EXIT:-0}"
+EOS
+chmod +x "$WORK/q3bin/cargo"
+q3_run() { WITH_CWD="$WORK/q3a" run_with "$1" PATH="$WORK/q3bin:$PATH" WORK="$WORK" "${@:2}"; }
+q3_stamp() { cat "$POOL/slot-0/.codescout-lessee" 2>/dev/null; }
+POOL="$WORK/pool-q3s"
+q3_run q31 Q3_EXIT=101 bash "$WITH" bash -c 'cargo test "a b" "" -- --x'; rc=$?
+eq "the exit status of cargo passes through" "$rc" "101"
+eq "and so do its arguments" "$(grep '^args:' "$WORK/out-q31")" "args: [test] [a b] [] [--] [--x]"
+eq "cargo and its tests get the caller's PATH, without the shim" "$(grep '^path:' "$WORK/out-q31")" "path:$WORK/q3bin:$PATH"
+eq "and no marker variable" "$(grep '^marker:' "$WORK/out-q31")" "marker:<unset>"
+q3_run q32 bash "$WITH" bash -c 'command -v cargo'
+eq "a leased command that is not cargo finds the shim" "$(tail -n 1 "$WORK/out-q32")" "$SLOTBIN/cargo"
+q3_run q32b bash "$WITH" bash -c "PATH=\"$SLOTBIN:$SLOTBIN:\$PATH:$SLOTBIN\" cargo test"
+eq "a PATH that holds the shim more than once still reaches the real cargo, without it" "$(grep '^path:' "$WORK/out-q32b")" "path:$WORK/q3bin:$PATH"
+mkdir -p "$WORK/q3tools"
+for t in bash env git flock find mkdir rm cat grep sed head dirname readlink timeout; do ln -s "$(command -v "$t")" "$WORK/q3tools/$t"; done
+q3_run q32c bash "$WITH" bash -c "PATH=\"$SLOTBIN:$WORK/q3tools\" timeout 20 cargo test"; rc=$?
+eq "with no cargo behind the shim it is not found, and the shim does not loop" "$rc" "127"
+eq "and the message says so" "$(grep -c 'no cargo on PATH' "$WORK/out-q32c")" "1"
+q3_run q33 CARGO_TARGET_DIR="$WORK/q3preset" bash "$WITH" bash -c 'command -v cargo'
+eq "a preset CARGO_TARGET_DIR gets no shim" "$(tail -n 1 "$WORK/out-q33")" "$WORK/q3bin/cargo"
+POOL="$WORK/pool-q3d"
+q3_run q33b bash "$WITH" cargo test
+eq "a lease of cargo itself does not go through the shim" "$(grep '^path:' "$WORK/out-q33b")$([ -e "$POOL/slot-0/.codescout-cargo" ] && echo recorded)" "path:$WORK/q3bin:$PATH"
+POOL="$WORK/pool-q3s"
+q3_run q33c CDPATH=".:$WORK" bash -c 'cd "$1" && exec bash scripts/with-slot.sh bash -c "command -v cargo"' _ "$(dirname "$(dirname "$GATE")")"
+eq "an exported CDPATH does not lose the shim" "$(tail -n 1 "$WORK/out-q33c")" "$SLOTBIN/cargo"
+q3_run q34 bash "$WITH" bash -c 'cd ../q3b; CARGO_TARGET_DIR=/elsewhere cargo test; env -u CARGO_TARGET_DIR cargo test'
+eq "a cargo that builds outside the slot leaves the slot's owner" "$(q3_stamp)" "$WORKP/q3a"
+q3_run q34b bash "$WITH" bash -c 'cd ../q3b; CARGO_TARGET_DIR="$CARGO_TARGET_DIR/" cargo test'
+eq "another spelling of the slot is still the slot" "$(q3_stamp)" "$WORKP/q3b"
+q3_run q34c bash "$WITH" bash -c 'export GIT_DIR="$WORK/q3a/.git" GIT_WORK_TREE="$WORK/q3a"; cd ../q3b; cargo test'
+eq "an exported GIT_DIR and GIT_WORK_TREE do not name the checkout" "$(q3_stamp)" "$WORKP/q3b"
+q3_run q35 bash "$WITH" bash -c 'cd ../q3b; cargo test'
+eq "a cargo of another checkout becomes the slot's owner" "$(q3_stamp)" "$WORKP/q3b"
+q3_run q35b bash "$WITH" bash -c 'cd ../q3b; cargo fmt; cargo +stable -q metadata --no-deps; cargo --version
+    cargo --color never tree; cargo -Z x fetch; cargo update; cargo generate-lockfile; cargo locate-project; cargo version; cargo help'
+eq "a cargo command that builds nothing leaves the slot's owner" "$(q3_stamp)" "$WORKP/q3a"
+q3_run q35c bash "$WITH" bash -c 'cd ../q3b; cargo --config fmt test'
+eq "a value that looks like such a command does not hide a build" "$(q3_stamp)" "$WORKP/q3b"
+q3_run q36 bash "$WITH" bash -c 'mkdir -p "$WORK/q3none"; cd "$WORK/q3none"; cargo test'
+eq "a cargo outside any git tree leaves the slot with no owner" "$(q3_stamp)" ""
+q3_run q36b bash "$WITH" bash -c 'cargo test -- --manifest-path "$WORK/q3b/Cargo.toml"'
+eq "an argument after -- names no checkout" "$(q3_stamp)" "$WORKP/q3a"
+q3_run q37 bash "$WITH" bash -c 'export path=1 real=2 bin=3 slot=4 SLOT_DIR=5; cargo test --manifest-path /nowhere/Cargo.toml'
+eq "a manifest in a directory that does not exist is left to cargo, without a message" "$(grep -c 'nowhere' "$WORK/out-q37")" "1"
+eq "and the caller's own variables reach cargo unchanged" "$(grep '^vars:' "$WORK/out-q37")" "vars:1 2 3 4 5"
+
+echo "Q4. two checkouts at the same time in one lease"
+# Cargo releases its lock while the tests run, so a second checkout could replace the binary under the first.
+POOL="$WORK/pool-q4"; : > "$WORK/hold-q41"
+q3_run q41 bash "$WITH" bash -c '
+    Q3_HOLD="$WORK/hold-q41" cargo test one & p=$!
+    for _ in $(seq 1 100); do [ -e "$WORK/hold-q41.started" ] && break; sleep 0.1; done
+    cargo test same; echo "same:$?"
+    ( cd ../q3b && cargo test two ); echo "other:$?"
+    ( cd ../q3b && cargo fmt four ); echo "fmt:$?"
+    rm -f "$WORK/hold-q41"; wait "$p"
+    ( cd ../q3b && cargo test three ); echo "after:$?"'
+eq "a second cargo of the same checkout runs" "$(grep '^same:' "$WORK/out-q41")" "same:0"
+eq "a cargo of another checkout is refused while the first one runs" "$(grep '^other:' "$WORK/out-q41")" "other:2"
+eq "and does not run" "$(grep -c '\[two\]' "$WORK/out-q41")" "0"
+eq "and the message names both checkouts, once" "$(grep -c "$WORKP/q3a.*$WORKP/q3b" "$WORK/out-q41")" "1"
+eq "but one that builds nothing runs" "$(grep '^fmt:' "$WORK/out-q41")" "fmt:0"
+eq "when the first one has ended, the other checkout runs" "$(grep '^after:' "$WORK/out-q41")" "after:0"
+eq "and owns the slot" "$(q3_stamp)" "$WORKP/q3b"
+# The record is the pid AND its start time: a pid used again by another process, or one nobody has reaped, is no run.
+POOL="$WORK/pool-q42"
+q3_run q42 bash "$WITH" bash -c '
+    cargo test; r="$CARGO_TARGET_DIR/.codescout-cargo"
+    sleep 60 & p=$!; echo 1 > "$r/$p"
+    ( cd ../q3b && cargo test ); echo "reused:$?"; kill "$p"
+    [ -e "$r/$p" ]; echo "record:$?"'
+eq "a record whose pid now names another process refuses nothing" "$(grep '^reused:' "$WORK/out-q42")" "reused:0"
+eq "and is removed" "$(grep '^record:' "$WORK/out-q42")" "record:1"
+q3_run q43 bash "$WITH" python3 -c '
+import subprocess, time
+p = subprocess.Popen(["cargo", "test", "one"], cwd="'"$WORK"'/q3a"); time.sleep(2) # ended, and not reaped
+print("zombie:%d" % subprocess.run(["cargo", "test", "two"], cwd="'"$WORK"'/q3b").returncode)'
+eq "a cargo that ended but was not reaped refuses nothing" "$(grep '^zombie:' "$WORK/out-q43")" "zombie:0"
+q3_run q44 bash "$WITH" bash -c 'ls "$CARGO_TARGET_DIR/.codescout-cargo" 2>/dev/null | wc -l'
+eq "a lease starts with no record of an earlier one" "$(tail -n 1 "$WORK/out-q44")" "0"
+# The look and the record are one step under a lock, or two that start together would both run.
+q3_run q45 bash "$WITH" bash -c '
+    cargo test; exec {l}> "$CARGO_TARGET_DIR/.codescout-cargo/lock"; flock "$l"
+    Q3_HOLD="$WORK/hold-q45" cargo test held {l}>&- & p=$!
+    sleep 1; [ -e "$WORK/hold-q45.started" ]; echo "locked:$?"
+    exec {l}>&-; wait "$p"; [ -e "$WORK/hold-q45.started" ]; echo "free:$?"'
+eq "a cargo waits while another one enters the slot, then runs" "$(grep -E '^(locked|free):' "$WORK/out-q45" | tr '\n' ' ')" "locked:1 free:0 "
+q3_run q46 bash "$WITH" bash -c 'cargo test; chmod 500 "$CARGO_TARGET_DIR/.codescout-cargo"; cargo test unrecorded; echo "rc:$?"; chmod 700 "$CARGO_TARGET_DIR/.codescout-cargo"'
+if [ "$(id -u)" != 0 ]; then
+    eq "a cargo whose run cannot be recorded is not started" "$(grep '^rc:' "$WORK/out-q46")$(grep -c 'unrecorded' "$WORK/out-q46")" "rc:20"
 fi
 
 echo "R. the eviction's own edge cases, called directly"
