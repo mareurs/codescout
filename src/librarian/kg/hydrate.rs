@@ -2633,7 +2633,9 @@ fn check_simulated_kg(
         }
     };
     for sib in super::overlay::active_sibling_decisions_readonly(root, eff_overlay) {
-        if !kg.docs.iter().any(|d| d.key == sib.entry_key) {
+        if !kg.docs.iter().any(|d| d.key == sib.entry_key)
+            && shared_stem_locations(kg, &sib.entry_key).is_empty()
+        {
             let leaf = sib
                 .box_key
                 .rsplit('/')
@@ -2671,7 +2673,7 @@ fn check_simulated_kg(
         match parse_cite_target(bare) {
             Reference::File { repo, key } | Reference::Entry { repo, key, .. } => {
                 let is_foreign = repo.as_ref().is_some_and(|r| own_repo.as_ref() != Some(r));
-                if !is_foreign && key.as_str() != sim_key && !valid_keys.contains(key.as_str()) {
+                if !is_foreign && key.as_str() != sim_key {
                     let shared_locations = shared_stem_locations(kg, key.as_str());
                     if !shared_locations.is_empty() {
                         return Err(Box::new(FailureWitness::new(
@@ -2692,19 +2694,21 @@ fn check_simulated_kg(
                             ),
                         )));
                     }
-                    return Err(Box::new(FailureWitness::new(
-                        "graph.broken_relation_target",
-                        display_subject.to_owned(),
-                        vec![
+                    if !valid_keys.contains(key.as_str()) {
+                        return Err(Box::new(FailureWitness::new(
+                            "graph.broken_relation_target",
                             display_subject.to_owned(),
-                            format!("{written_rel} -> {bare}"),
-                        ],
-                        format!(
-                            "relation `{written_rel}` target `{}` to resolve (no document or entry in this repository has this key)",
-                            key.as_str()
-                        ),
-                        format!("codescout box {box_address} list"),
-                    )));
+                            vec![
+                                display_subject.to_owned(),
+                                format!("{written_rel} -> {bare}"),
+                            ],
+                            format!(
+                                "relation `{written_rel}` target `{}` to resolve (no document or entry in this repository has this key)",
+                                key.as_str()
+                            ),
+                            format!("codescout box {box_address} list"),
+                        )));
+                    }
                 }
             }
             _ => {}
@@ -3695,7 +3699,7 @@ mod tests {
             "---\nentry_kind: item\ntitle: Dup ref\nstatus: open\nstatus_since: 2026-12-01\n\
             created: 2026-12-01\n---\nDup ref.\n";
 
-        let (_tmp, _main_root, wt_root, _proj) = linked_worktree(&[
+        let (_tmp, main_root, wt_root, _proj) = linked_worktree(&[
             ("docs/boxes/w/tasks/readme.md", tasks_readme),
             ("docs/boxes/w/tasks/entry-b.md", entry_b),
             ("docs/boxes/w/tasks/shared-dup.md", dup_task),
@@ -4011,6 +4015,116 @@ mod tests {
         assert_eq!(
             dup_leaf_notes,
             vec!["distinct_from: refs/ref-1 read as ref-1".to_owned()]
+        );
+
+        // 10. Sibling overlay decision with `entry_key == "shared-dup"` MUST NOT mask local
+        //     shared-stem ambiguity for either qualified `w/refs/shared-dup` or bare `shared-dup`!
+        let resident = _tmp.path().join("resident-overlay");
+        let ctx_main = crate::librarian::kg::overlay::OverlayContext {
+            resident_root: Some(resident.clone()),
+            session_id: Some("sib-main-sess".to_owned()),
+            liveness: std::sync::Arc::new(|_| crate::librarian::kg::overlay::OverlayLiveness::Live),
+            now_unix: 10_000,
+        };
+        let ctx_wt = crate::librarian::kg::overlay::OverlayContext {
+            resident_root: Some(resident),
+            session_id: Some("sib-wt-sess".to_owned()),
+            liveness: std::sync::Arc::new(|_| crate::librarian::kg::overlay::OverlayLiveness::Live),
+            now_unix: 10_005,
+        };
+        crate::librarian::kg::overlay::upsert_decision(
+            &main_root,
+            &crate::librarian::kg::overlay::UpsertDecision {
+                entry_key: "shared-dup",
+                box_key: "w/refs",
+                entry_kind: "decision",
+                status: "open",
+                title: "Sibling dup",
+                anchors: &[],
+                conflicts_with: &[],
+                distinct_from: &[],
+            },
+            &ctx_main,
+        )
+        .unwrap();
+        assert!(
+            crate::librarian::kg::overlay::active_sibling_decisions_readonly(&wt_root, &ctx_wt)
+                .iter()
+                .any(|d| d.entry_key == "shared-dup"),
+            "precondition: sibling overlay row for shared-dup is visible from wt_root"
+        );
+        for target in ["w/refs/shared-dup", "shared-dup"] {
+            let err = validate_and_apply_relations_on_add(
+                &wt_root,
+                "w/tasks",
+                &schema,
+                "Overlay dup",
+                "task",
+                "open",
+                "Body.\n",
+                &[("relates_to".to_owned(), target.to_owned())],
+                Some(&ctx_wt),
+            )
+            .expect_err(&format!(
+                "{target} must still refuse as shared-stem despite sibling overlay row"
+            ));
+            assert!(
+                err.expected.contains("shared by multiple documents")
+                    && err.expected.contains("w/refs")
+                    && err.expected.contains("w/tasks"),
+                "target {target}: {err:?}"
+            );
+        }
+
+        // 11. Qualified `--unrel` moved case (`w/tasks/ref-1` when `ref-1` moved to `w/refs`),
+        //     shared-stem case (`w/refs/shared-dup`), and 1-slash foreign `--unrel` (`other-repo/gone`)
+        //     not touching local `[[gone]]`. Write `unrel_cases_body` into `entry-b.md` so `[[gone]]`
+        //     is part of the pre-edit baseline (just as on disk).
+        let unrel_cases_body = "Body.\n\n## Relations\n\n**Relates to:** [[ref-1]]\n\n**Relates to:** [[shared-dup]]\n\n**Relates to:** [[gone]]\n";
+        std::fs::write(
+            wt_root.join("docs/boxes/w/tasks/entry-b.md"),
+            format!(
+                "---\nentry_kind: task\ntitle: Entry B\nstatus: open\nstatus_since: 2026-12-01\n\
+                 created: 2026-12-01\n---\n\n{unrel_cases_body}"
+            ),
+        )
+        .unwrap();
+        let prep_cases = validate_and_prepare_relations_on_edit(
+            &wt_root,
+            "w/tasks",
+            &schema,
+            "entry-b",
+            "docs/boxes/w/tasks/entry-b.md",
+            "task",
+            "open",
+            "open",
+            None,
+            &[],
+            &[
+                ("relates_to".to_owned(), "w/tasks/ref-1".to_owned()),
+                ("relates_to".to_owned(), "w/refs/shared-dup".to_owned()),
+                ("relates_to".to_owned(), "other-repo/gone".to_owned()),
+            ],
+            None,
+            None,
+        )
+        .expect("qualified moved/shared unrel and foreign 1-slash unrel must succeed");
+        assert!(
+            prep_cases
+                .understood
+                .contains(&"relates_to: w/tasks/ref-1 read as ref-1".to_owned())
+                && prep_cases
+                    .understood
+                    .contains(&"relates_to: w/refs/shared-dup read as shared-dup".to_owned()),
+            "{:?}",
+            prep_cases.understood
+        );
+        let after_cases = apply_relation_edits_to_body(unrel_cases_body, &prep_cases).unwrap();
+        assert!(
+            !after_cases.contains("[[ref-1]]")
+                && !after_cases.contains("[[shared-dup]]")
+                && after_cases.contains("**Relates to:** [[gone]]"),
+            "moved and shared links must be removed while local [[gone]] stays untouched by foreign other-repo/gone:\n{after_cases}"
         );
     }
 }
