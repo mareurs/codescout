@@ -414,7 +414,8 @@ fn add_declared_projects(
 /// enters just those, and a directory that is neither listed nor declared costs nothing more. The
 /// id also depends on the members that come first, because a repeated name gets a longer id. So
 /// for any other directory a second read enters every directory above the deepest level that can
-/// hold such a rival, and on that level only one whose name fits the id. It scans no languages.
+/// hold such a rival, and on that level only one whose name fits the id or that an entry declares.
+/// It scans no languages.
 pub(crate) fn member_at(
     workspace_root: &Path,
     member: &Path,
@@ -2354,8 +2355,8 @@ mod member_lookup_tests {
 
     /// The layouts the generated workspaces almost never hold: a rival on the member's own level
     /// whose name is not the member's id.
-    // mutation: compare whole names in `can_take_an_id_of`; do not trim the number there; do not
-    // enter the declared roots.
+    // mutation: compare whole names in `can_take_an_id_of`; do not trim the number there; drop
+    // `name.is_empty()` there; do not enter the declared roots.
     #[test]
     fn a_member_lookup_sees_a_rival_whose_name_is_not_the_id() {
         // The control: a name that only occurs in the id is no rival, so it is not entered.
@@ -2379,6 +2380,8 @@ mod member_lookup_tests {
                 "x/a",
                 "ws-x-a-3",
             ),
+            // `q/2` is `q-2`, and nothing of its name is left without the number.
+            (&["a/2", "q/2", "x/q-2"], vec![], "x/q-2", "x-q-2"),
             // The walk finds `x/deep`, so the first entry does not take the id `svc`.
             (
                 &["x/deep"],
