@@ -1,11 +1,13 @@
 ---
 kind: entry
-status: open
+status: done
 title: 'Question for the operator: which old snapper snapshots of /home on the desktop may go'
+closed: 2026-12-29
 created: 2026-12-29
 entry_kind: residual
 log:
 - '2026-12-29 open created codescout:e8ce5bac-be54-4db2-9bf8-308aa94c9c49'
+- '2026-12-29 open -> done codescout:e8ce5bac-be54-4db2-9bf8-308aa94c9c49'
 status_since: 2026-12-29
 ---
 
@@ -19,3 +21,7 @@ status_since: 2026-12-29
 **Their yes starts:** the deletion of the numbers they name. A deleted snapshot does not come back.
 
 **What stops it:** root, and only the operator knows whether a snapshot is still wanted as a backup.
+
+## Closed
+
+Read as root on 2026-12-29 (the operator allowed sudo): there is no snapshot. `snapper list` shows only the entry 0 (current) for `home` and `root`, and `btrfs subvolume list -s /` is empty. `/home/.snapshots/2842` and `/.snapshots/3135` are empty folders from 2026-11-08. The guess that old snapshots hold space was wrong. Nothing was deleted or changed.
