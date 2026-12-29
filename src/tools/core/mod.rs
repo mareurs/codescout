@@ -6,6 +6,7 @@ pub(crate) mod path_strip;
 pub(crate) mod response_fit;
 pub mod types;
 pub mod write_ack;
+pub(crate) mod write_progress;
 
 pub(crate) use guards::*;
 pub use params::*;

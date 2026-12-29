@@ -166,7 +166,9 @@ pub(crate) async fn edit(input: Value, ctx: &ToolContext) -> Result<Value> {
         }
     }
 
+    crate::tools::write_progress::mark_writing();
     crate::util::fs::atomic_write(&resolved, &new_content)?;
+    crate::tools::write_progress::mark_written();
     let sid = ctx.caller_session_for_overlay();
     let heading_sym = input["heading"].as_str().unwrap_or("");
     crate::librarian::kg::overlay::record_observed_edit_for_abs_path(
