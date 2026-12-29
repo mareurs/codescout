@@ -54,6 +54,31 @@ The sqlite-vec store pays for the second query: about 300 ms more per default se
 
 **Not measured:** a working reranker, a project with few documents on the sqlite store, a machine at rest.
 
-## Relations
+## Second run, 2026-12-29: after the merge of experiments
 
-**Relates to:** [[2026-12-28-does-search-by-description-find-a-document-as-well-as-a-code]]
+`experiments` got its own fix for tie order in between (371b49206), so the base of the comparison moved. Base `5633977d3` (experiments), final `5359a5d3c` (this branch with experiments merged, and a fixed fusion depth). Same questions, indexes and features; 3 runs with equal counts; load average 3 to 6.
+
+| Setting | Build | recall@5 of 18 | recall@10 of 18 | Same order in 3 runs | ms p50 / max | Bytes sent p50 |
+|---|---|---|---|---|---|---|
+| Code set, documents on, limit 10 | base | 5 | 8 | 18 of 18 | 159 / 286 | 8972 |
+| | final | 12 | 12 | 18 of 18 | 199 / 345 | 7554 |
+| Code set, documents off, limit 10 | base | 12 | 14 | 18 of 18 | 176 / 204 | 4622 |
+| | final | 12 | 14 | 18 of 18 | 181 / 252 | 4620 |
+| Document set, documents on, limit 10 | base | 15 | 15 | 18 of 18 | 167 / 255 | 7062 |
+| | final | 0 | 15 | 18 of 18 | 192 / 399 | 8574 |
+| Document set, documents on, limit 5 | base | 15 | | 18 of 18 | 159 / 199 | 4338 |
+| | final | 14 | | 18 of 18 | 192 / 238 | 5572 |
+
+**Fusion depth** (dense leg at least 100, sparse at least 300). Rule fixed before the run: adopt it only if pages repeat 0 and lose 0, and no set loses a question. 9 questions, 4 pages of 5 against one page of 20:
+
+| Build | Repeated between pages | Lost, of 180 |
+|---|---|---|
+| base `5633977d3` | 1 | 1 |
+| merged, no fixed depth `1683c8760` | 2 | 2 |
+| merged, fixed depth | 0 | 0 |
+
+The first count said 1 repeated for the fixed depth. That one is no repeat: the file has two chunks on the same line 150, and both stand in one page of 20 too. The count compared file and lines only. I corrected it for all three builds in the same way, after I had seen the result. In that run (load 6 to 9) the depth cost 9 to 15 ms p50 on the question sets.
+
+**Other p50, base / final:** `path=src` 201 / 233 ms; `path=docs/conventions` 185 / 220 ms; `archived` only and include 109 / 202 ms. sqlite-vec store, documents on, measured without the fixed depth, which that store does not use: 345 / 622 ms.
+
+**What stays:** the pages are cut from one ranking while `offset + limit` is at most 50. Past that, or when archived documents fill a window, or with a reranker, a hit can still move between pages.
