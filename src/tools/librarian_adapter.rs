@@ -2708,48 +2708,57 @@ mod tests {
     }
 
     /// E4b2-R10 through `call`: the fan-out of an umbrella `find` waits half of the project's
-    /// `tool_timeout_secs` (2 s here, so 1 s), not half of the default: a member whose open is held
-    /// is pending in well under the 20 s it is held, where the default's 30 s would wait it out.
-    // mutation: build the per-call context with the default timeout (or 60) instead of the project's.
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    /// `tool_timeout_secs` (2 s here, so 1 s), not half of the default.
+    ///
+    /// The clock is paused and every member's open is held until the test releases it, so only the
+    /// deadline can end the wait, and the test alone moves the clock (tokio does not auto-advance
+    /// it while a blocking thread runs). The load of the machine cannot change the answer. That a
+    /// member which opens in time answers beside a pending one is
+    /// `find_with_a_pending_member_is_partial_and_names_it`.
+    // mutation: build the per-call context with the default timeout (or 60) instead of the
+    // project's: the fan-out still waits when the opens are released, so no member is pending.
+    #[tokio::test(start_paused = true)]
     async fn a_calls_fanout_budget_follows_the_projects_tool_timeout() {
-        use crate::librarian::derived::reader::{open_fresh, Fresh};
+        use crate::librarian::derived::reader::Fresh;
         use crate::librarian::tools::find_derived::find_derived_tests as fdt;
         use crate::librarian::tools::find_derived::MEMBER_OPENER;
-        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::time::Duration;
+        use tokio::sync::mpsc::UnboundedSender;
 
-        static RELEASED: AtomicBool = AtomicBool::new(false);
-        struct Release;
-        impl Drop for Release {
-            fn drop(&mut self) {
-                RELEASED.store(true, Ordering::SeqCst);
-            }
-        }
-        /// `open_fresh`, held for the member at a directory named `slow` until released (at most
-        /// 20 s, so a failing test still ends).
-        fn open_slow(root: &std::path::Path) -> anyhow::Result<Fresh> {
-            if root.file_name() == Some(std::ffi::OsStr::new("slow")) {
-                let started = std::time::Instant::now();
-                while !RELEASED.load(Ordering::SeqCst)
-                    && started.elapsed() < std::time::Duration::from_secs(20)
-                {
-                    std::thread::sleep(std::time::Duration::from_millis(10));
-                }
-            }
-            open_fresh(root)
+        /// Where [`open_held`] reports each open, with the sender whose drop releases it.
+        static OPENS: std::sync::Mutex<Option<UnboundedSender<std::sync::mpsc::Sender<()>>>> =
+            std::sync::Mutex::new(None);
+
+        /// An open that reports itself and then waits until the test drops its sender, which a
+        /// failing test does too. It opens nothing, so nothing runs on after the test. The 300 s
+        /// end a run whose fan-out never starts the second open: the held one keeps the clock
+        /// still, so nothing else would.
+        fn open_held(_root: &std::path::Path) -> anyhow::Result<Fresh> {
+            let (release, released) = std::sync::mpsc::channel();
+            let opens = OPENS.lock().unwrap().clone().expect("the test set it");
+            // A test that ended took the receiver with it: the failed send drops `release`.
+            let _ = opens.send(release);
+            let _ = released.recv_timeout(Duration::from_secs(300));
+            anyhow::bail!("released by the test")
         }
 
-        let _release = Release;
+        /// Move the paused clock by `by`, and give the call the turns to see it.
+        async fn pass(by: Duration) {
+            tokio::time::advance(by).await;
+            for _ in 0..16 {
+                tokio::task::yield_now().await;
+            }
+        }
+
         let tmp = tempfile::tempdir().unwrap();
         let base = fdt::base_of(&tmp);
         let alpha = fdt::member(&base, "alpha", "alpha", &[("docs/plan.md", fdt::PLAN)]);
-        let slow = fdt::member(&base, "slow", "slow", &[("docs/s.md", fdt::PLAN)]);
+        let beta = fdt::member(&base, "beta", "beta", &[("docs/b.md", fdt::PLAN)]);
         std::fs::write(
             alpha.join(".codescout/project.toml"),
             "[project]\nname = \"alpha\"\ntool_timeout_secs = 2\n",
         )
         .unwrap();
-        open_fresh(&alpha).unwrap();
         let adapter = LibrarianAdapter {
             inner: lib_all_tools()
                 .into_iter()
@@ -2759,7 +2768,7 @@ mod tests {
                 crate::librarian::tools::TestToolContextBuilder::new()
                     .with_umbrellas(vec![crate::librarian::workspace::Umbrella {
                         name: "u".into(),
-                        members: vec![alpha.clone(), slow.clone()],
+                        members: vec![alpha.clone(), beta.clone()],
                     }])
                     .build(),
             ),
@@ -2767,20 +2776,44 @@ mod tests {
         let ctx = core_ctx_for_guard(&alpha).await;
         assert_eq!(call_tool_timeout_secs(&ctx).await, 2, "precondition");
 
-        let started = std::time::Instant::now();
-        let v = MEMBER_OPENER
-            .scope(
-                open_slow,
-                adapter.call(json!({"action": "find", "scope": "umbrella"}), &ctx),
-            )
-            .await
-            .unwrap();
-        let waited = started.elapsed();
+        let (opens, mut opened) = tokio::sync::mpsc::unbounded_channel();
+        *OPENS.lock().unwrap() = Some(opens);
+        let call = MEMBER_OPENER.scope(
+            open_held,
+            adapter.call(json!({"action": "find", "scope": "umbrella"}), &ctx),
+        );
+        tokio::pin!(call);
+
+        // The fan-out sets its deadline before it starts an open, and the clock stands still.
+        let mut held = Vec::new();
+        while held.len() < 2 {
+            tokio::select! {
+                answer = &mut call => panic!("answered with {} opens held: {answer:?}", held.len()),
+                Some(release) = opened.recv() => held.push(release),
+            }
+        }
+        tokio::select! {
+            biased;
+            answer = &mut call => panic!("answered before half of the project's 2 s: {answer:?}"),
+            () = pass(Duration::from_millis(900)) => {}
+        }
+        let at_deadline = tokio::select! {
+            biased;
+            answer = &mut call => Some(answer),
+            () = pass(Duration::from_millis(200)) => None,
+        };
+        // A fan-out that still waits gets its members now, as failed ones, and the call ends.
+        drop(held);
+        let v = match at_deadline {
+            Some(answer) => answer,
+            None => call.await,
+        }
+        .unwrap();
         assert_eq!(v["partial"], true, "{v}");
-        assert_eq!(v["hints"]["checkouts_pending"], json!(["slow"]), "{v}");
-        assert!(
-            waited < std::time::Duration::from_secs(10),
-            "the call waited {waited:?}, not half of the project's 2 s"
+        assert_eq!(
+            v["hints"]["checkouts_pending"],
+            json!(["alpha", "beta"]),
+            "the fan-out did not end at half of the project's 2 s: {v}"
         );
     }
 

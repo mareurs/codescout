@@ -541,85 +541,104 @@ async fn native_recorded_session(dir: &std::path::Path, marker: &str) -> String 
     .unwrap_or_else(|err| panic!("{err}"))
 }
 
-#[tokio::test]
+/// The poll waits for a row that is not there yet, through states a new `usage.db` passes on the
+/// way: no file, a file with no table, a table without the later columns, a full schema with no row.
+///
+/// The clock is paused and `on_miss` itself writes the next state, so each read sees exactly one
+/// state and a slow machine cannot spend the poll's budget: with a writer thread and the real
+/// clock, a loaded run got 8 reads in 35 s and no row.
+// mutation: return the error of a failed open or prepare instead of `NotYet`; drop the sleep.
+#[tokio::test(start_paused = true)]
 async fn native_recorded_session_poll_waits_for_delayed_row() {
-    // Warm DB: table already exists with an unrelated row; writer is released only after the
-    // first poll read misses so the test cannot accidentally pass on attempt 1.
+    const INTERVAL: std::time::Duration = std::time::Duration::from_millis(25);
+    fn insert(root: &std::path::Path, command: &str, session: &str) {
+        crate::usage::db::open_db(root)
+            .unwrap()
+            .execute(
+                "INSERT INTO tool_calls (tool_name, latency_ms, outcome, input_json, cc_session_id) \
+                 VALUES ('run_command', 12, 'error', json_object('command', ?1), ?2)",
+                [command, session],
+            )
+            .unwrap();
+    }
+
+    // Warm DB: the table exists with an unrelated row; the row lands after the second miss.
     let warm = tempfile::tempdir().unwrap();
-    let conn = crate::usage::db::open_db(warm.path()).unwrap();
-    conn.execute(
-        "INSERT INTO tool_calls (tool_name, latency_ms, outcome, input_json, cc_session_id) \
-         VALUES ('run_command', 5, 'ok', '{\"command\":\"printf warmup\"}', 'warmup-root')",
-        [],
-    )
-    .unwrap();
-    drop(conn);
-
-    let (warm_tx, warm_rx) = std::sync::mpsc::sync_channel::<()>(1);
-    let mut warm_tx = Some(warm_tx);
-    let warm_root = warm.path().to_path_buf();
-    let warm_writer = std::thread::spawn(move || {
-        warm_rx.recv().unwrap();
-        let conn = crate::usage::db::open_db(&warm_root).unwrap();
-        conn.execute(
-            "INSERT INTO tool_calls (tool_name, latency_ms, outcome, input_json, cc_session_id) \
-             VALUES ('run_command', 12, 'error', '{\"command\":\"printf marker-delayed\"}', 'delayed-root')",
-            [],
-        )
-        .unwrap();
-    });
-
-    let mut warm_misses = 0usize;
+    insert(warm.path(), "printf warmup", "warmup-root");
+    let start = tokio::time::Instant::now();
+    let mut misses = 0usize;
     let got = poll_native_recorded_session_with(
         warm.path(),
         "marker-delayed",
-        std::time::Duration::from_secs(30),
-        std::time::Duration::from_millis(25),
+        NATIVE_USAGE_POLL_TIMEOUT,
+        INTERVAL,
         |attempt| {
-            warm_misses += 1;
-            if attempt == 1 {
-                warm_tx.take().unwrap().send(()).unwrap();
+            misses = attempt;
+            if attempt == 2 {
+                insert(warm.path(), "printf marker-delayed", "delayed-root");
             }
         },
     )
     .await;
-    warm_writer.join().unwrap();
-    assert!(warm_misses >= 1, "expected at least one miss before hit");
     assert_eq!(got.as_deref(), Ok("delayed-root"), "{got:?}");
+    assert_eq!(misses, 2);
+    assert_eq!(start.elapsed(), INTERVAL * 2, "one sleep after each miss");
 
-    // Cold DB: usage.db does not exist yet when polling begins; writer creates it after miss 1.
+    // Cold DB: nothing exists when the poll begins, and each miss brings the next state.
     let cold = tempfile::tempdir().unwrap();
-    let (cold_tx, cold_rx) = std::sync::mpsc::sync_channel::<()>(1);
-    let mut cold_tx = Some(cold_tx);
-    let cold_root = cold.path().to_path_buf();
-    let cold_writer = std::thread::spawn(move || {
-        cold_rx.recv().unwrap();
-        let conn = crate::usage::db::open_db(&cold_root).unwrap();
-        conn.execute(
-            "INSERT INTO tool_calls (tool_name, latency_ms, outcome, input_json, cc_session_id) \
-             VALUES ('run_command', 12, 'error', '{\"command\":\"printf marker-cold\"}', 'cold-root')",
-            [],
-        )
-        .unwrap();
-    });
-
-    let mut cold_misses = 0usize;
+    let db = cold.path().join(".codescout").join("usage.db");
+    let start = tokio::time::Instant::now();
+    let mut seen = Vec::new();
     let got = poll_native_recorded_session_with(
         cold.path(),
         "marker-cold",
-        std::time::Duration::from_secs(30),
-        std::time::Duration::from_millis(25),
+        NATIVE_USAGE_POLL_TIMEOUT,
+        INTERVAL,
         |attempt| {
-            cold_misses += 1;
-            if attempt == 1 {
-                cold_tx.take().unwrap().send(()).unwrap();
+            // The state this miss read: nothing has written since.
+            seen.push(
+                match read_native_recorded_session_once(cold.path(), "marker-cold") {
+                    NativeSessionRead::NotYet(Some(e)) => e,
+                    NativeSessionRead::NotYet(None) => "0 rows".to_string(),
+                    _ => "a row".to_string(),
+                },
+            );
+            match attempt {
+                1 => {
+                    std::fs::create_dir(db.parent().unwrap()).unwrap();
+                    std::fs::write(&db, b"").unwrap();
+                }
+                // `tool_calls` as `open_db` creates it, before it adds the later columns.
+                2 => rusqlite::Connection::open(&db)
+                    .unwrap()
+                    .execute_batch(
+                        "CREATE TABLE tool_calls (
+                            id         INTEGER PRIMARY KEY AUTOINCREMENT,
+                            tool_name  TEXT NOT NULL,
+                            called_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%d %H:%M:%f','now')),
+                            latency_ms INTEGER NOT NULL,
+                            outcome    TEXT NOT NULL,
+                            overflowed INTEGER NOT NULL DEFAULT 0,
+                            error_msg  TEXT
+                        );",
+                    )
+                    .unwrap(),
+                3 => drop(crate::usage::db::open_db(cold.path()).unwrap()),
+                4 => insert(cold.path(), "printf marker-cold", "cold-root"),
+                _ => panic!("the row is there, and attempt {attempt} missed it: {seen:?}"),
             }
         },
     )
     .await;
-    cold_writer.join().unwrap();
-    assert!(cold_misses >= 1, "expected at least one miss before hit");
     assert_eq!(got.as_deref(), Ok("cold-root"), "{got:?}");
+    assert_eq!(start.elapsed(), INTERVAL * 4, "one sleep after each miss");
+    assert_eq!(seen.len(), 4, "{seen:?}");
+    for (state, read) in ["open:", "no such table", "no such column", "0 rows"]
+        .iter()
+        .zip(&seen)
+    {
+        assert!(read.contains(state), "expected {state:?} in {seen:?}");
+    }
 }
 
 #[tokio::test(start_paused = true)]
