@@ -844,3 +844,434 @@ async fn an_uninstrumented_write_tool_timing_out_makes_no_disk_write_claim() {
         "uninstrumented write timeout",
     );
 }
+
+/// Configurable LSP provider for testing warmup latency accounting, transient warmup
+/// `document_symbols` recovery, zero-LSP-start refusals, and post-write / post-rollback
+/// `edit_code` timeouts.
+struct ScriptedLspProvider {
+    get_or_start_calls: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    first_start_delay: Duration,
+    fail_first_doc_symbols: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    symbols: Vec<crate::symbol_model::SymbolInfo>,
+    notify_delay: Duration,
+}
+
+struct ScriptedLspClient {
+    fail_first_doc_symbols: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    symbols: Vec<crate::symbol_model::SymbolInfo>,
+}
+
+#[async_trait::async_trait]
+impl crate::lsp::LspClientOps for ScriptedLspClient {
+    async fn document_symbols(
+        &self,
+        _path: &Path,
+        _language_id: &str,
+    ) -> anyhow::Result<Vec<crate::symbol_model::SymbolInfo>> {
+        if self
+            .fail_first_doc_symbols
+            .swap(false, std::sync::atomic::Ordering::AcqRel)
+        {
+            anyhow::bail!("transient null during workspace reload");
+        }
+        Ok(self.symbols.clone())
+    }
+    async fn workspace_symbols(
+        &self,
+        _query: &str,
+    ) -> anyhow::Result<Vec<crate::symbol_model::SymbolInfo>> {
+        Ok(vec![])
+    }
+    async fn references(
+        &self,
+        _path: &Path,
+        _line: u32,
+        _col: u32,
+        _language_id: &str,
+    ) -> anyhow::Result<Vec<lsp_types::Location>> {
+        Ok(vec![])
+    }
+    fn cold_start_window_open(&self) -> bool {
+        false
+    }
+    async fn goto_definition(
+        &self,
+        _path: &Path,
+        _line: u32,
+        _col: u32,
+        _language_id: &str,
+    ) -> anyhow::Result<Vec<lsp_types::Location>> {
+        Ok(vec![])
+    }
+    async fn hover(
+        &self,
+        _path: &Path,
+        _line: u32,
+        _col: u32,
+        _language_id: &str,
+    ) -> anyhow::Result<Option<String>> {
+        Ok(None)
+    }
+    async fn rename(
+        &self,
+        _path: &Path,
+        _line: u32,
+        _col: u32,
+        _new_name: &str,
+        _language_id: &str,
+    ) -> anyhow::Result<lsp_types::WorkspaceEdit> {
+        Ok(lsp_types::WorkspaceEdit::default())
+    }
+    async fn did_change(&self, _path: &Path) -> anyhow::Result<()> {
+        Ok(())
+    }
+    async fn prepare_call_hierarchy(
+        &self,
+        _path: &Path,
+        _line: u32,
+        _col: u32,
+        _language_id: &str,
+    ) -> anyhow::Result<Option<lsp_types::CallHierarchyItem>> {
+        Ok(None)
+    }
+    async fn incoming_calls(
+        &self,
+        _item: &lsp_types::CallHierarchyItem,
+        _language_id: &str,
+    ) -> anyhow::Result<Vec<lsp_types::CallHierarchyIncomingCall>> {
+        Ok(vec![])
+    }
+    async fn outgoing_calls(
+        &self,
+        _item: &lsp_types::CallHierarchyItem,
+        _language_id: &str,
+    ) -> anyhow::Result<Vec<lsp_types::CallHierarchyOutgoingCall>> {
+        Ok(vec![])
+    }
+    fn references_warmup_done(&self) -> bool {
+        true
+    }
+    fn mark_references_warmup_done(&self) {}
+}
+
+#[async_trait::async_trait]
+impl crate::lsp::LspProvider for ScriptedLspProvider {
+    async fn get_or_start(
+        &self,
+        _language: &str,
+        _workspace_root: &Path,
+        _mux_override: Option<bool>,
+    ) -> anyhow::Result<std::sync::Arc<dyn crate::lsp::LspClientOps>> {
+        let prev = self
+            .get_or_start_calls
+            .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        if prev == 0 && !self.first_start_delay.is_zero() {
+            tokio::time::sleep(self.first_start_delay).await;
+        }
+        Ok(std::sync::Arc::new(ScriptedLspClient {
+            fail_first_doc_symbols: self.fail_first_doc_symbols.clone(),
+            symbols: self.symbols.clone(),
+        }))
+    }
+    async fn notify_file_changed(&self, _path: &Path) {
+        if !self.notify_delay.is_zero() {
+            tokio::time::sleep(self.notify_delay).await;
+        }
+    }
+    async fn shutdown_all(&self) {}
+}
+
+fn alpha_symbol(file: &Path) -> crate::symbol_model::SymbolInfo {
+    crate::symbol_model::SymbolInfo {
+        name: "alpha".into(),
+        name_path: "alpha".into(),
+        kind: crate::symbol_model::SymbolKind::Function,
+        file: file.to_path_buf(),
+        start_line: 0,
+        end_line: 2,
+        start_col: 0,
+        children: vec![],
+        range_start_line: None,
+        detail: None,
+    }
+}
+
+/// Slow pre-lock warmup followed by a successful `edit_code` MUST write the edit and
+/// record the total call latency (including warmup) in `usage.db`.
+#[tokio::test]
+async fn edit_code_slow_warmup_then_success_records_total_latency_including_warmup() {
+    let toml = "[project]\nname = \"t\"\ntool_timeout_secs = 5\n";
+    let (dir, mut server) = make_server_with_project_toml(Some(toml)).await;
+    let file = dir.path().join("lib.rs");
+    std::fs::write(&file, "fn alpha() -> i32 {\n    1\n}\n").unwrap();
+    let canon = std::fs::canonicalize(&file).unwrap();
+
+    let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    server.lsp = std::sync::Arc::new(ScriptedLspProvider {
+        get_or_start_calls: calls.clone(),
+        first_start_delay: Duration::from_millis(400),
+        fail_first_doc_symbols: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        symbols: vec![alpha_symbol(&canon)],
+        notify_delay: Duration::ZERO,
+    });
+
+    let (is_error, text) = call(
+        &server,
+        "edit_code",
+        json!({
+            "path": "lib.rs",
+            "symbol": "alpha",
+            "action": "replace",
+            "body": "fn alpha() -> i32 {\n    99\n}"
+        }),
+    )
+    .await;
+    assert!(!is_error, "edit_code must succeed after warmup: {text}");
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        "fn alpha() -> i32 {\n    99\n}\n"
+    );
+
+    let rows = rows_for(dir.path(), "edit_code").await;
+    assert_eq!(rows.len(), 1, "exactly one usage row; got {rows:?}");
+    assert_eq!(rows[0].0, "success");
+
+    let latency_ms: i64 = rusqlite::Connection::open_with_flags(
+        dir.path().join(".codescout").join("usage.db"),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )
+    .unwrap()
+    .query_row(
+        "SELECT latency_ms FROM tool_calls WHERE tool_name = 'edit_code'",
+        [],
+        |r| r.get(0),
+    )
+    .unwrap();
+    assert!(
+        latency_ms >= 350,
+        "usage row latency_ms must include the 400ms pre-lock warmup; got {latency_ms}ms"
+    );
+}
+
+/// A non-timeout error from warmup's `document_symbols` must NOT fail the call — dispatch
+/// continues into the locked `edit_code` body so `fetch_validated_symbol` can succeed.
+#[tokio::test]
+async fn edit_code_warmup_document_symbols_error_still_succeeds_on_tool_retry() {
+    let toml = "[project]\nname = \"t\"\ntool_timeout_secs = 5\n";
+    let (dir, mut server) = make_server_with_project_toml(Some(toml)).await;
+    let file = dir.path().join("lib.rs");
+    std::fs::write(&file, "fn alpha() -> i32 {\n    1\n}\n").unwrap();
+    let canon = std::fs::canonicalize(&file).unwrap();
+
+    server.lsp = std::sync::Arc::new(ScriptedLspProvider {
+        get_or_start_calls: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+        first_start_delay: Duration::ZERO,
+        fail_first_doc_symbols: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true)),
+        symbols: vec![alpha_symbol(&canon)],
+        notify_delay: Duration::ZERO,
+    });
+
+    let (is_error, text) = call(
+        &server,
+        "edit_code",
+        json!({
+            "path": "lib.rs",
+            "symbol": "alpha",
+            "action": "replace",
+            "body": "fn alpha() -> i32 {\n    42\n}"
+        }),
+    )
+    .await;
+    assert!(
+        !is_error && !text.contains("transient null"),
+        "edit_code must recover when warmup's document_symbols fails transiently: {text}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        "fn alpha() -> i32 {\n    42\n}\n"
+    );
+}
+
+/// Schema-invalid and refused `edit_code` calls (missing/denied path, bad `reindent`,
+/// malformed `attributes`, conflicting body aliases) MUST NOT invoke `lsp.get_or_start`.
+#[tokio::test]
+async fn refused_edit_code_calls_never_invoke_lsp_get_or_start() {
+    let toml = "[project]\nname = \"t\"\ntool_timeout_secs = 5\n";
+    let (dir, mut server) = make_server_with_project_toml(Some(toml)).await;
+    let file = dir.path().join("lib.rs");
+    std::fs::write(&file, "fn alpha() -> i32 {\n    1\n}\n").unwrap();
+    std::fs::write(dir.path().join(".env"), "SECRET=1\n").unwrap();
+
+    let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    server.lsp = std::sync::Arc::new(ScriptedLspProvider {
+        get_or_start_calls: calls.clone(),
+        first_start_delay: Duration::ZERO,
+        fail_first_doc_symbols: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        symbols: vec![],
+        notify_delay: Duration::ZERO,
+    });
+
+    let bad_inputs = [
+        (
+            "denied path",
+            json!({
+                "path": ".env",
+                "symbol": "alpha",
+                "action": "replace",
+                "body": "fn alpha() {}"
+            }),
+        ),
+        (
+            "missing path",
+            json!({
+                "path": "does_not_exist.rs",
+                "symbol": "alpha",
+                "action": "replace",
+                "body": "fn alpha() {}"
+            }),
+        ),
+        (
+            "bad reindent",
+            json!({
+                "path": "lib.rs",
+                "symbol": "alpha",
+                "action": "replace",
+                "body": "fn alpha() {}",
+                "reindent": "not-a-bool"
+            }),
+        ),
+        (
+            "malformed attributes",
+            json!({
+                "path": "lib.rs",
+                "symbol": "alpha",
+                "action": "replace",
+                "body": "fn alpha() {}",
+                "attributes": [123]
+            }),
+        ),
+        (
+            "conflicting body aliases",
+            json!({
+                "path": "lib.rs",
+                "symbol": "alpha",
+                "action": "replace",
+                "content": "fn alpha() { 1 }",
+                "code": "fn alpha() { 2 }"
+            }),
+        ),
+    ];
+
+    for (label, args) in bad_inputs {
+        let (_is_error, text) = call(&server, "edit_code", args).await;
+        assert!(
+            text.contains("\"error\""),
+            "{label}: expected recoverable refusal, got: {text}"
+        );
+    }
+
+    assert_eq!(
+        calls.load(std::sync::atomic::Ordering::Acquire),
+        0,
+        "refused edit_code calls must never start an LSP server during warmup"
+    );
+}
+
+/// Real `edit_code` timing out AFTER writing (`notify_file_changed`) must report changes
+/// were already written; real `edit_code` timing out AFTER a clean post-write rollback
+/// (syntax-breaking body restored before `notify_file_changed`) must reset to `BeforeWrite`
+/// and report that nothing was written to disk.
+#[tokio::test]
+async fn edit_code_timeout_after_write_and_after_rollback_report_honest_disk_state() {
+    // Case A: timeout after a valid write landed.
+    {
+        let toml = "[project]\nname = \"t\"\ntool_timeout_secs = 1\n";
+        let (dir, mut server) = make_server_with_project_toml(Some(toml)).await;
+        let file = dir.path().join("lib.rs");
+        std::fs::write(&file, "fn alpha() -> i32 {\n    1\n}\n").unwrap();
+        let canon = std::fs::canonicalize(&file).unwrap();
+
+        server.lsp = std::sync::Arc::new(ScriptedLspProvider {
+            get_or_start_calls: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+            first_start_delay: Duration::ZERO,
+            fail_first_doc_symbols: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            symbols: vec![alpha_symbol(&canon)],
+            notify_delay: Duration::from_secs(5),
+        });
+
+        let (is_error, text) = call(
+            &server,
+            "edit_code",
+            json!({
+                "path": "lib.rs",
+                "symbol": "alpha",
+                "action": "replace",
+                "body": "fn alpha() -> i32 {\n    77\n}"
+            }),
+        )
+        .await;
+        assert!(
+            is_error && text.contains("Tool 'edit_code' timed out after 1s."),
+            "post-write edit_code must hit ToolTimedOut: {text}"
+        );
+        assert!(
+            text.contains("Changes were already written to disk before the timeout"),
+            "post-write edit_code timeout must report changes already written: {text}"
+        );
+        assert!(
+            !text.contains("Nothing was written"),
+            "post-write timeout must never claim nothing was written: {text}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            "fn alpha() -> i32 {\n    77\n}\n"
+        );
+    }
+
+    // Case B: syntax-breaking replace rolls back cleanly, then times out in notify_file_changed.
+    {
+        let toml = "[project]\nname = \"t\"\ntool_timeout_secs = 1\n";
+        let (dir, mut server) = make_server_with_project_toml(Some(toml)).await;
+        let file = dir.path().join("lib.rs");
+        let original = "fn alpha() -> i32 {\n    1\n}\n";
+        std::fs::write(&file, original).unwrap();
+        let canon = std::fs::canonicalize(&file).unwrap();
+
+        server.lsp = std::sync::Arc::new(ScriptedLspProvider {
+            get_or_start_calls: std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+            first_start_delay: Duration::ZERO,
+            fail_first_doc_symbols: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            symbols: vec![alpha_symbol(&canon)],
+            notify_delay: Duration::from_secs(5),
+        });
+
+        let (is_error, text) = call(
+            &server,
+            "edit_code",
+            json!({
+                "path": "lib.rs",
+                "symbol": "alpha",
+                "action": "replace",
+                "body": "fn alpha() -> i32 {\n    ((((\n"
+            }),
+        )
+        .await;
+        assert!(
+            is_error && text.contains("Tool 'edit_code' timed out after 1s."),
+            "post-rollback edit_code must hit ToolTimedOut: {text}"
+        );
+        assert!(
+            text.contains("Nothing was written to disk."),
+            "after clean rollback, timeout must report nothing was written to disk: {text}"
+        );
+        assert!(
+            !text.contains("already written"),
+            "after clean rollback, timeout must not claim changes were written: {text}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            original,
+            "file must remain restored to original bytes"
+        );
+    }
+}

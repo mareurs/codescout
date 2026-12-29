@@ -1596,18 +1596,38 @@ impl CodeScoutServer {
         }
         match action {
             "replace" | "insert" => {
-                let has_body = [
-                    "body",
-                    "content",
-                    "code",
-                    "new_body",
-                    "new_code",
-                    "new_source",
-                ]
-                .iter()
-                .any(|k| input.get(*k).and_then(Value::as_str).is_some());
+                // If canonical `body` is absent and two body aliases are supplied, let
+                // `call_content` emit its ambiguous-write-target refusal without starting LSP.
+                let body_aliases = ["content", "code", "new_body", "new_code", "new_source"];
+                if input.get("body").is_none() {
+                    let alias_count = body_aliases
+                        .iter()
+                        .filter(|k| input.get(**k).is_some_and(|v| !v.is_null()))
+                        .count();
+                    if alias_count > 1 {
+                        return None;
+                    }
+                }
+                let has_body = input.get("body").and_then(Value::as_str).is_some()
+                    || body_aliases
+                        .iter()
+                        .any(|k| input.get(*k).and_then(Value::as_str).is_some());
                 if !has_body {
                     return None;
+                }
+                // Reject unreadable `reindent` before warming, matching `reindent_param`.
+                if input.get("reindent").is_some_and(|v| !v.is_null())
+                    && crate::tools::optional_bool_param(input, "reindent").is_none()
+                {
+                    return None;
+                }
+                // Reject malformed `attributes` on `replace` before warming.
+                if action == "replace" {
+                    match input.get("attributes") {
+                        None | Some(Value::Null) => {}
+                        Some(Value::Array(arr)) if arr.iter().all(Value::is_string) => {}
+                        Some(_) => return None,
+                    }
                 }
             }
             "rename"
@@ -1647,23 +1667,13 @@ impl CodeScoutServer {
             .require_project_root_for(ctx.workspace_override.as_deref())
             .await
             .ok()?;
-        let security = ctx
-            .agent
-            .security_config_for(ctx.workspace_override.as_deref())
-            .await;
-        let session_roots = ctx
-            .agent
-            .session_write_roots_snapshot_for(ctx.workspace_override.as_deref())
-            .await;
-        let full_path = match crate::util::path_security::classify_write_path(
+        let full_path = crate::fs::resolve_write_path_for(
+            &ctx.agent,
+            ctx.workspace_override.as_deref(),
             raw_path,
-            &root,
-            &security,
-            &session_roots,
-        ) {
-            crate::util::path_security::WritePathDecision::Allowed(p) => p,
-            _ => return None,
-        };
+        )
+        .await
+        .ok()?;
         if crate::fs::guard_not_markdown(&full_path).is_err() || !full_path.exists() {
             return None;
         }
@@ -2885,10 +2895,10 @@ impl CodeScoutServer {
             write_progress.mark_before_write();
         }
 
-        // Start the call's timeout clock before any pre-lock LSP warmup so warmup and the
-        // locked tool execution share one `tool_timeout_secs` budget and one usage-row latency.
-        let race_started_at = crate::usage::db::now_timestamp();
-        let race_clock = std::time::Instant::now();
+        // Start the call's clock before any pre-lock LSP warmup so warmup and the locked
+        // tool execution share one `tool_timeout_secs` budget and one total usage-row latency.
+        let call_started_at = crate::usage::db::now_timestamp();
+        let call_clock = std::time::Instant::now();
 
         // Warm the LSP server (and its workspace index via `document_symbols`) BEFORE taking
         // the project write lock for `edit_code`. In a freshly created linked worktree, cold
@@ -2897,7 +2907,11 @@ impl CodeScoutServer {
         // the same batch (just as cold derived-index builds did for `memory(box=...)`).
         // The warmup runs under `race_against_cancel_tracked` so Escape cancellation and
         // `tool_timeout_secs` apply identically, and `write_progress` is already `BeforeWrite`.
-        let warm_err: Option<anyhow::Error> = if req.name == "edit_code" {
+        //
+        // Only a server timeout (`ToolTimedOut`) terminates the call during warmup; any other
+        // error is logged and we continue into the locked tool body so `edit_code`'s own
+        // `fetch_validated_symbol` retry loop and `call_content`'s param-alias advisories run.
+        let warm_timeout_err: Option<anyhow::Error> = if req.name == "edit_code" {
             if let Some(target) = self.edit_code_warm_target(&input, &ctx).await {
                 let lsp = ctx.lsp.clone();
                 let warm_fut = async move {
@@ -2910,7 +2924,7 @@ impl CodeScoutServer {
                     Ok::<Vec<Content>, anyhow::Error>(Vec::new())
                 };
                 let warm_budget = timeout_secs.map(|s| (std::time::Duration::from_secs(s), s));
-                Self::race_against_cancel_tracked(
+                match Self::race_against_cancel_tracked(
                     warm_fut,
                     cancel_token.clone(),
                     warm_budget,
@@ -2919,41 +2933,35 @@ impl CodeScoutServer {
                     (),
                 )
                 .await
-                .err()
+                {
+                    Ok(_) => None,
+                    Err(e) if e.downcast_ref::<ToolTimedOut>().is_some() => Some(e),
+                    Err(e) => {
+                        tracing::debug!(
+                            error = %e,
+                            "edit_code pre-lock LSP warmup failed; continuing to tool body"
+                        );
+                        None
+                    }
+                }
             } else {
                 None
             }
         } else {
             None
         };
+        let warm_elapsed = call_clock.elapsed();
 
         let mut result_meta = None;
-        let result = if let Some(err) = warm_err {
-            let err = if err.downcast_ref::<ToolTimedOut>().is_some() {
-                err
-            } else {
-                crate::tools::attach_workspace_notice_to_error(
-                    err,
-                    crate::tools::config_load_notice(&ctx).await,
-                )
-            };
-            let recorded = if let Some(rec) = err.downcast_ref::<crate::error::RecoverableError>() {
-                crate::error::RecoverableError::with_hint(
-                    rec.message.clone(),
-                    rec.hint().unwrap_or_default(),
-                )
-                .into()
-            } else {
-                anyhow::anyhow!("{err}")
-            };
+        let result = if let Some(err) = warm_timeout_err {
             recorder
                 .record_abandoned(
                     &req.name,
-                    &race_started_at,
-                    race_clock.elapsed().as_millis() as i64,
+                    &call_started_at,
+                    call_clock.elapsed().as_millis() as i64,
                     &input_for_record,
                     ctx.workspace_override.as_deref(),
-                    recorded,
+                    anyhow::anyhow!("{err}"),
                 )
                 .await;
             Err(err)
@@ -2961,11 +2969,10 @@ impl CodeScoutServer {
             // Remaining timeout budget after any pre-lock warmup. If already exhausted,
             // surface `ToolTimedOut` without acquiring the write lock.
             let remaining_budget = timeout_secs.map(|secs| {
-                let rem = std::time::Duration::from_secs(secs).saturating_sub(race_clock.elapsed());
+                let rem = std::time::Duration::from_secs(secs).saturating_sub(warm_elapsed);
                 (rem, secs)
             });
-            if let Some((rem, secs)) = remaining_budget.filter(|(rem, _)| rem.is_zero()) {
-                let _ = rem;
+            if let Some((_, secs)) = remaining_budget.filter(|(rem, _)| rem.is_zero()) {
                 let timed_out = ToolTimedOut {
                     tool: req.name.to_string(),
                     secs,
@@ -2974,8 +2981,8 @@ impl CodeScoutServer {
                 recorder
                     .record_abandoned(
                         &req.name,
-                        &race_started_at,
-                        race_clock.elapsed().as_millis() as i64,
+                        &call_started_at,
+                        call_clock.elapsed().as_millis() as i64,
                         &input_for_record,
                         ctx.workspace_override.as_deref(),
                         anyhow::anyhow!("{timed_out}"),
@@ -2989,8 +2996,6 @@ impl CodeScoutServer {
                 // explicitly before parking if the request is cancelled. This ensures
                 // the cross-process write lock is released even when the task is parked
                 // waiting for rmcp to drop it on connection close.
-                let lock_started_at = crate::usage::db::now_timestamp();
-                let lock_clock = std::time::Instant::now();
                 let write_guard = match self
                     .acquire_write_guard_if_writing(
                         &req.name,
@@ -3002,15 +3007,15 @@ impl CodeScoutServer {
                 {
                     Ok(Ok(g)) => g,
                     // A refused lock is a refusal, not a call the recorder saw: it returns here,
-                    // before `record_content` is built below. The call may have waited for the lock for
-                    // up to `write_lock_timeout_secs`, so the row takes that wait as its latency.
+                    // before `record_content_since` is built below. The row takes the total wait
+                    // from call start (any pre-lock warmup plus up to `write_lock_timeout_secs`).
                     Ok(Err(result)) => {
                         return Exit::unrecorded(Unrecorded {
                             result: Ok(result),
                             input: input_for_record,
                             workspace: ctx.workspace_override.clone(),
                             identity,
-                            held: Some((lock_started_at, lock_clock.elapsed().as_millis() as i64)),
+                            held: Some((call_started_at, call_clock.elapsed().as_millis() as i64)),
                         });
                     }
                     Err(e) => {
@@ -3024,10 +3029,12 @@ impl CodeScoutServer {
                     }
                 };
 
-                let tool_call_fut = recorder.record_content(
+                let tool_call_fut = recorder.record_content_since(
                     &req.name,
                     &input_for_record,
                     ctx.workspace_override.as_deref(),
+                    call_started_at.clone(),
+                    call_clock,
                     || async {
                         #[cfg(target_os = "linux")]
                         if let Some(root) = ctx
@@ -3074,8 +3081,7 @@ impl CodeScoutServer {
                     crate::tools::write_progress::scope(Arc::clone(&write_progress), tool_call_fut);
 
                 // The recorder's write runs after the tool body, and the timeout drops that future, so a
-                // call that times out is recorded here instead, with the time it was held. The start is
-                // taken beside the race, not inside `record_content`, which is the future being dropped.
+                // call that times out is recorded here instead, with the total time it was held.
                 // docs/issues/archive/2026-11-08-cancelled-and-timed-out-calls-leave-no-usage-row.md
                 let res = Self::race_against_cancel_tracked(
                     tool_call_fut,
@@ -3091,8 +3097,8 @@ impl CodeScoutServer {
                         recorder
                             .record_abandoned(
                                 &req.name,
-                                &race_started_at,
-                                race_clock.elapsed().as_millis() as i64,
+                                &call_started_at,
+                                call_clock.elapsed().as_millis() as i64,
                                 &input_for_record,
                                 ctx.workspace_override.as_deref(),
                                 anyhow::anyhow!("{timed_out}"),

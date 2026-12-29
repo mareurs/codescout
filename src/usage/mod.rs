@@ -180,8 +180,32 @@ impl UsageRecorder {
         // that observes the call's start. `write_content` stamps `called_at` after
         // `f().await` AND after its own `open_db`, so the start is not recoverable
         // downstream as `called_at - latency_ms` — see the `started_at` migration.
-        let started_at = db::now_timestamp();
-        let start = Instant::now();
+        self.record_content_since(
+            tool_name,
+            input,
+            workspace_override,
+            db::now_timestamp(),
+            Instant::now(),
+            f,
+        )
+        .await
+    }
+
+    /// Like [`Self::record_content`], using caller-supplied `started_at` and monotonic `start`
+    /// so pre-lock warmup work done before entering the recorder is included in `latency_ms`.
+    pub async fn record_content_since<F, Fut>(
+        &self,
+        tool_name: &str,
+        input: &Value,
+        workspace_override: Option<&std::path::Path>,
+        started_at: String,
+        start: Instant,
+        f: F,
+    ) -> Result<Vec<Content>>
+    where
+        F: FnOnce() -> Fut,
+        Fut: std::future::Future<Output = Result<Vec<Content>>>,
+    {
         // The delivery sink is scoped around exactly this call's future, and drained
         // inside the scope because a task-local is gone once it ends. `f()` is awaited
         // inline on this task, so `call_content`'s fan-out runs inside the scope. It

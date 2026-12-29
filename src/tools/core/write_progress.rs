@@ -5,7 +5,8 @@
 //! Defaults to [`WriteState::Unknown`] so uninstrumented tools (read-only tools,
 //! `run_command`, etc.) never make false claims about disk state.
 //!
-//! File-mutating tools (`edit_file`, `edit_code`, `create_file`) opt in via
+//! File-mutating tools (`edit_file` — including its markdown grammar in
+//! `tools::markdown::edit_markdown` — `edit_code`, and `create_file`) opt in via
 //! `Tool::tracks_write_progress() == true` and transition the task-local
 //! [`WriteProgress`] around every disk mutation (`BeforeWrite` → `Writing` → `Written`,
 //! or back to `BeforeWrite` after a clean post-write rollback).
