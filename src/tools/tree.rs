@@ -1234,10 +1234,11 @@ mod tests {
     /// The declared name wins over its alias, and the note says which value was dropped.
     #[tokio::test]
     async fn max_depth_wins_over_a_conflicting_depth_and_the_note_says_so() {
-        let said = listing_of_nested_dirs(json!({ "depth": 3, "max_depth": 1 })).await;
+        let said = listing_of_nested_dirs(json!({ "depth": 3, "max_depth": 2 })).await;
 
-        assert!(said.contains("level_one"), "level 1 is listed: {said}");
-        assert!(!said.contains("level_two"), "max_depth=1 must win: {said}");
+        // 2 is neither the default depth nor the dropped value.
+        assert!(said.contains("level_two"), "max_depth=2 must win: {said}");
+        assert!(!said.contains("deep.rs"), "depth=3 must be dropped: {said}");
         assert!(
             said.contains("'max_depth' was also supplied and won")
                 && said.contains("the 'depth' value was ignored"),

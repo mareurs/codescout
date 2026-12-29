@@ -4,10 +4,12 @@
 Question: did agents misuse overflow buffers more often once an overflow stopped delivering the
 whole guide and delivered only the sections for the overflowing tool?
 
-Instrument: `usage.db` `tool_calls`. Exposure is `SUM(overflowed)`, the calls whose result was
-buffered. Events are rows whose `err_family` is one of MISUSE_FAMILIES, the families the removed
-guide text teaches around: a bad `json_path`, `json_path` on a raw-text handle, a handle that no
-longer exists. Rate = events per 1,000 overflowed calls.
+Instrument: `usage.db` `tool_calls`. Exposure is the `overflowed` calls, whose result was buffered,
+without those that handed out an `@bg_` handle: older builds marked a background start as
+overflowed, newer ones do not, and one definition must hold for every build. Events are rows whose
+`err_family` is one of MISUSE_FAMILIES, the families the removed guide text teaches around: a bad
+`json_path`, `json_path` on a raw-text handle, a handle that no longer exists. Rate = events per
+1,000 overflowed calls.
 
 Cohorts are by BUILD, not by date: many builds (peer worktrees, old sessions) write to the same
 database at the same time, so a date cutoff would mix them. A row is "after" when its
@@ -64,7 +66,8 @@ def per_build_counts(conn: sqlite3.Connection, since: str, agent: str = "all") -
     """Per build: overflowed calls (exposure) and misuse events, by family."""
     clause = {"all": "", "parent": " AND agent_id IS NULL", "subagent": " AND agent_id IS NOT NULL"}[agent]
     rows = conn.execute(
-        "SELECT codescout_sha, err_family, COUNT(*), COALESCE(SUM(overflowed), 0) FROM tool_calls"
+        "SELECT codescout_sha, err_family, COUNT(*),"
+        " COALESCE(SUM(overflowed AND COALESCE(emitted_output_id, '') NOT GLOB '@bg_*'), 0) FROM tool_calls"
         f" WHERE called_at >= ? AND codescout_sha IS NOT NULL{clause}"
         " GROUP BY codescout_sha, err_family",
         (since,),
