@@ -17,8 +17,10 @@
 use crate::retrieval::search::{Hit, RerankOutcome};
 use serde_json::{json, Value};
 
-/// Why a response has no `score` on its results when reranking is disabled.
-pub(super) const NO_SCORE_NOTE: &str = "results carry no score: this stack ranks by rank fusion (RRF), where a score depends only on rank position and cannot tell a match from filler. Set CODESCOUT_RERANK=1 to rank with a cross-encoder, which gives each result a relevance score at the cost of extra latency per query.";
+/// Why a response has no `score` on its results when reranking is disabled. It does not name
+/// `CODESCOUT_RERANK`: the shipped reranker found fewer expected files in both measures of it
+/// (box `measures/semantic-search`, 2026-12-29).
+pub(super) const NO_SCORE_NOTE: &str = "results carry no score: this stack ranks by rank fusion (RRF), where a score depends only on rank position and cannot tell a match from filler.";
 
 /// Strip `user:pass@` credentials from any URL authority (`scheme://...@host`)
 /// without disturbing non-URL `@` tokens such as worktree ids (`proj@wt`).
@@ -212,7 +214,7 @@ mod tests {
         assert_eq!(scores(&out), vec![None, None]);
         let note = out["score_note"].as_str().expect("score_note");
         assert_eq!(note, NO_SCORE_NOTE);
-        assert!(note.contains("Set CODESCOUT_RERANK=1"), "note: {note}");
+        assert!(!note.contains("CODESCOUT_RERANK"), "note: {note}");
     }
 
     #[test]

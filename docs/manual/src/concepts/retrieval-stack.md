@@ -331,6 +331,12 @@ fusion gives +2 points over dense-only at `bm25_boost=5.0`.
 > on this stack while costing half a second per query. Not a trade-off — a coin flip with a
 > price.
 >
+> **Measured again on 2026-12-29**, same model and runtime, on 18 code questions and 18
+> document questions with code and documents in two groups: the expected code file was in the
+> first five results for 9 questions with the reranker and for 12 without it, and the median
+> search took about 700 ms more on a loaded machine. For this reason the answer of
+> `search_by_description` no longer advises the flag.
+>
 > **This is a statement about *this* serving runtime, not about reranking.** The rows above
 > are `llama-server` on the AMD profile; the same weights over TEI measure ~80 ms, where the
 > calculus is entirely different — hence a knob rather than a deletion. If you run a

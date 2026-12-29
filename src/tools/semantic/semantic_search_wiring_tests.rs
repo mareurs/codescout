@@ -1682,8 +1682,8 @@ async fn score_note_reflects_disabled_applied_and_failed_reranker_across_all_sea
         execute(&input, &ctx, &client, prepared).await.unwrap()
     };
 
-    // 1. Disabled (`rerank = false`, hybrid stack): emits standard NO_SCORE_NOTE
-    //    advising CODESCOUT_RERANK=1.
+    // 1. Disabled (`rerank = false`, hybrid stack): emits standard NO_SCORE_NOTE,
+    //    which does not advise CODESCOUT_RERANK=1.
     let c_disabled =
         client_with_store_and_embedder(store.clone(), Arc::new(ConstEmbedder), Some(3));
     let out_disabled = run_with_client(fx.main.clone(), c_disabled).await;
@@ -1691,8 +1691,8 @@ async fn score_note_reflects_disabled_applied_and_failed_reranker_across_all_sea
         .as_str()
         .unwrap_or_else(|| panic!("expected score_note: {out_disabled}"));
     assert!(
-        note.contains("Set CODESCOUT_RERANK=1"),
-        "disabled reranker must still explain how to opt in: {note}"
+        note.contains("rank fusion") && !note.contains("CODESCOUT_RERANK"),
+        "disabled reranker must say why there is no score, and no more: {note}"
     );
     assert!(out_disabled["results"][0].get("score").is_none());
 
