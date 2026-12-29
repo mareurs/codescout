@@ -14,3 +14,11 @@ tool: run_command
 ---
 
 No detail given.
+
+## Now
+
+Fixed on `experiments` in merge `57693e5b2` (commits `0f0f0cde5`, `973d3b8dc`, `da9f06468`, `03806b4ff`; Opus High r4 `APPROVE`; post-merge `32/32` lib tests + `cli_box` E2E + `clippy --lib -- -D warnings` green):
+
+- `src/librarian/kg/hydrate.rs`: added `resolve_qualified_target` and `resolve_relation_target` supporting full and whole-segment suffix `<box>/<collection>/<key>` (with optional `[[...]]` and `:TOKEN`) across `--rel`, `--relates-to`, `--unrel`, and JSON `relations`. Unambiguous local targets normalize to bare `<key>` with an `understood:` note; wrong-collection, missing-in-collection, unknown-collection, file-path, and shared-stem (`AmbiguousKey`) targets refuse honestly with actionable remedies naming the actual collection / instructing to drop the address prefix (preserving `:TOKEN` and 1-slash cross-repo citations, and preserving literal `[[box/collection/key]]` removal on `--unrel`).
+
+Pending: live verification on an installed release binary to close `fixed-verified`.
