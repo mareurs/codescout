@@ -316,9 +316,9 @@ fn query_within_path(
 ///
 /// Otherwise `k` grows up to `VEC0_K_MAX`. At `VEC0_K_MAX`, a scoped query
 /// (`path.is_some()`) returns `None` so the caller falls back to an exact
-/// sequential scan; an unscoped query returns `Some(kept)` truncated to `limit`
-/// (meaning a single equal-distance tie group larger than `VEC0_K_MAX` = 4096
-/// rows is bounded by sqlite-vec's own `k` ceiling).
+/// sequential scan; an unscoped query returns `Some(kept)` truncated to `limit`:
+/// a rare `kind` with fewer than `limit` chunks among the 4096 nearest gives a
+/// short list, and a tie group that crosses row 4096 is cut there.
 #[allow(clippy::too_many_arguments)]
 fn knn_query(
     conn: &Connection,
@@ -387,7 +387,7 @@ fn knn_query(
             return Ok(Some(kept.into_iter().map(|(_, hit)| hit).collect()));
         }
         // Each round reads every vector of the project again, so few rounds matter more than a
-        // tight `k`: the rare kind of a project gets to the ceiling in three scans.
+        // tight `k`: a page of 10 of a rare kind gets to the ceiling in three scans.
         k = k.saturating_mul(8).clamp(1, VEC0_K_MAX);
     }
 }

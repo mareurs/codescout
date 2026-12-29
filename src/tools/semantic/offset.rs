@@ -6,7 +6,7 @@
 //!
 //! The window `offset + limit` is bounded. The SQLite backend answers a query for `k` neighbours
 //! with `k <= 4096`, and the tool asks it for `window * 2 * 4`: the caller's overfetch of 2, and
-//! the 4 that `SqliteVecCodeStore::query` adds when a language is excluded. A window of 500 asks
+//! the 4 that `SqliteVecCodeStore::query` adds when it filters by kind. A window of 500 asks
 //! for 4000.
 //! Finding: `docs/issues/archive/2026-11-18-semantic-search-declares-offset-in-its-schema-and-never-reads-it.md`.
 

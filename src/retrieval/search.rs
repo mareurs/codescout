@@ -143,11 +143,12 @@ fn document_places(limit: usize) -> usize {
 /// score, because a rank-fusion score says nothing across two queries.
 ///
 /// The first `n` places do not depend on `n`, so pages cut from the sequence neither repeat a hit
-/// nor lose one while the two rankings stay the same. Two things can change a ranking with the
+/// nor lose one while the two rankings stay the same. Three things can change a ranking with the
 /// number of hits asked for:
 /// - rank fusion: a hit that only one leg returned gains when the other leg reaches it;
 /// - archived documents that fill every window of one page (`ARCHIVED_REFETCH_ROUNDS`): the wider
-///   windows of the next page reach live documents that this page could not show.
+///   windows of the next page reach live documents that this page could not show;
+/// - a rerank: the next page hands more candidates to the cross-encoder.
 fn alternate(code: Vec<Hit>, documents: Vec<Hit>) -> Vec<Hit> {
     let mut out = Vec::with_capacity(code.len() + documents.len());
     let (mut code, mut documents) = (code.into_iter(), documents.into_iter());
@@ -212,10 +213,9 @@ pub(crate) fn sort_hits_by_score(hits: &mut [Hit]) {
 
 /// Pair reranker scores with their candidate hits, sort by cross-encoder score
 /// descending, preserving retrieval `Hit::score` on cross-encoder ties before
-/// falling back to `(file_path, start_line, end_line, chunk_id)` ascending, and
-/// truncate to `limit`.
+/// falling back to `(file_path, start_line, end_line, chunk_id)` ascending.
 #[cfg_attr(not(feature = "remote-embed"), allow(dead_code))]
-fn order_reranked_hits(candidates: Vec<Hit>, scores: Vec<f32>, limit: usize) -> Vec<Hit> {
+fn order_reranked_hits(candidates: Vec<Hit>, scores: Vec<f32>) -> Vec<Hit> {
     let mut zipped: Vec<(Hit, f32)> = candidates.into_iter().zip(scores).collect();
     zipped.sort_by(|a, b| {
         cmp_score_desc(a.1, b.1)
@@ -224,7 +224,6 @@ fn order_reranked_hits(candidates: Vec<Hit>, scores: Vec<f32>, limit: usize) -> 
     });
     zipped
         .into_iter()
-        .take(limit)
         .map(|(mut h, s)| {
             h.rerank_score = Some(s);
             h
@@ -257,9 +256,8 @@ impl RetrievalClient {
             Ok(scores) => {
                 timer.lap("rerank");
                 timer.finish();
-                let all = candidates.len();
                 (
-                    order_reranked_hits(candidates, scores, all),
+                    order_reranked_hits(candidates, scores),
                     RerankOutcome::Applied,
                 )
             }
@@ -791,7 +789,7 @@ mod merge_tests {
             mk("high-z", "src/z.rs", 99, 0.9),
         ];
         let scores = vec![0.8, 0.8, 0.8, 0.8, 0.8];
-        let ordered = order_reranked_hits(cands, scores, 5);
+        let ordered = order_reranked_hits(cands, scores);
         let ids: Vec<&str> = ordered.iter().map(|h| h.chunk_id.as_str()).collect();
         assert_eq!(ids, vec!["high-z", "mid-a1", "mid-a2", "mid-b", "low-a"]);
         assert!(ordered.iter().all(|h| h.rerank_score == Some(0.8)));
@@ -1542,6 +1540,25 @@ mod archived_filter_tests {
         assert_eq!(ids(&page), ["code0", "doc0", "code1", "doc1"]);
         assert_eq!(page.hidden_archived, 0, "documents had two places");
         assert_eq!(store.requests(), [8, 8], "both places were filled");
+    }
+
+    #[tokio::test]
+    async fn a_failed_rerank_keeps_both_groups() {
+        let hits = [many("code", "src/x.rs", 9), many("doc", "docs/x.md", 9)].concat();
+        let mut c = client(CannedStore::new(hits));
+        c.config.rerank = true;
+        #[cfg(feature = "remote-embed")]
+        {
+            // Port 1 refuses the connection at once.
+            c.reranker = crate::retrieval::reranker::RerankerHttp::new("http://127.0.0.1:1");
+        }
+        let page = c.search_code("p", "q", two_groups(4)).await.unwrap();
+        assert!(
+            matches!(page.rerank_outcome, RerankOutcome::Failed(_)),
+            "{:?}",
+            page.rerank_outcome
+        );
+        assert_eq!(ids(&page), ["code0", "doc0", "code1", "doc1"]);
     }
 
     /// The cross-encoder prefers every document here: it may order each group, not empty one.

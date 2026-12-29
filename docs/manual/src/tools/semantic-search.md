@@ -104,8 +104,8 @@ relevance. So the first document is not a weaker match than the code above it. T
 rendering puts `Code:` and `Documents:` above the groups when a page holds both.
 
 Hits with an equal rank score are ordered by file path and start line, so the same query on
-the same index gives the same list. A tie at the edge of the candidates that the store
-returns can still vary; it lies far behind the page.
+the same index gives the same list. On the hybrid stack, a tie at the depth of one leg
+(dense or sparse) can still move a hit.
 
 Field order is identity → location → metadata → content, so the bulk payload
 comes last.

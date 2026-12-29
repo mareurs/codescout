@@ -651,7 +651,8 @@ impl QdrantWrap {
     /// `bm25_boost` multiplies the sparse candidate pool relative to dense.
     /// 1.0 = equal weight; 2.0 = sparse fetches 2× more candidates before RRF.
     /// `disable_sparse` skips the sparse leg entirely → pure dense ANN ranking.
-    /// `kind` filters on the payload `language` field. `exclude_paths` adds a
+    /// `kind` filters on the payload `language` field, or on the file names when `path` is
+    /// given. `exclude_paths` adds a
     /// `must_not` clause on the payload `file_path` field (empty = no filter), used
     /// by worktree search: exactly ONE `MatchAny` condition however long the list —
     /// see [`build_query_filter`], which owns the shape and carries the measurements.
