@@ -784,50 +784,46 @@ pub(super) fn rewrite_args(
         // whole change: stdin is not read.
         None
     } else {
-        match input_of(&src, stdin) {
-            Ok(obj) => {
-                if a.json_from_stdin
-                    && no_core_input
-                    && obj.iter().all(|(k, v)| k == "force" || v.is_null())
-                {
-                    return Err(Refusal::new(
-                        "the JSON object on stdin holds no change; send one, or drop `-`",
-                    ));
-                }
-                match obj.get("force") {
-                    None | Some(Value::Null) => {}
-                    Some(Value::Bool(b)) => force |= *b,
-                    Some(_) => return Err(Refusal::new("`force` must be a boolean")),
-                }
-                for df in obj
-                    .get("distinct_from")
-                    .and_then(Value::as_array)
-                    .into_iter()
-                    .flatten()
-                    .filter_map(Value::as_str)
-                {
-                    let clean = df
-                        .trim()
-                        .strip_prefix("[[")
-                        .and_then(|r| r.strip_suffix("]]"))
-                        .unwrap_or(df.trim())
-                        .trim()
-                        .to_string();
-                    if !clean.is_empty() && !all_distinct.contains(&clean) {
-                        all_distinct.push(clean);
-                    }
-                }
-                // The readme is read only for a key `edit` may have to move under `fields`.
-                let declared = match verb {
-                    RewriteVerb::Edit if obj.keys().any(|k| !EDIT_KEYS.contains(&k.as_str())) => {
-                        declared_names(root, key)
-                    }
-                    _ => BTreeSet::new(),
-                };
-                Some(change_of(verb, &obj, &declared, notes)?)
-            }
-            Err(r) => return Err(r),
+        let obj = input_of(&src, stdin)?;
+        if a.json_from_stdin
+            && no_core_input
+            && obj.iter().all(|(k, v)| k == "force" || v.is_null())
+        {
+            return Err(Refusal::new(
+                "the JSON object on stdin holds no change; send one, or drop `-`",
+            ));
         }
+        match obj.get("force") {
+            None | Some(Value::Null) => {}
+            Some(Value::Bool(b)) => force |= *b,
+            Some(_) => return Err(Refusal::new("`force` must be a boolean")),
+        }
+        for df in obj
+            .get("distinct_from")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+        {
+            let clean = df
+                .trim()
+                .strip_prefix("[[")
+                .and_then(|r| r.strip_suffix("]]"))
+                .unwrap_or(df.trim())
+                .trim()
+                .to_string();
+            if !clean.is_empty() && !all_distinct.contains(&clean) {
+                all_distinct.push(clean);
+            }
+        }
+        // The readme is read only for a key `edit` may have to move under `fields`.
+        let declared = match verb {
+            RewriteVerb::Edit if obj.keys().any(|k| !EDIT_KEYS.contains(&k.as_str())) => {
+                declared_names(root, key)
+            }
+            _ => BTreeSet::new(),
+        };
+        Some(change_of(verb, &obj, &declared, notes)?)
     };
     let set_of = |body: Option<BodyChange>| Change::Set {
         title: None,
