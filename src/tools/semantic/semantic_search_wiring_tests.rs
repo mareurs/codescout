@@ -24,8 +24,8 @@ const CHANGED: &str = "src/changed.rs";
 const LIVE: &str = "src/live.rs";
 const ARCHIVED: &str = "docs/archive/old.md";
 /// More archived chunks than the largest search window of a `limit=1` query
-/// (`overfetch` 2, doubled over `ARCHIVED_REFETCH_ROUNDS` rounds: 16).
-const FLOOD: usize = 20;
+/// (an `overfetch` of `SPREAD_BLOCK`, doubled over the three `ARCHIVED_REFETCH_ROUNDS`).
+const FLOOD: usize = 8 * crate::retrieval::search::SPREAD_BLOCK + 10;
 
 struct ConstEmbedder;
 
@@ -390,7 +390,8 @@ async fn archive_only_refetches_past_higher_ranked_live_hits() {
         &fx,
         &fx.main,
         json!({ "archived": "only", "mode": "code", "limit": 2 }),
-        Index::LiveBeforeArchive(5),
+        // More than the first window holds, so only a refetch reaches the archived document.
+        Index::LiveBeforeArchive(crate::retrieval::search::SPREAD_BLOCK + 5),
     )
     .await;
     assert_eq!(files(&out), vec![ARCHIVED.to_string()], "{out}");
@@ -565,6 +566,36 @@ async fn pages_of_two_groups_repeat_no_hit_and_lose_none() {
     }
     all.sort();
     let want = [numbered("docs/d", ".md", 11), numbered("src/c", ".rs", 4)].concat();
+    assert_eq!(all, want);
+}
+
+/// The tool asks for the spread order, and pages cut from it neither repeat a file nor lose one.
+#[tokio::test]
+async fn tests_come_after_the_code_on_every_page() {
+    let fx = linked_worktree_with_main_index();
+    let store = SqliteVecCodeStore::at(fx.store_dir.clone());
+    for i in 0..12 {
+        // Each test ranks right above the file it tests.
+        for (k, file) in [format!("tests/t{i:02}.rs"), format!("src/c{i:02}.rs")]
+            .iter()
+            .enumerate()
+        {
+            let dense = vec![1.0, 0.01 * (2 * i + k) as f32, 0.0];
+            seed_project(&store, PROJECT, file, "rust", dense).await;
+        }
+    }
+    let first = main_search(&fx, json!({ "limit": 5 })).await;
+    assert_eq!(files(&first), numbered("src/c", ".rs", 5), "{first}");
+    let named = main_search(&fx, json!({ "limit": 2, "query": "tests of c" })).await;
+    assert_eq!(files(&named), ["tests/t00.rs", "src/c00.rs"], "{named}");
+
+    let mut all = Vec::new();
+    for _ in 0..5 {
+        let page = main_search(&fx, json!({ "limit": 5, "offset": all.len() })).await;
+        all.extend(files(&page));
+    }
+    all.sort();
+    let want = [numbered("src/c", ".rs", 12), numbered("tests/t", ".rs", 12)].concat();
     assert_eq!(all, want);
 }
 

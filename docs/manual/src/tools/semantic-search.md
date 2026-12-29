@@ -100,7 +100,9 @@ Two parameter details are easy to get wrong:
 ```
 
 `results` is one flat list: code first, then documents (Markdown), each group by its own
-relevance. So the first document is not a weaker match than the code above it. The text
+relevance. So the first document is not a weaker match than the code above it. Inside a group,
+a second chunk of a file comes after the first chunk of each file, and a test file comes after
+the other files: see [File Diversity](semantic-search-diversity.md). The text
 rendering puts `Code:` and `Documents:` above the groups when a page holds both.
 
 Hits with an equal rank score are ordered by file path and start line, so the same query on

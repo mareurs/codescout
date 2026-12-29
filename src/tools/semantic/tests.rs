@@ -1,7 +1,5 @@
 use super::index::{format_index_status, running_elsewhere_indexing_block};
-use super::semantic_search::{
-    apply_file_diversity_cap, format_search_result_item, format_semantic_search,
-};
+use super::semantic_search::{format_search_result_item, format_semantic_search};
 use super::*;
 use crate::agent::Agent;
 use crate::lsp::LspManager;
@@ -13,57 +11,6 @@ mod detail_level;
 mod limit_wiring;
 mod offset_wiring;
 mod score_format;
-
-fn sr(file: &str, score: f32) -> crate::embed::schema::SearchResult {
-    crate::embed::schema::SearchResult {
-        id: 0,
-        file_path: file.to_string(),
-        language: "rust".to_string(),
-        content: String::new(),
-        start_line: 0,
-        end_line: 0,
-        score,
-        source: "project".to_string(),
-        project_id: String::new(),
-    }
-}
-
-#[test]
-fn file_diversity_cap_drops_excess_same_file_entries() {
-    let input = vec![
-        sr("a.rs", 0.9),
-        sr("a.rs", 0.8),
-        sr("a.rs", 0.7),
-        sr("a.rs", 0.6),
-        sr("b.rs", 0.5),
-        sr("a.rs", 0.4),
-    ];
-    let out = apply_file_diversity_cap(input, 3);
-    let files: Vec<&str> = out.iter().map(|r| r.file_path.as_str()).collect();
-    // a.rs capped at 3; later a.rs entry dropped; b.rs survives with original ordering
-    assert_eq!(files, vec!["a.rs", "a.rs", "a.rs", "b.rs"]);
-}
-
-#[test]
-fn file_diversity_cap_zero_disables() {
-    let input = vec![sr("a.rs", 0.9), sr("a.rs", 0.8), sr("a.rs", 0.7)];
-    let out = apply_file_diversity_cap(input.clone(), 0);
-    assert_eq!(out.len(), 3);
-}
-
-#[test]
-fn file_diversity_cap_preserves_score_order() {
-    // Order is preserved — cap does not re-rank; it just filters.
-    let input = vec![
-        sr("a.rs", 0.9),
-        sr("b.rs", 0.8),
-        sr("a.rs", 0.7),
-        sr("c.rs", 0.6),
-    ];
-    let out = apply_file_diversity_cap(input, 1);
-    let files: Vec<&str> = out.iter().map(|r| r.file_path.as_str()).collect();
-    assert_eq!(files, vec!["a.rs", "b.rs", "c.rs"]);
-}
 
 async fn project_ctx() -> (tempfile::TempDir, ToolContext) {
     let dir = tempdir().unwrap();

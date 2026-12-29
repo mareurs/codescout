@@ -4,6 +4,13 @@ All notable changes to codescout are documented here.
 
 ## [Unreleased]
 
+### Changed — `search_by_description` shows each file once first, and tests after the code
+
+- **The order.** Inside the code group and the document group, a second chunk of a file comes after the first chunk of each file, and a test file comes after the other files. A query that holds the word `test`, `tests` or `testing` keeps tests at their rank. No result is dropped.
+- **Measured.** On 108 queries that agents typed, whose answer is in code, an expected file is in the first five results for 88 instead of 73, and no query lost its file. On gold set v1: 14 of 18 instead of 12.
+- **Known limits.** The expected files of the 108 queries are never tests, so that figure favours the rule on tests. Paging with `offset` can still repeat or lose a hit at a page border.
+- **Removed.** `apply_file_diversity_cap`, which nothing called.
+
 ### Fixed — `run_command` no longer acts on the main checkout from a half-made worktree
 
 - **The refusal.** A command whose `cwd`, or whose opening `cd`, is a folder below `.worktrees/` or `.claude/worktrees/` with no working `.git` link is refused. Before, `cargo test` there built the main checkout with no sign of it. `acknowledge_risk: true` runs the command as it is.

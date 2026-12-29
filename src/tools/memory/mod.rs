@@ -627,6 +627,8 @@ async fn find_semantic_anchors(
         exclude_paths: Vec::new(),
         path: member_prefix.clone(),
         archived: Default::default(),
+        // The dedupe below keeps the best chunk of each file itself.
+        spread_files: false,
     };
     let hits = search_client.search_code(&search_id, query, opts).await?;
 

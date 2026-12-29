@@ -70,6 +70,9 @@ pub struct SearchOpts {
     pub path: Option<String>,
     /// Which archived paths may contribute to this page.
     pub archived: ArchiveMode,
+    /// Show more files on a page: see [`spread_files`]. For a reader who picks a file to open;
+    /// off for a caller that wants every chunk in rank order.
+    pub spread_files: bool,
 }
 
 impl SearchOpts {
@@ -82,6 +85,7 @@ impl SearchOpts {
             exclude_paths: Vec::new(),
             path: None,
             archived: ArchiveMode::Exclude,
+            spread_files: false,
         }
     }
 }
@@ -96,6 +100,7 @@ impl Default for SearchOpts {
             exclude_paths: Vec::new(),
             path: None,
             archived: ArchiveMode::Exclude,
+            spread_files: false,
         }
     }
 }
@@ -160,6 +165,67 @@ fn alternate(code: Vec<Hit>, documents: Vec<Hit>) -> Vec<Hit> {
             return out;
         }
     }
+}
+
+/// How many ranked hits [`spread_files`] orders at a time. A caller that sets
+/// [`SearchOpts::spread_files`] fetches at least this many.
+// cap-class: NOT_A_CAP — the size of the blocks that are reordered; every hit stays in the list
+pub const SPREAD_BLOCK: usize = 20;
+
+/// Order one ranked group for a reader who picks a file to open: a second chunk of a file goes
+/// after the first chunk of every file, and a test file goes after the files that are not tests,
+/// unless the query names tests. No hit is dropped, and hits of one class keep their rank order.
+///
+/// It orders blocks of [`SPREAD_BLOCK`] ranks, not the whole list. The length of the list grows
+/// with `offset + limit`, so an order over all of it would move hits between two pages.
+///
+/// The words of a query match a test as well as the code it tests, often better, and one long
+/// file can fill a page.
+fn spread_files(query: &str, hits: Vec<Hit>) -> Vec<Hit> {
+    let tests_wanted = names_tests(query);
+    let mut out: Vec<Hit> = Vec::with_capacity(hits.len());
+    let mut hits = hits.into_iter().peekable();
+    while hits.peek().is_some() {
+        let mut seen = std::collections::HashSet::new();
+        let mut block: Vec<(bool, bool, Hit)> = hits
+            .by_ref()
+            .take(SPREAD_BLOCK)
+            .map(|h| {
+                let repeat = !seen.insert(h.file_path.clone());
+                (repeat, !tests_wanted && is_test_path(&h.file_path), h)
+            })
+            .collect();
+        block.sort_by_key(|(repeat, test, _)| (*repeat, *test));
+        out.extend(block.into_iter().map(|(_, _, h)| h));
+    }
+    out
+}
+
+/// Whether a query asks for tests by name.
+fn names_tests(query: &str) -> bool {
+    query.split(|c: char| !c.is_alphanumeric()).any(|w| {
+        ["test", "tests", "testing"]
+            .iter()
+            .any(|t| w.eq_ignore_ascii_case(t))
+    })
+}
+
+/// Whether a path names a test file, by the usual folder and file names of Rust, Python, Go,
+/// JavaScript, TypeScript, Java and Kotlin. A Rust `mod tests` inside a source file is not seen.
+fn is_test_path(path: &str) -> bool {
+    let (dir, name) = path.rsplit_once('/').unwrap_or(("", path));
+    let stem = name.split('.').next().unwrap_or(name);
+    dir.split('/').any(|d| {
+        matches!(
+            d,
+            "test" | "tests" | "__tests__" | "androidTest" | "commonTest"
+        )
+    }) || matches!(stem, "test" | "tests")
+        || ["test_", "test-"].iter().any(|p| stem.starts_with(p))
+        || ["_test", "_tests", "Test", "Tests"]
+            .iter()
+            .any(|p| stem.ends_with(p))
+        || [".test.", ".spec."].iter().any(|p| name.contains(p))
 }
 
 /// The candidates handed to the reranker: at most `overfetch` (never fewer than `limit`),
@@ -316,11 +382,22 @@ impl RetrievalClient {
             query: &q,
             opts: &opts,
         };
+        let ordered = |hits: Vec<Hit>| {
+            if opts.spread_files {
+                spread_files(query, hits)
+            } else {
+                hits
+            }
+        };
         let (candidates, hidden_archived, more_unseen) = match opts.chunks {
             Chunks::One(kind) => {
                 let first = source.fetch(kind, opts.overfetch).await?;
                 let group = source.fill(kind, first, opts.limit).await?;
-                (group.hits, group.hidden_archived, group.more_unseen)
+                (
+                    ordered(group.hits),
+                    group.hidden_archived,
+                    group.more_unseen,
+                )
             }
             Chunks::CodeAndDocuments => {
                 let (code, documents) = tokio::try_join!(
@@ -333,7 +410,7 @@ impl RetrievalClient {
                 let places = opts.limit - code.hits.len().min(code_places);
                 let documents = source.fill(ChunkKind::Documents, documents, places).await?;
                 (
-                    alternate(code.hits, documents.hits),
+                    alternate(ordered(code.hits), ordered(documents.hits)),
                     code.hidden_archived + documents.hidden_archived,
                     code.more_unseen || documents.more_unseen,
                 )
@@ -347,12 +424,12 @@ impl RetrievalClient {
             let (ranked, outcome) = self.rerank_or_passthrough(query, hits, timer).await;
             rerank_outcome = outcome;
             hits = match opts.chunks {
-                Chunks::One(_) => ranked,
+                Chunks::One(_) => ordered(ranked),
                 Chunks::CodeAndDocuments => {
                     let (documents, code) = ranked
                         .into_iter()
                         .partition(|h| is_document_path(&h.file_path));
-                    alternate(code, documents)
+                    alternate(ordered(code), ordered(documents))
                 }
             };
         } else {
@@ -1499,6 +1576,115 @@ mod archived_filter_tests {
         SearchOpts {
             chunks: Chunks::CodeAndDocuments,
             ..SearchOpts::new(limit)
+        }
+    }
+
+    fn spread(limit: usize) -> SearchOpts {
+        SearchOpts {
+            spread_files: true,
+            ..two_groups(limit)
+        }
+    }
+
+    /// Two chunks of a long file and a test rank above the file that answers.
+    fn crowded() -> Vec<Hit> {
+        vec![
+            hit("long1", "src/long.rs"),
+            hit("test", "tests/answer_test.rs"),
+            hit("long2", "src/long.rs"),
+            hit("answer", "src/answer.rs"),
+            hit("doc1", "docs/a.md"),
+            hit("doc2", "docs/a.md"),
+            hit("doc3", "docs/b.md"),
+        ]
+    }
+
+    #[tokio::test]
+    async fn a_spread_page_shows_each_file_once_and_tests_after_the_code() {
+        let c = client(CannedStore::new(crowded()));
+        let page = c
+            .search_code("p", "where is the answer", spread(7))
+            .await
+            .unwrap();
+        assert_eq!(
+            ids(&page),
+            ["long1", "doc1", "answer", "doc3", "test", "doc2", "long2"],
+            "no hit is dropped"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_query_that_names_tests_keeps_their_rank() {
+        let c = client(CannedStore::new(crowded()));
+        let opts = SearchOpts {
+            chunks: Chunks::One(ChunkKind::Code),
+            ..spread(3)
+        };
+        for query in ["the test of the answer", "Tests: answer"] {
+            let page = c.search_code("p", query, opts.clone()).await.unwrap();
+            assert_eq!(ids(&page), ["long1", "test", "answer"], "{query}");
+        }
+        // Part of another word is not a request for tests.
+        let page = c.search_code("p", "the latest answer", opts).await.unwrap();
+        assert_eq!(ids(&page), ["long1", "answer", "test"]);
+    }
+
+    #[tokio::test]
+    async fn a_caller_that_does_not_ask_gets_the_rank_order() {
+        let c = client(CannedStore::new(crowded()));
+        let page = c.search_code("p", "q", two_groups(4)).await.unwrap();
+        assert_eq!(ids(&page), ["long1", "doc1", "test", "doc2"]);
+    }
+
+    /// The list grows with `offset + limit`. What a page showed must not move when it grows.
+    #[test]
+    fn a_longer_ranking_does_not_change_the_blocks_before_it() {
+        let ranked: Vec<Hit> = (0..3 * SPREAD_BLOCK)
+            .map(|i| match i % 3 {
+                0 => hit(&format!("h{i}"), "src/long.rs"),
+                1 => hit(&format!("h{i}"), &format!("tests/t{i}.rs")),
+                _ => hit(&format!("h{i}"), &format!("src/c{i}.rs")),
+            })
+            .collect();
+        let order = |n: usize| -> Vec<String> {
+            spread_files("q", ranked[..n].to_vec())
+                .into_iter()
+                .map(|h| h.chunk_id)
+                .collect()
+        };
+        let whole = order(3 * SPREAD_BLOCK);
+        for blocks in [1, 2] {
+            let n = blocks * SPREAD_BLOCK;
+            assert_eq!(order(n), whole[..n], "{blocks} blocks");
+        }
+        assert_eq!(whole[..3], ["h0", "h2", "h5"]);
+    }
+
+    #[test]
+    fn test_paths_are_known_by_folder_and_file_name() {
+        for p in [
+            "tests/a.rs",
+            "src/tools/semantic/tests/offset_wiring.rs",
+            "src/a/tests.rs",
+            "src/a_tests.rs",
+            "pkg/a_test.go",
+            "scripts/test_a.py",
+            "hooks/test-a.sh",
+            "web/a.test.ts",
+            "web/a.spec.ts",
+            "app/src/test/kotlin/A.kt",
+            "app/ARouteTest.kt",
+        ] {
+            assert!(is_test_path(p), "{p}");
+        }
+        for p in [
+            "src/latest.rs",
+            "src/attest.rs",
+            "src/testing_tools.rs",
+            "src/contest/a.rs",
+            "Testimonial.kt",
+        ] {
+            assert!(!is_test_path(p), "{p}");
         }
     }
 

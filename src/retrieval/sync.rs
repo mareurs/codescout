@@ -3994,6 +3994,7 @@ mod tests {
             exclude_paths: Vec::new(),
             path: None,
             archived: Default::default(),
+            spread_files: false,
         };
         let found = client
             .search_code("lib:mylib", "lunar_flux", search.clone())

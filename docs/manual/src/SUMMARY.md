@@ -110,7 +110,7 @@
     - [Markdown reads via read_file](tools/read-markdown.md)
     - [Miss Diagnostics](tools/edit-markdown-miss-diagnostics.md)
   - [Semantic Search](tools/semantic-search.md)
-    - [File-Diversity Re-Rank](tools/semantic-search-diversity.md)
+    - [File Diversity](tools/semantic-search-diversity.md)
   - [Library Navigation](tools/library-navigation.md)
   - [`peer`](tools/peer.md)
   - [Git](tools/git.md)

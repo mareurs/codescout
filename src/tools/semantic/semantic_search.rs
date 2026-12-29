@@ -268,32 +268,6 @@ pub(crate) fn classify_search_error(
     }
 }
 
-#[allow(dead_code)] // re-wire when the stack search gains file-diversity capping (tracker L-15)
-/// Apply a per-file cap to a score-sorted list of search results. Iterates in
-/// order and keeps at most `max_per_file` entries sharing the same `file_path`;
-/// later duplicates are dropped. Passing 0 disables the cap (returns input).
-pub(crate) fn apply_file_diversity_cap(
-    results: Vec<crate::embed::schema::SearchResult>,
-    max_per_file: usize,
-) -> Vec<crate::embed::schema::SearchResult> {
-    if max_per_file == 0 {
-        return results;
-    }
-    let mut seen: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
-    results
-        .into_iter()
-        .filter(|r| {
-            let count = seen.entry(r.file_path.clone()).or_insert(0);
-            if *count < max_per_file {
-                *count += 1;
-                true
-            } else {
-                false
-            }
-        })
-        .collect()
-}
-
 /// Classification of a linked worktree's index state, used by `SemanticSearch::call`'s
 /// worktree branch to decide whether to query main+delta or return the
 /// not-yet-indexed hint. See `classify_worktree_index_state` for the decision.
@@ -708,7 +682,9 @@ impl Tool for SemanticSearch {
                  \n\
                  ## Output\n\
                  \n\
-                 `results` is one list, code first, then documents, each by relevance.\n\
+                 `results` is one list, code first, then documents, each by relevance. A second chunk of\n\
+                 a file comes after the first chunk of each file, and a test file after the code, unless\n\
+                 the query names tests.\n\
                  Each result has `file_path`, `start_line`, `end_line`, and `content`. `source` is\n\
                  present only when it is not `\"project\"`. `score` is present only\n\
                  when it measures relevance (a cross-encoder, `CODESCOUT_RERANK=1`, or a dense-only\n\
@@ -1313,7 +1289,7 @@ async fn search_index(
         .unwrap_or(true);
     let opts = crate::retrieval::search::SearchOpts {
         limit: limit + offset,
-        overfetch: (limit + offset) * 2,
+        overfetch: ((limit + offset) * 2).max(crate::retrieval::search::SPREAD_BLOCK),
         rerank: true,
         chunks: match (archived, include_docs) {
             // Archived chunks are documents, whatever `include_docs` says.
@@ -1324,6 +1300,7 @@ async fn search_index(
         exclude_paths: Vec::new(),
         path: path.clone(),
         archived,
+        spread_files: true,
     };
     if let Some(p) = ctx.progress.as_ref() {
         p.report_text("searching").await;
@@ -2794,6 +2771,7 @@ mod worktree_search_tests {
             exclude_paths: Vec::new(),
             path: None,
             archived: ArchiveMode::Exclude,
+            spread_files: true,
         };
         let plan = ApproximateMainPlan {
             exclude: vec!["a.rs".into(), "dir/b.rs".into()],
@@ -2806,6 +2784,7 @@ mod worktree_search_tests {
         );
         assert_eq!(opts.limit, 7);
         assert_eq!(opts.chunks, Chunks::One(ChunkKind::Code));
+        assert!(opts.spread_files);
     }
 
     #[test]
