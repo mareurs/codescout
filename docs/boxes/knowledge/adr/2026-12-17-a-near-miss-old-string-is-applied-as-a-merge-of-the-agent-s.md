@@ -1,15 +1,16 @@
 ---
 kind: entry
-status: proposed
+status: dropped
 title: A near-miss old_string is applied as a merge of the agent's change onto the file's text, and is measured in shadow before it writes
+closed: 2026-12-29
 confidence: low
 created: 2026-12-17
 entry_kind: proposal
 log:
 - '2026-12-17 proposed created codescout:45436b46-5cf4-42a6-a1e6-8f339fab7786'
-revisit_by: 2027-01-16
+- '2026-12-29 proposed -> dropped codescout:11524cc6-514a-433f-9da3-1e332885a596'
 source: 'session 45436b46, 2026-12-17: analysis of quality/bugs 2026-12-16-edit-file-edit-stale-match-310-failures-in-158-sessions-1-8'
-status_since: 2026-12-17
+status_since: 2026-12-29
 ---
 
 **Decision:** `edit_file` may apply an edit whose `old_string` differs from one unique window of the file by at most two small edits, but only as a merge of the agent's change (old_string to new_string) onto the file's own text. Where a slip touches the text the agent changes, the agent's change wins. A window that is not unique, or that has another line count, stays a refusal. The answer says in one line what was understood (IRON LAW F: lenient, and say what you understood). The tier writes nothing until a shadow run shows that it would have produced what the agent wrote on its retry.
@@ -50,3 +51,7 @@ status_since: 2026-12-17
 **Evidence:** `quality/bugs` entry `2026-12-16-edit-file-edit-stale-match-310-failures-in-158-sessions-1-8` (section "Follow-up tests of 2026-12-16", attachments `stale_retry_failing_edit.py`, `copied_text.py`, `near_miss_merge.py` and `near_miss_replay.py`); the batch recovery `2026-12-16-edit-file-batch-edits-matches-exactly-only-none-of-the`.
 
 **Confidence basis:** Medium on the merge design and the numbers (one simulation, one 30-day window, `difflib` character spans). Low on net value: the gain is small (about 20 retries in 30 days) and the failure is silent, but each refusal costs the agent a full round trip, and IRON LAW F says to resolve what a heuristic can read. That is why the heuristics are measured before they write, and why the first step is the shadow run.
+
+## Closed
+
+The operator's decision, given through a delegate on 2026-12-29: the write tier is not built. Step 1, the hint that names the differing characters, is built and stays.
