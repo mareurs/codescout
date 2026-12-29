@@ -392,6 +392,19 @@ fn knn_query(
     }
 }
 
+const DDL: &str = "CREATE TABLE IF NOT EXISTS code_chunk (
+                 chunk_id     TEXT PRIMARY KEY,
+                 project_id   TEXT NOT NULL,
+                 file_path    TEXT NOT NULL,
+                 language     TEXT NOT NULL,
+                 start_line   INTEGER NOT NULL,
+                 end_line     INTEGER NOT NULL,
+                 content      TEXT NOT NULL,
+                 content_hash TEXT NOT NULL
+             );
+             CREATE INDEX IF NOT EXISTS idx_code_chunk_project ON code_chunk(project_id);
+             CREATE INDEX IF NOT EXISTS idx_code_chunk_path ON code_chunk(project_id, file_path);";
+
 pub struct SqliteVecCodeStore {
     dir: PathBuf,
     /// One cached connection per project id. `vec0` connections are `!Sync`, so
@@ -412,24 +425,19 @@ impl SqliteVecCodeStore {
     /// `code_chunk` table. The `vec0` table is created lazily on first upsert,
     /// when the embedding dimension is known.
     fn conn_for(&self, project_id: &str) -> Result<Arc<Mutex<Connection>>> {
-        crate::sqlite_vec_ext::open_conn(
-            &self.dir,
-            &self.conns,
-            project_id,
-            ".db",
-            "CREATE TABLE IF NOT EXISTS code_chunk (
-                 chunk_id     TEXT PRIMARY KEY,
-                 project_id   TEXT NOT NULL,
-                 file_path    TEXT NOT NULL,
-                 language     TEXT NOT NULL,
-                 start_line   INTEGER NOT NULL,
-                 end_line     INTEGER NOT NULL,
-                 content      TEXT NOT NULL,
-                 content_hash TEXT NOT NULL
-             );
-             CREATE INDEX IF NOT EXISTS idx_code_chunk_project ON code_chunk(project_id);
-             CREATE INDEX IF NOT EXISTS idx_code_chunk_path ON code_chunk(project_id, file_path);",
-        )
+        crate::sqlite_vec_ext::open_conn(&self.dir, &self.conns, project_id, ".db", DDL)
+    }
+
+    /// The connection of a read. A project with no file gets an empty database in memory, so
+    /// that a search leaves nothing behind in the project that it asks about.
+    fn conn_to_read(&self, project_id: &str) -> Result<Arc<Mutex<Connection>>> {
+        let stem = crate::sqlite_vec_ext::sanitize_db_name(project_id);
+        if self.dir.join(format!("{stem}.db")).exists() {
+            return self.conn_for(project_id);
+        }
+        let conn = Connection::open_in_memory().context("open an empty index")?;
+        conn.execute_batch(DDL).context("create code_chunk")?;
+        Ok(Arc::new(Mutex::new(conn)))
     }
 
     /// Ensure the `code_vec` virtual table exists with the given dim. Validates
@@ -491,7 +499,7 @@ impl CodeVectorStore for SqliteVecCodeStore {
     }
 
     async fn chunk_refs(&self, _collection: &str, project_id: &str) -> Result<Vec<ChunkRef>> {
-        let conn = self.conn_for(project_id)?;
+        let conn = self.conn_to_read(project_id)?;
         let conn = conn.lock();
         let mut stmt = conn.prepare(
             "SELECT chunk_id, content_hash, file_path FROM code_chunk WHERE project_id = ?1",
@@ -611,7 +619,7 @@ impl CodeVectorStore for SqliteVecCodeStore {
         exclude_paths: &[String],
         path: Option<&str>,
     ) -> Result<Vec<Hit>> {
-        let conn = self.conn_for(project_id)?;
+        let conn = self.conn_to_read(project_id)?;
         let conn = conn.lock();
         // No vec0 table yet → nothing indexed → no hits.
         let has_vec: bool = conn
@@ -663,7 +671,7 @@ impl CodeVectorStore for SqliteVecCodeStore {
         _collection: &str,
         project_id: &str,
     ) -> Result<(usize, usize)> {
-        let conn = self.conn_for(project_id)?;
+        let conn = self.conn_to_read(project_id)?;
         let conn = conn.lock();
         let chunks: i64 = conn.query_row(
             "SELECT count(*) FROM code_chunk WHERE project_id = ?1",
@@ -679,7 +687,7 @@ impl CodeVectorStore for SqliteVecCodeStore {
     }
 
     async fn project_has_chunks(&self, _collection: &str, project_id: &str) -> Result<bool> {
-        let conn = self.conn_for(project_id)?;
+        let conn = self.conn_to_read(project_id)?;
         let conn = conn.lock();
         // EXISTS stops at the first row; count(*) would scan the project's rows to
         // produce a number the caller immediately discards.
@@ -693,7 +701,7 @@ impl CodeVectorStore for SqliteVecCodeStore {
 
     async fn collection_dim(&self, _collection: &str, project_id: &str) -> Result<Option<u64>> {
         use rusqlite::OptionalExtension;
-        let conn = self.conn_for(project_id)?;
+        let conn = self.conn_to_read(project_id)?;
         let conn = conn.lock();
         let present: bool = conn
             .query_row(
@@ -762,7 +770,7 @@ impl CodeVectorStore for SqliteVecCodeStore {
         _collection: &str,
         project_id: &str,
     ) -> Result<usize> {
-        let conn = self.conn_for(project_id)?;
+        let conn = self.conn_to_read(project_id)?;
         let conn = conn.lock();
         // No `code_vec` yet means nothing has been embedded, so every chunk row
         // (if any) is a hole — but a fresh project has no chunk rows either, so this
@@ -1263,6 +1271,48 @@ mod tests {
         assert_eq!(hits.len(), 2, "12 non-excluded chunks exist: {hits:?}");
         assert!(hits.iter().all(|h| !excluded.contains(&h.file_path)));
         assert_eq!(hits[0].file_path, "f8.rs", "nearest live chunk first");
+    }
+
+    #[tokio::test]
+    async fn reading_a_project_without_an_index_creates_no_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("embeddings");
+        let store = SqliteVecCodeStore::at(dir.clone());
+        let sparse = SparseVector {
+            indices: vec![],
+            values: vec![],
+        };
+        let hits = store
+            .query(
+                "c",
+                "proj",
+                &[1.0, 0.0],
+                &sparse,
+                5,
+                1.0,
+                true,
+                ChunkKind::Any,
+                &[],
+                None,
+            )
+            .await
+            .unwrap();
+        assert!(hits.is_empty());
+        assert!(!store.project_has_chunks("c", "proj").await.unwrap());
+        assert!(store.chunk_refs("c", "proj").await.unwrap().is_empty());
+        assert_eq!(
+            store.project_index_stats("c", "proj").await.unwrap(),
+            (0, 0)
+        );
+        assert_eq!(store.collection_dim("c", "proj").await.unwrap(), None);
+        assert_eq!(
+            store
+                .count_chunks_without_vectors("c", "proj")
+                .await
+                .unwrap(),
+            0
+        );
+        assert!(!dir.exists(), "a read must not write into the project");
     }
 
     /// sqlite-vec refuses any `k` above 4096 ("k value in knn query too large").
