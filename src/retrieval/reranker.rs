@@ -59,6 +59,38 @@ struct InfinityRerankItem {
     relevance_score: f32,
 }
 
+/// Assemble and validate a dense score vector from `(index, score)` pairs returned
+/// by TEI or Infinity. Rejects out-of-range indices, duplicate indices, and partial
+/// responses so a malformed reranker payload degrades honestly instead of silently
+/// stamping `0.0` scores as `RerankOutcome::Applied`.
+fn assemble_rerank_scores(
+    expected_len: usize,
+    items: impl IntoIterator<Item = (usize, f32)>,
+) -> Result<Vec<f32>> {
+    let mut scores = vec![0.0_f32; expected_len];
+    let mut seen = vec![false; expected_len];
+    let mut seen_count = 0usize;
+    for (index, score) in items {
+        if index >= expected_len {
+            anyhow::bail!(
+                "rerank response index {index} out of range for {expected_len} candidate(s)"
+            );
+        }
+        if seen[index] {
+            anyhow::bail!("rerank response contains duplicate index {index}");
+        }
+        seen[index] = true;
+        scores[index] = score;
+        seen_count += 1;
+    }
+    if seen_count != expected_len {
+        anyhow::bail!(
+            "rerank response incomplete: got {seen_count} of {expected_len} candidate score(s)"
+        );
+    }
+    Ok(scores)
+}
+
 impl RerankerHttp {
     pub fn new(base: impl Into<String>) -> Self {
         let protocol = Protocol::from_env();
@@ -102,7 +134,6 @@ impl RerankerHttp {
 
     pub async fn rerank(&self, query: &str, texts: &[String]) -> Result<Vec<f32>> {
         let url = format!("{}/rerank", self.base);
-        let mut scores = vec![0.0_f32; texts.len()];
         match self.protocol {
             Protocol::Tei => {
                 let body = TeiRerankReq {
@@ -122,11 +153,10 @@ impl RerankerHttp {
                     .json()
                     .await
                     .context("rerank json")?;
-                for it in items {
-                    if it.index < scores.len() {
-                        scores[it.index] = it.score;
-                    }
-                }
+                assemble_rerank_scores(
+                    texts.len(),
+                    items.into_iter().map(|it| (it.index, it.score)),
+                )
             }
             Protocol::Infinity => {
                 let body = InfinityRerankReq {
@@ -146,13 +176,125 @@ impl RerankerHttp {
                     .json()
                     .await
                     .context("rerank json")?;
-                for it in resp.results {
-                    if it.index < scores.len() {
-                        scores[it.index] = it.relevance_score;
-                    }
-                }
+                assemble_rerank_scores(
+                    texts.len(),
+                    resp.results
+                        .into_iter()
+                        .map(|it| (it.index, it.relevance_score)),
+                )
             }
         }
-        Ok(scores)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn tei_and_infinity_accept_complete_out_of_order_responses() {
+        let texts = vec!["doc0".to_string(), "doc1".to_string()];
+
+        let mut tei_server = mockito::Server::new_async().await;
+        tei_server
+            .mock("POST", "/rerank")
+            .with_status(200)
+            .with_body(r#"[{"index":1,"score":0.9},{"index":0,"score":0.2}]"#)
+            .create_async()
+            .await;
+        let tei = RerankerHttp::with_protocol(tei_server.url(), Protocol::Tei, None);
+        assert_eq!(tei.rerank("q", &texts).await.unwrap(), vec![0.2, 0.9]);
+
+        let mut inf_server = mockito::Server::new_async().await;
+        inf_server
+            .mock("POST", "/rerank")
+            .with_status(200)
+            .with_body(
+                r#"{"results":[{"index":1,"relevance_score":0.9},{"index":0,"relevance_score":0.2}]}"#,
+            )
+            .create_async()
+            .await;
+        let inf = RerankerHttp::with_protocol(inf_server.url(), Protocol::Infinity, None);
+        assert_eq!(inf.rerank("q", &texts).await.unwrap(), vec![0.2, 0.9]);
+    }
+
+    #[tokio::test]
+    async fn tei_rejects_empty_partial_duplicate_and_out_of_range_responses() {
+        let texts = vec!["doc0".to_string(), "doc1".to_string()];
+        let cases = [
+            ("empty", r#"[]"#, "incomplete"),
+            ("partial", r#"[{"index":0,"score":0.7}]"#, "incomplete"),
+            (
+                "duplicate",
+                r#"[{"index":0,"score":0.7},{"index":0,"score":0.8}]"#,
+                "duplicate",
+            ),
+            (
+                "out_of_range",
+                r#"[{"index":0,"score":0.7},{"index":2,"score":0.8}]"#,
+                "out of range",
+            ),
+        ];
+        for (label, body, expected_msg) in cases {
+            let mut server = mockito::Server::new_async().await;
+            server
+                .mock("POST", "/rerank")
+                .with_status(200)
+                .with_body(body)
+                .create_async()
+                .await;
+            let client = RerankerHttp::with_protocol(server.url(), Protocol::Tei, None);
+            let err = client
+                .rerank("q", &texts)
+                .await
+                .expect_err(&format!("TEI {label} response must fail"));
+            let msg = format!("{err:#}");
+            assert!(
+                msg.contains(expected_msg),
+                "TEI {label}: expected `{expected_msg}` in `{msg}`"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn infinity_rejects_empty_partial_duplicate_and_out_of_range_responses() {
+        let texts = vec!["doc0".to_string(), "doc1".to_string()];
+        let cases = [
+            ("empty", r#"{"results":[]}"#, "incomplete"),
+            (
+                "partial",
+                r#"{"results":[{"index":1,"relevance_score":0.7}]}"#,
+                "incomplete",
+            ),
+            (
+                "duplicate",
+                r#"{"results":[{"index":1,"relevance_score":0.7},{"index":1,"relevance_score":0.8}]}"#,
+                "duplicate",
+            ),
+            (
+                "out_of_range",
+                r#"{"results":[{"index":0,"relevance_score":0.7},{"index":5,"relevance_score":0.8}]}"#,
+                "out of range",
+            ),
+        ];
+        for (label, body, expected_msg) in cases {
+            let mut server = mockito::Server::new_async().await;
+            server
+                .mock("POST", "/rerank")
+                .with_status(200)
+                .with_body(body)
+                .create_async()
+                .await;
+            let client = RerankerHttp::with_protocol(server.url(), Protocol::Infinity, None);
+            let err = client
+                .rerank("q", &texts)
+                .await
+                .expect_err(&format!("Infinity {label} response must fail"));
+            let msg = format!("{err:#}");
+            assert!(
+                msg.contains(expected_msg),
+                "Infinity {label}: expected `{expected_msg}` in `{msg}`"
+            );
+        }
     }
 }
