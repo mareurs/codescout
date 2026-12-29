@@ -21296,4 +21296,123 @@ fn box_reaffirm_with_address_qualified_distinct_from_clears_cross_box_anchor_cla
                 == Some(&format!("distinct_from: {qualified_law} read as {law_key}"))),
         "supersede JSON must include understood note: {sup_j}"
     );
+    let sup_key = sup_j["key"].as_str().unwrap().to_owned();
+    commit_if_dirty(&fx);
+
+    // 7. Multiple clashing entries + explicit `--distinct-from` on the second `reaffirm`:
+    //    file a second law in a third box (`policy/rules`) on `src/shared.rs` without `Relates to`,
+    //    edit & commit `src/shared.rs`, then reaffirm `policy/rules` passing explicit
+    //    `<box>/<collection>/<key>` `--distinct-from` flags for ALL clashing peers, AND reaffirm
+    //    `knowledge/laws` with explicit `--distinct-from policy/rules/<rule_key>`!
+    std::fs::create_dir_all(root.join("docs/boxes/policy/rules")).unwrap();
+    std::fs::write(
+        root.join("docs/boxes/policy/readme.md"),
+        "---\nkind: box\ntitle: Policy\n---\nPolicy.\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("docs/boxes/policy/rules/readme.md"),
+        "---\nkind: collection\ntitle: Rules\nlifetime: ledger\nentry_kinds: [law]\n\
+         anchored_kinds: [law]\njudged_kinds: [law]\n\
+         statuses: {active: open, retired: terminal}\ninitial_status: active\n---\nRules.\n",
+    )
+    .unwrap();
+    let rule_key = "2026-12-21-shared-rule";
+    let cur_hash = std::fs::read_to_string(&law_path)
+        .unwrap()
+        .lines()
+        .find_map(|l| l.split("sha256:").nth(1))
+        .unwrap()
+        .trim_end_matches('"')
+        .trim_end_matches('\'')
+        .trim()
+        .to_owned();
+    let rule_path = root.join(format!("docs/boxes/policy/rules/{rule_key}.md"));
+    std::fs::write(
+        &rule_path,
+        format!(
+            "---\nkind: entry\nentry_kind: law\ntitle: Shared policy rule\n\
+             status: active\nstatus_since: 2026-12-21\ncreated: 2026-12-21\n\
+             anchors:\n  - \"src/shared.rs sha256:{cur_hash}\"\n\
+             log:\n  - \"2026-12-21 active created codescout:test\"\n---\n\nPolicy rule on shared file.\n"
+        ),
+    )
+    .unwrap();
+    commit_if_dirty(&fx);
+
+    std::fs::write(
+        root.join("src/shared.rs"),
+        "pub fn shared() -> u32 {\n    3\n}\n",
+    )
+    .unwrap();
+    commit_if_dirty(&fx);
+
+    // Reaffirm `policy/rules/2026-12-21-shared-rule` with multiple qualified `--distinct-from` flags.
+    let multi_reaff = boxed(
+        &fx,
+        &[
+            "policy/rules",
+            "reaffirm",
+            rule_key,
+            "--distinct-from",
+            &qualified_law,
+            "--distinct-from",
+            &format!("knowledge/adr/{adr_key}"),
+            "--distinct-from",
+            &format!("knowledge/adr/{sup_key}"),
+        ],
+    );
+    let multi_txt = text(&multi_reaff.stdout);
+    assert_eq!(
+        multi_reaff.status.code(),
+        Some(0),
+        "reaffirm with multiple qualified --distinct-from flags must succeed: {multi_txt}"
+    );
+    assert!(
+        multi_txt.contains(&format!(
+            "understood: distinct_from: {qualified_law} read as {law_key}"
+        )) && multi_txt.contains(&format!(
+            "understood: distinct_from: knowledge/adr/{adr_key} read as {adr_key}"
+        )) && multi_txt.contains(&format!(
+            "understood: distinct_from: knowledge/adr/{sup_key} read as {sup_key}"
+        )),
+        "multi reaffirm must emit understood notes for all qualified peers: {multi_txt}"
+    );
+    let rule_after = std::fs::read_to_string(&rule_path).unwrap();
+    assert!(
+        rule_after.contains(&format!("**Relates to:** [[{law_key}]]"))
+            && rule_after.contains(&format!("**Relates to:** [[{adr_key}]]"))
+            && rule_after.contains(&format!("**Relates to:** [[{sup_key}]]")),
+        "multi reaffirm must persist all relates_to links:\n{rule_after}"
+    );
+
+    // Second `reaffirm` on `knowledge/laws/<law_key>` WITH explicit qualified `--distinct-from`
+    // also succeeds cleanly and persists `**Relates to:** [[2026-12-21-shared-rule]]`.
+    let second_explicit = boxed(
+        &fx,
+        &[
+            "knowledge/laws",
+            "reaffirm",
+            &law_key,
+            "--distinct-from",
+            &format!("policy/rules/{rule_key}"),
+        ],
+    );
+    let second_txt = text(&second_explicit.stdout);
+    assert_eq!(
+        second_explicit.status.code(),
+        Some(0),
+        "second reaffirm with explicit qualified --distinct-from must succeed: {second_txt}"
+    );
+    assert!(
+        second_txt.contains(&format!(
+            "understood: distinct_from: policy/rules/{rule_key} read as {rule_key}"
+        )),
+        "{second_txt}"
+    );
+    let law_final = std::fs::read_to_string(&law_path).unwrap();
+    assert!(
+        law_final.contains(&format!("**Relates to:** [[{rule_key}]]")),
+        "second reaffirm must persist explicit distinct_from link:\n{law_final}"
+    );
 }

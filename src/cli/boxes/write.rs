@@ -11199,8 +11199,35 @@ mod tests {
             "{written}"
         );
 
-        // 2. Wrong box prefix refuses honestly and tells the agent to drop the address prefix
-        //    rather than printing only `codescout box k/k list`.
+        // 2. `--rel relates_to=<box>/<collection>/<key>` works identically to `--relates-to`.
+        let (ok_rel, _) = add_through(
+            &door,
+            &[
+                "--title",
+                "Linked bug via rel",
+                "--kind",
+                "bug",
+                "--rel",
+                "relates_to=quality/frictions/2026-12-26-sample-friction",
+                "--text",
+                "body",
+                "-",
+            ],
+            "Detail.\n",
+            false,
+        )
+        .await;
+        assert_eq!(ok_rel.code, 0, "{ok_rel:?}");
+        assert!(
+            ok_rel.stdout.contains(
+                "understood: relates_to: quality/frictions/2026-12-26-sample-friction read as 2026-12-26-sample-friction"
+            ),
+            "{}",
+            ok_rel.stdout
+        );
+
+        // 3. Wrong box prefix refuses honestly and tells the agent to drop the address prefix
+        //    and names the actual collection (`quality/frictions`), not the wrong prefix.
         let (wrong_box, _) = add_through(
             &door,
             &[
@@ -11222,7 +11249,10 @@ mod tests {
         assert!(
             wrong_box.stdout.contains("[graph.broken_relation_target]")
                 && wrong_box.stdout.contains("drop")
-                && wrong_box.stdout.contains("2026-12-26-sample-friction"),
+                && wrong_box.stdout.contains("2026-12-26-sample-friction")
+                && wrong_box
+                    .stdout
+                    .contains("codescout box quality/frictions list"),
             "{}",
             wrong_box.stdout
         );
