@@ -21,4 +21,4 @@ Reproduced on 2026-12-29 with a default-feature build of `50950c93e`: in a new g
 
 ## Closed
 
-Fixed in 869af6ba6. The same run with a default-feature build of that commit leaves no `proj.memories.db`; a test covers search, list and delete.
+Fixed by the commit "fix(memory): a search, a list or a delete on the sqlite store creates no database". The same run with a default-feature build of that commit leaves no `proj.memories.db`; a test covers search, list and delete.
