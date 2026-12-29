@@ -9,7 +9,8 @@ use std::path::PathBuf;
 /// Launch the dashboard HTTP server.
 ///
 /// Reads project data from `.codescout/` and serves a web UI.
-/// Does NOT start the MCP server, LSP, or tool machinery.
+/// Does NOT start the MCP server or a language server. A memory delete runs the memory tool
+/// in-process.
 #[cfg(feature = "dashboard")]
 pub async fn serve(
     project_root: PathBuf,
