@@ -13,3 +13,12 @@ status_since: 2026-12-27
 In a linked worktree, one edit_file (imports of a .rs file) went through, but two edit_code calls (replace and insert) and one edit_file in the same batch returned "timed out after 60s". None of the three changed the file. The error names tool_timeout_secs, not whether a write happened; a git diff was needed to know. Sending the edits again with edit_file worked.
 
 **Promoted from:** scratch box of session 097928bc-cddd-4b86-94ea-4b1edcde9ae7, entry 2026-12-26-edit-code-and-edit-file-timed-out-at-60s-and-wrote-nothing
+
+## Now
+
+Fixed on `experiments` in merge `68eb258c4` (commits `f44097395`, `b49f271ae`, `2cd21f910`; Opus High r2 `APPROVE`; post-merge `17/17` `server::exit_rows_tests` + `usage::db` and `clippy --lib -- -D warnings` green):
+
+1. `edit_code` now runs pre-lock LSP startup & `document_symbols` warmup in `src/server.rs::dispatch_tool_call` before acquiring `WriteGuard`, sharing the single `tool_timeout_secs` budget, cancellation token, and total `usage.db` latency clock (`UsageRecorder::record_content_since`), so cold `rust-analyzer` startup in a linked worktree no longer starves sibling `edit_file` / `create_file` calls; non-timeout warmup errors fall through to `edit_code`'s own retry loop.
+2. Added per-call atomic `WriteProgress` (`src/tools/core/write_progress.rs`) instrumented across every disk-write path in `edit_file`, `edit_markdown`, `create_file`, and `edit_code` (`BeforeWrite` / `Writing` / `Written`, reset to `BeforeWrite` on clean rollback), while uninstrumented tools stay `Unknown`. `ToolTimedOut` now states explicitly whether nothing was written, a write was in progress, or changes were already written before the timeout (preserving `tool_timeout` classification in `usage::db::normalize_err_family`).
+
+Pending: live verification on an installed release binary to close `fixed-verified`.
