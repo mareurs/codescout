@@ -1193,13 +1193,14 @@ mod tests {
         String::from_utf8(out.stdout).unwrap()
     }
 
-    // Each state in which a write of a peer is in the working file and in no record. The printed
-    // commands are run as they stand: the diff shows that write, and the commit settles the path.
-    // mutation: diff against the index (empty for a new entry), against the last record in a gap
-    // (hides the write), or against a blob when the file is gone (git fails).
+    // States in which a write of a peer is in the working file and in no record. The printed commands
+    // are run as they stand: the diff shows that write, and the commit settles the path.
+    // mutation: diff against the index (empty for a new entry and for a staged edit), against the
+    // last record in a gap or off HEAD (hides the write), or against a blob when the file is gone
+    // (git fails).
     #[cfg(unix)]
     #[test]
-    fn the_diff_a_stuck_reason_prints_shows_the_unrecorded_write_in_every_state() {
+    fn the_diff_a_stuck_reason_prints_shows_the_unrecorded_write() {
         let edit = |t: &T, rel: &str, text: Option<&str>, n: u64| {
             write_as(t, "s1", Some(8), "bugs", "edit", rel, text, n);
         };
@@ -1256,6 +1257,37 @@ mod tests {
                 }),
             ),
             (
+                "a peer's untracked file, then a recorded write",
+                A,
+                "\n+a peer's\n",
+                Box::new(|t| {
+                    t.write(A, "a peer's\n");
+                    edit(t, A, Some("a peer's\nrecorded\n"), 1);
+                }),
+            ),
+            (
+                "a version that a peer committed, then a staged edit",
+                OLD,
+                "\n+a peer's\n",
+                Box::new(|t| {
+                    edit(t, OLD, Some("recorded\n"), 1);
+                    t.write(OLD, "committed\n");
+                    t.g(&["commit", "-q", "-m", "peer", "--", OLD]);
+                    t.write(OLD, "recorded\na peer's\n");
+                    t.g(&["add", "--", OLD]);
+                }),
+            ),
+            (
+                "a committed entry removed in a record, then made again and staged",
+                OLD,
+                "\n+a peer's\n",
+                Box::new(|t| {
+                    edit(t, OLD, None, 1);
+                    t.write(OLD, "a peer's\n");
+                    t.g(&["add", "--", OLD]);
+                }),
+            ),
+            (
                 "a committed entry whose removal a peer committed",
                 OLD,
                 "\n+a peer's\n",
@@ -1273,7 +1305,10 @@ mod tests {
             let (why, diff, commit) = printed(&t);
             let shown = sh(&t, &diff);
             assert!(shown.contains(shows), "{state}: {diff}: {shown}");
-            assert!(!shown.contains("\n+recorded"), "{state}: {diff}: {shown}");
+            // A diff that starts at a recorded blob shows the unrecorded write alone.
+            if !diff.contains("HEAD") && !diff.contains("--no-index") {
+                assert!(!shown.contains("\n+recorded"), "{state}: {diff}: {shown}");
+            }
             // Only a commit that no record explains is named.
             assert_eq!(
                 why.contains("the last commit of"),
@@ -1338,7 +1373,7 @@ mod tests {
         assert_eq!(report.stuck.len(), 1, "{report:?}");
         let why = &report.stuck[0].1;
         assert!(why.starts_with("HEAD holds a version of "), "{why}");
-        assert!(why.contains("read `git diff -- "), "{why}");
+        assert!(why.contains("read `git diff HEAD -- "), "{why}");
         assert!(why.contains("work is spent: "), "{why}");
         assert!(
             !why.contains("git commit") && !why.contains("commit the path"),
@@ -2293,7 +2328,10 @@ mod tests {
         let at = why
             .find(&format!("the last commit of {OLD} is "))
             .unwrap_or_else(|| panic!("{why}"));
-        assert!(why[at..].contains(" peer; read `git diff -- "), "{why}");
+        assert!(
+            why[at..].contains(" peer; read `git diff HEAD -- "),
+            "{why}"
+        );
         assert_eq!(show(&t, OLD), "peer");
         assert_eq!(file_text(&t, "s1").as_deref(), Some(records.as_str()));
     }

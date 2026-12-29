@@ -495,14 +495,15 @@ pub fn judge(chain: &Chain, head: &Blob, work: &Blob, held: &dyn Fn(&str) -> boo
         }
     }
     if since.is_none() {
-        return Verdict::Stuck(format!(
-            "HEAD holds a version of {path} this chain did not start from{}",
-            // HEAD holds what a peer committed; when that removed the path, the records are all there is.
-            advice(match head {
-                Blob::Id(_) => &Blob::Absent,
-                Blob::Absent => &last.post,
-            })
-        ));
+        // The first record started from a version that no record and no commit explains, or a commit
+        // changed HEAD: no recorded blob is a safe start for the diff.
+        let what = match head {
+            Blob::Id(_) => format!("HEAD holds a version of {path} this chain did not start from"),
+            Blob::Absent => {
+                format!("HEAD does not hold {path}, but this chain started from a version of it")
+            }
+        };
+        return Verdict::Stuck(format!("{what}{}", advice(&Blob::Absent)));
     }
     if *work != last.post {
         return Verdict::Stuck(match (work, &last.post) {
@@ -546,14 +547,14 @@ fn read_then_commit(path: &str, start: &str) -> String {
 }
 
 /// What `git diff` must compare the working file with to show the unexplained write, with a space
-/// after it: `known`, the last blob the records explain. A new entry is in neither HEAD nor the
-/// index, so a plain `git diff` of it is empty; `git diff <blob>` of a deleted file is an error.
+/// after it: `known`, the last blob the records explain, else HEAD, else nothing (the whole file). No
+/// start is the index, as a plain `git diff` has it: that diff is empty for a new entry and for a
+/// staged edit. A file that is gone is compared with HEAD: `git diff <blob>` of it is an error.
 fn diff_start(known: &Blob, head: &Blob, work: &Blob) -> String {
     match (known, head, work) {
-        (_, _, Blob::Absent) => String::new(),
-        (Blob::Id(blob), ..) => format!("{blob} "),
-        (Blob::Absent, Blob::Id(_), _) => String::new(),
-        (Blob::Absent, Blob::Absent, _) => "--no-index /dev/null ".to_string(),
+        (Blob::Id(blob), _, Blob::Id(_)) => format!("{blob} "),
+        (_, Blob::Id(_), _) => "HEAD ".to_string(),
+        (_, Blob::Absent, _) => "--no-index /dev/null ".to_string(),
     }
 }
 
@@ -561,7 +562,6 @@ fn diff_start(known: &Blob, head: &Blob, work: &Blob) -> String {
 /// [`diff_start`] writes it, and a blob is cut to 12 digits.
 fn short_diff(start: &str) -> String {
     match start.trim_end() {
-        "" => "its `git diff`".to_string(),
         flags if flags.starts_with('-') => format!("its `git diff {flags}`"),
         blob => format!("its `git diff {}`", blob.get(..12).unwrap_or(blob)),
     }
@@ -580,7 +580,7 @@ pub(super) fn split_advice<'w>(why: &'w str, path: &str) -> Option<(&'w str, Str
 /// `why` with its `git diff` command in the short form, for a line that names the path already.
 pub(super) fn with_short_diff(why: &str, path: &str) -> String {
     let end = format!("-- {}`", super::promote::quoted(path));
-    why.split_once(READ_DIFF)
+    why.rsplit_once(READ_DIFF)
         .and_then(|(what, rest)| Some((what, rest.split_once(&end)?)))
         .map(|(what, (start, after))| format!("{what}; read {}{after}", short_diff(start)))
         .unwrap_or_else(|| why.to_string())
@@ -826,9 +826,9 @@ mod tests {
         assert!(reason.contains("commit the path by hand"), "{reason}");
     }
 
-    // The edit after the last record can be a peer's, and the hand commit takes the whole file. The diff
-    // starts at the blob of the last record: a new entry is not in the index, so `git diff -- <path>`
-    // prints nothing for it.
+    // The edit after the last record can be a peer's, and the hand commit takes the whole file. The
+    // diff starts at the blob of the last record: a new entry is in neither HEAD nor the index, so a
+    // plain one prints nothing for it.
     // mutation: print the hand commit alone or a diff without that blob.
     #[test]
     fn an_unrecorded_edit_reads_the_diff_first() {
@@ -849,7 +849,7 @@ mod tests {
         let gone = chain(vec![rec("d/a.md", id("h0"), Blob::Absent, "s1", &at(1))]);
         let why = stuck(judge(&gone, &id("h0"), &id("edited"), &never));
         assert!(
-            why.contains("read `git diff -- d/a.md`, then commit"),
+            why.contains("read `git diff HEAD -- d/a.md`, then commit"),
             "{why}"
         );
     }
@@ -933,7 +933,7 @@ mod tests {
         assert!(
             named.contains(
                 "did not start from; the last commit of d/a.md is abc1234 2026-12-10 docs: scrub; \
-                 read `git diff -- "
+                 read `git diff HEAD -- "
             ),
             "{named}"
         );
@@ -998,7 +998,7 @@ mod tests {
         for (reason, diff) in [
             (
                 stuck(judge(&peer, &id("peer"), &id("a1"), &never)),
-                "read `git diff -- d/a.md`",
+                "read `git diff HEAD -- d/a.md`",
             ),
             (
                 stuck(judge(&gap, &Blob::Absent, &id("a3"), &never)),
@@ -1011,12 +1011,13 @@ mod tests {
             // A blob is not compared with a file that is gone.
             (
                 stuck(judge(&gap, &id("a1x"), &Blob::Absent, &never)),
-                "read `git diff -- d/a.md`",
+                "read `git diff HEAD -- d/a.md`",
             ),
             // A peer's commit removed the path.
             (
                 stuck(judge(&removed, &Blob::Absent, &id("edited"), &never)),
-                "read `git diff a1 -- d/a.md`",
+                "HEAD does not hold d/a.md, but this chain started from a version of it; \
+                 read `git diff --no-index /dev/null -- d/a.md`",
             ),
         ] {
             assert!(reason.contains(diff), "{reason}");
