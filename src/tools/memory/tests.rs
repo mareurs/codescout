@@ -2989,6 +2989,260 @@ async fn memory_delete_still_works_without_embedder() {
     assert_eq!(result, json!("ok"));
 }
 
+/// A delete whose file goes but whose semantic index point does not.
+/// docs/boxes/quality/frictions/2026-12-29-memory-delete-answers-ok-even-when-the-index-point-was-not.md
+mod delete_when_the_index_point_stays {
+    use super::*;
+    use crate::memory::semantic_store::test_support::InMemorySemanticMemoryStore;
+    use crate::memory::semantic_store::{MemoryFilter, SemanticMemoryStore};
+    use crate::retrieval::embedder::DenseEmbedder;
+    use crate::retrieval::memory::MemoryHit;
+    use crate::retrieval::memory_payload::SemanticMemory;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    /// Refuses each delete while `down` is set, and delegates everything else.
+    #[derive(Default)]
+    struct FlakyDeleteStore {
+        inner: InMemorySemanticMemoryStore,
+        down: AtomicBool,
+    }
+    #[async_trait::async_trait]
+    impl SemanticMemoryStore for FlakyDeleteStore {
+        async fn upsert(&self, m: &SemanticMemory, dense: &[f32]) -> anyhow::Result<()> {
+            self.inner.upsert(m, dense).await
+        }
+        async fn search(
+            &self,
+            project_id: &str,
+            query: &[f32],
+            top_n: usize,
+            bucket: Option<&str>,
+        ) -> anyhow::Result<Vec<MemoryHit>> {
+            self.inner.search(project_id, query, top_n, bucket).await
+        }
+        async fn delete(&self, project_id: &str, id: uuid::Uuid) -> anyhow::Result<()> {
+            if self.down.load(Ordering::SeqCst) {
+                return Err(anyhow::anyhow!("disk on fire").context("delete the point"));
+            }
+            self.inner.delete(project_id, id).await
+        }
+        async fn list(
+            &self,
+            project_id: &str,
+            filter: MemoryFilter,
+        ) -> anyhow::Result<Vec<MemoryHit>> {
+            self.inner.list(project_id, filter).await
+        }
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+    }
+
+    struct Fixture {
+        dir: tempfile::TempDir,
+        ctx: ToolContext,
+        store: Arc<FlakyDeleteStore>,
+        /// The `project_id` of each call.
+        member: Option<&'static str>,
+    }
+
+    impl Fixture {
+        async fn new() -> Self {
+            let (dir, ctx) = test_ctx_with_project_raw().await;
+            Self::over(dir, ctx, None)
+        }
+
+        /// `ctx` must not have a store or an embedder yet: each is set once.
+        fn over(dir: tempfile::TempDir, ctx: ToolContext, member: Option<&'static str>) -> Self {
+            let store = Arc::new(FlakyDeleteStore::default());
+            ctx.agent
+                .set_memory_embedder_for_test(Arc::new(FixedEmbedder) as Arc<dyn DenseEmbedder>)
+                .map_err(|_| ())
+                .expect("set embedder");
+            ctx.agent
+                .set_semantic_memory_store_for_test(store.clone() as Arc<dyn SemanticMemoryStore>)
+                .map_err(|_| ())
+                .expect("set store");
+            Self {
+                dir,
+                ctx,
+                store,
+                member,
+            }
+        }
+
+        async fn call(&self, mut input: Value) -> anyhow::Result<Value> {
+            input["topic"] = json!("gone");
+            if let Some(id) = self.member {
+                input["project_id"] = json!(id);
+            }
+            Memory.call(input, &self.ctx).await
+        }
+
+        async fn write(&self) {
+            let input = json!({ "action": "write", "content": "text" });
+            self.call(input).await.unwrap();
+        }
+
+        async fn delete(&self) -> anyhow::Result<Value> {
+            self.call(json!({ "action": "delete" })).await
+        }
+
+        fn file(&self) -> PathBuf {
+            self.dir.path().join(".codescout/memories/gone.md")
+        }
+
+        /// The points under the key of the project that the calls name.
+        async fn points(&self) -> usize {
+            let keys = self.ctx.agent.checkout_keys(None, self.member);
+            let keys = keys.await.unwrap();
+            let listed = self.store.list(&keys.own, MemoryFilter::default());
+            listed.await.unwrap().len()
+        }
+    }
+
+    fn warnings(answer: &Value) -> Vec<&str> {
+        assert_eq!(answer["status"], json!("ok"), "{answer}");
+        let warnings = answer["warnings"].as_array().unwrap();
+        warnings.iter().map(|w| w.as_str().unwrap()).collect()
+    }
+
+    #[tokio::test]
+    async fn a_failed_point_delete_is_a_warning_whose_remedy_works() {
+        let f = Fixture::new().await;
+        f.write().await;
+        assert_eq!(f.points().await, 1, "precondition: the write filed a point");
+
+        f.store.down.store(true, Ordering::SeqCst);
+        let answer = f.delete().await.unwrap();
+
+        assert!(!f.file().exists(), "the file is deleted all the same");
+        assert_eq!(f.points().await, 1, "precondition: the point stayed");
+        let warnings = warnings(&answer);
+        assert_eq!(warnings.len(), 1, "{answer}");
+        for part in [
+            "'gone'",
+            "delete the point: disk on fire",
+            "repeat this delete",
+        ] {
+            assert!(warnings[0].contains(part), "no `{part}` in: {answer}");
+        }
+
+        f.store.down.store(false, Ordering::SeqCst);
+        assert_eq!(f.delete().await.unwrap(), json!("ok"));
+        assert_eq!(f.points().await, 0, "the repeated delete removes the point");
+    }
+
+    #[tokio::test]
+    async fn a_delete_that_removes_the_point_answers_plain_ok() {
+        let f = Fixture::new().await;
+        f.write().await;
+
+        assert_eq!(f.delete().await.unwrap(), json!("ok"));
+
+        assert!(!f.file().exists());
+        assert_eq!(f.points().await, 0);
+    }
+
+    /// While main holds a copy, a worktree's repeated delete is refused, so the remedy is another.
+    #[tokio::test]
+    async fn the_remedy_in_a_worktree_works_while_main_holds_a_copy() {
+        let f = Fixture::new().await;
+        let main = tempdir().unwrap();
+        let main_memories = main.path().join(".codescout").join("memories");
+        seed(&main_memories, "gone", "# main");
+        make_linked_worktree_of(f.dir.path(), main.path());
+        f.write().await;
+        assert_eq!(f.points().await, 1, "precondition: the write filed a point");
+
+        f.store.down.store(true, Ordering::SeqCst);
+        let answer = f.delete().await.unwrap();
+
+        assert!(!f.file().exists());
+        let both = warnings(&answer);
+        assert_eq!(both.len(), 2, "{answer}");
+        assert!(both[0].contains("still holds a copy"), "{answer}");
+        assert!(both[1].contains("disk on fire"), "{answer}");
+        assert!(both[1].contains("write the topic here"), "{answer}");
+        assert!(!both[1].contains("repeat this delete"), "{answer}");
+
+        f.store.down.store(false, Ordering::SeqCst);
+        f.delete().await.expect_err("main alone holds the topic");
+        f.write().await;
+        let healed = f.delete().await.unwrap();
+        assert_eq!(warnings(&healed).len(), 1, "main's copy only: {healed}");
+        assert_eq!(f.points().await, 0, "write, then delete, removes the point");
+    }
+
+    /// A member whose own layout also holds the topic: the delete says that this copy stays, and a
+    /// repeated delete is refused there too.
+    #[tokio::test]
+    async fn a_member_delete_names_the_copy_of_its_other_layout() {
+        let (dir, root, mut ctx) = workspace_ctx_with_sub_project().await;
+        // That fixture's agent has a store already, so a new one takes its place.
+        ctx.agent = Agent::new(Some(root.clone())).await.unwrap();
+        ctx.agent.set_code_search_for_test(
+            Arc::new(NoCodeSearch) as Arc<dyn crate::retrieval::search::CodeChunkSearch>
+        );
+        let f = Fixture::over(dir, ctx, Some("svc"));
+        seed(&local_layout_dir(&root), "gone", "# own layout");
+        f.write().await;
+        assert_eq!(f.points().await, 1, "precondition: the write filed a point");
+
+        f.store.down.store(true, Ordering::SeqCst);
+        let answer = f.delete().await.unwrap();
+
+        assert!(!ws_layout_dir(&root).join("gone.md").exists());
+        let both = warnings(&answer);
+        assert_eq!(both.len(), 2, "{answer}");
+        let copy = local_layout_dir(&root).join("gone.md");
+        let copy = crate::util::fs::to_forward_slash(&copy);
+        assert!(both[0].contains(&copy), "{answer}");
+        assert!(both[1].contains("disk on fire"), "{answer}");
+        assert!(both[1].contains("write the topic here"), "{answer}");
+
+        f.store.down.store(false, Ordering::SeqCst);
+        f.delete()
+            .await
+            .expect_err("the other layout alone holds the topic");
+        f.write().await;
+        let healed = f.delete().await.unwrap();
+        assert_eq!(warnings(&healed).len(), 1, "the copy only: {healed}");
+        assert!(warnings(&healed)[0].contains(&copy), "{healed}");
+        assert_eq!(f.points().await, 0, "write, then delete, removes the point");
+    }
+
+    /// A store that cannot be opened keeps its point too: Qdrant that is down fails here, before
+    /// any delete is sent. A config that does not parse fails at the same step without a network.
+    #[tokio::test]
+    async fn a_store_that_cannot_be_opened_is_a_warning_too() {
+        let (dir, ctx) = test_ctx_with_project_raw().await;
+        seed(&dir.path().join(".codescout/memories"), "gone", "text");
+        std::fs::write(dir.path().join(".codescout/project.toml"), "not toml [").unwrap();
+
+        let input = json!({ "action": "delete", "topic": "gone" });
+        let answer = Memory.call(input, &ctx).await.unwrap();
+
+        assert!(!dir.path().join(".codescout/memories/gone.md").exists());
+        let warnings = warnings(&answer);
+        assert_eq!(warnings.len(), 1, "{answer}");
+        // Not the cause: it differs between the builds and the backends.
+        assert!(warnings[0].contains("index point failed"), "{answer}");
+    }
+
+    /// A private topic has no point, so the state of the store does not concern it.
+    #[tokio::test]
+    async fn a_private_delete_does_not_touch_the_store() {
+        let f = Fixture::new().await;
+        f.store.down.store(true, Ordering::SeqCst);
+        let args = |action: &str| json!({ "action": action, "topic": "gone", "content": "text", "private": true });
+        Memory.call(args("write"), &f.ctx).await.unwrap();
+
+        let answer = Memory.call(args("delete"), &f.ctx).await.unwrap();
+        assert_eq!(answer, json!("ok"));
+    }
+}
+
 #[tokio::test]
 async fn memory_write_private_not_cross_embedded() {
     // Private memories should not attempt cross-embedding

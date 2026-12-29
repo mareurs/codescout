@@ -422,6 +422,24 @@ async fn cross_embed_memory(
     Ok(warnings)
 }
 
+/// Remove the point that [`cross_embed_memory`] filed for `topic`: this checkout's own, so a
+/// worktree leaves main's in place. An `Err` from any step means that the point can still be there.
+async fn remove_cross_embedded_memory(
+    ctx: &ToolContext,
+    input: &Value,
+    topic: &str,
+) -> anyhow::Result<()> {
+    let keys = semantic_keys(input, ctx).await?;
+    let store = ctx
+        .agent
+        .semantic_memory_store_for(ctx.workspace_override.as_deref())
+        .await?;
+    keys.claim()?;
+    // The id derives from (key, bucket, topic), so no lookup is needed.
+    let id = crate::retrieval::memory_payload::point_id_for(&keys.own, "structured", topic);
+    store.delete(&keys.own, id).await
+}
+
 /// The keys the semantic store files this call's memories under: those of the project its
 /// `project_id` names, else of the focused project.
 async fn semantic_keys(
@@ -1666,6 +1684,8 @@ impl Tool for Memory {
                 // A linked worktree's read-only view of the main checkout, when a copy of the
                 // topic still shows through after the worktree's own copy is gone.
                 let mut shows_through: Option<std::path::PathBuf> = None;
+                // What a second delete would answer while the project's other layout has a copy.
+                let mut other_layout: Option<anyhow::Error> = None;
                 if private {
                     ctx.agent
                         .with_project_at(ctx.workspace_override.as_deref(), |p| {
@@ -1697,47 +1717,49 @@ impl Tool for Memory {
                         }
                     }
                     crate::memory::guarded::guarded_delete(
-                        &crate::memory::MemoryStore::from_dir(dirs.primary)?,
+                        &crate::memory::MemoryStore::from_dir(dirs.primary.clone())?,
                         topic,
                     )?;
+                    other_layout = intent::held_only_by_the_other_layout(&dirs, topic)
+                        .ok()
+                        .flatten();
                     shows_through = holder;
                 }
 
-                // Remove cross-embedded entry (best-effort, non-fatal).
-                // The point id is derived from (project_id, "structured", topic),
-                // so we can delete without looking it up first.
+                let repeat_is_refused = shows_through.is_some() || other_layout.is_some();
+                let mut warnings: Vec<String> = Vec::new();
+                if let Some(copy) = other_layout {
+                    warnings.push(format!("a copy stays and is still read: {copy}"));
+                }
+                if let Some(main_dir) = shows_through {
+                    warnings.push(format!(
+                        "the main checkout still holds a copy of '{topic}' at {}; reads fall \
+                         through to it until it is deleted there",
+                        main_dir.display()
+                    ));
+                }
+                // Remove the cross-embedded entry (best-effort, non-fatal: the file is gone).
                 if !private {
-                    // This checkout's own point: a worktree leaves main's in place.
-                    if let Ok(keys) = semantic_keys(&input, ctx).await {
-                        let project_id = &keys.own;
-                        let id = crate::retrieval::memory_payload::point_id_for(
-                            project_id,
-                            "structured",
-                            topic,
-                        );
-                        if let Ok(store) = ctx
-                            .agent
-                            .semantic_memory_store_for(ctx.workspace_override.as_deref())
-                            .await
-                        {
-                            if keys.claim().is_ok() {
-                                let _ = store.delete(project_id, id).await;
-                            }
-                        }
+                    if let Err(e) = remove_cross_embedded_memory(ctx, &input, topic).await {
+                        tracing::warn!("removing the index point of '{topic}' failed: {e:#}");
+                        let remedy = if repeat_is_refused {
+                            "write the topic here again, then delete it again"
+                        } else {
+                            "repeat this delete"
+                        };
+                        warnings.push(format!(
+                            "the file of '{topic}' is deleted, but removing its semantic index \
+                             point failed, so a search may still return it: {e:#}. When the store \
+                             works, {remedy}"
+                        ));
                     }
                 }
 
-                if let Some(main_dir) = shows_through {
-                    return Ok(json!({
-                        "status": "ok",
-                        "warnings": [format!(
-                            "the main checkout still holds a copy of '{topic}' at {}; reads fall \
-                             through to it until it is deleted there",
-                            main_dir.display()
-                        )],
-                    }));
+                if warnings.is_empty() {
+                    Ok(json!("ok"))
+                } else {
+                    Ok(json!({ "status": "ok", "warnings": warnings }))
                 }
-                Ok(json!("ok"))
             }
             "remember" => {
                 let content = super::require_str_param(&input, "content")?;
