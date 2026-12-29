@@ -275,6 +275,10 @@ Exit 2 for "not a zram mount" makes the timer unit go failed on every tick while
 
 `scripts/with-slot.sh --slot ram-N` names exactly one RAM slot. A named slot never falls back to the disk pool, and the pool rule does not apply to it. The command stops with exit 2 when the tier is not configured or admitted, `N` is out of range, the slot directory does not exist, or the slot is held.
 
+`scripts/with-slot.sh --ram <command>` takes any free RAM slot and never a disk slot. With none free it waits as an unnamed lease does (`CODESCOUT_GATE_RAM_WAIT_S`), and then the command runs with no lease, so cargo builds in the `target/` of its checkout.
+
+`scripts/mutation-probe.sh` runs a `cargo` command this way. The mutated source stays in its own worktree; only the build moves off the SSD. On a machine with no RAM tier nothing changes: the probe keeps its own `target/`, because in the one incremental disk slot a probe and the runs of the session would empty each other's state. A probe that runs a script or a wrapper in place of `cargo` gets no slot from the probe.
+
 ## 6. Go-live checks
 
 Do these five checks on the machine before you rely on the tier.

@@ -64,6 +64,9 @@ SID="test-sid-0000"
 # The operator's gate-pool.env must not make a case wait for a real build on this machine; case 30 sets its own.
 export CODESCOUT_GATE_ONE_BUILD=0
 unset CODESCOUT_GATE_TURN
+# Nor may its RAM slots reach a case; case 36 names its own.
+unset XDG_CONFIG_HOME; for v in $(compgen -v CODESCOUT_GATE_RAM_); do unset "$v"; done
+export CODESCOUT_GATE_RAM_SLOTS=0
 
 # A throwaway git repo, because the probe resolves its root with `rev-parse` and
 # the isolated path needs a real HEAD to create a worktree from.
@@ -724,6 +727,46 @@ run "$SWT35" "$SID" --file src/lib.rs --find 'guard();' --replace '' -- true
 eq   "35 linked worktree with spaces in path succeeds" "$RC" "0"
 eq   "35 slot lives in main checkout's pool with spaces" "$(tree_of "$OUT")" "$SREPO35.worktrees/mutation-slot-0"
 eq   "35 no sibling pool beside linked worktree with spaces" "$([ -e "$SWT35.worktrees" ] && echo exists || echo absent)" "absent"
+
+# 36. A cargo command builds in a RAM slot when the machine has one, and in the target/ of its own tree when not. A
+# stand-in cargo records what it was given; a stand-in findmnt and two files stand for the zram mount.
+W36="$WORK/ram36"; mkdir -p "$W36/bin" "$W36/slots"
+printf '#!/bin/sh\necho "target=${CARGO_TARGET_DIR:-own} cwd=$PWD args=$* mutated=$(grep -c guard src/lib.rs)" >> "%s/seen"\necho "running 1 test"\nexit 101\n' "$W36" > "$W36/bin/cargo"
+printf '#!/bin/sh\necho /dev/zram1\n' > "$W36/bin/findmnt"; chmod +x "$W36/bin/"*
+echo "MemAvailable: 67108864 kB" > "$W36/meminfo"; echo "1048576 524288 600000 8589934592 700000 0 0 0 0" > "$W36/mmstat"
+run36() { # run36 [VAR=value ...] -- <probe args...>
+    local vars=(); while [ "$1" != -- ]; do vars+=("$1"); shift; done; shift
+    rm -f "$W36/seen"
+    OUT=$(cd "$R" && env -u CARGO_TARGET_DIR PATH="$W36/bin:$PATH" CLAUDE_CODE_SESSION_ID=sid-ram CODESCOUT_GATE_POOL="$W36/disk" CODESCOUT_GATE_POOL_LOG=off \
+        CODESCOUT_SCCACHE_PREFLIGHT=off CODESCOUT_GATE_TMP_PREFLIGHT=off CODESCOUT_GATE_RAM_POOL="$W36/slots" CODESCOUT_GATE_RAM_SLOTS=3 CODESCOUT_GATE_RAM_WAIT_S=0 \
+        CODESCOUT_GATE_RAM_MEMINFO="$W36/meminfo" CODESCOUT_GATE_RAM_MMSTAT="$W36/mmstat" ${vars[@]+"${vars[@]}"} timeout 60 "$PROBE" --file src/lib.rs --find 'guard();' --replace '' "$@" 2>&1); RC=$?
+    SEEN=$(cat "$W36/seen" 2>/dev/null)
+}
+R=$(newrepo); T36="$R.worktrees/mutation-slot-0"
+run36 -- -- cargo test --lib x
+eq  "36 cargo --lib gets the incremental RAM slot, in the mutated tree" "$SEEN" "target=$W36/slots/slot-1 cwd=$T36 args=test --lib x mutated=0"
+eq  "36 the slot belongs to the tree of the probe" "$(cat "$W36/slots/slot-1/.codescout-lessee")" "$T36"
+eq  "36 the exit status of cargo passes through" "$RC" "101"
+has "36 and the verdict is still read" "$OUT" "KILLED (rc=101, 1 test(s) selected"
+run36 -- --shared -- cargo test --test y
+eq  "36 --shared leases one too, for the checkout itself" "$SEEN" "target=$W36/slots/slot-0 cwd=$R args=test --test y mutated=0"
+run36 CARGO_TARGET_DIR="$W36/mine" -- -- cargo test
+has "36 a preset CARGO_TARGET_DIR is kept" "$SEEN" "target=$W36/mine "
+run36 -- -- sh -c 'cargo test'
+has "36 a command that is not cargo gets no slot" "$SEEN" "target=own "
+rm -rf "$W36/disk"
+run36 CODESCOUT_GATE_RAM_SLOTS=0 -- -- cargo test --lib x
+has "36 with no RAM slot cargo builds in its own tree" "$SEEN" "target=own cwd=$T36 "
+eq  "36 and the disk pool of the gate is not touched" "$(ls "$W36/disk" 2>/dev/null)" ""
+exec {H36}>"$W36/slots/slot-0.lock" {I36}>"$W36/slots/slot-1.lock"; flock -n "$H36"; flock -n "$I36"
+run36 CODESCOUT_GATE_RAM_SLOTS=2 -- -- cargo test --lib x
+has "36 with every RAM slot held it does the same" "$SEEN" "target=own cwd=$T36 "
+has "36 and says so" "$OUT" "RAM slots are held"
+exec {H36}>&- {I36}>&-
+run36 CODESCOUT_GATE_MEM_FLOOR_MB=99999999 CODESCOUT_GATE_MEM_WAIT_S=0 -- -- cargo test --lib x
+eq  "36 a refused lease runs nothing" "$SEEN" ""
+has "36 and gives no verdict" "$OUT" "INCONCLUSIVE"
+eq  "36 the source of the checkout was never changed" "$(git -C "$R" status --short -- src)" ""
 
 echo
 echo "mutation-probe: $PASS passed, $FAIL failed"

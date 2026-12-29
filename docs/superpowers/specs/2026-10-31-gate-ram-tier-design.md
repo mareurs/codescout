@@ -30,7 +30,7 @@ Other contributors keep today's disk pool. The RAM tier is switched on only by a
 
 - No change to `Cargo.toml`. The `debug = 1` dev profile stays for plain `cargo` builds (the 2026-10-30 issue left that decision to the operator).
 - No change to `cargo rb` or `target/release`. `gate.sh` already explains why the release build stays in the repo's `target/`.
-- No change to the mutation-probe pool (`scripts/mutation-probe.sh` calls `slot_lease` and `slot_tend` directly, with its own pool `${ROOT}.worktrees`, not through `lease_gate_target`).
+- No change to the mutation-probe pool (`scripts/mutation-probe.sh` calls `slot_lease` and `slot_tend` directly, with its own pool `${ROOT}.worktrees`, not through `lease_gate_target`). *Changed on 2026-12-29: the pool of worktrees is as it was, but a `cargo` command of a probe builds in a RAM slot when one is free (`docs/conventions/gate-ram-tier.md`, section 5).*
 - No change to sccache placement or size. The measured cache for one gate config is 611 MiB, so the default 10 GiB cap is not the constraint.
 - No change to CI.
 
