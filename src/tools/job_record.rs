@@ -1033,7 +1033,10 @@ mod tests {
         seed("a", h, RecordState::Exited, 900, Some(998), t0);
         seed("b", h, RecordState::Failed, 901, None, t1);
         seed("c", h, RecordState::Running, 900, Some(999), t1);
-        seed("d", h, RecordState::Exited, 222, Some(997), t1);
+        // Its own start time: two listed records with one time come in the order of `read_dir`,
+        // which differs between tmpfs and btrfs.
+        let between = "2026-11-21T10:30:00+00:00";
+        seed("d", h, RecordState::Exited, 222, Some(997), between);
         seed("e", "@bg_00000054", RecordState::Exited, 900, Some(996), t1);
 
         let got = expired_jobs(dir.path(), h, |pid| pid == 222, false).finished;
