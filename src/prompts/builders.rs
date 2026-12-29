@@ -1213,10 +1213,7 @@ mod preferences_tests {
 
     /// The memory of a checkout whose key is `key`, over `store`.
     fn view(key: &str, store: &std::sync::Arc<InMemorySemanticMemoryStore>) -> CheckoutMemory {
-        let keys = CheckoutKeys {
-            own: key.into(),
-            main: None,
-        };
+        let keys = CheckoutKeys::unshared(key, None);
         CheckoutMemory::new(keys, store.clone(), None)
     }
 

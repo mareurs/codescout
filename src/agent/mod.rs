@@ -100,6 +100,9 @@ pub struct Agent {
     /// `OnceCell` so the first caller wins; later callers share the Arc.
     /// Wrapped in `Arc` so `Agent` remains `Clone`.
     pub(crate) semantic_memory: Arc<tokio::sync::OnceCell<Arc<dyn SemanticMemoryStore>>>,
+    /// Test-only: the owner records of the store above. Production derives them for each call.
+    #[cfg(test)]
+    pub(crate) memory_name_owners: Arc<std::sync::OnceLock<crate::memory::checkout::NameOwners>>,
     /// Lazily-constructed dense embedder for memory operations.
     /// Parallel design to `semantic_memory` — first caller builds, others
     /// share the Arc. Swappable in tests via `set_memory_embedder_for_test`
@@ -1234,6 +1237,8 @@ impl Agent {
                 auto_reindex::AutoReindexState::default(),
             )),
             semantic_memory: Arc::new(tokio::sync::OnceCell::new()),
+            #[cfg(test)]
+            memory_name_owners: Default::default(),
             memory_embedder: Arc::new(tokio::sync::OnceCell::new()),
             box_doc: Arc::new(std::sync::OnceLock::new()),
             release_watch: Arc::new(std::sync::OnceLock::new()),
@@ -1630,7 +1635,11 @@ impl Agent {
                 .await?
             }
         };
-        Ok((crate::memory::checkout::checkout_keys(&root, name), root))
+        let owners = crate::memory::checkout::NameOwners::of_store_for(&root);
+        #[cfg(test)]
+        let owners = self.memory_name_owners.get().cloned().or(owners);
+        let keys = crate::memory::checkout::checkout_keys(&root, name, owners);
+        Ok((keys, root))
     }
 
     /// Pinned twin of `project_root`: focused root of the workspace named by

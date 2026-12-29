@@ -15,6 +15,10 @@
 //! reboot clears that one, and an owner forgotten at a reboot is an owner nobody checks. It sits outside
 //! any repository, for the reason `index_lock` gives. It covers one machine. A store shared by several
 //! machines is not covered.
+//!
+//! The semantic memory points have the same kind of record in a directory of their own
+//! ([`memory_dir`]), because a project can have memories and no index. There a second checkout is not
+//! refused: it gets another key (`crate::memory::checkout`).
 
 use anyhow::Result;
 use sha2::{Digest, Sha256};
@@ -29,6 +33,12 @@ pub fn default_dir() -> Option<PathBuf> {
     dirs::data_local_dir().map(|d| d.join("codescout").join("index-owners"))
 }
 
+/// Where the records of the memory names in the Qdrant store live. `None` in test builds, as
+/// [`default_dir`].
+pub fn memory_dir() -> Option<PathBuf> {
+    Some(default_dir()?.with_file_name("memory-owners"))
+}
+
 /// The repository a checkout belongs to: the main checkout for a linked worktree, else the root itself.
 pub fn identity_of(root: &Path) -> PathBuf {
     let main =
@@ -38,10 +48,30 @@ pub fn identity_of(root: &Path) -> PathBuf {
 
 /// The record of `project_id` in `dir`. Hashed, so any id maps to a safe file name.
 pub fn record_path(dir: &Path, project_id: &str) -> PathBuf {
+    dir.join(format!(
+        "{}.owner",
+        &hex_digest(project_id.as_bytes())[..16]
+    ))
+}
+
+/// SHA-256 of `bytes` in hex.
+pub(crate) fn hex_digest(bytes: &[u8]) -> String {
     let mut h = Sha256::new();
-    h.update(project_id.as_bytes());
-    let digest = format!("{:x}", h.finalize());
-    dir.join(format!("{}.owner", &digest[..16]))
+    h.update(bytes);
+    format!("{:x}", h.finalize())
+}
+
+/// The directory the record of `id` names, when it still exists.
+pub(crate) fn recorded_owner(dir: &Path, id: &str) -> Option<PathBuf> {
+    let text = std::fs::read_to_string(record_path(dir, id)).ok()?;
+    let owner = PathBuf::from(text.lines().nth(1)?);
+    owner.is_dir().then_some(owner)
+}
+
+/// When the owner of `id` took it, in epoch seconds. `None` for a record without a time.
+pub(crate) fn taken_at(dir: &Path, id: &str) -> Option<i64> {
+    let text = std::fs::read_to_string(record_path(dir, id)).ok()?;
+    text.lines().nth(2)?.parse().ok()
 }
 
 fn write_record(path: &Path, project_id: &str, owner: &Path) {
@@ -49,42 +79,54 @@ fn write_record(path: &Path, project_id: &str, owner: &Path) {
         .parent()
         .map(std::fs::create_dir_all)
         .transpose()
-        .and_then(|_| std::fs::write(path, format!("{project_id}\n{}\n", owner.display())));
+        .and_then(|_| {
+            // Atomic: a reader that saw half a record would take the name.
+            let now = chrono::Utc::now().timestamp();
+            let text = format!("{project_id}\n{}\n{now}\n", owner.display());
+            crate::util::fs::atomic_write(path, &text)
+        });
     if let Err(e) = result {
         // Housekeeping, not correctness: a record that cannot be written leaves the check where it was.
-        tracing::warn!(record = %path.display(), error = %e, "index owner record not written");
+        tracing::warn!(record = %path.display(), error = %e, "owner record not written");
     }
 }
 
-/// Record `root`'s repository as the owner of `project_id`, or refuse when another repository holds it.
+/// Record `me` as the owner of `id`. The answer is the other owner, when an existing directory
+/// already holds it; then nothing changes.
 ///
 /// A record whose owner directory no longer exists is taken over: a deleted or moved checkout must not
 /// lock the name for ever. A record that cannot be read does not block.
+pub(crate) fn take(dir: &Path, id: &str, me: &Path) -> Option<PathBuf> {
+    let path = record_path(dir, id);
+    match std::fs::read_to_string(&path) {
+        Ok(text) => {
+            let owner = text.lines().nth(1).map(PathBuf::from);
+            if owner.as_deref() == Some(me) {
+                return None;
+            }
+            if let Some(owner) = owner.filter(|o| o.is_dir()) {
+                return Some(owner);
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => {
+            tracing::warn!(record = %path.display(), error = %e, "owner record not read");
+            return None;
+        }
+    }
+    write_record(&path, id, me);
+    // Two writers can both have found no owner: the last record counts, for both.
+    recorded_owner(dir, id).filter(|owner| owner != me)
+}
+
+/// Record `root`'s repository as the owner of `project_id`, or refuse when another repository holds it.
+/// See [`take`].
 pub fn claim(dir: &Path, project_id: &str, root: &Path) -> Result<()> {
     let me = identity_of(root);
+    let Some(owner) = take(dir, project_id, &me) else {
+        return Ok(());
+    };
     let path = record_path(dir, project_id);
-    let text = match std::fs::read_to_string(&path) {
-        Ok(t) => t,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            write_record(&path, project_id, &me);
-            return Ok(());
-        }
-        Err(e) => {
-            tracing::warn!(record = %path.display(), error = %e, "index owner record not read");
-            return Ok(());
-        }
-    };
-    let Some(owner) = text.lines().nth(1).map(PathBuf::from) else {
-        write_record(&path, project_id, &me);
-        return Ok(());
-    };
-    if owner == me {
-        return Ok(());
-    }
-    if !owner.is_dir() {
-        write_record(&path, project_id, &me);
-        return Ok(());
-    }
     Err(crate::error::RecoverableError::with_hint(
         format!(
             "the index of project '{project_id}' belongs to another repository, {}. This checkout, {}, \

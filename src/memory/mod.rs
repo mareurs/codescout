@@ -1981,10 +1981,7 @@ mod tests {
 
     /// The memory of a checkout whose key is `p`, over `store`.
     fn view(store: &std::sync::Arc<InMemorySemanticMemoryStore>) -> checkout::CheckoutMemory {
-        let keys = checkout::CheckoutKeys {
-            own: "p".to_string(),
-            main: None,
-        };
+        let keys = checkout::CheckoutKeys::unshared("p", None);
         checkout::CheckoutMemory::new(keys, store.clone(), None)
     }
 

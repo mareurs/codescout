@@ -5,6 +5,7 @@ use tempfile::tempdir;
 
 mod intent;
 mod read_miss;
+mod same_name;
 mod worktree;
 
 fn lsp() -> Arc<dyn crate::lsp::LspProvider> {

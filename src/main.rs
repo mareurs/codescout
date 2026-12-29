@@ -198,7 +198,8 @@ enum Commands {
         dry_run: bool,
         /// Re-embed stored memories and import missing disk memories. A stored topic whose file
         /// has another text takes the text of the file; `refreshed` lists those topics.
-        /// Projects with the same id share their stored memories: check the list with --dry-run.
+        /// When another project owns this one's memory name, `copied` lists the facts taken over
+        /// from before the split, and `preferences_not_copied` those to remember again by hand.
         /// Failed rows retain their old state; inspect skipped. This mode uses
         /// ordinary store upserts and cannot rebuild a SQLite vector table at a
         /// different dimension. Use rebuild-memory-vectors for that repair.
@@ -776,7 +777,9 @@ async fn run_main() -> Result<()> {
                 .await
                 .unwrap_or(project_id);
             // A linked worktree has its own key, the one its memory tool reads.
-            let project_id = codescout::memory::checkout::checkout_keys(&root, project_id).own;
+            let owners = codescout::memory::checkout::NameOwners::of_store_for(&root);
+            let keys = codescout::memory::checkout::checkout_keys(&root, project_id, owners);
+            let project_id = &keys.own;
             let store = agent.semantic_memory_store().await?;
 
             // Build the embedder once — re-embedding happens per-row inside
@@ -802,11 +805,14 @@ async fn run_main() -> Result<()> {
                     &root,
                     store.as_ref(),
                     &embedder,
-                    &project_id,
+                    &keys,
                     dry_run,
                 )
                 .await?
             } else {
+                if !dry_run {
+                    keys.claim()?;
+                }
                 tracing::info!(
                     "migrate-memories: src={} project_id={} dry_run={}",
                     db_path.display(),
@@ -817,7 +823,7 @@ async fn run_main() -> Result<()> {
                     &db_path,
                     store.as_ref(),
                     &embedder,
-                    &project_id,
+                    project_id,
                     dry_run,
                 )
                 .await?
@@ -831,6 +837,8 @@ async fn run_main() -> Result<()> {
                     "skipped": report.skipped,
                     "anchors_attached": report.anchors_attached,
                     "refreshed": report.refreshed,
+                    "copied": report.copied,
+                    "preferences_not_copied": report.preferences_not_copied,
                     "dry_run": report.dry_run,
                     "mode": if in_place { "in-place-reembed" } else { "legacy-import" },
                     "next_step": match (report.dry_run, in_place) {
