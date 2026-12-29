@@ -100,6 +100,7 @@ CODESCOUT_GATE_RAM_IDLE_MIN=60
 CODESCOUT_GATE_RAM_CARGO_ENV=1
 CODESCOUT_GATE_RAM_CEILING_MB=20480
 CODESCOUT_GATE_RAM_INCR_SLOTS=1
+CODESCOUT_GATE_RAM_WAIT_S=300
 ```
 
 Every `_MB` value is in MiB.
@@ -110,7 +111,8 @@ Every `_MB` value is in MiB.
 | `CODESCOUT_GATE_RAM_SLOTS` | Number of RAM slots, `0` to `64`. `0` means no RAM slots: every lease uses the disk pool, and the lease prints no RAM-tier message. A larger number skips the RAM tier, with a message, because every unnamed lease and the evictor test the slot numbers one by one. |
 | `CODESCOUT_GATE_RAM_GROWTH_MB` | Growth that the pool rule assumes for a run in a warm slot. |
 | `CODESCOUT_GATE_RAM_COLD_MB` | Logical size of a cold slot. The pool rule assumes a small slot still needs `COLD` minus its size. |
-| `CODESCOUT_GATE_RAM_MEM_FLOOR_MB` | `MemAvailable` below this value skips the RAM tier at lease time. The evictor uses the same value as its pressure limit. |
+| `CODESCOUT_GATE_RAM_MEM_FLOOR_MB` | `MemAvailable` that must remain after the growth of every held RAM slot. An unnamed lease that would go below it empties idle slots, the oldest first, then waits (`CODESCOUT_GATE_RAM_WAIT_S`). The evictor uses the same value as its pressure limit. |
+| `CODESCOUT_GATE_RAM_WAIT_S` | Seconds that an unnamed lease waits for a busy RAM tier before it uses the disk pool. Busy means: every slot is held, or a budget is short after every idle slot was emptied. The run holds no slot while it waits. `0` uses the disk pool at once. A tier that is broken (no mount, no RAM cap) is not waited for. |
 | `CODESCOUT_GATE_RAM_IDLE_MIN` | Idle minutes after which the evictor empties a slot. |
 | `CODESCOUT_GATE_RAM_CARGO_ENV` | `1` exports `CARGO_PROFILE_DEV_DEBUG=line-tables-only` and `CARGO_INCREMENTAL=0` in a RAM lease. An incremental slot (`CODESCOUT_GATE_RAM_INCR_SLOTS`) leaves `CARGO_INCREMENTAL` unset. A variable that the caller already set is left alone. `0` turns this off. Any other whole number also counts as off, and the tier does not warn about it. |
 | `CODESCOUT_GATE_RAM_INCR_SLOTS` | Number of incremental slots: slots 1 to this number. `with-slot.sh cargo test --lib` tries them first, the one that its own checkout leased last before the others; every other run tries the plain slots first. Incremental state serves only the checkout that wrote it, so a machine with many worktrees gains from more than one. `0` means none, and so does `CODESCOUT_GATE_INCR_SLOT=off`. |
@@ -135,7 +137,7 @@ Every `_MB` value is in MiB.
 
 Each skip writes one line to stderr. The line starts with `<who>: RAM tier skipped: ` and names the cause. Most lines end with the knob that controls the cause. Besides the config and mount causes above, a lease prints a skip line in these cases:
 
-- All the RAM slots are held. The line is `RAM tier skipped: all N RAM slots are held (CODESCOUT_GATE_RAM_SLOTS)`, and the run uses the disk pool.
+- All the RAM slots are held for the whole of `CODESCOUT_GATE_RAM_WAIT_S`. The line is `RAM tier skipped: all N RAM slots are held (CODESCOUT_GATE_RAM_SLOTS)`, and the run uses the disk pool. When the wait starts, the line says `RAM tier busy` and gives the same cause.
 - The pool directory cannot be made or written by your user. The line names the pool and `CODESCOUT_GATE_RAM_POOL`. The shell's own `mkdir:` or `Permission denied` text is not shown.
 - The pool budget does not cover the held slots (see the next section).
 
@@ -145,12 +147,13 @@ The RAM slots share one filesystem and one RAM cap. A lease counts every held RA
 
     need = max(GROWTH_MB, COLD_MB - size)
 
-`size` is the `du -sm` size of the slot. The lease is admitted when both budgets cover the sum of the needs:
+`size` is the `du -sm` size of the slot. The lease is admitted when all three budgets cover the sum of the needs:
 
 - The free space that `df -Pm` reports for the pool is at least the sum.
 - The RAM left, `mem_limit - mem_used_total` from `mm_stat` in MiB, is at least the sum times 10 divided by 22. In other words, the RAM left is at least the sum divided by 2.2.
+- `MemAvailable`, less the sum divided by 2.2, is at least `CODESCOUT_GATE_RAM_MEM_FLOOR_MB`. A held slot may still grow, so its growth is reserved before a new slot starts.
 
-A slot that no run holds is not counted. When a budget is short, the lease empties idle slots, the oldest `.codescout-lessee` stamp first, and checks again after each one. It never empties its own slot. If the budgets still fail, the lease releases the RAM slot and uses the disk pool, with a message that names both budgets.
+A slot that no run holds is not counted. When a budget is short, the lease empties idle slots, the oldest `.codescout-lessee` stamp first, and checks again after each one. It never empties its own slot. If the budgets still fail, the lease releases the RAM slot, waits up to `CODESCOUT_GATE_RAM_WAIT_S` seconds, and tries again every `CODESCOUT_GATE_POOL_POLL_S` seconds. Then it uses the disk pool, with a message that names the budget that failed.
 
 ### The disk pool, when the RAM tier gives a lease up
 
@@ -189,11 +192,12 @@ Create `~/.config/systemd/user/codescout-gate-ram-evict.timer`:
 
 ```ini
 [Unit]
-Description=Run the codescout gate RAM evictor every 10 minutes
+Description=Run the codescout gate RAM evictor every 30 seconds
 
 [Timer]
-OnBootSec=10min
-OnUnitActiveSec=10min
+OnBootSec=1min
+OnUnitActiveSec=30s
+AccuracySec=5s
 
 [Install]
 WantedBy=timers.target
@@ -219,7 +223,7 @@ The evictor checks each slot from `slot-0` to `slot-<SLOTS-1>`. It empties a slo
 - The slot is due, for one of these reasons:
   - The `.codescout-lessee` stamp is `CODESCOUT_GATE_RAM_IDLE_MIN` minutes old or older.
   - The slot has no stamp. A slot with no stamp counts as the oldest.
-  - `MemAvailable` is below `CODESCOUT_GATE_RAM_MEM_FLOOR_MB`. Then every unheld slot is due, whatever its idle age.
+  - `MemAvailable` is below `CODESCOUT_GATE_RAM_MEM_FLOOR_MB`. Then the unheld slots go one at a time, the one leased longest ago first, until `MemAvailable` is at the floor or no unheld slot is left.
 
 The evictor removes the slot directory under the lock. It leaves the lock file. It skips a slot that has no lock file. It prints one line to stdout for each emptied slot.
 

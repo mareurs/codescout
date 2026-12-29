@@ -302,7 +302,7 @@ checkout_target_tend() {
 #
 # THE CONFIG FILE IS PARSED, NEVER SOURCED. It lives in the operator's home and holds paths, so
 # sourcing it would run whatever a line says (`CODESCOUT_GATE_RAM_SLOTS=$(...)`). Each line is
-# matched against a fixed shape and only the nine CODESCOUT_GATE_RAM_* keys are read; any other
+# matched against a fixed shape and only the ten CODESCOUT_GATE_RAM_* keys are read; any other
 # line is ignored. An environment value of the same name wins over the file's.
 #
 # TEST SEAMS (the suite sets them; CI has no zram device): `findmnt` is resolved through PATH;
@@ -311,7 +311,7 @@ checkout_target_tend() {
 # ---------------------------------------------------------------------------------------
 
 # ram_tier_load_config <who> — read the config. Returns 0, and sets RAM_POOL RAM_SLOTS
-# RAM_GROWTH_MB RAM_COLD_MB RAM_MEM_FLOOR_MB RAM_IDLE_MIN RAM_CARGO_ENV RAM_CEILING_MB RAM_INCR_SLOTS, when a pool is named
+# RAM_GROWTH_MB RAM_COLD_MB RAM_MEM_FLOOR_MB RAM_IDLE_MIN RAM_CARGO_ENV RAM_CEILING_MB RAM_INCR_SLOTS RAM_WAIT_S, when a pool is named
 # and every value is valid. Returns 1 otherwise: with RAM_SKIP set when something is wrong
 # (a line that is not KEY=VALUE, a value that is not a whole number, a relative pool path),
 # and RAM_SKIP empty when the tier is simply not configured. A numeric value is read as
@@ -321,7 +321,7 @@ ram_tier_load_config() {
     local who="$1" cfgdir="${XDG_CONFIG_HOME:-${HOME:+$HOME/.config}}" file=""
     local shape='^CODESCOUT_GATE_RAM_[A-Z_]+=[^[:space:]]*$'
     local -A fromfile=() value=() default=([POOL]="" [SLOTS]=2 [GROWTH_MB]=4096 [COLD_MB]=10240
-        [MEM_FLOOR_MB]=12288 [IDLE_MIN]=60 [CARGO_ENV]=1 [CEILING_MB]=20480 [INCR_SLOTS]=1)
+        [MEM_FLOOR_MB]=12288 [IDLE_MIN]=60 [CARGO_ENV]=1 [CEILING_MB]=20480 [INCR_SLOTS]=1 [WAIT_S]=300)
     local line key name var n=0
     RAM_SKIP=""
     # No XDG_CONFIG_HOME and no HOME (an `env -i` run) leaves no directory, so no file: the
@@ -344,7 +344,7 @@ ram_tier_load_config() {
             fi
         done < "$file"
     fi
-    for name in POOL SLOTS GROWTH_MB COLD_MB MEM_FLOOR_MB IDLE_MIN CARGO_ENV CEILING_MB INCR_SLOTS; do
+    for name in POOL SLOTS GROWTH_MB COLD_MB MEM_FLOOR_MB IDLE_MIN CARGO_ENV CEILING_MB INCR_SLOTS WAIT_S; do
         var="CODESCOUT_GATE_RAM_$name"
         value[$name]="${default[$name]}"
         [ -z "${fromfile[$var]+set}" ] || value[$name]="${fromfile[$var]}"
@@ -356,7 +356,7 @@ ram_tier_load_config() {
         *) RAM_SKIP="$who: RAM tier skipped: CODESCOUT_GATE_RAM_POOL must be an absolute path, got '${value[POOL]}'"
            return 1 ;;
     esac
-    for name in SLOTS GROWTH_MB COLD_MB MEM_FLOOR_MB IDLE_MIN CARGO_ENV CEILING_MB INCR_SLOTS; do
+    for name in SLOTS GROWTH_MB COLD_MB MEM_FLOOR_MB IDLE_MIN CARGO_ENV CEILING_MB INCR_SLOTS WAIT_S; do
         if ! [[ "${value[$name]}" =~ ^[0-9]{1,12}$ ]]; then
             RAM_SKIP="$who: RAM tier skipped: CODESCOUT_GATE_RAM_$name must be a whole number (1 to 12 digits), got '${value[$name]}'"
             return 1
@@ -374,6 +374,7 @@ ram_tier_load_config() {
     RAM_COLD_MB=$((10#${value[COLD_MB]})); RAM_MEM_FLOOR_MB=$((10#${value[MEM_FLOOR_MB]}))
     RAM_IDLE_MIN=$((10#${value[IDLE_MIN]})); RAM_CARGO_ENV=$((10#${value[CARGO_ENV]}))
     RAM_CEILING_MB=$((10#${value[CEILING_MB]})); RAM_INCR_SLOTS=$((10#${value[INCR_SLOTS]}))
+    RAM_WAIT_S=$((10#${value[WAIT_S]}))
 }
 
 # ram_mmstat_field <n> — print field <n> (1-based) of the first line of $RAM_MMSTAT.
@@ -423,16 +424,34 @@ ram_tier_check_floor() {
     fi
 }
 
-# ram_tier_admit <who> — the mount, then the floor. Call it after ram_tier_load_config succeeded.
+# ram_slots_by_age [skip] — print "<mtime of the lessee stamp, 0 for none> <n>" for each RAM slot that has a lock file
+# and a directory, the one leased longest ago first, ties by number; slot <skip> is left out.
+ram_slots_by_age() {
+    local n m
+    for ((n = 0; n < RAM_SLOTS; n++)); do
+        [ "$n" != "${1:-}" ] || continue
+        [ -e "$RAM_POOL/slot-$n.lock" ] && [ -e "$RAM_POOL/slot-$n" ] || continue
+        m="$(stat -c %Y -- "$RAM_POOL/slot-$n/.codescout-lessee" 2>/dev/null)" || m=0
+        echo "${m:-0} $n"
+    done | sort -k1,1n -k2,2n
+}
+
+# ram_settle — call it after a slot was emptied. zram gives the pages back at the next journal commit, so without this
+# the next reading of MemAvailable still counts them.
+ram_settle() { sync -f -- "$RAM_POOL" 2>/dev/null || true; }
+
+# ram_tier_admit <who> — the mount, then the floor, for a NAMED slot, which has no budget. An unnamed lease checks the
+# floor in ram_pool_fits, so that idle slots are emptied before it is refused.
 ram_tier_admit() { ram_tier_check_mount "$1" && ram_tier_check_floor "$1"; }
 
 # THE POOL BUDGET. The RAM slots share one filesystem and one RAM cap, and two of them can build at
 # the same time, so a lease is admitted against what EVERY held RAM slot still has to write, not
 # against its own tree alone (spec 2 and 4.d). For each held slot i, this lease included:
 #     need_i = max(GROWTH, COLD - size_i)      (size_i is `du -sm`, which rounds UP)
-# and the lease fits when both budgets cover the sum:
+# and the lease fits when all three budgets cover the sum:
 #     logical: df free MiB                       >= sum
 #     RAM:     (mm_stat field 4 - field 3) in MiB >= sum * 10 / 22      (the revisit ratio 2.2)
+#     machine: MemAvailable - sum * 10 / 22         >= RAM_MEM_FLOOR_MB
 # "Held" means `flock -n` on the other slot's lock fails. The caller takes its own lock BEFORE
 # asking, so two leases that start together each count the other one. An idle slot is not counted:
 # ram_pool_make_room may empty it, and a slot it leaves alone is idle and can be taken.
@@ -449,12 +468,12 @@ ram_slot_need_mb() {
 }
 
 # ram_pool_fits <who> — call it holding the lease (SLOT and SLOT_DIR set by lease_ram_target, after
-# the lessee evictions, which change the own slot's size). Returns 0 when both budgets cover the sum
+# the lessee evictions, which change the own slot's size). Returns 0 when all budgets cover the sum
 # of need over the own slot and every other RAM slot whose lock is held; 1 when one of them does
-# not, with RAM_SKIP naming both budgets and both sums; 2, with RAM_SKIP, when df or mm_stat cannot
+# not, with RAM_SKIP naming the budgets and the sums; 2, with RAM_SKIP, when df, mm_stat or MemAvailable cannot
 # be read, so the caller can tell "short" (empty slots) from "unknown" (empty nothing).
 ram_pool_fits_measure() {
-    local who="$1" n lock fd rc sum held=1 free used cap left ram_need own_need own_size need_n others=""
+    local who="$1" n lock fd rc sum held=1 free used cap left ram_need own_need own_size need_n others="" avail
     RAM_FITS_FIGURES=""
     sum="$(ram_slot_need_mb "$SLOT_DIR")"
     own_need="$sum"
@@ -481,9 +500,22 @@ ram_pool_fits_measure() {
         RAM_SKIP="$who: RAM tier skipped: cannot read mem_used_total and mem_limit from $RAM_MMSTAT (CODESCOUT_GATE_RAM_POOL)"
         return 2
     fi
+    avail="$(ram_mem_available_mb)"
+    if ! [[ "$avail" =~ ^[0-9]+$ ]]; then
+        RAM_SKIP="$who: RAM tier skipped: cannot read MemAvailable from ${CODESCOUT_GATE_RAM_MEMINFO:-/proc/meminfo}"
+        return 2
+    fi
     left=$(((cap - used) / 1048576))
     ram_need=$(((sum * 10 + 21) / 22))
-    RAM_FITS_FIGURES="own_mb=$own_size own_need_mb=$own_need others=$others held=$held free_mb=$free left_mb=$left sum_mb=$sum ram_need_mb=$ram_need"
+    RAM_FITS_FIGURES="own_mb=$own_size own_need_mb=$own_need others=$others held=$held free_mb=$free left_mb=$left sum_mb=$sum ram_need_mb=$ram_need avail_mb=$avail"
+    if [ "$avail" -lt "$RAM_MEM_FLOOR_MB" ]; then
+        RAM_SKIP="$who: RAM tier skipped: MemAvailable ${avail}M is below the ${RAM_MEM_FLOOR_MB}M floor (CODESCOUT_GATE_RAM_MEM_FLOOR_MB)"
+        return 1
+    fi
+    if [ $((avail - ram_need)) -lt "$RAM_MEM_FLOOR_MB" ]; then
+        RAM_SKIP="$who: RAM tier skipped: MemAvailable ${avail}M less the ${ram_need}M that $held held RAM slot(s) may still take is below the ${RAM_MEM_FLOOR_MB}M floor (CODESCOUT_GATE_RAM_MEM_FLOOR_MB)"
+        return 1
+    fi
     if [ "$free" -ge "$sum" ] && [ $((left * 22)) -ge $((sum * 10)) ]; then
         RAM_SKIP=""
         return 0
@@ -545,20 +577,14 @@ ram_pool_make_room() {
             gate_pool_event make_room who="$who" slot="$n" size_mb="$(du -sm "$dir" 2>/dev/null | cut -f1)" idle="$when" for_slot="${SLOT:-}"
             rm -rf -- "$dir"
             exec {fd}>&-
+            ram_settle
             rc=0; ram_pool_fits "$who" || rc=$?
             [ "$rc" -ne 0 ] || return 0
             [ "$rc" -eq 1 ] || return 1
         else
             exec {fd}>&-
         fi
-    done < <(
-        for ((n = 0; n < RAM_SLOTS; n++)); do
-            [ "$n" -ne "$SLOT" ] || continue
-            [ -e "$RAM_POOL/slot-$n.lock" ] && [ -e "$RAM_POOL/slot-$n" ] || continue
-            m="$(stat -c %Y -- "$RAM_POOL/slot-$n/.codescout-lessee" 2>/dev/null)" || m=0
-            echo "${m:-0} $n"
-        done | sort -k1,1n -k2,2n
-    )
+    done < <(ram_slots_by_age "$SLOT")
     return 1
 }
 
@@ -752,7 +778,7 @@ lease_ram_target() {
         case "$rc" in
             0) ;;
             1) RAM_SKIP="$who: RAM tier skipped: all $RAM_SLOTS RAM slots are held (CODESCOUT_GATE_RAM_SLOTS)"
-               return 1 ;;
+               RAM_BUSY=1; return 1 ;;
             *) if [ ! -d "$RAM_POOL" ]; then
                    RAM_SKIP="$who: RAM tier skipped: cannot create $RAM_POOL; check that its parent directory is writable by this user (CODESCOUT_GATE_RAM_POOL)"
                elif [ ! -w "$RAM_POOL" ]; then
@@ -1337,6 +1363,45 @@ slot_reset_on_settings_change() {
     mkdir -p "$tree" 2>/dev/null && printf '%s\n' "$want" > "$file"
 }
 
+# ram_lease_unnamed <who> — one try for an UNNAMED lease of the RAM tier. Returns 0 holding the lease (GATE_TIER=ram);
+# 1 holding nothing, with RAM_SKIP, and with RAM_BUSY=1 when a later try can succeed (every slot held, or a budget is
+# short after every idle slot was emptied). The budget is tested AFTER the ceiling and the lessee evictions, which
+# shrink the own slot and so change its need.
+ram_lease_unnamed() {
+    local who="$1" disk_pool="$GATE_POOL" rc=0
+    RAM_SKIP=""; RAM_BUSY=0
+    ram_tier_check_mount "$who" || return 1
+    lease_ram_target "$who" "" "$(ram_slot_order)" || return 1
+    ram_slot_ceiling "$who"
+    lease_evict_lessee "$who"
+    ram_pool_fits "$who" || rc=$?
+    if [ "$rc" -eq 1 ]; then
+        RAM_BUSY=1
+        ram_pool_make_room "$who" && return 0
+    fi
+    [ "$rc" -ne 0 ] || return 0
+    exec {SLOT_FD}>&-
+    unset SLOT SLOT_DIR SLOT_FD
+    GATE_POOL="$disk_pool"; GATE_TIER=disk
+    return 1
+}
+
+# ram_lease_wait <who> — ram_lease_unnamed, tried again every POOL_POLL_S seconds for at most RAM_WAIT_S while the tier is
+# busy, holding nothing between tries. The RAM tier keeps the writes of a build off the SSD (2.3 GB for a small
+# `--lib` rebuild), so a short wait is better than the disk pool. Returns 1, with RAM_SKIP, for the disk pool.
+ram_lease_wait() {
+    local who="$1" waited=0
+    until ram_lease_unnamed "$who"; do
+        [ "$RAM_BUSY" -eq 1 ] && [ "$waited" -lt "$RAM_WAIT_S" ] || return 1
+        [ "$waited" -gt 0 ] ||
+            echo "${RAM_SKIP/RAM tier skipped/RAM tier busy}; waiting up to ${RAM_WAIT_S}s for it, then the disk pool (CODESCOUT_GATE_RAM_WAIT_S), no slot held" >&2
+        sleep "$POOL_POLL_S"; waited=$((waited + POOL_POLL_S))
+    done
+    [ "$waited" -gt 0 ] || return 0
+    echo "$who: a RAM slot is free after ${waited}s; going on" >&2
+    gate_pool_event ram_waited who="$who" waited_s="$waited"
+}
+
 lease_gate_target() {
     local who="$1" slot="${2:-}" n disk_pool rc cargo_env=0 max waited refused first_refused
     local incr="$SLOT_INCR_N" first=""
@@ -1381,31 +1446,15 @@ lease_gate_target() {
         '')
             # RAM_SLOTS=0 is a valid config with no slots to lease: straight to disk, saying nothing.
             if ram_tier_load_config "$who" && [ "$RAM_SLOTS" -gt 0 ]; then
-                if ram_tier_admit "$who"; then lease_ram_target "$who" "" "$(ram_slot_order)" || true; fi
+                pool_wait_load "$who" || return 2
+                ram_lease_wait "$who" || true
             fi
             [ -z "$RAM_SKIP" ] || { echo "$RAM_SKIP" >&2; gate_pool_event ram_skip who="$who" reason="$RAM_SKIP"; }
             ;;
     esac
-    # A RAM lease is admitted against the pool AFTER the lessee evictions, which shrink the own slot
-    # and so change its need. When the pool cannot fit it, even after emptying every idle RAM slot,
-    # the RAM lock is released and the disk lease below runs in full, as if the tier did not exist.
     # A NAMED slot (--slot ram-N) is the operator's explicit choice, often to repair or inspect that
     # very tree: it is never budgeted, never empties a neighbour and is never refused for budget.
-    if [ "$GATE_TIER" = ram ]; then
-        [ -n "$slot" ] || ram_slot_ceiling "$who"
-        lease_evict_lessee "$who"
-        if [ -z "$slot" ]; then
-            rc=0; ram_pool_fits "$who" || rc=$?
-            if [ "$rc" -eq 1 ]; then rc=0; ram_pool_make_room "$who" || rc=1; fi
-            if [ "$rc" -ne 0 ]; then
-                echo "$RAM_SKIP" >&2
-                gate_pool_event ram_skip who="$who" reason="$RAM_SKIP"
-                exec {SLOT_FD}>&-
-                unset SLOT SLOT_DIR SLOT_FD
-                GATE_POOL="$disk_pool"; GATE_TIER=disk
-            fi
-        fi
-    fi
+    [ "$GATE_TIER" != ram ] || [ -z "$slot" ] || lease_evict_lessee "$who"
     if [ "$GATE_TIER" != ram ]; then
         # The pool holds at most CODESCOUT_GATE_POOL_MAX unnamed leases at once (default 2; 0 = no bound). The
         # budget below bounds the SUM of the slots, and nothing else bounded their number: on 2026-12-20 two held

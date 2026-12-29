@@ -44,3 +44,9 @@ zram1 is 96 GiB logical with a 42 GiB RAM cap; gate-pool.env has `CODESCOUT_GATE
 - `cargo test --lib --no-run` after a one-function edit, 3 runs each: 132 to 136 s in a plain RAM slot, 37 to 38 s in an incremental RAM slot, 32 to 33 s in the incremental disk slot. Cold: 166, 190 and 202 s (one run each).
 - One incremental `--lib` slot: 6.3 GB logical, compression ratio 2.29, below the 2.99 to 3.04 above and the 2.33 the cap was sized on. A full pool of such slots would reach the RAM cap at about the same time as the logical size.
 - `jobs = 64` instead of 24 in `~/.cargo/config.toml` brought nothing: 177.6 against 171.5 s for a cold `cargo test --workspace --no-run` without sccache (one run each, about 5 cores busy on average). Kept at 24.
+
+## On-demand rules on 2026-12-29 (operator approved)
+The tier follows `MemAvailable` (rules: `docs/conventions/gate-ram-tier.md`), and the timer runs every 30 s instead of 10 min.
+- tmpfs against zram: `--lib` incremental rebuild 32.1 against 37.2 s (disk 32.7; mean of 4), workspace rebuild 158.2 against 156.4 s (disk 159.8; mean of 3). zram held the data in 2.57 times less RAM, so the tier stays on zram.
+- `CODESCOUT_GATE_RAM_GROWTH_MB=4096` stays. In the pool log, 48 of 493 `gate.sh` runs that started in a slot of 6 GiB or more grew past their reservation (median growth 446 MiB, p90 2546, max 10686). The 12 GiB floor covers the rest.
+- Swap in use on disk is no sign of memory pressure here: it grew by 1 to 3 GiB in 30 s with 48 GiB or more of `MemFree`. A rule on it emptied five idle slots in 13 minutes and was removed the same day.
