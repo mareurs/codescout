@@ -14,6 +14,8 @@ status_since: 2026-12-30
 
 **Verified:** the answer says `semantic_coverage {"embedded":58342,"chunks":58342}`. The table `marker` of `.codescout/derived.db.vectors` holds 58342 rows. An exact count of the collection `derived_chunks_codescout_…` gives 91 points. A second checkout has 4 points for 8491 markers. The 91 points are the chunks written since the move.
 
+**First seen by another session the same day:** [[2026-12-30-on-a-second-machine-semantic-box-search-ranks-nothing]], when the store was still empty: 0 entries, with a hint that names the repair. The first chunks written after the move end that hint, because the store is no longer empty.
+
 **Cause:** the coverage and the choice of what to embed read the markers only. The markers live in the checkout and came with it; the points live in the Qdrant volume and did not. So the store looks complete, nothing is embedded again, and no hint is shown.
 
 **Why it matters:** this is the mirror of the related bug (sidecar missing, coverage 0, a hint and a fallback by words). Here the reader gets entries that have nothing to do with the query, with no sign of it.
