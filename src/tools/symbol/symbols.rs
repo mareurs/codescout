@@ -356,6 +356,8 @@ impl Tool for Symbols {
         let mut audit: Option<WalkAudit> = None;
         // Branch A's counterpart to `audit`: the files it could not read symbols from.
         let mut unread_by_lsp: Vec<Unread> = Vec::new();
+        // Branch A's counterpart to the walk errors of `audit`.
+        let mut unread_by_walk: Option<String> = None;
         // Branch A's cut notice, when its wall-clock budget ran out.
         let mut search_cut: Option<String> = None;
         // Whether this search was confined to a path or glob: only then can a zero be a true
@@ -381,6 +383,7 @@ impl Tool for Symbols {
             )
             .await?;
             unread_by_lsp = outcome.unread;
+            unread_by_walk = outcome.unread_by_walk;
             search_cut = outcome.cut;
         } else {
             if scope.includes_project() {
@@ -430,14 +433,18 @@ impl Tool for Symbols {
         // meant "the walk never saw the file". A search cut by its budget says so with or
         // without matches: a partial result that reads as complete is the same failure.
         let walk_warning = if result["total"].as_u64() == Some(0) {
-            audit.as_ref().and_then(|a| a.completeness_warning(&root))
+            audit
+                .as_ref()
+                .and_then(|a| a.completeness_warning(&root))
+                .or(unread_by_walk)
         } else {
             None
         };
         let zero_warning = if result["total"].as_u64() == Some(0) {
-            walk_warning
-                .clone()
-                .or_else(|| unread_files_warning(&unread_by_lsp, &root))
+            match (&walk_warning, unread_files_warning(&unread_by_lsp, &root)) {
+                (Some(walk), Some(files)) => Some(format!("{walk} Also, {files}")),
+                (walk, files) => walk.clone().or(files),
+            }
         } else {
             None
         };
@@ -566,9 +573,12 @@ struct Unread {
 }
 
 /// What a path-restricted search did not cover: the files the language server gave no symbols
-/// for, each with the reason, and the notice of a search cut by its wall-clock budget.
+/// for, each with the reason, the entries that the walk of a directory could not read, and the
+/// notice of a search cut by its wall-clock budget.
 struct RestrictedSearch {
     unread: Vec<Unread>,
+    /// The warning for a zero when a part of the directory could not be read.
+    unread_by_walk: Option<String>,
     /// `Some` once the budget ran out: names how many files were searched and that a missing
     /// match proves nothing about the rest.
     cut: Option<String>,
@@ -578,9 +588,9 @@ struct RestrictedSearch {
 /// so run `textDocument/documentSymbol` per file and collect the matches. A file
 /// whose text lacks `name_needle` is not sent to the server.
 ///
-/// Returns the files whose symbols could NOT be read, each with the reason. A file
-/// the language server did not answer for is not a file without the symbol, and
-/// this branch builds no `WalkAudit`, so without this list a cold server's
+/// Returns what it could NOT read: files, each with the reason, and entries of the
+/// directory walk. A file the language server did not answer for is not a file
+/// without the symbol, so without this list a cold server's
 /// non-answer reached the caller as a bare `0 matches` indistinguishable from a
 /// real absence (`docs/issues/archive/2026-07-18-symbols-overview-include-body-ignored-and-search-flake.md`,
 /// Bug B).
@@ -598,6 +608,7 @@ async fn search_files_restricted(
     matches: &mut Vec<Value>,
 ) -> anyhow::Result<RestrictedSearch> {
     // Restricted search: per-file textDocument/documentSymbol
+    let mut unread_by_walk = None;
     let files: Vec<PathBuf> = if is_glob(rel) {
         resolve_glob_for(&ctx.agent, ctx.workspace_override.as_deref(), rel).await?
     } else {
@@ -608,17 +619,29 @@ async fn search_files_restricted(
             crate::fs::resolve_read_path_for(&ctx.agent, ctx.workspace_override.as_deref(), rel)
                 .await?;
         if full.is_dir() {
-            // Sorted, so a search cut by its budget covers the same files each time.
-            run_blocking_until_dropped(move |stop| {
-                files_needing_fallback(&walk_source_files(&full, stop).files)
+            let dir = full.clone();
+            let (files, errors) = run_blocking_until_dropped(move |stop| {
+                let walk = walk_source_files(&full, stop);
+                // Sorted, so a search cut by its budget covers the same files each time.
+                (files_needing_fallback(&walk.files), walk.errors)
             })
-            .await?
+            .await?;
+            // Only for read errors: a directory with no source file is a true zero for its path.
+            if errors > 0 {
+                let audit = WalkAudit {
+                    errors,
+                    accepted: files.len(),
+                    ..Default::default()
+                };
+                unread_by_walk = audit.completeness_warning(&dir);
+            }
+            files
         } else {
             vec![full]
         }
     };
 
-    Ok(search_files(
+    let search = search_files(
         &files,
         ctx,
         root,
@@ -630,7 +653,11 @@ async fn search_files_restricted(
         budget,
         matches,
     )
-    .await)
+    .await;
+    Ok(RestrictedSearch {
+        unread_by_walk,
+        ..search
+    })
 }
 
 /// The per-file half of a search: ask `textDocument/documentSymbol` for each of `files` and
@@ -766,7 +793,11 @@ async fn search_files(
             kind_filter,
         );
     }
-    RestrictedSearch { unread, cut }
+    RestrictedSearch {
+        unread,
+        unread_by_walk: None,
+        cut,
+    }
 }
 
 /// How long the best-effort "where does the name live" search may run after a path-restricted
@@ -898,7 +929,7 @@ impl WalkAudit {
     fn completeness_warning(&self, root: &std::path::Path) -> Option<String> {
         if self.errors > 0 {
             return Some(format!(
-                "the directory walk under {} could not read {} entr{}, and searched {} source \
+                "the directory walk under {} could not read {} entr{}, and found {} source \
                  file(s) — this zero may be a false negative rather than an absent symbol. \
                  Re-run; if it persists, check for file-descriptor exhaustion (many concurrent \
                  searches) or unreadable directories.",
@@ -2159,8 +2190,79 @@ pub(crate) fn attach_docstrings(matches: &mut [Value], root: &std::path::Path) {
 
 #[cfg(test)]
 mod walk_audit_tests {
-    use super::WalkAudit;
+    use super::*;
     use std::path::Path;
+
+    /// A name that lives only below an unreadable directory gave a bare zero, and the search then
+    /// pointed elsewhere as if the whole path was read.
+    // mutation: drop `unread_by_walk` in `search_files_restricted`, or name the project root.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_directory_search_says_that_a_part_of_the_directory_was_not_read() {
+        use super::super::tests::path_scoped_ctx;
+        use crate::lsp::mock::{MockLspClient, MockLspProvider};
+        use crate::usage::completeness_cause::CAUSE_SINK;
+        use std::os::unix::fs::PermissionsExt;
+        /// Opens the directory again when the test panics too, so the temp dir can go.
+        struct Reopen(PathBuf);
+        impl Drop for Reopen {
+            fn drop(&mut self) {
+                let open = std::fs::Permissions::from_mode(0o755);
+                let _ = std::fs::set_permissions(&self.0, open);
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        let locked = root.join("src/locked");
+        std::fs::create_dir_all(root.join(".codescout")).unwrap();
+        std::fs::create_dir_all(&locked).unwrap();
+        std::fs::write(root.join("other.rs"), "fn alpha() {}\n").unwrap();
+        std::fs::write(root.join("src/a.rs"), "fn beta() {}\n").unwrap();
+        // Holds the name, and its server fails: asked only when the path includes it.
+        let failing = root.join("both/b.rs");
+        std::fs::create_dir_all(root.join("both/locked")).unwrap();
+        std::fs::write(&failing, "fn alpha() {}\n").unwrap();
+        // A malformed pattern above the walked directory is not an unread entry of it.
+        std::fs::write(root.join(".ignore"), "foo{\n").unwrap();
+        let mock = MockLspClient::new().with_symbols_error(&failing, "server down");
+        let ctx = path_scoped_ctx(&root, MockLspProvider::with_client(mock)).await;
+        let search = |path: &'static str| {
+            let ctx = &ctx;
+            CAUSE_SINK.scope(std::cell::RefCell::new(None), async move {
+                let input = json!({ "name": "alpha", "path": path });
+                let got = Symbols.call(input, ctx).await.unwrap();
+                (got, CAUSE_SINK.with(|s| *s.borrow()))
+            })
+        };
+
+        // The control: the same zero over a readable directory is true, and it points elsewhere.
+        let (got, cause) = search("src").await;
+        assert!(got.get("completeness_warning").is_none(), "{got}");
+        assert!(got.get("found_elsewhere").is_some(), "{got}");
+        assert_eq!(cause, None);
+
+        let close = |dir: PathBuf| {
+            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o000)).unwrap();
+            Reopen(dir)
+        };
+        let _reopen = [close(locked.clone()), close(root.join("both/locked"))];
+        if std::fs::read_dir(&locked).is_ok() {
+            eprintln!("mode 000 does not bind this process; skipping");
+            return;
+        }
+        let (got, cause) = search("src").await;
+        let w = got["completeness_warning"].as_str().unwrap_or_default();
+        let named = format!("{} could not read 1 entry", root.join("src").display());
+        assert!(w.contains(&named), "{got}");
+        assert!(got.get("found_elsewhere").is_none(), "{got}");
+        assert_eq!(cause, Some(Cause::WalkIncomplete));
+
+        // A failed server is a second reason, with its own remedy: neither hides the other.
+        let (got, _) = search("both").await;
+        let w = got["completeness_warning"].as_str().unwrap_or_default();
+        assert!(w.contains("could not read 1 entry"), "{got}");
+        assert!(w.contains("server down"), "{got}");
+    }
 
     /// The negative case is the one that keeps the warning meaningful: a complete
     /// walk over a tree that has sources makes "no such symbol" a real answer. If
