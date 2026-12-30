@@ -4,10 +4,8 @@
 use std::path::Path;
 
 use super::{BoxRow, MapSources};
-use crate::cli::boxes::root::ROOT_LEDGER;
 use crate::librarian::identity::key::is_folder_index;
 use crate::librarian::lifecycle::box_folder::collection_addresses;
-use crate::librarian::lifecycle::collection::is_live_collection;
 use crate::librarian::lifecycle::schema::parse_schema;
 use crate::markdown::frontmatter;
 
@@ -18,7 +16,6 @@ pub fn gather(root: &Path) -> MapSources {
         memories: memory_topics(root),
         boxes: box_rows(root),
         entry_points: None,
-        root_ledger: is_live_collection(root, ROOT_LEDGER),
     }
 }
 
@@ -203,19 +200,6 @@ mod tests {
     fn a_repository_with_no_boxes_gives_empty_sources() {
         let d = tempfile::tempdir().unwrap();
         assert_eq!(gather(d.path()), MapSources::default());
-    }
-
-    #[test]
-    fn the_root_ledger_is_reported_only_when_its_collection_exists() {
-        let d = tempfile::tempdir().unwrap();
-        write(d.path(), "docs/boxes/quality/bugs/readme.md", &readme(""));
-        assert!(!gather(d.path()).root_ledger);
-        write(
-            d.path(),
-            "docs/boxes/runtime/runtime/readme.md",
-            &readme(""),
-        );
-        assert!(gather(d.path()).root_ledger);
     }
 
     #[cfg(unix)]

@@ -3664,6 +3664,7 @@ fn new_of_a_collection_name_the_runtime_box_holds_says_the_bare_name_goes_there(
 fn a_collection_the_door_would_refuse_is_refused_before_anything_is_written() {
     let fx = repo_fixture();
     opt_in(&fx);
+    with_skeleton(&fx);
     with_usage_db(&fx);
     // `a-b/c` takes the readme key `a-b-c`, the key `a/b-c` would take too.
     let first = boxed(&fx, &["new", "worklog", "a-b/c", "--title", "C"]);
@@ -4487,6 +4488,7 @@ const RECON_TEST: &str = "docs/boxes/recon/recon/scripts/tests/test_note.py";
 fn box_new_from_a_path_copies_the_verbs_and_tests_and_records_the_version() {
     let fx = repo_fixture();
     opt_in(&fx);
+    with_skeleton(&fx);
     let (_tmp, bundle) = recon_bundle();
     let out = new_recon(&fx, &bundle);
     let shown = text(&out.stdout);
@@ -4648,6 +4650,7 @@ fn a_bundle_verb_named_like_a_root_verb_is_refused_before_any_write() {
 fn box_folders_hold_everything_a_make_writes_under_the_box_dir() {
     let fx = repo_fixture();
     opt_in(&fx);
+    with_skeleton(&fx);
     let (_tmp, bundle) = recon_bundle();
     let out = new_recon(&fx, &bundle);
     assert_eq!(
@@ -4822,6 +4825,7 @@ fn a_bare_name_that_no_template_has_is_read_as_the_folder_and_says_so() {
     // The bare name and `./recon` make the same box, with the same answer but for the note.
     let by_path = repo_fixture();
     opt_in(&by_path);
+    with_skeleton(&by_path);
     let by_path_out = new_in_dir(
         &by_path,
         &bundles,
@@ -4832,6 +4836,7 @@ fn a_bare_name_that_no_template_has_is_read_as_the_folder_and_says_so() {
     assert!(!by_path_shown.contains("note:"), "{by_path_shown}");
     let fx = repo_fixture();
     opt_in(&fx);
+    with_skeleton(&fx);
     let out = new_in_dir(&fx, &bundles, &["recon", "recon/recon", "--title", "Recon"]);
     let shown = text(&out.stdout);
     assert_eq!(out.status.code(), Some(0), "{shown}\n{}", text(&out.stderr));
@@ -5564,6 +5569,7 @@ fn the_commit_line_names_the_key_space_file_when_it_is_not_committed() {
     ] {
         let fx = notes_repo_with_key_space(state);
         opt_in(&fx);
+        with_skeleton(&fx);
         let out = boxed(&fx, &["new", "notes", "--title", "N"]);
         assert_eq!(out.status.code(), Some(0), "{state}: {}", text(&out.stdout));
         assert_eq!(&text(&out.stdout), want, "{state}");
@@ -5746,6 +5752,7 @@ fn a_help_flag_in_the_place_of_the_title_value_makes_nothing() {
 fn a_make_leaves_one_call_box_row_and_the_doors_own_call_doc_row() {
     let fx = repo_fixture();
     opt_in(&fx);
+    with_skeleton(&fx);
     with_usage_db(&fx);
     let out = boxed_in(
         &fx,
@@ -10222,7 +10229,7 @@ fn a_root_view_sweeps_a_dead_sessions_old_records_before_it_is_built() {
     );
 }
 
-// mutation: handle `at` in `run` after `pending::sweep` (or after `skeleton::ensure`) instead of
+// mutation: handle `at` in `run` after `pending::sweep` (or make the skeleton for it) instead of
 // before it: the aged record of the dead session is then committed by the `at` call, so `HEAD` moves
 // and the record file is gone. Run in a hook after every native call, `at` must never commit, make
 // or print anything of the box tree it is not asked about.
@@ -11098,7 +11105,8 @@ fn the_runtime_form_of_a_root_script_commits_its_entry_and_the_keyless_form_does
 #[test]
 fn keyless_without_a_runtime_ledger_names_the_remedy() {
     let fx = repo_fixture();
-    let out = boxed(&fx, &["add", "--title", "T"]);
+    // A first `add` makes the ledger; every other write names the call that makes it.
+    let out = boxed(&fx, &["close", "x", "done"]);
     let shown = text(&out.stdout);
     assert_eq!(out.status.code(), Some(2), "{shown}{}", text(&out.stderr));
     assert_eq!(
@@ -13215,10 +13223,13 @@ fn end_writes_ended_and_moves_nothing() {
     );
 }
 
-// ---- the skeleton step of the bare call --------------------------------------------------------
+// ---- the skeleton step of the first write ------------------------------------------------------
 
 const SKELETON_MADE: &str =
     "skeleton: made .codescout/harness.md, docs/boxes/runtime/readme.md, docs/boxes/runtime/runtime/readme.md";
+
+/// A first `add` that the root ledger takes.
+const FIRST_ADD: [&str; 7] = ["add", "--kind", "note", "--title", "First", "--topics", "t"];
 
 /// The lines of `stdout` that the skeleton step printed.
 fn skeleton_lines(stdout: &str) -> Vec<&str> {
@@ -13228,15 +13239,33 @@ fn skeleton_lines(stdout: &str) -> Vec<&str> {
         .collect()
 }
 
-/// Give the repository of `fx` its skeleton, the way a first bare call makes it (the index and the
-/// root ledger `runtime`), and commit it, so a later bare call prints no `skeleton:` line and the
-/// checkout stays clean. Asserts the call made both parts. Needs a real repository (the commit is
-/// the staged skeleton and nothing else is staged).
+/// The entries of the root ledger on disk, sorted.
+fn root_entries(root: &std::path::Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(root.join("docs/boxes/runtime/runtime"))
+        .into_iter()
+        .flatten()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|n| n.ends_with(".md") && n != "readme.md")
+        .collect();
+    names.sort();
+    names
+}
+
+/// The checkout at `root` has no part of a skeleton.
+fn assert_no_skeleton(root: &std::path::Path, why: &str) {
+    for rel in [".codescout/harness.md", "docs/boxes/runtime"] {
+        assert!(!root.join(rel).exists(), "{rel} was made: {why}");
+    }
+}
+
+/// Give the repository of `fx` its skeleton, the way a first `box new runtime` makes it (the index
+/// and the root ledger `runtime`), and commit it, so a later write prints no `skeleton:` line and the
+/// checkout stays clean. Needs a real repository (the commit is the staged skeleton and nothing else
+/// is staged).
 fn with_skeleton(fx: &Fixture) {
-    let out = boxed(fx, &[]);
+    let out = boxed(fx, &["new", "runtime", "--title", "Runtime"]);
     let shown = text(&out.stdout);
     assert_eq!(out.status.code(), Some(0), "{shown}{}", text(&out.stderr));
-    assert_eq!(skeleton_lines(&shown)[0], SKELETON_MADE, "{shown}");
     git(
         &fx.root,
         &["add", "--", ".codescout/harness.md", "docs/boxes/runtime"],
@@ -13244,71 +13273,188 @@ fn with_skeleton(fx: &Fixture) {
     git(&fx.root, &["commit", "-q", "-m", "the box skeleton"]);
 }
 
-// mutation: drop the `skeleton::ensure` call from `run`; the first call then makes nothing.
+/// A real repository with one commit and nothing of codescout: no `.codescout/`, no box. `opted`
+/// commits the line of the derived index.
+fn fresh_repository(opted: bool) -> Fixture {
+    let fx = bare_repo_fixture();
+    std::fs::remove_dir_all(fx.root.join(".codescout")).unwrap();
+    let ignore = if opted {
+        "/.codescout/derived.db*\n"
+    } else {
+        "target/\n"
+    };
+    std::fs::write(fx.root.join(".gitignore"), ignore).unwrap();
+    git(&fx.root, &["add", "-A"]);
+    git(&fx.root, &["commit", "-q", "-m", "first"]);
+    fx
+}
+
+// mutation: call the skeleton step for the bare view again; or take the `changes` baseline in a
+// repository with no box (the call of a session then leaves `.codescout/box/seen/`).
 #[test]
-fn the_first_bare_call_makes_the_skeleton_and_the_second_call_says_nothing() {
-    let fx = repo_fixture();
-    opt_in(&fx);
+fn a_bare_call_in_a_fresh_repository_writes_nothing_and_names_the_first_write() {
+    for opted in [false, true] {
+        let fx = fresh_repository(opted);
+        let ignore = std::fs::read(fx.root.join(".gitignore")).unwrap();
+        for session in [None, Some("s-bare")] {
+            let out = boxed_in(&fx, session, &[]);
+            let shown = text(&out.stdout);
+            assert_eq!(out.status.code(), Some(0), "{shown}{}", text(&out.stderr));
+            assert!(
+                shown.contains("The root index .codescout/harness.md is missing.\n"),
+                "{shown}"
+            );
+            assert!(
+                shown.contains("runtime: none; the first write makes the root ledger: codescout box add --kind note --title \"<title>\" --text body -, or codescout box new <template> <box>/<collection>"),
+                "{shown}"
+            );
+            assert!(skeleton_lines(&shown).is_empty(), "{shown}");
+
+            // The object and exit 2 of a repository with no box are a contract of the readers
+            // (`tests/oss_boundary_contracts.rs`); the reason names the first write too.
+            let out = boxed_in(&fx, session, &["--json"]);
+            let shown = text(&out.stdout);
+            assert_eq!(out.status.code(), Some(2), "{shown}");
+            let v: serde_json::Value = serde_json::from_str(&shown).unwrap();
+            assert_eq!(v["shown"], false, "{v}");
+            let why = v["not_shown"].as_str().unwrap();
+            assert!(why.starts_with("no boxes in this repository"), "{v}");
+            assert!(
+                why.contains("codescout box add") && why.contains("codescout box new"),
+                "{v}"
+            );
+        }
+        assert!(!fx.root.join(".codescout").exists(), "opted={opted}");
+        assert!(!fx.root.join("docs").exists(), "opted={opted}");
+        assert_eq!(std::fs::read(fx.root.join(".gitignore")).unwrap(), ignore);
+        assert_eq!(git(&fx.root, &["status", "--porcelain", "-uall"]), "");
+    }
+}
+
+// mutation: drop the `makes_the_ledger` step from `write`; the first `add` is then refused.
+#[test]
+fn the_first_add_makes_the_skeleton_and_files_the_entry_and_the_second_only_files() {
+    let fx = fresh_repository(true);
     let head_before = git(&fx.root, &["rev-parse", "HEAD"]);
-    let out = boxed(&fx, &[]);
+    // The body comes from stdin: the checks before the make read it, and the add reads it again.
+    let args = [&FIRST_ADD[..], &["--text", "body", "-"]].concat();
+    let out = boxed_stdin(&fx, &args, "The body from stdin.\n");
     let shown = text(&out.stdout);
     assert_eq!(out.status.code(), Some(0), "{shown}{}", text(&out.stderr));
+    let entries = root_entries(&fx.root);
+    assert_eq!(entries.len(), 1, "{entries:?}");
+    assert!(
+        shown.contains(entries[0].trim_end_matches(".md")),
+        "{shown}"
+    );
+    let entry = fx.root.join("docs/boxes/runtime/runtime").join(&entries[0]);
+    let entry = std::fs::read_to_string(entry).unwrap();
+    assert!(entry.contains("The body from stdin."), "{entry}");
+
     let lines = skeleton_lines(&shown);
     assert_eq!(lines[0], SKELETON_MADE, "{shown}");
-    // The lines follow the view: they come after its `state:` line and end the output.
+    // The lines come after the answer of the add and end the output.
     let all: Vec<&str> = shown.lines().collect();
-    let first = all.iter().position(|l| l.starts_with("skeleton:")).unwrap();
-    let state = all.iter().position(|l| l.starts_with("state:")).unwrap();
-    assert!(state < first, "the skeleton lines follow the view: {shown}");
-    assert!(
-        all[first..].iter().all(|l| l.starts_with("skeleton:")),
-        "nothing but skeleton lines after the first: {shown}"
-    );
-    assert!(
-        lines[1].starts_with(
-            "skeleton: git add .codescout/harness.md docs/boxes/runtime/readme.md docs/boxes/runtime/runtime/readme.md"
-        ),
+    assert_eq!(all[all.len() - lines.len()..], lines[..], "{shown}");
+    assert_eq!(
+        lines[1..],
+        [
+            "skeleton: added the line .hidden/ to .gitignore: the local files of a box are never committed",
+            "skeleton: git add .codescout/harness.md docs/boxes/runtime/readme.md docs/boxes/runtime/runtime/readme.md .gitignore",
+            "skeleton: git commit -m \"docs: the box skeleton\" -- .codescout/harness.md docs/boxes/runtime/readme.md docs/boxes/runtime/runtime/readme.md .gitignore",
+        ],
         "{shown}"
-    );
-    assert!(
-        lines[2].starts_with(
-            "skeleton: git commit -m \"docs: the box skeleton\" -- .codescout/harness.md"
-        ),
-        "{shown}"
-    );
-    assert!(fx.root.join(".codescout/harness.md").is_file());
-    assert!(fx
-        .root
-        .join("docs/boxes/runtime/runtime/readme.md")
-        .is_file());
-    assert!(
-        !shown.contains("is missing") && !shown.contains("runtime: none"),
-        "the view shows the made skeleton: {shown}"
-    );
-    // The step commits nothing and stages nothing: the made files are untracked, the printed lines
-    // are the way to commit them.
-    let status = git(&fx.root, &["status", "--porcelain", "-uall"]);
-    assert!(
-        status.lines().any(|l| l == "?? .codescout/harness.md")
-            && status
-                .lines()
-                .any(|l| l == "?? docs/boxes/runtime/runtime/readme.md"),
-        "{status}"
-    );
-    assert!(
-        status.lines().all(|l| l.starts_with("?? ")),
-        "nothing is staged: {status}"
     );
     assert_eq!(
-        git(&fx.root, &["rev-parse", "HEAD"]),
-        head_before,
-        "the step made no commit"
+        std::fs::read_to_string(fx.root.join(".gitignore")).unwrap(),
+        "/.codescout/derived.db*\n.hidden/\n"
     );
-    let again = boxed(&fx, &[]);
-    let shown = text(&again.stdout);
-    assert_eq!(again.status.code(), Some(0), "{shown}");
+    // The step commits nothing and stages nothing: the printed lines are the way to commit.
+    assert_eq!(git(&fx.root, &["diff", "--cached", "--name-only"]), "");
+    assert_eq!(git(&fx.root, &["rev-parse", "HEAD"]), head_before);
+
+    let out = boxed(&fx, &["add", "--kind", "note", "--title", "Second"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{shown}{}", text(&out.stderr));
     assert!(skeleton_lines(&shown).is_empty(), "{shown}");
-    assert!(!shown.contains("is missing") && !shown.contains("runtime: none"));
+    assert_eq!(root_entries(&fx.root).len(), 2);
+    let view = text(&boxed(&fx, &[]).stdout);
+    assert!(
+        !view.contains("is missing") && !view.contains("runtime: none"),
+        "{view}"
+    );
+}
+
+// mutation: print the lines on stderr under --json, as `pending::attach_lines` does for a write.
+#[test]
+fn the_json_of_a_first_write_carries_the_skeleton_lines() {
+    for args in [
+        &FIRST_ADD[..],
+        &["new", "adr", "knowledge/adr", "--title", "ADR"],
+    ] {
+        let fx = fresh_repository(true);
+        let out = boxed(&fx, &[&["--json"], args].concat());
+        let shown = text(&out.stdout);
+        assert_eq!(out.status.code(), Some(0), "{shown}{}", text(&out.stderr));
+        let v: serde_json::Value = serde_json::from_str(&shown).expect("one JSON object");
+        assert_eq!(v["done"], true, "{v}");
+        assert_eq!(v["skeleton"][0], SKELETON_MADE, "{v}");
+        let last = v["skeleton"].as_array().unwrap().last().unwrap();
+        assert!(
+            last.as_str()
+                .unwrap()
+                .starts_with("skeleton: git commit -m "),
+            "{v}"
+        );
+    }
+}
+
+// mutation: drop `after_a_write` from `make_run`; the repository then keeps no root ledger and no
+// index (the release gap 2026-11-24).
+#[test]
+fn the_first_box_new_makes_its_box_and_the_skeleton() {
+    let fx = fresh_repository(true);
+    let out = boxed(&fx, &["new", "adr", "knowledge/adr", "--title", "ADR"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{shown}{}", text(&out.stderr));
+    assert!(
+        shown.starts_with("created docs/boxes/knowledge/adr/readme.md from template adr\n"),
+        "{shown}"
+    );
+    assert_eq!(skeleton_lines(&shown)[0], SKELETON_MADE, "{shown}");
+    for rel in [
+        "docs/boxes/knowledge/adr/readme.md",
+        "docs/boxes/runtime/runtime/readme.md",
+        ".codescout/harness.md",
+    ] {
+        assert!(fx.root.join(rel).is_file(), "{rel}: {shown}");
+    }
+    let out = boxed(&fx, &["new", "issues", "quality/bugs", "--title", "Bugs"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{shown}{}", text(&out.stderr));
+    assert!(skeleton_lines(&shown).is_empty(), "{shown}");
+}
+
+// mutation: make the skeleton before the make of the call; `new runtime` then finds its own ledger
+// and is refused with "exists".
+#[test]
+fn the_first_box_new_runtime_makes_the_index_and_does_not_meet_its_own_ledger() {
+    let fx = fresh_repository(true);
+    let out = boxed(&fx, &["new", "runtime", "--title", "My ledger"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{shown}{}", text(&out.stderr));
+    assert_eq!(
+        skeleton_lines(&shown),
+        [
+            "skeleton: made .codescout/harness.md",
+            "skeleton: git add .codescout/harness.md",
+            "skeleton: git commit -m \"docs: the box skeleton\" -- .codescout/harness.md",
+        ],
+        "{shown}"
+    );
+    let readme =
+        std::fs::read_to_string(fx.root.join("docs/boxes/runtime/runtime/readme.md")).unwrap();
+    assert!(readme.contains("title: My ledger"), "{readme}");
 }
 
 // mutation: drop both the `index_missing` check and `create_new` of `make_index`; an existing
@@ -13321,7 +13467,11 @@ fn an_existing_skeleton_index_is_never_touched() {
         opt_in(&fx);
         let index = fx.root.join(".codescout/harness.md");
         std::fs::write(&index, bytes).unwrap();
-        let out = boxed(&fx, &[]);
+        // A box that is there does not stand in for the root ledger.
+        let dir = fx.root.join("docs/boxes/l/l");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("readme.md"), LEDGER).unwrap();
+        let out = boxed(&fx, &FIRST_ADD);
         let shown = text(&out.stdout);
         assert_eq!(out.status.code(), Some(0), "{shown}{}", text(&out.stderr));
         assert_eq!(std::fs::read_to_string(&index).unwrap(), bytes, "{shown}");
@@ -13331,70 +13481,169 @@ fn an_existing_skeleton_index_is_never_touched() {
             "skeleton: made docs/boxes/runtime/readme.md, docs/boxes/runtime/runtime/readme.md",
             "{shown}"
         );
-        assert!(
-            lines.iter().all(|l| !l.contains("harness.md")),
-            "only the ledger is named: {shown}"
+        assert!(lines.iter().all(|l| !l.contains("harness.md")), "{shown}");
+    }
+}
+
+// mutation: drop `after_a_write` from `write_run`; a repository with a ledger and no index then
+// never gets the index.
+#[test]
+fn an_add_to_a_ledger_that_is_there_makes_a_missing_index() {
+    let fx = repo_fixture();
+    opt_in(&fx);
+    // The entry commits itself, so the repository needs an author.
+    git(&fx.root, &["config", "user.name", "t"]);
+    git(&fx.root, &["config", "user.email", "t@example.com"]);
+    with_skeleton(&fx);
+    std::fs::remove_file(fx.root.join(".codescout/harness.md")).unwrap();
+    let out = boxed(&fx, &FIRST_ADD);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{shown}{}", text(&out.stderr));
+    assert_eq!(
+        skeleton_lines(&shown)[0],
+        "skeleton: made .codescout/harness.md",
+        "{shown}"
+    );
+    assert_eq!(root_entries(&fx.root).len(), 1);
+}
+
+// mutation: drop `checkout_refusal` from `before_first_add`: without the opt-in the door refuses the
+// make later, with the lock files left; in a linked worktree the skeleton is written there. Or drop
+// `first_add_refusal`: the refused add then leaves the ledger.
+#[test]
+fn a_refused_first_write_leaves_nothing_behind() {
+    let new = ["new", "adr", "knowledge/adr", "--title", "ADR"];
+    let no_kind = ["add", "--title", "T"];
+    let no_template = ["new", "nope", "knowledge/adr", "--title", "ADR"];
+    let anchored = [
+        "add", "--title", "T", "--kind", "decision", "--anchor", "nope.rs",
+    ];
+    // A file outside the repository, whose name a rule of the machine ignores there.
+    let ignored = [
+        "add", "--title", "T", "--kind", "note", "--attach", "../x.log",
+    ];
+    for (opted, args, why) in [
+        (false, &FIRST_ADD[..], "has not opted in"),
+        (false, &new, "has not opted in"),
+        (true, &no_kind, "no entry kind was given"),
+        (true, &["add"], "no entry was given"),
+        (true, &anchored, "the file does not exist"),
+        (
+            true,
+            &ignored,
+            "git ignores docs/boxes/runtime/runtime/files/",
+        ),
+        (true, &no_template, "no template named"),
+    ] {
+        let fx = fresh_repository(opted);
+        std::fs::write(fx.root.parent().unwrap().join("x.log"), "log\n").unwrap();
+        std::fs::write(fx.root.join(".git/info/exclude"), "*.log\n").unwrap();
+        for json in [false, true] {
+            let flag: &[&str] = if json { &["--json"] } else { &[] };
+            let out = boxed(&fx, &[flag, args].concat());
+            let shown = text(&out.stdout);
+            assert_eq!(out.status.code(), Some(2), "{args:?}: {shown}");
+            assert!(shown.contains(why), "{args:?}: {shown}");
+            assert!(!shown.contains("skeleton"), "{args:?}: {shown}");
+        }
+        assert_no_skeleton(&fx.root, &format!("{args:?}"));
+        assert_eq!(
+            git(&fx.root, &["status", "--porcelain", "-uall"]),
+            "",
+            "{args:?}"
         );
     }
 }
 
-// mutation: return early when the index exists (`if !index_missing` for `if !index_missing &&
-// !ledger_missing`); a repository with an index and a box but no root ledger then gets no ledger.
+// The core card: exit 2 says that nothing was written. What only a live ledger can judge is refused
+// after the make, so that call exits 1 and names the files.
+// mutation: keep exit 2 in `write_run` for a refusal with `made` lines.
 #[test]
-fn a_skeleton_with_a_box_and_no_root_ledger_gets_the_ledger_only() {
-    let fx = repo_fixture();
-    opt_in(&fx);
-    std::fs::write(fx.root.join(".codescout/harness.md"), "mine\n").unwrap();
-    let dir = fx.root.join("docs/boxes/l/l");
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("readme.md"), LEDGER).unwrap();
-    let out = boxed(&fx, &[]);
-    let shown = text(&out.stdout);
-    assert_eq!(out.status.code(), Some(0), "{shown}{}", text(&out.stderr));
-    let lines = skeleton_lines(&shown);
-    assert_eq!(
-        lines[0],
-        "skeleton: made docs/boxes/runtime/readme.md, docs/boxes/runtime/runtime/readme.md",
-        "{shown}"
-    );
-    assert!(lines.iter().all(|l| !l.contains("harness.md")), "{shown}");
-    assert!(
-        !shown.contains("runtime: none"),
-        "the view shows the ledger: {shown}"
-    );
+fn a_first_add_refused_after_the_make_exits_1_and_names_what_it_made() {
+    for json in [false, true] {
+        let fx = fresh_repository(true);
+        let mut args = [&FIRST_ADD[..], &["--rel", "supports=nope"]].concat();
+        if json {
+            args.push("--json");
+        }
+        let out = boxed(&fx, &args);
+        let shown = text(&out.stdout);
+        assert_eq!(out.status.code(), Some(1), "{shown}{}", text(&out.stderr));
+        assert!(shown.contains("broken_relation_target"), "{shown}");
+        assert!(shown.contains(SKELETON_MADE), "{shown}");
+        assert!(root_entries(&fx.root).is_empty(), "{shown}");
+        // The same call against the ledger that is there now writes nothing: exit 2.
+        let again = boxed(&fx, &args);
+        assert_eq!(again.status.code(), Some(2), "{}", text(&again.stdout));
+    }
 }
 
-// mutation: remove the `is_linked_worktree` branch of `ensure_with`; the worktree then gets files.
+// mutation: drop the `is_linked_worktree` test of `checkout_refusal` or of `ensure_waiting`; the
+// worktree then gets the skeleton files.
 #[test]
-fn a_skeleton_in_a_linked_worktree_makes_nothing_and_names_the_main_checkout() {
-    let fx = flush_fixture();
+fn a_first_write_in_a_linked_worktree_makes_no_skeleton_and_names_the_main_checkout() {
+    let fx = fresh_repository(true);
     let wt = fx.state.path().join("wt");
     git(&fx.root, &["worktree", "add", "-q", wt.to_str().unwrap()]);
-    let out = boxed_at(&fx, &wt, None, &[]);
+    let main = fx.root.canonicalize().unwrap();
+    let out = boxed_at(&fx, &wt, None, &FIRST_ADD);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{shown}");
+    let remedy = format!("codescout box --project {} add", main.display());
+    assert!(shown.contains(&remedy), "{shown}");
+    assert_no_skeleton(&wt, &shown);
+    assert_eq!(git(&wt, &["status", "--porcelain", "-uall"]), "");
+    // The view of the worktree names the call that works, not the one that is refused here.
+    let view = text(&boxed_at(&fx, &wt, None, &[]).stdout);
+    assert!(view.contains(&remedy), "{view}");
+    assert!(
+        !view.contains("box new"),
+        "a `new` here makes no ledger: {view}"
+    );
+
+    // A box of the branch is made in the worktree, and the skeleton is left to the main checkout.
+    let args = ["new", "adr", "knowledge/adr", "--title", "ADR"];
+    let out = boxed_at(&fx, &wt, None, &args);
     let shown = text(&out.stdout);
     assert_eq!(out.status.code(), Some(0), "{shown}{}", text(&out.stderr));
-    let lines = skeleton_lines(&shown);
-    assert_eq!(lines.len(), 1, "{shown}");
-    let main = fx.root.canonicalize().unwrap();
     assert_eq!(
-        lines[0],
-        format!(
-            "skeleton: this is a linked worktree, where the skeleton step makes nothing; make the missing parts with: codescout box --project {}",
+        skeleton_lines(&shown),
+        [format!(
+            "skeleton: this is a linked worktree, where the skeleton step makes nothing; make the missing parts with: codescout box --project {} new runtime --title Runtime",
             main.display()
-        ),
-        "the line names the call to make in the main checkout: {shown}"
+        )],
+        "{shown}"
     );
-    assert!(!wt.join(".codescout/harness.md").exists(), "{shown}");
-    assert!(!wt.join("docs/boxes/runtime").exists(), "{shown}");
-    assert!(
-        !fx.root.join(".codescout/harness.md").exists()
-            && !fx.root.join("docs/boxes/runtime").exists(),
-        "the main checkout stays empty: {shown}"
-    );
+    assert_no_skeleton(&wt, &shown);
+    assert_no_skeleton(&fx.root, "the main checkout stays as it was");
+    assert_eq!(git(&fx.root, &["status", "--porcelain", "-uall"]), "");
 }
 
-// mutation: drop the main-checkout check of the linked-worktree branch (`index_and_ledger_exist`);
-// the worktree call then says a line that tells the agent to do nothing.
+// A bare repository has no main checkout to send the call to.
+// mutation: give `first_write` or `checkout_refusal` the `add` for a worktree with no main checkout.
+#[test]
+fn a_worktree_of_a_bare_repository_is_told_to_make_its_own_ledger() {
+    let fx = fresh_repository(true);
+    let bare = fx.state.path().join("bare.git");
+    let wt = fx.state.path().join("wt");
+    let (from, to) = (fx.root.to_str().unwrap(), bare.to_str().unwrap());
+    git(&fx.root, &["clone", "-q", "--bare", from, to]);
+    git(&bare, &["worktree", "add", "-q", wt.to_str().unwrap()]);
+    let make = "make it with: codescout box new runtime --title Runtime";
+    let view = text(&boxed_at(&fx, &wt, None, &[]).stdout);
+    assert!(view.contains(&format!("runtime: none; {make}\n")), "{view}");
+    let out = boxed_at(&fx, &wt, None, &FIRST_ADD);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{shown}");
+    assert!(shown.contains(make), "{shown}");
+    let out = boxed_at(&fx, &wt, None, &["new", "runtime", "--title", "Runtime"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stdout));
+    let out = boxed_at(&fx, &wt, None, &FIRST_ADD);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stdout));
+}
+
+// mutation: drop the main-checkout check of the linked-worktree branch of `ensure_waiting`; the
+// worktree call then says a line that tells the agent to do nothing.
 #[test]
 fn a_skeleton_in_a_linked_worktree_is_silent_when_the_main_checkout_has_it() {
     let fx = flush_fixture();
@@ -13403,18 +13652,18 @@ fn a_skeleton_in_a_linked_worktree_is_silent_when_the_main_checkout_has_it() {
     let wt = fx.state.path().join("wt");
     git(&fx.root, &["worktree", "add", "-q", wt.to_str().unwrap()]);
     with_skeleton(&fx);
-    let out = boxed_at(&fx, &wt, None, &[]);
+    let args = ["new", "adr", "knowledge/adr", "--title", "ADR"];
+    let out = boxed_at(&fx, &wt, None, &args);
     let shown = text(&out.stdout);
     assert_eq!(out.status.code(), Some(0), "{shown}{}", text(&out.stderr));
     assert!(skeleton_lines(&shown).is_empty(), "{shown}");
-    assert!(!wt.join(".codescout/harness.md").exists(), "{shown}");
-    assert!(!wt.join("docs/boxes/runtime").exists(), "{shown}");
+    assert_no_skeleton(&wt, &shown);
 }
 
-// mutation: force `index_missing` to true in `ensure_with`; a worktree that has the skeleton from
+// mutation: force `index_missing` to true in `ensure_waiting`; a worktree that has the skeleton from
 // its commit then enters the linked-worktree branch and names a main checkout that lacks it.
 #[test]
-fn a_linked_worktree_that_has_the_skeleton_is_silent_when_the_main_checkout_lacks_it_on_disk() {
+fn a_linked_worktree_that_has_the_skeleton_adds_when_the_main_checkout_lacks_it_on_disk() {
     let fx = flush_fixture();
     opt_in(&fx);
     with_skeleton(&fx);
@@ -13423,47 +13672,45 @@ fn a_linked_worktree_that_has_the_skeleton_is_silent_when_the_main_checkout_lack
     // The main checkout loses both parts on disk; the worktree keeps its committed copy.
     std::fs::remove_file(fx.root.join(".codescout/harness.md")).unwrap();
     std::fs::remove_dir_all(fx.root.join("docs/boxes/runtime")).unwrap();
-    let out = boxed_at(&fx, &wt, None, &[]);
+    let out = boxed_at(&fx, &wt, None, &FIRST_ADD);
     let shown = text(&out.stdout);
     assert_eq!(out.status.code(), Some(0), "{shown}{}", text(&out.stderr));
     assert!(skeleton_lines(&shown).is_empty(), "{shown}");
+    assert_eq!(root_entries(&wt).len(), 1);
+    // A write in the worktree makes no index, so its view does not say that one will.
+    std::fs::remove_file(wt.join(".codescout/harness.md")).unwrap();
+    let view = text(&boxed_at(&fx, &wt, None, &[]).stdout);
+    assert!(
+        view.contains("The root index .codescout/harness.md is missing.\n"),
+        "{view}"
+    );
 }
 
-// mutation: drop the `Err(refusal)` line of the ledger; the refusal is then silent.
+// mutation: go on to `root::refusal` when the make failed; the reason is then "make it with: codescout
+// box new runtime", which fails for the same reason.
 #[test]
-fn a_refused_skeleton_ledger_leaves_the_view_and_the_old_line() {
-    let fx = repo_fixture();
+fn a_first_add_whose_ledger_cannot_be_made_says_why_and_leaves_no_index() {
+    let fx = fresh_repository(true);
     // `docs` is a file, so the ledger folder cannot be made; the index is not blocked.
     std::fs::write(fx.root.join("docs"), "not a folder\n").unwrap();
-    let out = boxed(&fx, &[]);
+    let out = boxed(&fx, &FIRST_ADD);
     let shown = text(&out.stdout);
-    assert_eq!(out.status.code(), Some(0), "{shown}{}", text(&out.stderr));
-    let lines = skeleton_lines(&shown);
-    assert_eq!(lines[0], "skeleton: made .codescout/harness.md", "{shown}");
+    assert_eq!(out.status.code(), Some(2), "{shown}{}", text(&out.stderr));
     assert!(
-        fx.root.join(".codescout/harness.md").is_file(),
-        "the index is made: {shown}"
-    );
-    assert!(
-        lines
-            .iter()
-            .any(|l| l.starts_with("skeleton: the root ledger was not made: ")),
+        shown.starts_with("NOT DONE — the root ledger was not made: "),
         "{shown}"
     );
-    assert!(
-        shown.contains("runtime: none; make it with: codescout box new runtime --title Runtime"),
-        "the old line stays: {shown}"
-    );
+    assert!(!fx.root.join(".codescout/harness.md").exists(), "{shown}");
 }
 
-// mutation: drop `ignored_lines` from the end of `ensure_with`; the ignored index is then silent.
+// mutation: drop `ignored_lines` from the end of `ensure_waiting`; the ignored index is then silent.
 // The step writes the `.hidden/` line of the first box; the bytes assertion pins it.
 #[test]
-fn a_gitignored_skeleton_index_is_named_with_its_whitelist_line_and_the_gitignore_is_unchanged() {
+fn a_gitignored_skeleton_index_is_named_with_its_whitelist_line_and_the_line_is_not_added() {
     let fx = repo_fixture();
     opt_in(&fx);
     std::fs::write(fx.root.join(".gitignore"), "/.codescout/*\n").unwrap();
-    let out = boxed(&fx, &[]);
+    let out = boxed(&fx, &FIRST_ADD);
     let shown = text(&out.stdout);
     assert_eq!(out.status.code(), Some(0), "{shown}{}", text(&out.stderr));
     assert!(
@@ -13502,56 +13749,32 @@ fn a_gitignored_skeleton_index_is_named_with_its_whitelist_line_and_the_gitignor
     );
 }
 
-// mutation: drop the `is_bare_view` guard from `ensure_with`; a `help` call then makes the files.
+// mutation: drop the test of the call from `after_a_write`, or `root_form` from `is_root_add`; another
+// call of the box CLI then makes the files.
 #[test]
-fn only_the_bare_call_makes_the_skeleton() {
+fn only_a_first_add_or_new_makes_the_skeleton() {
     let fx = repo_fixture();
-    let calls: [&[&str]; 7] = [
+    opt_in(&fx);
+    let dir = fx.root.join("docs/boxes/l/l");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("readme.md"), LEDGER).unwrap();
+    let calls: [&[&str]; 11] = [
+        &[],
+        &["--json"],
         &["help"],
         &["--help"],
         &["new"],
+        &["new", "--help"],
+        &["add", "--help"],
         &["check"],
-        &["add", "--bogus"],
-        &["frictions"],
+        &["l"],
+        &["l", "add", "--title", "T", "--text", "body", "b"],
         &["flush"],
     ];
     for args in calls {
         let _ = boxed(&fx, args);
-        assert!(
-            !fx.root.join(".codescout/harness.md").exists()
-                && !fx.root.join("docs/boxes/runtime").exists(),
-            "`box {}` made the skeleton",
-            args.join(" ")
-        );
+        assert_no_skeleton(&fx.root, &args.join(" "));
     }
-}
-
-// mutation: attach the skeleton lines with the key `sweep`, or print them on stderr under --json.
-#[test]
-fn the_json_skeleton_view_carries_the_lines_in_one_object() {
-    // `--json` read calls are strictly side-effect-free and never auto-initialize the skeleton.
-    let fx = repo_fixture();
-    let out = boxed(&fx, &["--json"]);
-    let shown = text(&out.stdout);
-    assert_eq!(out.status.code(), Some(0), "{shown}{}", text(&out.stderr));
-    let v: serde_json::Value = serde_json::from_str(&shown).expect("one JSON object");
-    assert_eq!(v["schema_version"], 2, "{v}");
-    assert_eq!(v["shown"], true, "{v}");
-    assert!(v.get("skeleton").is_none(), "{v}");
-    assert!(!fx.root.join(".codescout/harness.md").exists());
-    assert!(!fx.root.join("docs/boxes").exists());
-
-    // Bare non-JSON `codescout box` still creates the skeleton, after which `--json` reads cleanly.
-    opt_in(&fx);
-    let human = boxed(&fx, &[]);
-    assert_eq!(human.status.code(), Some(0), "{}", text(&human.stdout));
-    assert!(fx.root.join(".codescout/harness.md").is_file());
-    let again = boxed(&fx, &["--json"]);
-    assert_eq!(again.status.code(), Some(0), "{}", text(&again.stdout));
-    let v: serde_json::Value = serde_json::from_str(&text(&again.stdout)).unwrap();
-    assert_eq!(v["schema_version"], 2, "{v}");
-    assert_eq!(v["shown"], true, "{v}");
-    assert!(v.get("skeleton").is_none(), "{v}");
 }
 
 // mutation: resolve the repository from the current directory and not from `--project`.
@@ -13562,14 +13785,18 @@ fn a_project_flag_makes_the_skeleton_in_the_named_repository() {
     let root = fx.root.to_str().unwrap();
     let elsewhere = fx.state.path().join("elsewhere");
     std::fs::create_dir_all(&elsewhere).unwrap();
-    let out = boxed_at(&fx, &elsewhere, None, &["--project", root]);
+    let args = [&["--project", root], &FIRST_ADD[..]].concat();
+    let out = boxed_at(&fx, &elsewhere, None, &args);
     let shown = text(&out.stdout);
     assert_eq!(out.status.code(), Some(0), "{shown}{}", text(&out.stderr));
     assert!(fx.root.join(".codescout/harness.md").is_file(), "{shown}");
-    assert!(fx
-        .root
-        .join("docs/boxes/runtime/runtime/readme.md")
-        .is_file());
+    assert_eq!(root_entries(&fx.root).len(), 1, "{shown}");
+    assert!(
+        skeleton_lines(&shown)
+            .iter()
+            .any(|l| l.starts_with("skeleton: git -C ")),
+        "{shown}"
+    );
     assert!(!elsewhere.join(".codescout").exists());
     assert!(!elsewhere.join("docs").exists());
 }
@@ -13582,9 +13809,13 @@ fn a_project_flag_makes_the_skeleton_in_the_named_repository() {
 fn two_skeleton_calls_at_once_leave_one_valid_skeleton() {
     let fx = repo_fixture();
     opt_in(&fx);
+    let add = |title: &'static str| {
+        let args = ["add", "--kind", "note", "--title", title, "--topics", "t"];
+        box_command(&fx, &fx.root, None, &args).output().unwrap()
+    };
     let (a, b) = std::thread::scope(|s| {
-        let a = s.spawn(|| box_command(&fx, &fx.root, None, &[]).output().unwrap());
-        let b = s.spawn(|| box_command(&fx, &fx.root, None, &[]).output().unwrap());
+        let a = s.spawn(|| add("Alpha"));
+        let b = s.spawn(|| add("Beta"));
         (a.join().unwrap(), b.join().unwrap())
     });
     let mut said_made = 0;
@@ -13603,10 +13834,7 @@ fn two_skeleton_calls_at_once_leave_one_valid_skeleton() {
     }
     assert_eq!(said_made, 1, "one call made the index");
     assert!(fx.root.join(".codescout/harness.md").is_file());
-    assert!(fx
-        .root
-        .join("docs/boxes/runtime/runtime/readme.md")
-        .is_file());
+    assert_eq!(root_entries(&fx.root).len(), 2, "both entries are filed");
     let check = boxed(&fx, &["check"]);
     let shown = text(&check.stdout);
     assert!(shown.contains("no findings"), "{shown}");

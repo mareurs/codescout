@@ -762,6 +762,17 @@ fn collection(fx: &Fx, address: &str, kinds: &str) {
     .unwrap();
 }
 
+/// Builds the derived index of the checkout, as its first box write does, and commits what that write
+/// made: the promote step never builds a cold index, and a read never does.
+fn warm_index(fx: &Fx) {
+    ok(&boxed(
+        fx,
+        claude("s-warm"),
+        &["new", "runtime", "--title", "Runtime"],
+    ));
+    commit_all(fx);
+}
+
 /// An entry of `kind` titled `title` in the box of the session `id`, the whole box then `age` old;
 /// its key.
 fn dead_entry(fx: &Fx, id: &str, kind: &str, title: &str, age: Duration) -> String {
@@ -817,8 +828,9 @@ fn a_dead_friction_with_no_frictions_collection_stays_open_and_the_view_answers(
     assert!(list.contains(&key), "the entry stays open: {list}");
 }
 
-// The root view makes the root ledger, and nobody has committed it yet: an entry filed there would
-// stay outside git, where no clone finds it.
+// The root view makes no root ledger: the entries wait and the view names the command that makes it.
+// Then nobody has committed the new ledger yet: an entry filed there would stay outside git, where no
+// clone finds it.
 // mutation: file the entries in the ledger this call made, or print a command that does not work.
 #[test]
 fn the_open_entries_of_a_gone_session_wait_until_the_new_root_ledger_is_committed() {
@@ -836,9 +848,18 @@ fn the_open_entries_of_a_gone_session_wait_until_the_new_root_ledger_is_committe
             .map(str::to_string)
             .collect::<Vec<_>>()
     };
+    let view = boxed(&fx, claude("s-1"), &[]);
+    let make = "codescout box new runtime --title Runtime";
+    assert!(out(ok(&view)).contains(make), "{}", all(&view));
+    assert!(!fx.root.join("docs").exists(), "{}", all(&view));
+    ok(&boxed(
+        &fx,
+        claude("s-1"),
+        &["new", "runtime", "--title", "Runtime"],
+    ));
     let first = lines_of(ok(&boxed(&fx, claude("s-1"), &[])));
     assert!(ledger.join("readme.md").is_file(), "{first:?}");
-    // The call made the readme of the box too; one command commits both.
+    // The make wrote the readme of the box too; one command commits both.
     let files = "docs/boxes/runtime/readme.md docs/boxes/runtime/runtime/readme.md";
     let command = format!("git add {files} && git commit -m \"docs: box files\" -- {files}");
     assert_eq!(
@@ -913,9 +934,7 @@ fn a_refusing_pre_commit_hook_leaves_the_scratch_entry_open_until_committed() {
     )
     .unwrap();
     commit_all(&fx);
-    // Warm up the derived index via a bare root view before installing the refusing hook.
-    ok(&boxed(&fx, claude("s-warm"), &[]));
-    commit_all(&fx);
+    warm_index(&fx);
 
     let key = dead_entry(&fx, "s-0", "residual", "Left over", DAY * 2);
     let hook = fx.root.join(".git/no-hooks/pre-commit");
@@ -1059,9 +1078,7 @@ fn a_refused_split_promotion_into_a_capped_target_settles_only_after_all_split_f
     )
     .unwrap();
     commit_all(&fx);
-    // Warm up the derived index via a bare root view before installing the refusing hook.
-    ok(&boxed(&fx, claude("s-warm"), &[]));
-    commit_all(&fx);
+    warm_index(&fx);
 
     let body_file = fx._tmp.path().join("split-body.md");
     std::fs::write(
@@ -1248,6 +1265,7 @@ fn a_linked_worktree_promotes_nothing() {
     let fx = fx();
     collection(&fx, "work/residuals", "residual");
     commit_all(&fx);
+    warm_index(&fx);
     let wt = fx.root.parent().unwrap().join("wt");
     git(
         &fx.root,
@@ -1288,6 +1306,7 @@ fn the_json_root_view_lists_a_dead_scratch_box_and_promotes_nothing() {
     let fx = fx();
     collection(&fx, "work/residuals", "residual");
     commit_all(&fx);
+    warm_index(&fx);
     dead_entry(&fx, "s-0", "residual", "Left over", DAY * 2);
     let o = boxed(&fx, claude("s-1"), &["--json"]);
     let v: serde_json::Value =

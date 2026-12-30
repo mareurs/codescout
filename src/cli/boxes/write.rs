@@ -1138,6 +1138,109 @@ fn parse(
     Ok(entry)
 }
 
+/// Why an `add` of `args` and `stdin` would be refused by a root ledger with the schema `schema`, asked
+/// before the ledger exists ([`super::skeleton::before_first_add`]): the input is read as [`add`] reads
+/// it, and the entry is rendered as the lifecycle writer renders it, with no file written. It is never
+/// stricter than the add. What needs the files of the repository or of the box (a `--rel` target, a key
+/// that is taken, a file contract or an entry template of the readme) is left to the add.
+pub(super) fn first_add_refusal(
+    root: &Path,
+    args: &[String],
+    schema: &CollectionSchema,
+    stdin: &mut dyn Read,
+) -> Option<Refusal> {
+    use crate::librarian::lifecycle::write::{new_entry_with_stem, NewEntry};
+    let mut entry = match parse(root, args, &schema.fields, stdin, &mut Vec::new()) {
+        Ok(entry) => entry,
+        Err(refused) => return Some(refused),
+    };
+    // The add teaches the ledger the kind `memory` and completes the entry, so both are done here too.
+    let mut schema = schema.clone();
+    if entry.kind.as_deref() == Some("memory") {
+        schema = memory_setup(&schema, None).map_or(schema, |m| m.next);
+        defer_memory(&schema, &mut entry);
+    }
+    let schema = &schema;
+    let kinds = schema.entry_kinds.join(", ");
+    let Some(kind) = entry.kind.as_deref().or_else(|| schema.default_kind()) else {
+        return Some(Refusal::new(format!(
+            "no entry kind was given; name one with `--kind`; the root ledger takes: {kinds}"
+        )));
+    };
+    if !schema.entry_kinds.iter().any(|k| k == kind) {
+        return Some(Refusal::new(format!(
+            "`{kind}` is no entry kind of the root ledger; it takes: {kinds}"
+        )));
+    }
+    let mut fields = match entry.fields.take() {
+        Some(Value::Object(m)) => m,
+        _ => Map::new(),
+    };
+    // As the add does it: a proposal with no date and no event waits for its ruling.
+    if entry.status.as_deref() == Some("proposed")
+        && schema.statuses.get("proposed")
+            == Some(&crate::librarian::lifecycle::schema::StatusClass::Deferred)
+        && !(fields.contains_key("revisit_by") || fields.contains_key("revisit_when"))
+    {
+        fields.insert("revisit_when".to_string(), json!("ruling on proposal"));
+    }
+    // The door's own check of the call: the shape of a date and of the keys of the entry itself, which
+    // the door takes out of `fields` before it renders.
+    let call = json!({
+        "action": "create", "collection": super::new::ROOT_LEDGER, "kind": kind, "title": entry.title,
+        "extra": fields,
+    });
+    if let Err(e) = crate::librarian::tools::artifact::preflight(&call) {
+        return Some(refusal_of(e));
+    }
+    let mut own = |name: &str| {
+        fields
+            .remove(name)
+            .and_then(|v| v.as_str().map(str::to_string))
+    };
+    let (valid, revisit_when, stem) = (own("valid"), own("revisit_when"), own("fixed_stem"));
+    let revisit_by = own("revisit_by").and_then(|d| d.parse().ok());
+    let input = NewEntry {
+        entry_kind: kind,
+        title: &entry.title,
+        status: entry.status.as_deref(),
+        tags: entry.tags,
+        valid: valid.as_deref(),
+        revisit_by,
+        revisit_when: revisit_when.as_deref(),
+        fields: fields.into_iter().collect(),
+        body: Some(&entry.body),
+    };
+    let today = chrono::Utc::now().date_naive();
+    let dir = &format!("docs/boxes/{}", super::new::ROOT_LEDGER);
+    if let Err(problems) = new_entry_with_stem(schema, dir, None, &input, today, "-", stem) {
+        let problems: Vec<String> = problems.iter().map(ToString::to_string).collect();
+        return Some(Refusal::new(format!(
+            "the entry cannot be created: {}",
+            problems.join("; ")
+        )));
+    }
+    if !entry.hidden {
+        let any = super::files::ANY_KEY;
+        if let Err(r) = super::files::refuse_ignored_attach(root, dir, any, &entry.attach) {
+            return Some(r);
+        }
+    }
+    if entry.anchors.is_empty() {
+        return None;
+    }
+    let anchored = schema.anchored();
+    if !anchored.contains(&kind) {
+        return Some(Refusal::new(format!(
+            "`--anchor` is only for a kind the root ledger anchors ({}), and this entry is of kind `{kind}`",
+            anchored.join(", ")
+        )));
+    }
+    crate::librarian::lifecycle::anchor::prepare_with_notes(root, &entry.anchors)
+        .err()
+        .map(|e| Refusal::new(e.to_string()))
+}
+
 /// The refusal of a write on a box that cannot be found: a key that is no key, a key no folder holds
 /// a readme for, or one that two folders hold. It is the first refusal of every write verb, before
 /// the input is read, so the caller learns what is wrong with the box first and not that the body of
@@ -1514,27 +1617,32 @@ async fn set_up_memory(
             undo: m.undo,
         });
     }
-    if entry.status.is_none() {
-        let deferred = schema
-            .statuses
-            .iter()
-            .find(|(_, c)| **c == crate::librarian::lifecycle::schema::StatusClass::Deferred)
-            .map(|(name, _)| name.clone());
-        if let Some(name) = deferred {
-            let due =
-                chrono::Local::now().date_naive() + chrono::Duration::days(MEMORY_REVISIT_DAYS);
-            let mut fields = match entry.fields.take() {
-                Some(Value::Object(m)) => m,
-                _ => Map::new(),
-            };
-            fields
-                .entry("revisit_by")
-                .or_insert_with(|| json!(due.to_string()));
-            entry.fields = Some(Value::Object(fields));
-            entry.status = Some(name);
-        }
-    }
+    defer_memory(schema, entry);
     Ok(setup)
+}
+
+/// The first status and the `revisit_by` of a memory given no `--status` ([`set_up_memory`]).
+fn defer_memory(schema: &CollectionSchema, entry: &mut AddEntry) {
+    if entry.status.is_some() {
+        return;
+    }
+    let deferred = schema
+        .statuses
+        .iter()
+        .find(|(_, c)| **c == crate::librarian::lifecycle::schema::StatusClass::Deferred)
+        .map(|(name, _)| name.clone());
+    if let Some(name) = deferred {
+        let due = chrono::Local::now().date_naive() + chrono::Duration::days(MEMORY_REVISIT_DAYS);
+        let mut fields = match entry.fields.take() {
+            Some(Value::Object(m)) => m,
+            _ => Map::new(),
+        };
+        fields
+            .entry("revisit_by")
+            .or_insert_with(|| json!(due.to_string()));
+        entry.fields = Some(Value::Object(fields));
+        entry.status = Some(name);
+    }
 }
 
 /// Convert a path from a document write reply into a checkout-relative path.

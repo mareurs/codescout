@@ -1880,7 +1880,6 @@ mod tests {
             memories,
             boxes,
             entry_points: None,
-            root_ledger: true,
         };
         let map = ProjectMap {
             named: crate::map::render(&sources),
