@@ -1661,7 +1661,7 @@ async fn write(
         other => Ok(not_done(json, &format!("`{other}` is not a write verb"))),
     }?;
     // A call whose words or flags give the change leaves stdin alone: a loop may be reading it.
-    let out = match unread_note(verb) {
+    let out = match unread_note(verb, &rest) {
         Some(unread) => note_unread_stdin(
             out,
             rec.has_read_stdin(),
@@ -1691,11 +1691,13 @@ impl<R: std::io::Read> std::io::Read for Kept<'_, R> {
     }
 }
 
-/// What a write `verb` says about a stdin it left unread; `None` for a verb that says nothing.
+/// What the write `verb` with the words `rest` says about a stdin it left unread; `None` for a call
+/// that takes no text (`end`, and `promote --to-file`, which writes no entry) and for one that files
+/// an entry with a text from its words.
 ///
 /// A loop or a script may own those bytes, and `-` there would take the next row for this entry:
 /// each note names that case first, then what was not written, then the form that works.
-fn unread_note(verb: &str) -> Option<&'static str> {
+fn unread_note(verb: &str, rest: &[String]) -> Option<&'static str> {
     match verb {
         "edit" => Some(
             "stdin was not read; that is right when a loop or a script feeds it, but if it holds \
@@ -1711,11 +1713,41 @@ fn unread_note(verb: &str) -> Option<&'static str> {
              the reason for this entry, that reason was not written: add it with `now <entry> -`, \
              which writes its `## Now` section",
         ),
+        "promote" if rest.iter().any(|w| w == "--to-file") => None,
+        "add" | "promote" | "supersede" | "reaffirm" if gives_a_text(rest) => None,
+        // Not `edit --text body -`: it would delete the relation lines that the verb wrote.
+        "add" | "promote" | "supersede" => Some(
+            "stdin was not read; that is right when a loop or a script feeds it, but if it holds \
+             the text of the new entry, that text was not written: add it with \
+             `now <new entry> -`, which writes its `## Now` section",
+        ),
+        "reaffirm" => Some(
+            "stdin was not read; that is right when a loop or a script feeds it, but if it holds \
+             the reason, that reason was not written: add it with \
+             `reaffirm <entry> --text reason -`",
+        ),
         _ => None,
     }
 }
 
-/// `out` with `note` when the call succeeded, did not read stdin and `waiting` finds bytes there.
+/// Whether the words of a call that files an entry give its text: a `--text`, a JSON object with a
+/// text key, or an `@file`, which is not read here.
+fn gives_a_text(words: &[String]) -> bool {
+    words.iter().any(|w| {
+        w == "--text"
+            || w.starts_with('@')
+            || serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(w).is_ok_and(
+                |o| {
+                    ["body", "text", "reason"]
+                        .iter()
+                        .any(|k| o.contains_key(*k))
+                },
+            )
+    })
+}
+
+/// `out` with `note` when the call wrote (exit 2 is a refusal, exit 1 a failure after the write), did
+/// not read stdin and `waiting` finds bytes there.
 fn note_unread_stdin(
     out: Outcome,
     was_read: bool,
@@ -1723,7 +1755,7 @@ fn note_unread_stdin(
     note: &str,
     json: bool,
 ) -> Outcome {
-    if out.code != 0 || was_read || !waiting() {
+    if out.code == 2 || was_read || !waiting() {
         return out;
     }
     read::with_notes(out, &[note.to_string()], json)
@@ -1961,7 +1993,7 @@ mod tests {
             out(2, "NOT DONE — x\n"),
             false,
             || true,
-            unread_note("edit").unwrap(),
+            unread_note("edit", &[]).unwrap(),
             false,
         );
         assert_eq!(refused.stdout, "NOT DONE — x\n");
@@ -1969,7 +2001,7 @@ mod tests {
             out(0, "k\n"),
             true,
             || true,
-            unread_note("edit").unwrap(),
+            unread_note("edit", &[]).unwrap(),
             false,
         );
         assert_eq!(read.stdout, "k\n");
@@ -1977,7 +2009,7 @@ mod tests {
             out(0, "{\"done\":true}\n"),
             false,
             || true,
-            unread_note("edit").unwrap(),
+            unread_note("edit", &[]).unwrap(),
             true,
         );
         let v: Value = serde_json::from_str(&noted.stdout).unwrap();

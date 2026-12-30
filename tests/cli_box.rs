@@ -21398,6 +21398,267 @@ fn box_verbs_note_the_bytes_they_leave_on_stdin() {
     }
 }
 
+/// The ledger `l`, whose entries `First` to `Third` can be promoted, superseded and reaffirmed, and
+/// the ledger `m` beside it, a target of `promote`; and the keys of the three.
+fn filing_boxes() -> (Fixture, [String; 3]) {
+    let fx = fixture();
+    opt_in(&fx);
+    for key in ["l", "m"] {
+        put(
+            &fx,
+            &format!("docs/boxes/{key}/{key}/readme.md"),
+            "---\ntitle: L\nlifetime: ledger\nentry_kinds: [f]\nstatuses: {open: open, promoted: terminal, superseded: terminal}\ninitial_status: open\nanchored_kinds: [f]\n---\nReadme.\n\n## Entry template\n\nTemplate text.\n",
+        );
+    }
+    put(&fx, "NOTES.md", "Notes.\n");
+    let keys = ["First", "Second", "Third"].map(|title| {
+        let add = [
+            "l", "add", "--kind", "f", "--title", title, "--json", "--text", "body", "-",
+        ];
+        let out = boxed_stdin(&fx, &add, "Alpha beta.\n");
+        assert_eq!(out.status.code(), Some(0), "{}", said_by(&out));
+        let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        v["key"].as_str().unwrap().to_string()
+    });
+    commit_all(&fx);
+    (fx, keys)
+}
+
+// `add`, `promote`, `supersede`, `reaffirm` and `scratch add` take a text too: a call that leaves it
+// on stdin says so once and names a call that writes it, and that call works.
+// mutation: no note for one of the verbs, the bytes are read without `-`, or the note names a call
+// that is refused.
+#[test]
+fn box_verbs_that_file_an_entry_note_the_bytes_they_leave_on_stdin() {
+    for json in [false, true] {
+        let (fx, [first, second, third]) = filing_boxes();
+        for (args, form, repair) in [
+            (
+                &["l", "add", "--kind", "f", "--title", "Fresh"][..],
+                "`now <new entry> -`",
+                &["l", "now", "Fresh", "-"][..],
+            ),
+            (
+                &["l", "promote", &first, "--to", "m", "--title", "Moved"],
+                "`now <new entry> -`",
+                &["m", "now", "Moved", "-"],
+            ),
+            (
+                &["l", "supersede", &second, "--title", "Newer"],
+                "`now <new entry> -`",
+                &["l", "now", "Newer", "-"],
+            ),
+            (
+                &["l", "reaffirm", &third],
+                "`reaffirm <entry> --text reason -`",
+                &["l", "reaffirm", &third, "--text", "reason", "-"],
+            ),
+            (
+                &["scratch", "add", "--title", "Noted"],
+                "`scratch edit <entry> --text body -`",
+                &["scratch", "edit", "Noted", "--text", "body", "-"],
+            ),
+        ] {
+            let scratch_made = args[0] == "scratch";
+            let files = || {
+                let mut all = String::new();
+                if scratch_made {
+                    all.push_str(&scratch_text(&fx, "Noted"));
+                }
+                for key in ["l/l", "m/m"] {
+                    for rel in entry_files(&fx, key) {
+                        all.push_str(&std::fs::read_to_string(fx.root.join(rel)).unwrap());
+                    }
+                }
+                all
+            };
+            let mut args = args.to_vec();
+            if json {
+                args.push("--json");
+            }
+            let out = session_stdin(&fx, &args, "STDINTEXT\n");
+            let said = said_by(&out);
+            assert_eq!(out.status.code(), Some(0), "{args:?}: {said}");
+            assert_eq!(said.matches(NOT_READ).count(), 1, "{args:?}: {said}");
+            assert!(
+                said.contains("a loop or a script feeds it"),
+                "{args:?}: {said}"
+            );
+            assert!(said.contains(form), "{args:?} {form}: {said}");
+            if json {
+                let v: serde_json::Value = serde_json::from_slice(&out.stdout)
+                    .unwrap_or_else(|e| panic!("{args:?}: {e}: {said}"));
+                let notes = v["notes"].as_array().unwrap();
+                assert!(
+                    notes.iter().any(|n| n.as_str().unwrap().contains(NOT_READ)),
+                    "{args:?}: {said}"
+                );
+            }
+            assert!(!files().contains("STDINTEXT"), "{args:?}: {}", files());
+
+            if !scratch_made {
+                commit_all(&fx);
+            }
+            let repaired = format!("REPAIRED by {}", repair[1..3].join(" "));
+            let out = session_stdin(&fx, repair, &format!("{repaired}\n"));
+            let said = said_by(&out);
+            assert_eq!(out.status.code(), Some(0), "{repair:?}: {said}");
+            assert!(!said.contains(NOT_READ), "{repair:?}: {said}");
+            assert!(files().contains(&repaired), "{repair:?}: {}", files());
+            // The lines that the verb wrote stay beside the text.
+            for (verb, line) in [
+                ("promote", format!("**Promoted from:** [[{first}]]")),
+                ("supersede", format!("**Supersedes:** [[{second}]]")),
+            ] {
+                if args[1] == verb {
+                    assert!(files().contains(&line), "{repair:?}: {}", files());
+                }
+            }
+            if !scratch_made {
+                commit_all(&fx);
+            }
+        }
+    }
+}
+
+// A call that read its text, one that is refused, one for help, one with nothing on stdin, and
+// `promote --to-file`, which writes no entry and takes no text, get no note. Neither does a call
+// whose text came from a file, a JSON argument or an `@file`.
+// mutation: the note is given on one of these.
+#[test]
+fn box_verbs_that_file_an_entry_give_no_note_when_no_text_was_lost() {
+    let (fx, [first, second, third]) = filing_boxes();
+    put(
+        &fx,
+        "entry.json",
+        "{\"kind\": \"f\", \"title\": \"K\", \"body\": \"text\"}",
+    );
+    for (args, stdin, code) in [
+        (
+            &[
+                "l", "add", "--kind", "f", "--title", "A", "--text", "body", "-",
+            ][..],
+            "STDINTEXT",
+            0,
+        ),
+        (
+            &["l", "add"],
+            "{\"kind\": \"f\", \"title\": \"B\", \"body\": \"text\"}",
+            0,
+        ),
+        (&["l", "add", "--kind", "f", "--title", "C"], "", 0),
+        (
+            &["l", "add", "--kind", "none", "--title", "D"],
+            "STDINTEXT",
+            2,
+        ),
+        (&["l", "add", "--help"], "STDINTEXT", 0),
+        (&["l", "add", "@entry.json"], "STDINTEXT", 0),
+        (
+            &[
+                "l", "add", "--kind", "f", "--title", "H", "--text", "body", "NOTES.md",
+            ],
+            "STDINTEXT",
+            0,
+        ),
+        (
+            &[
+                "l",
+                "add",
+                "{\"kind\": \"f\", \"title\": \"I\", \"body\": \"text\"}",
+            ],
+            "STDINTEXT",
+            0,
+        ),
+        (
+            &[
+                "scratch", "add", "--title", "J", "--text", "body", "NOTES.md",
+            ],
+            "STDINTEXT",
+            0,
+        ),
+        (
+            &["l", "promote", &first, "--to-file", "NOTES.md"],
+            "STDINTEXT",
+            0,
+        ),
+        (&["l", "promote", &first, "--to", "m"], "STDINTEXT", 2),
+        (
+            &[
+                "l",
+                "supersede",
+                &second,
+                "--title",
+                "E",
+                "--text",
+                "body",
+                "-",
+            ],
+            "STDINTEXT",
+            0,
+        ),
+        (
+            &["l", "reaffirm", &third, "--text", "reason", "-"],
+            "STDINTEXT",
+            0,
+        ),
+        (&["l", "reaffirm", "nothing-here"], "STDINTEXT", 2),
+        (
+            &["scratch", "add", "--title", "F", "--text", "body", "-"],
+            "STDINTEXT",
+            0,
+        ),
+        (&["scratch", "add", "--title", "G"], "", 0),
+        (&["scratch", "add", "--help"], "STDINTEXT", 0),
+    ] {
+        let out = session_stdin(&fx, args, stdin);
+        let said = said_by(&out);
+        assert_eq!(out.status.code(), Some(code), "{args:?}: {said}");
+        assert!(!said.contains(NOT_READ), "{args:?}: {said}");
+    }
+}
+
+// A JSON argument without a body does not stand for the text, and an entry that was filed but not
+// committed (exit 1) lost its text too.
+// mutation: any JSON argument silences the note, or only exit 0 gives it.
+#[test]
+fn box_add_notes_a_lost_text_beside_json_without_a_body_and_after_a_failed_commit() {
+    let (fx, _) = filing_boxes();
+    let args = ["l", "add", "{\"kind\": \"f\", \"title\": \"Bare\"}"];
+    let out = session_stdin(&fx, &args, "STDINTEXT\n");
+    let said = said_by(&out);
+    assert_eq!(out.status.code(), Some(0), "{said}");
+    assert_eq!(said.matches(NOT_READ).count(), 1, "{said}");
+
+    let readme = "docs/boxes/m/m/readme.md";
+    let text_of = std::fs::read_to_string(fx.root.join(readme)).unwrap();
+    put(
+        &fx,
+        readme,
+        &text_of.replace(
+            "lifetime: ledger\n",
+            "lifetime: ledger\ncommit: new-entries\n",
+        ),
+    );
+    commit_all(&fx);
+    let hooks = fx.state.path().join("hooks");
+    std::fs::create_dir_all(&hooks).unwrap();
+    let hook = hooks.join("pre-commit");
+    std::fs::write(&hook, "#!/bin/sh\nexit 1\n").unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    git(
+        &fx.root,
+        &["config", "core.hooksPath", hooks.to_str().unwrap()],
+    );
+    let args = ["m", "add", "--kind", "f", "--title", "Uncommitted"];
+    let out = session_stdin(&fx, &args, "STDINTEXT\n");
+    let said = said_by(&out);
+    assert_eq!(out.status.code(), Some(1), "{said}");
+    assert_eq!(entry_files(&fx, "m/m").len(), 1, "{said}");
+    assert_eq!(said.matches(NOT_READ).count(), 1, "{said}");
+}
+
 // A call that read stdin, a call that is refused and a call for help get no note, and neither does
 // a call with nothing on stdin.
 // mutation: the note is given without bytes, on a refusal, or on a call that read them.
