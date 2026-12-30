@@ -699,7 +699,8 @@ pub struct TwoNames {
 impl TwoNames {
     /// `None` when `root` calls itself `id` too, when its `project.toml` gives no name (the loader
     /// refuses such a file), and at the root of a linked worktree, which takes its name from the
-    /// main checkout. A member below that root takes it from its own directory in the worktree.
+    /// main checkout (not when `main_twin` finds none, as for a bare repository). A member below
+    /// that root takes it from its own directory in the worktree.
     pub fn of(root: &Path, id: &str) -> Option<Self> {
         // `--project .` has no name of its own.
         let root = std::fs::canonicalize(root).ok()?;
