@@ -20,7 +20,7 @@ status_since: 2026-12-30
 
 **Why it matters:** this is the mirror of the related bug (sidecar missing, coverage 0, a hint and a fallback by words). Here the reader gets entries that have nothing to do with the query, with no sign of it.
 
-**Repair by hand:** `codescout call librarian '{"action":"reindex","scope":"project","reembed":true}'`; its result is not checked in this entry yet.
+**Repair by hand:** `codescout call librarian '{"action":"reindex","scope":"project","reembed":true}'`; checked the same day: 58350 of 58350 and 8491 of 8491 points, 0 errors, 999 s for the larger checkout, and the query above ranks its entry.
 
 **Fix shape (not decided):** compare the marker count with the count of points when a sync starts (one cheap call), and drop the markers of the store when the points are far fewer.
 
