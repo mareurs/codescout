@@ -904,7 +904,8 @@ pub struct WorkspaceProjectSummary {
 
 /// Worktree context for the active project, when it lives in a git worktree
 /// (i.e. `.git` is a *file* pointing at `<main_repo>/.git/worktrees/<name>/`,
-/// not a regular `.git/` directory).
+/// not a regular `.git/` directory) or in a git submodule
+/// (`<main_repo>/.git/modules/<name>/`).
 ///
 /// Used by [`build_server_instructions`] to surface a "Worktree: branch X of
 /// /main/repo" line in the Project Status block so the agent knows when it's
@@ -914,14 +915,17 @@ pub struct WorktreeInfo {
     /// Current branch name parsed from the worktree's `HEAD` file. `None` when
     /// HEAD is detached (a raw SHA rather than a `ref: refs/heads/...` line).
     pub branch: Option<String>,
-    /// Filesystem path of the main repo this worktree belongs to. Parsed from
-    /// the `gitdir:` pointer in `.git` (the worktree's `.git` file contains
-    /// `gitdir: <main>/.git/worktrees/<name>`; we strip the `/worktrees/<name>`
-    /// suffix and a trailing `/.git` to recover `<main>`).
+    /// Filesystem path of the main repo this worktree belongs to, or of the
+    /// superproject of a submodule: what lies above `.git` in the `gitdir:`
+    /// pointer. It is the first half of an index key, not always the checkout that
+    /// `root` was made from: for a linked worktree of a submodule it is the
+    /// superproject, where `path_security::worktree_main_root` answers `None`.
     pub main_repo: Option<std::path::PathBuf>,
-    /// The worktree's **git name** — the `<name>` in
-    /// `gitdir: <main>/.git/worktrees/<name>`. `None` only when the pointer
-    /// does not have that shape.
+    /// The **git name** — the `<name>` in `gitdir: <main>/.git/worktrees/<name>`
+    /// or `<main>/.git/modules/<name>`. The name of a submodule is a path, and
+    /// this is one segment of an index key, so each `/` in it is `%2F`: `a/x`
+    /// and `b/x` stay two names. A submodule in a linked worktree has the whole
+    /// `worktrees/<wt>/modules/<name>`, because each worktree has its own.
     ///
     /// Git guarantees this is unique per repository, which the worktree's
     /// directory basename is not: `/a/wt` and `/b/wt` of the same repo share a
@@ -933,16 +937,67 @@ pub struct WorktreeInfo {
     pub name: Option<String>,
 }
 
-/// Detect whether `root` is a git worktree and return basic context if so.
+/// The `gitdir:` pointer of the checkout `root`, absolute and with no `.` or `..`. A relative one is
+/// read from the real path of `root`: behind a symbolic link, `..` is the parent of its target.
+fn resolve_gitdir(root: &std::path::Path, pointer: &std::path::Path) -> std::path::PathBuf {
+    use std::path::Component;
+
+    let mut gitdir = match std::fs::canonicalize(root) {
+        Ok(real) => crate::util::fs::strip_verbatim(&real).into_owned(),
+        Err(_) => root.to_path_buf(),
+    };
+    for component in pointer.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                gitdir.pop();
+            }
+            // The root of an absolute pointer replaces what is there.
+            other => gitdir.push(other),
+        }
+    }
+    gitdir
+}
+
+/// [`WorktreeInfo::main_repo`] and [`WorktreeInfo::name`] as the resolved pointer `gitdir` gives them.
+fn main_repo_and_name(gitdir: &std::path::Path) -> (Option<std::path::PathBuf>, Option<String>) {
+    let parts: Vec<_> = gitdir.components().collect();
+    let words: Vec<_> = parts
+        .iter()
+        .map(|c| c.as_os_str().to_string_lossy())
+        .collect();
+    let words: Vec<&str> = words.iter().map(|w| w.as_ref()).collect();
+    let last = gitdir.file_name().map(|s| s.to_string_lossy().into_owned());
+    // The git folder of the repository. That of a bare one has any name, and only a submodule in one
+    // of its worktrees needs it.
+    let git_dir = words.iter().rposition(|w| *w == ".git").or_else(|| {
+        words
+            .windows(3)
+            .position(|w| matches!(w, ["worktrees", _, "modules"]))?
+            .checked_sub(1)
+    });
+    let name = match git_dir.map_or(&[][..], |at| &words[at + 1..]) {
+        ["modules", name @ ..] if !name.is_empty() => name.join("%2F"),
+        whole @ ["worktrees", _, "modules", ..] => whole.join("%2F"),
+        // `<main_repo>/.git/worktrees/<name>`, and a worktree of a bare repository, which takes the
+        // folder above the repository.
+        _ => return (gitdir.ancestors().nth(3).map(Into::into), last),
+    };
+    (git_dir.map(|at| parts[..at].iter().collect()), Some(name))
+}
+
+/// Detect whether `root` is a git worktree or a submodule and return basic context if so.
 ///
 /// Returns `None` when:
 /// - `<root>/.git` does not exist (not a git repo at all).
 /// - `<root>/.git` is a directory (regular checkout — not a worktree).
 /// - Reading the `.git` pointer file fails.
 ///
-/// Filesystem-only — no `git` subprocess. The detection is the standard
-/// "linked worktree" shape: `git worktree add` writes a `.git` *file*
-/// containing `gitdir: <abs path to main repo's .git/worktrees/<name>>`.
+/// Filesystem-only — no `git` subprocess. `git worktree add` writes a `.git` *file*
+/// containing `gitdir: <main repo>/.git/worktrees/<name>`, and `git submodule add` one
+/// containing `gitdir: <superproject>/.git/modules/<name>`. A relative pointer (every
+/// submodule, and `worktree.useRelativePaths`) is relative to `root`, never to the working
+/// directory of the process.
 pub fn detect_worktree_info(root: &std::path::Path) -> Option<WorktreeInfo> {
     let dot_git = root.join(".git");
     let meta = std::fs::symlink_metadata(&dot_git).ok()?;
@@ -953,25 +1008,8 @@ pub fn detect_worktree_info(root: &std::path::Path) -> Option<WorktreeInfo> {
     let gitdir_line = pointer
         .lines()
         .find_map(|l| l.strip_prefix("gitdir:").map(str::trim))?;
-    let gitdir = std::path::PathBuf::from(gitdir_line);
-
-    // The worktree's git name is the last segment of that same path. Git keeps
-    // it unique per repo, so it is the only identifier here that two sibling
-    // worktrees cannot share — see `WorktreeInfo::name`.
-    let name = gitdir
-        .file_name()
-        .map(|s| s.to_string_lossy().into_owned())
-        .filter(|s| !s.is_empty());
-
-    // Recover the main repo path: gitdir typically looks like
-    // `<main_repo>/.git/worktrees/<name>`. Strip `<name>` then `worktrees`
-    // then `.git`. Be tolerant — if the shape doesn't match, we still
-    // return a WorktreeInfo with main_repo: None.
-    let main_repo = gitdir
-        .parent() // .../.git/worktrees
-        .and_then(|p| p.parent()) // .../.git
-        .and_then(|p| p.parent()) // .../<main_repo>
-        .map(std::path::PathBuf::from);
+    let gitdir = resolve_gitdir(root, std::path::Path::new(gitdir_line));
+    let (main_repo, name) = main_repo_and_name(&gitdir);
 
     // Branch comes from <gitdir>/HEAD: either `ref: refs/heads/<name>` or
     // a raw SHA (detached HEAD).
@@ -2554,6 +2592,109 @@ mod tests {
         // (`wt`), so reading `name` off the wrong end of the path fails.
         // `retrieval::sync::worktree_key` keys the delta index on this.
         assert_eq!(info.name.as_deref(), Some("feat"));
+    }
+
+    // mutation: leave a relative pointer as it is, or read `<main>` and the name at a fixed depth.
+    // docs/boxes/runtime/residuals/2026-12-30-detect-worktree-info-does-not-resolve-a-relative-gitdir-of-a.md
+    #[test]
+    fn a_relative_gitdir_is_read_from_the_checkout_and_not_from_the_working_directory() {
+        // `<checkout>`, the pointer git writes in it (git 2.x, measured), and `(<main>, <name>)`.
+        for (checkout, pointer, main, name) in [
+            (
+                "superproj/member",
+                "../.git/modules/member",
+                Some("superproj"),
+                "member",
+            ),
+            // Only the last `.git` is the one of the superproject.
+            (
+                "odd/.git/superproj/deep/member",
+                "../../.git/modules/deep/member",
+                Some("odd/.git/superproj"),
+                "deep%2Fmember",
+            ),
+            // The name of a submodule is its path, so `a/x` and `b/x` are two names. It is one
+            // segment of an index key, so it holds no `/`.
+            (
+                "superproj/deep/member",
+                "../../.git/modules/deep/member",
+                Some("superproj"),
+                "deep%2Fmember",
+            ),
+            // A submodule of a submodule.
+            (
+                "superproj/deep/member/inner",
+                "../../../.git/modules/deep/member/modules/inner",
+                Some("superproj"),
+                "deep%2Fmember%2Fmodules%2Finner",
+            ),
+            // `git worktree add` with `worktree.useRelativePaths`.
+            (
+                "wt",
+                "../superproj/.git/worktrees/feat",
+                Some("superproj"),
+                "feat",
+            ),
+            // A linked worktree of a submodule, and a submodule in a linked worktree, also of a bare
+            // repository: each has a name that no other checkout of the repository has.
+            (
+                "subwt",
+                "../superproj/.git/modules/deep/member/worktrees/feat",
+                Some("superproj"),
+                "deep%2Fmember%2Fworktrees%2Ffeat",
+            ),
+            (
+                "superwt/member",
+                "../../superproj/.git/worktrees/superwt/modules/member",
+                Some("superproj"),
+                "worktrees%2Fsuperwt%2Fmodules%2Fmember",
+            ),
+            (
+                "superwt/member",
+                "../../srv/bare/worktrees/superwt/modules/member",
+                Some("srv"),
+                "worktrees%2Fsuperwt%2Fmodules%2Fmember",
+            ),
+            // A worktree of a bare repository is keyed by the folder above it, as before.
+            ("wt", "../srv/repo.git/worktrees/feat", Some("srv"), "feat"),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let base = std::fs::canonicalize(dir.path()).unwrap();
+            let base = crate::util::fs::strip_verbatim(&base);
+            let root = base.join(checkout);
+            std::fs::create_dir_all(&root).unwrap();
+            std::fs::write(root.join(".git"), format!("gitdir: {pointer}\n")).unwrap();
+            let admin = root.join(pointer);
+            std::fs::create_dir_all(&admin).unwrap();
+            std::fs::write(admin.join("HEAD"), "ref: refs/heads/feat\n").unwrap();
+
+            let info = detect_worktree_info(&root).unwrap();
+            assert_eq!(info.main_repo, main.map(|m| base.join(m)), "{pointer}");
+            assert_eq!(info.name.as_deref(), Some(name), "{pointer}");
+            assert_eq!(info.branch.as_deref(), Some("feat"), "{pointer}");
+
+            // The absolute spelling, which older versions of git write, reads the same.
+            let admin = std::fs::canonicalize(&admin).unwrap();
+            let admin = crate::util::fs::strip_verbatim(&admin);
+            std::fs::write(root.join(".git"), format!("gitdir: {}\n", admin.display())).unwrap();
+            assert_eq!(detect_worktree_info(&root).unwrap(), info, "{pointer}");
+        }
+    }
+
+    // mutation: join the pointer with the path as typed, so `..` goes to the parent of the link.
+    #[cfg(unix)]
+    #[test]
+    fn a_relative_gitdir_is_read_from_the_real_checkout_behind_a_link() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = std::fs::canonicalize(dir.path()).unwrap();
+        let member = base.join("superproj/member");
+        std::fs::create_dir_all(&member).unwrap();
+        std::fs::write(member.join(".git"), "gitdir: ../.git/modules/member\n").unwrap();
+        let link = base.join("elsewhere/link");
+        std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(&member, &link).unwrap();
+        let info = detect_worktree_info(&link).unwrap();
+        assert_eq!(info.main_repo, Some(base.join("superproj")));
     }
 
     #[test]

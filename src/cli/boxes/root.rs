@@ -21,7 +21,7 @@ use super::names::{self, BOX_DIR, OLD_SCRIPTS_DIR, SCRIPTS_DIR, STATE_DIR};
 use super::new::RESERVED_KEYS;
 use super::templates::TEMPLATES_DIR;
 use super::topics::{normal, topics_in};
-use super::{BoxArgs, Outcome};
+use super::{on_box, BoxArgs, Outcome};
 use crate::librarian::kg::repo_graph::RepoGraph;
 use crate::librarian::lifecycle::box_folder::collection_addresses;
 use crate::librarian::lifecycle::collection::{
@@ -73,8 +73,9 @@ fn split_entry_address(root: &Path, word: &str) -> Option<(String, String)> {
 /// The collection a `show` is aimed at, and the arguments `show` gets there, when the call writes
 /// the entry after or inside the collection: `show <collection> <entry>` and `show
 /// <collection>/<entry>` (a call moved to the root ledger, `root_form`; `args` are its arguments), and
-/// `<collection>/<entry> show` (the key slot holds the address). `None` for any other call, which
-/// keeps its meaning.
+/// `<collection>/<entry> show` (the key slot holds the address). Words whose `/` is in the title of an
+/// entry ([`on_box::titled`]) are aimed at the one collection that holds it. `None` for any other call,
+/// which keeps its meaning.
 pub(super) fn show_aim(
     root: &Path,
     root_form: bool,
@@ -84,16 +85,20 @@ pub(super) fn show_aim(
     let with_entry = |entry: String, rest: &[String]| -> Vec<String> {
         std::iter::once(entry).chain(rest.iter().cloned()).collect()
     };
-    if !root_form {
-        let (collection, entry) = split_entry_address(root, key)?;
-        return Some((collection, with_entry(entry, args)));
+    let (word, rest) = match root_form {
+        true => (args.first()?.as_str(), &args[1..]),
+        false => (key, args),
+    };
+    if root_form && names_a_target(root, word) {
+        return (!rest.is_empty()).then(|| (word.to_string(), rest.to_vec()));
     }
-    let first = args.first()?;
-    if names_a_target(root, first) {
-        return (args.len() >= 2).then(|| (first.clone(), args[1..].to_vec()));
+    let (collection, entry) = split_entry_address(root, word)?;
+    match on_box::titled(root, word).as_slice() {
+        [one] => Some((one.to_string(), with_entry(word.to_string(), rest))),
+        // The `show` without a box key takes the best fit, or names each collection.
+        [_, _, ..] if root_form => None,
+        _ => Some((collection, with_entry(entry, rest))),
     }
-    let (collection, entry) = split_entry_address(root, first)?;
-    Some((collection, with_entry(entry, &args[1..])))
 }
 
 /// `args` moved one place when its key is a core verb other than `help` (which stays `codescout box
