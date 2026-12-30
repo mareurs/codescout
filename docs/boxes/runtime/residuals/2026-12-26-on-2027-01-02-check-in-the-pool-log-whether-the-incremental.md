@@ -26,4 +26,6 @@ Disk slot 1 is incremental since 91cca1e6d (2026-12-26). Design and numbers befo
 
 **If one of the first two fails on the laptop:** make `off` the default of `CODESCOUT_GATE_INCR_SLOT` (`scripts/slot-pool.sh`) and show the operator the numbers.
 
+**Another laptop (54 GiB, 2026-12-30), not this check's machine:** slot 1 had another checkout before in each of its 15 leases, so its state served nobody. Since 2615bb588 a machine of 40 to 96 GiB has a tree per checkout. This entry now covers only the machine under 40 GiB, which keeps two slots.
+
 **Not verified at the merge:** no real cargo build ran through the new code, because the operator wants no build made only for a test. `tests/gate-slot.sh` (case AN) covers slot choice, settings, fallback, switch and limit with a stub cargo. The first real `cargo test --lib` empties the old slot 1 and builds cold.
