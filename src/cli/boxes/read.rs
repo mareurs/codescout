@@ -147,14 +147,15 @@ fn unread_line(file: &Unread) -> String {
     )
 }
 
-/// The unread file that `wanted` names: the file name without `.md` (the entry's key) equal to it
-/// in lowercase when `whole` is set, holding it otherwise. The first in path order.
-fn unread_named<'a>(unread: &'a [Unread], wanted: &str, whole: bool) -> Option<&'a Unread> {
+/// The entry file of `loaded` that cannot be read, or that is a link to nothing, and that `wanted`
+/// names: the file name without `.md` (the entry's key) equal to it in lowercase when `whole` is
+/// set, holding it otherwise. The first in the order of [`LoadedCollection::not_read`].
+fn unread_named<'a>(loaded: &'a LoadedCollection, wanted: &str, whole: bool) -> Option<&'a Unread> {
     let fragment = unbracketed(wanted).trim().to_lowercase();
     if fragment.is_empty() {
         return None;
     }
-    unread.iter().find(|u| {
+    loaded.not_read().into_iter().find(|u| {
         let name = u.rel_path.rsplit('/').next().unwrap_or(&u.rel_path);
         let stem = name.strip_suffix(".md").unwrap_or(name).to_lowercase();
         if whole {
@@ -214,7 +215,7 @@ fn other_collections_holding(root: &Path, wanted: &str) -> HeldElsewhere {
             continue;
         };
         read += 1;
-        let unread = |whole| unread_named(&loaded.unread, wanted, whole);
+        let unread = |whole| unread_named(&loaded, wanted, whole);
         let all = rows(&loaded);
         let rank = match unread(true) {
             Some(_) => Some((0, false)),
@@ -222,7 +223,7 @@ fn other_collections_holding(root: &Path, wanted: &str) -> HeldElsewhere {
                 .map(|(rank, _)| rank)
                 .or_else(|| unread(false).map(|_| (usize::MAX, true))),
         };
-        match (rank, loaded.unread.len()) {
+        match (rank, loaded.not_read().len()) {
             (Some(rank), _) => held.push((rank, address)),
             (None, 0) => {}
             (None, 1) => not_read.push(format!("1 entry file of {address}")),
@@ -1722,7 +1723,7 @@ fn show_in(
     let all = rows(&loaded);
     // An entry file that was not read has no row. A name that is its whole key is refused as such
     // before any fragment of another entry's key is tried.
-    if let Some(file) = unread_named(&loaded.unread, &opts.entry, true) {
+    if let Some(file) = unread_named(&loaded, &opts.entry, true) {
         return Ok(not_done(json, &unread_refusal(&opts.entry, file)));
     }
     let row = match resolve(&all, &opts.entry, named) {
@@ -1731,7 +1732,7 @@ fn show_in(
             // A fragment that fits no entry at all but fits an unread file is that file's. A tie
             // between entries stays a tie: the unread file does not hide it.
             if matching_pool(&all, &opts.entry).is_none() {
-                if let Some(file) = unread_named(&loaded.unread, &opts.entry, false) {
+                if let Some(file) = unread_named(&loaded, &opts.entry, false) {
                     return Ok(not_done(json, &unread_refusal(&opts.entry, file)));
                 }
                 if widen && key == super::root::ROOT_LEDGER && !opts.entry.trim().is_empty() {
@@ -6869,7 +6870,7 @@ mod tests {
     // mutation: in `show_in`, drop the arm of a missing ledger, its `widen` or its `is_missing`; in
     // `root::refusal`, ask `show` for the root ledger; in `show_with_no_ledger`, drop `not_read`
     // or the arm of a repository with no collection; in `other_collections_holding`, drop a rank of
-    // an unread file.
+    // an unread file; in `unread_named`, look in `loaded.unread` only.
     #[test]
     fn a_keyless_show_needs_no_root_ledger() {
         const BROKEN: &str = "---\ntitle: [\n---\n";
@@ -6970,7 +6971,19 @@ mod tests {
             &["nope"],
             "in the 2 collections searched; not read: 1 entry file of q/two, z/z; use ",
         );
-        std::fs::remove_file(gamma).unwrap();
+        std::fs::remove_file(&gamma).unwrap();
+        // So is a link to nothing, also for the collection that the call names.
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink("nowhere.md", &gamma).unwrap();
+            let scoped = call(&r, Some("q/two"), Some("show"), &["gamma"], false, false);
+            for out in [scoped, show(&["gamma"], false)] {
+                assert_eq!(out.code, 2, "{out:?}");
+                assert!(out.stdout.contains("which cannot be read"), "{out:?}");
+            }
+            refused(&["nope"], "not read: 1 entry file of q/two, z/z; use ");
+            std::fs::remove_file(&gamma).unwrap();
+        }
 
         copied(beta, "docs/boxes/q/q/2026-11-10-beta.md");
         refused(
