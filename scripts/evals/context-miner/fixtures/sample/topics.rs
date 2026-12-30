@@ -24,3 +24,8 @@ pub fn walk() {}
 // The lantern is lit before the first drawer opens, and
 // it is put out after the last one closes.
 pub fn light() {}
+
+pub fn close() {
+    // The last drawer closes, and then
+    // the shelf is dark.
+}

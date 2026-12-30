@@ -163,5 +163,15 @@
   "name": "two cites, one quote from each",
   "expect": "OK",
   "bullet": "- both - sample/markers.txt and [[2020-01-03-pebble-owns-the-drawer-transport]] - \"The first drawer holds the\" and \"the one owner of the drawer transport\""
+ },
+ {
+  "name": "quote at the start of a cited range",
+  "expect": "OK",
+  "bullet": "- refusal - sample/topics.rs:9-21 - \"unknown sample topic\""
+ },
+ {
+  "name": "quote runs over two indented comment lines",
+  "expect": "OK",
+  "bullet": "- end - sample/topics.rs - \"The last drawer closes, and then the shelf is dark.\""
  }
 ]

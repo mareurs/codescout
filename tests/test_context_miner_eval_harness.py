@@ -1,4 +1,4 @@
-"""The context-miner eval harness (scripts/evals/context-miner): the quote grader keeps its controls, the harness refuses
+"""The context-miner eval harness (scripts/evals/context-miner): the quote graders keep their controls, the harness refuses
 a scenario file inside the repository, the prompts carry the arm lines, and the answer screen reads Answer and Known."""
 import importlib.util
 import json
@@ -114,7 +114,7 @@ def graded(tmp_path, grader, bullets):
     """The verdicts of one run, graded from a small checkout that has a file, a box entry and two memory roots."""
     copy = grader_copy(tmp_path / "grader")
     work = tmp_path / "checkout"
-    files = {"live.md": "the live text of this checkout", "other.md": "the other text of this checkout",
+    files = {"live.md": "the live text of this checkout" + "\n" * 9 + "the tenth line of this file", "other.md": "the other text of this checkout",
              "docs/boxes/b/c/a-live-key.md": "the live text of this entry",
              "docs/boxes/memories/core/box-topic.md": "the live text of the box topic",
              ".codescout/memories/store-topic.md": "the live text of the store topic",
@@ -141,6 +141,8 @@ def test_a_run_is_graded_against_the_working_directory_and_not_the_fixture(tmp_p
         '- e - memory:box-topic - "the live text of the box topic"',
         '- f - memory:store-topic - "the live text of the store topic"',
         '- g - memory:old-topic - "the live text of the old topic"',
+        'Known: none',
+        '- h - live.md:1 - "a bullet after the evidence section"',
     ]) == ["OK", "OK", "OK", "UNRESOLVED", "OK", "OK", "UNRESOLVED"]
 
 
@@ -150,7 +152,9 @@ def test_v6_reads_every_earlier_cite_of_the_brief_after_same_file(tmp_path):
         '- b - other.md:1 - "the other text of this checkout"',
         '- c - same file - "the live text of this checkout"',
         '- d - see above - "the live text of this checkout"',
-    ]) == ["OK", "OK", "OK", "UNRESOLVED"]
+        '- e - same document - "the other text of this checkout"',
+        '- f - same source - "the tenth line of this file"',  # line 10, outside the window of live.md:1
+    ]) == ["OK", "OK", "OK", "UNRESOLVED", "OK", "OK"]
 
 
 SCEN = {"run": "T", "items": [
