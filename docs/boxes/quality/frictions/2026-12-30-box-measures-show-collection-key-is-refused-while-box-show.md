@@ -17,3 +17,7 @@ tool: run_command
 
 - row 1158670 · call:box measures/show · - · 2026-12-30 12:24:19.899 · exit code 2: no collection of box `measures` holds an entry "semantic-search/2026-12-30-markdown-chunks-with-title-headings-or-path-and-exact-vector"; name the collection: codescout box measures/box-u
 - row 1156603 · call:box measures/show · - · 2026-12-30 12:20:59.434 · exit code 2: no collection of box `measures` holds an entry "semantic-search/2026-12-30-markdown-chunks-with-title-headings-or-path-and-exact-vector"; name the collection: codescout box measures/box-u
+
+## Resolution
+
+Fixed in `cff2d7f95`, `05c645cf2` and `5a3695945` (merged in `b6eb48ca7`); status stays `inbox` until replayed on the next installed release binary. Every entry verb now reads an entry written with its address (`<collection>/<entry>`, `<box>/<collection>/<entry>`, `<box>/<entry>`), both on a box key and on the key of one collection, and says so in a one-line note.
