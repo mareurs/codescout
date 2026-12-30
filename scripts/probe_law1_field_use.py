@@ -22,10 +22,17 @@ before the marker with a window after the release that carries it. The shell-rea
 `8ba5da906` (a shell read of source now delivers anchored context) ships in the same release and moves
 the `shell` row in the same direction: it confounds that row, so read `whole` and `symbols` first.
 
+It prints three tables: the sessions of the main checkout, those of the linked worktrees
+(`.worktrees/<name>`, which have their own transcript folders), and both. A replayed call counts once,
+in the main table when it is there. A heredoc body is not read as commands, and a reader whose stdout
+goes to a file (`>`, `>>`, `1>`, `&>`) or a `sed -i` is a write and does not count. Numbers taken before
+2026-12-31 counted those writes, and only the main checkout.
+
 WHAT IT DOES NOT SHOW. A call is not a need. The sessions are those of the people who build
-codescout; they know the rules by heart. A session in a worktree names the worktree path, which the
-probe counts like any other path. The regex for a shell read is shallow: a source file read through
-a variable or a `$(...)` is missed, and a `cat` of a file with a source extension that is not
+codescout; they know the rules by heart. A worktree outside `.worktrees/` is not read, and neither
+is a session started in a subdirectory or a scratchpad. The regex for a shell read is shallow: a
+source file read through a variable or a `$(...)` is missed, a redirect of a whole `{ ...; }` group
+or of a later pipe stage is not seen, and a `cat` of a file with a source extension that is not
 source (a fixture) is counted. Read the numbers as a rate over many sessions, not as a call-by-call truth.
 """
 import argparse, collections, datetime, glob, json, os, re
@@ -55,74 +62,115 @@ RANGE_KEYS = ("start_line", "end_line", "offset", "limit")
 SHELL_TOOLS = ("run_command", "Bash")
 
 
+# A heredoc body is data, not commands. `<<<` and `1<<2` are not heredocs.
+HEREDOC = re.compile(
+    r"(?<!<)<<(?!<)-?\s*\\?(['\"]?)([A-Za-z_]\w*)\1([^\n]*)\n.*?(?:\n[ \t]*\2[ \t]*(?=\n|$)|\Z)", re.S
+)
+QUOTED = re.compile(r"'[^']*'|\"[^\"]*\"")
+# group 1: the descriptor in front of `>`, group 2: a descriptor after it (`2>&1` copies, it writes no file)
+REDIRECT = re.compile(r"(?:(?<!\S)(\d+)|&)?>>?(&[\d-])?")
+IN_PLACE = re.compile(r"(?<!\S)(?:-[a-zA-Z]*i\S*|--in-place\S*)")
+
+
+def writes(seg, verb):
+    """Does this segment send its text to a file, or edit the file in place?"""
+    bare = QUOTED.sub("''", seg)
+    if verb == "sed" and IN_PLACE.search(bare):
+        return True
+    return any(m.group(1) in (None, "1") and not m.group(2) for m in REDIRECT.finditer(bare))
+
+
 def shell_reads(cmd):
-    for seg in SPLIT.split(cmd):
+    for seg in SPLIT.split(HEREDOC.sub(r"<<\2\3", cmd)):
         m = SHELL_SEGMENT.match(seg)
         if m and TOKEN_SRC.search(seg):
-            yield m.group(1).split()[0]
+            verb = m.group(1).split()[0]
+            if not writes(seg, verb):
+                yield verb
 
 
-dirs = ["~/.claude", "~/.claude-kat", "~/.claude-stef", "~/.claude-albert", "~/.claude-sdd", "~/.claude-codemode"]
-files = []
-for d in dirs:
-    files += glob.glob(os.path.expanduser(d) + "/projects/-home-marius-work-claude-codescout/*.jsonl")
+MAIN = "-home-marius-work-claude-codescout"
+GROUPS = [("main checkout", MAIN), ("linked worktrees", MAIN + "--worktrees-*")]
+PROFILES = ["~/.claude", "~/.claude-kat", "~/.claude-stef", "~/.claude-albert", "~/.claude-sdd", "~/.claude-codemode"]
 
-# A transcript last written before the window holds no call of the window: skip it unread.
-files = [f for f in files if datetime.datetime.fromtimestamp(os.path.getmtime(f), datetime.timezone.utc) >= since]
-
+# `seen` is shared and the main checkout is read first: a replayed call counts once, and there.
 seen = set()
-calls = collections.Counter()
-sessions = collections.defaultdict(set)
-active = set()
-for f in files:
-    for line in open(f, errors="replace"):
-        try:
-            m = json.loads(line)
-        except ValueError:
-            continue
-        ts = m.get("timestamp")
-        if not ts:
-            continue
-        try:
-            when = datetime.datetime.fromisoformat(ts.replace("Z", "+00:00"))
-        except ValueError:
-            continue
-        if not (since <= when < until):
-            continue
-        content = (m.get("message") or {}).get("content")
-        if not isinstance(content, list):
-            continue
-        for b in content:
-            if not isinstance(b, dict) or b.get("type") != "tool_use" or b["id"] in seen:
-                continue
-            seen.add(b["id"])
-            active.add(f)
-            name = b.get("name", "").split("__")[-1]
-            inp = b.get("input") or {}
-            kind = None
-            if name in SHELL_TOOLS:
-                for verb in shell_reads(str(inp.get("command", ""))):
-                    calls["shell"] += 1
-                    sessions["shell"].add(f)
-                    if verb == "sed":
-                        calls["shell: sed -n"] += 1
-                        sessions["shell: sed -n"].add(f)
-            elif name in ("read_file", "Read"):
-                p = str(inp.get("path") or inp.get("file_path") or "")
-                if SRC_PATH.search(p):
-                    kind = "range" if any(k in inp for k in RANGE_KEYS) else "whole"
-            elif name == "symbols":
-                kind = "symbols"
-            if kind:
-                calls[kind] += 1
-                sessions[kind].add(f)
 
-n = len(active)
-print(f"window: {since:%Y-%m-%d} .. {(until - datetime.timedelta(days=1) if args.until else now):%Y-%m-%d}   main sessions with a tool call: {n}")
-total = sum(calls[k] for k in ("shell", "whole", "range", "symbols"))
-print(f"{'route':16} {'calls':>7} {'sessions':>9} {'sessions %':>11} {'share of calls':>15}")
-for k in ["shell", "shell: sed -n", "whole", "range", "symbols"]:
-    pct = 100 * len(sessions[k]) / n if n else 0
-    share = f"{100 * calls[k] / total:14.1f}%" if total and ":" not in k else f"{'':>15}"
-    print(f"{k:16} {calls[k]:7d} {len(sessions[k]):9d} {pct:10.0f}% {share}")
-print(f"source-read calls (shell + whole + range + symbols): {total}")
+
+def scan(folder):
+    files = []
+    for d in PROFILES:
+        files += sorted(glob.glob(f"{os.path.expanduser(d)}/projects/{folder}/*.jsonl"))
+    # A transcript last written before the window holds no call of the window: skip it unread.
+    files = [f for f in files if datetime.datetime.fromtimestamp(os.path.getmtime(f), datetime.timezone.utc) >= since]
+    calls = collections.Counter()
+    sessions = collections.defaultdict(set)
+    active = set()
+    for f in files:
+        for line in open(f, errors="replace"):
+            try:
+                m = json.loads(line)
+            except ValueError:
+                continue
+            ts = m.get("timestamp")
+            if not ts:
+                continue
+            try:
+                when = datetime.datetime.fromisoformat(ts.replace("Z", "+00:00"))
+            except ValueError:
+                continue
+            if not (since <= when < until):
+                continue
+            content = (m.get("message") or {}).get("content")
+            if not isinstance(content, list):
+                continue
+            for b in content:
+                if not isinstance(b, dict) or b.get("type") != "tool_use" or b["id"] in seen:
+                    continue
+                seen.add(b["id"])
+                active.add(f)
+                name = b.get("name", "").split("__")[-1]
+                inp = b.get("input") or {}
+                kind = None
+                if name in SHELL_TOOLS:
+                    for verb in shell_reads(str(inp.get("command", ""))):
+                        calls["shell"] += 1
+                        sessions["shell"].add(f)
+                        if verb == "sed":
+                            calls["shell: sed -n"] += 1
+                            sessions["shell: sed -n"].add(f)
+                elif name in ("read_file", "Read"):
+                    p = str(inp.get("path") or inp.get("file_path") or "")
+                    if SRC_PATH.search(p):
+                        kind = "range" if any(k in inp for k in RANGE_KEYS) else "whole"
+                elif name == "symbols":
+                    kind = "symbols"
+                if kind:
+                    calls[kind] += 1
+                    sessions[kind].add(f)
+
+    return calls, sessions, active
+
+
+def report(name, calls, sessions, active):
+    n = len(active)
+    print(f"\n== {name} ==   sessions with a tool call: {n}")
+    total = sum(calls[k] for k in ("shell", "whole", "range", "symbols"))
+    print(f"{'route':16} {'calls':>7} {'sessions':>9} {'sessions %':>11} {'share of calls':>15}")
+    for k in ["shell", "shell: sed -n", "whole", "range", "symbols"]:
+        pct = 100 * len(sessions[k]) / n if n else 0
+        share = f"{100 * calls[k] / total:14.1f}%" if total and ":" not in k else f"{'':>15}"
+        print(f"{k:16} {calls[k]:7d} {len(sessions[k]):9d} {pct:10.0f}% {share}")
+    print(f"source-read calls (shell + whole + range + symbols): {total}")
+
+
+print(f"window: {since:%Y-%m-%d} .. {(until - datetime.timedelta(days=1) if args.until else now):%Y-%m-%d}")
+both_calls, both_sessions, both_active = collections.Counter(), collections.defaultdict(set), set()
+for name, folder in GROUPS:
+    calls, sessions, active = scan(folder)
+    report(name, calls, sessions, active)
+    both_calls.update(calls)
+    both_active |= active
+    for k, v in sessions.items():
+        both_sessions[k] |= v
+report("main + linked worktrees", both_calls, both_sessions, both_active)
