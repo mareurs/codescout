@@ -159,8 +159,16 @@ pub trait DerivedVectorStore: Send + Sync {
     async fn knn(&self, query: &[f32], k: usize) -> anyhow::Result<Vec<(String, f32)>>;
 
     /// Every chunk id the store holds a vector for, empty when it holds none (no table, no
-    /// collection). A reindex removes the ones no live chunk names, marker or not.
+    /// collection). A reindex removes the ones no live chunk names, marker or not, and forgets the
+    /// markers of the ones that are not here.
     async fn stored_ids(&self) -> anyhow::Result<Vec<String>>;
+
+    /// How many vectors the store holds, 0 when it holds none (no table, no collection). A read
+    /// compares it with the store's markers on every page, so a backend must override this listing
+    /// with a count of its own; the default is for a test's store.
+    async fn count(&self) -> anyhow::Result<u64> {
+        Ok(self.stored_ids().await?.len() as u64)
+    }
 
     /// The vector size the store holds, or `None` when it holds none yet (no table, no
     /// collection) or cannot tell. A caller compares it with the embedder's before writing.
@@ -478,6 +486,19 @@ impl DerivedVectorStore for SqliteVecDerivedStore {
         .await
     }
 
+    async fn count(&self) -> anyhow::Result<u64> {
+        self.with_conn_blocking(|conn| {
+            if table_dim(conn)?.is_none() {
+                return Ok(0);
+            }
+            let n: i64 = conn.query_row(&format!("SELECT count(*) FROM {VEC_TABLE}"), [], |r| {
+                r.get(0)
+            })?;
+            Ok(n as u64)
+        })
+        .await
+    }
+
     async fn dimension(&self) -> anyhow::Result<Option<usize>> {
         self.with_conn(|conn| table_dim(conn))
     }
@@ -522,6 +543,10 @@ pub mod test_support {
         dimension: Option<usize>,
         /// The `dim` of each `recreate` call.
         recreates: Vec<usize>,
+        /// How many times `stored_ids` was asked.
+        listings: usize,
+        /// Every `stored_ids` fails.
+        fail_listings: bool,
     }
 
     pub struct InMemoryDerivedStore {
@@ -579,6 +604,16 @@ pub mod test_support {
         /// The `dim` of each `recreate` call.
         pub fn recreated(&self) -> Vec<usize> {
             self.state.lock().recreates.clone()
+        }
+
+        /// How many times `stored_ids` was asked; `count` is not a listing.
+        pub fn listings(&self) -> usize {
+            self.state.lock().listings
+        }
+
+        /// Every later `stored_ids` fails.
+        pub fn fail_listings(&self) {
+            self.state.lock().fail_listings = true;
         }
 
         /// The chunk ids held, sorted.
@@ -654,7 +689,18 @@ pub mod test_support {
             Ok(hits)
         }
         async fn stored_ids(&self) -> anyhow::Result<Vec<String>> {
+            {
+                let mut s = self.state.lock();
+                s.listings += 1;
+                if s.fail_listings {
+                    anyhow::bail!("injected failure of the listing");
+                }
+            }
             Ok(self.chunk_ids())
+        }
+
+        async fn count(&self) -> anyhow::Result<u64> {
+            Ok(self.state.lock().vectors.len() as u64)
         }
 
         async fn dimension(&self) -> anyhow::Result<Option<usize>> {
@@ -747,6 +793,25 @@ mod tests {
         assert_eq!(ids, vec!["one".to_string(), "two".to_string()]);
         store.remove(&["one".to_string()]).await.unwrap();
         assert_eq!(store.stored_ids().await.unwrap(), vec!["two".to_string()]);
+    }
+
+    // mutation: count the markers instead of the vectors, or answer an error when the table is
+    // absent.
+    #[tokio::test]
+    async fn count_is_the_number_of_vectors_whatever_the_markers() {
+        let (_tmp, root) = opted_in(&[("a.md", "# A\n")]);
+        let store = SqliteVecDerivedStore::new(&root);
+        let mut conn = vectors::open_in(&root).unwrap();
+        let marked = ["one", "two", "three"].map(|id| (id.to_string(), "h".to_string()));
+        vectors::record(&mut conn, &store.store_id(), "", &marked).unwrap();
+        assert_eq!(store.count().await.unwrap(), 0, "no table yet");
+        store
+            .upsert(&[item("one", &[1.0, 0.0]), item("two", &[0.0, 1.0])])
+            .await
+            .unwrap();
+        assert_eq!(store.count().await.unwrap(), 2);
+        store.remove(&["one".to_string()]).await.unwrap();
+        assert_eq!(store.count().await.unwrap(), 1);
     }
 
     // mutation: order the knn by distance descending, or drop the ORDER BY.

@@ -126,6 +126,16 @@ pub fn marked_ids(conn: &Connection, store_id: &str) -> anyhow::Result<HashSet<S
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
+/// How many markers `store_id` has, whatever model made them.
+pub fn marked_count(conn: &Connection, store_id: &str) -> anyhow::Result<u64> {
+    let n: i64 = conn.query_row(
+        "SELECT count(*) FROM marker WHERE store_id = ?1",
+        [store_id],
+        |r| r.get(0),
+    )?;
+    Ok(n as u64)
+}
+
 /// Upsert `rows` (chunk id, input hash) as markers of `store_id` under `model_key`, in one
 /// transaction.
 pub fn record(
