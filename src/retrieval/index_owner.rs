@@ -7,8 +7,8 @@
 //!
 //! The owner is the **main checkout**: a linked worktree of the same repository has the same identity, so a
 //! worktree keeps reading and extending its main checkout's index (the main + delta overlay in
-//! `retrieval::sync`). Another repository is a conflict, and so is a directory below the root of a
-//! linked worktree, which has no index of its own under the name ([`other_checkout_remedy`]).
+//! `retrieval::sync`). Another repository is a conflict, and so is the same directory below the root
+//! of another checkout: the first one that is indexed holds the name ([`other_checkout_remedy`]).
 //!
 //! A reader asks [`other_owner`] first: a search, a status or a probe that finds chunks under its name
 //! has found another repository's when the record says so.
