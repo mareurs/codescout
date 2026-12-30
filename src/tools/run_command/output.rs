@@ -1277,7 +1277,7 @@ pub(super) fn read_producer_status(file: &TmpfileGuard) -> Option<i32> {
 pub(super) fn read_tee_stop(file: &TmpfileGuard) -> bool {
     use std::io::Read;
     let mut text = String::new();
-    // Three short lines at most: a pid, `stop`, `end`.
+    // Four short lines at most: the head, a pid, `stop`, `end`.
     let read = std::fs::File::open(&file.0).and_then(|f| f.take(64).read_to_string(&mut text));
     read.is_err() || !text.lines().any(|line| line == "end")
 }

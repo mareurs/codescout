@@ -621,10 +621,10 @@ pub(super) fn tee_path_is_safe(path: &str) -> bool {
         })
 }
 
-/// A temp file beside the capture (the producer's exit status, `tee`'s pid), under the same rules as
+/// A temp file beside the capture (the producer's exit status, `tee`'s record), under the same rules as
 /// the capture file (unpredictable name, forward-slash path, [`tee_path_is_safe`]), or `None` when it
 /// cannot be made. Never a reason to refuse a command: without a status file the splice leaves the
-/// producer unwrapped, and without a pid file a background run takes no capture.
+/// producer unwrapped, and without a record a background run takes no capture.
 fn side_file(tmp_dir: &std::path::Path, prefix: &str) -> Option<TmpfileGuard> {
     let path = tempfile::Builder::new()
         .prefix(prefix)
@@ -636,6 +636,12 @@ fn side_file(tmp_dir: &std::path::Path, prefix: &str) -> Option<TmpfileGuard> {
     // The guard owns the file from here, so an unsafe path drops it and removes it again.
     let guard = TmpfileGuard(shell_path);
     tee_path_is_safe(&guard.0).then_some(guard)
+}
+
+/// Writes [`TEE_RECORD_HEAD`](super::super::command_summary::TEE_RECORD_HEAD) into the record at
+/// `path`. An error, such as a full disk, means that `tee` could not be stopped through this file.
+pub(super) fn start_tee_record(path: &str) -> std::io::Result<()> {
+    std::fs::write(path, super::super::command_summary::TEE_RECORD_HEAD)
 }
 
 /// What tee injection decided for one command.
@@ -785,11 +791,17 @@ pub(super) fn inject_tee_in(
             && plan
                 .producer_start
                 .is_some_and(|start| is_tail_follow(&resolved_command[start..pipe_pos])));
-    // Without a pid file, run the plain pipeline instead of keeping a quiet producer open.
+    // Without a record, run the plain pipeline instead of keeping a quiet producer open.
     let tee_stop = if stop_after_filter {
-        match side_file(tmp_dir, "codescout-tee-pid-") {
+        match side_file(tmp_dir, "codescout-tee-pid-")
+            .filter(|file| start_tee_record(&file.0).is_ok())
+        {
             Some(file) => Some(file),
-            None => return Ok(skip(&"the file for the pid of `tee` could not be made")),
+            None => {
+                return Ok(skip(
+                    &"the file that `tee` is stopped through could not be written",
+                ))
+            }
         }
     } else {
         None
