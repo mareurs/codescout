@@ -19,3 +19,7 @@ tool: codescout box
 **Worth keeping:** a bare listing in a repository with no box could print that there is none, and make the skeleton at the first `add` or `box new`.
 
 **Evidence:** `~/.cache/transcripts-acc/out/T*.jsonl` and `V*.jsonl` on this machine; the harness is `tests/acceptance/session-start/transcripts.py` in claude-plugins.
+
+## Now
+
+**Fixed on `experiments` (`e2e6eb771`, branch `bare-box-no-writes`, commits `739de3f2c`, `fa183785d`, `ed5601f86`, `c469b782a`), awaiting live install verification (`./scripts/rb.sh` + `claude-plugins` sync):** Bare `codescout box` (text and `--json`) writes zero files and touches neither `.codescout/harness.md`, `docs/boxes/`, nor `.gitignore`; the first mutating box call (key-less `codescout box add` or `codescout box new`) creates any missing skeleton pieces and completes the write in one call. Amended `docs/superpowers/specs/2026-11-24-box-skeleton-first-call-design.md`.
