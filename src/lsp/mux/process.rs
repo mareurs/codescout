@@ -67,7 +67,7 @@ impl MuxState {
     }
 
     fn next_tag(&mut self) -> ClientTag {
-        let tag = char::from(b'a' + (self.next_tag % 26) as u8).to_string();
+        let tag = format!("c{}", self.next_tag);
         self.next_tag += 1;
         tag
     }
@@ -721,10 +721,26 @@ async fn send_to_client(
     match sent {
         Ok(sent) => sent,
         Err(_) => {
-            handle_client_disconnect(tag, server_writer, state).await;
+            send_to_server_later(server_writer, release_client(tag, state).await);
             anyhow::bail!("the client did not read for {CLIENT_WRITE_TIMEOUT:?}, hung up on it")
         }
     }
+}
+
+/// Send messages to the server from the event loop, in order, without waiting for them.
+///
+/// The server may read its stdin only after the mux read its stdout, which the event loop does. So
+/// an event loop that waits here, behind the large document of a client, can wait for ever.
+fn send_to_server_later(server_writer: &SharedWriter, msgs: Vec<Value>) {
+    let server_writer = server_writer.clone();
+    tokio::spawn(async move {
+        let mut w = server_writer.lock().await;
+        for msg in msgs {
+            if let Err(e) = write_message(&mut *w, &msg).await {
+                error!("failed to send a message of the mux to the server: {e}");
+            }
+        }
+    });
 }
 
 /// Route a server response back to the originating client.
@@ -831,11 +847,11 @@ async fn handle_server_request(
                 if let Err(e) = send_to_client(&tag, writer, msg, state, server_writer).await {
                     warn!("failed to forward applyEdit to client: {e}");
                     // Auto-respond with failure
-                    send_auto_response(&id, server_writer, false).await;
+                    send_auto_response(&id, server_writer, false);
                 }
             } else {
                 // No edit lock owner — auto-respond with success
-                send_auto_response(&id, server_writer, true).await;
+                send_auto_response(&id, server_writer, true);
             }
         }
         "client/registerCapability" => {
@@ -854,10 +870,7 @@ async fn handle_server_request(
                 "id": id,
                 "result": null,
             });
-            let mut w = server_writer.lock().await;
-            if let Err(e) = write_message(&mut *w, &response).await {
-                error!("failed to send auto-response to server: {e}");
-            }
+            send_to_server_later(server_writer, vec![response]);
         }
         _ => {
             // Unknown server request — auto-respond with null
@@ -866,16 +879,13 @@ async fn handle_server_request(
                 "id": id,
                 "result": null
             });
-            let mut w = server_writer.lock().await;
-            if let Err(e) = write_message(&mut *w, &response).await {
-                error!("failed to send auto-response to server: {e}");
-            }
+            send_to_server_later(server_writer, vec![response]);
         }
     }
 }
 
 /// Send a simple response back to the server for a server-initiated request.
-async fn send_auto_response(id: &Value, server_writer: &SharedWriter, success: bool) {
+fn send_auto_response(id: &Value, server_writer: &SharedWriter, success: bool) {
     let result = if success {
         json!({ "applied": true })
     } else {
@@ -886,10 +896,7 @@ async fn send_auto_response(id: &Value, server_writer: &SharedWriter, success: b
         "id": id,
         "result": result
     });
-    let mut w = server_writer.lock().await;
-    if let Err(e) = write_message(&mut *w, &response).await {
-        error!("failed to send auto-response to server: {e}");
-    }
+    send_to_server_later(server_writer, vec![response]);
 }
 
 /// Broadcast a message to all connected clients.
@@ -919,6 +926,17 @@ async fn handle_client_disconnect(
     server_writer: &SharedWriter,
     state: &Arc<Mutex<MuxState>>,
 ) {
+    for close_msg in release_client(tag, state).await {
+        let mut w = server_writer.lock().await;
+        if let Err(e) = write_message(&mut *w, &close_msg).await {
+            warn!("failed to send didClose to server: {e}");
+        }
+    }
+}
+
+/// Take a client out of the state. Returns the `didClose` messages for the documents that no other
+/// client has open, which the caller sends to the server.
+async fn release_client(tag: &str, state: &Arc<Mutex<MuxState>>) -> Vec<Value> {
     info!(tag = %tag, "client disconnected");
 
     let uris_to_close = {
@@ -941,20 +959,18 @@ async fn handle_client_disconnect(
         uris
     };
 
-    // Send didClose for orphaned documents
-    for uri in uris_to_close {
-        let close_msg = json!({
-            "jsonrpc": "2.0",
-            "method": "textDocument/didClose",
-            "params": {
-                "textDocument": { "uri": uri }
-            }
-        });
-        let mut w = server_writer.lock().await;
-        if let Err(e) = write_message(&mut *w, &close_msg).await {
-            warn!("failed to send didClose to server for {uri}: {e}");
-        }
-    }
+    uris_to_close
+        .into_iter()
+        .map(|uri| {
+            json!({
+                "jsonrpc": "2.0",
+                "method": "textDocument/didClose",
+                "params": {
+                    "textDocument": { "uri": uri }
+                }
+            })
+        })
+        .collect()
 }
 
 /// Extract the text document URI from a notification's params.
@@ -1990,10 +2006,13 @@ mod tests {
         ] {
             let h = client_harness();
             let (b_tx, b_rx) = tokio::io::duplex(1024 * 1024);
+            // Another client's message waits for the server, so the hang-up must not wait for it.
+            let server_is_busy = h.server_writer.clone().lock_owned().await;
             {
                 let mut st = h.state.lock().await;
                 st.idle_since = None;
                 st.edit_lock_owner = Some("a".to_string());
+                st.doc_state.open("file:///a.rs", "a");
                 st.clients
                     .insert("b".to_string(), Arc::new(Mutex::new(Box::new(b_tx))));
             }
@@ -2005,12 +2024,54 @@ mod tests {
             .unwrap_or_else(|_| panic!("{what}: the event loop waits for the client for ever"));
             let left: Vec<_> = h.state.lock().await.clients.keys().cloned().collect();
             assert_eq!(left, ["b"], "{what}: only the stuck client is released");
+            drop(server_is_busy);
+            let mut to_server = BufReader::new(h.server_rx);
+            let closed = read_message(&mut to_server).await.unwrap();
+            assert_eq!(closed["method"], "textDocument/didClose", "{what}");
             if what == "notification" {
                 h.state.lock().await.clients.clear();
                 let got = read_message(&mut BufReader::new(b_rx)).await.unwrap();
                 assert_eq!(got["method"], "window/logMessage");
             }
         }
+    }
+
+    /// The server reads its stdin only as long as the mux reads its stdout. So the event loop must
+    /// not wait to write to the server: a large document of a client can fill the pipe at that
+    /// moment, and then each side waits for the other for ever.
+    #[tokio::test(start_paused = true)]
+    async fn the_event_loop_does_not_wait_for_a_busy_server() {
+        for method in [
+            "client/registerCapability",
+            "workspace/applyEdit",
+            "workspace/configuration",
+        ] {
+            let mut h = client_harness();
+            let server_is_busy = h.server_writer.clone().lock_owned().await;
+            let msg = json!({"jsonrpc": "2.0", "id": 7, "method": method, "params": {}});
+            tokio::time::timeout(
+                std::time::Duration::from_secs(60),
+                handle_server_message(msg, &h.state, &h.server_writer),
+            )
+            .await
+            .unwrap_or_else(|_| panic!("{method}: the event loop waits for the server"));
+            drop(server_is_busy);
+            let answer = read_message(&mut BufReader::new(&mut h.server_rx))
+                .await
+                .unwrap();
+            assert_eq!(
+                answer["id"], 7,
+                "{method}: the server still gets its answer"
+            );
+        }
+    }
+
+    /// The end of an old connection releases its tag, so no later client may hold the same one.
+    #[test]
+    fn no_two_clients_get_the_same_tag() {
+        let mut st = MuxState::new(json!({}));
+        let tags: std::collections::HashSet<_> = (0..100).map(|_| st.next_tag()).collect();
+        assert_eq!(tags.len(), 100);
     }
 
     // ---- memory watchdog (classify_memory / read_meminfo_kb) ----

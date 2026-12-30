@@ -11,6 +11,11 @@ All notable changes to codescout are documented here.
 - **The setting.** `CODESCOUT_LSP_MAX_RUST_SERVERS=<n>` replaces the cap, and `0` turns it off.
 - **Known limits.** Linux only without the setting. The count passes the cap while more servers are in use. A server that an older codescout started counts, but does not end itself for the cap.
 
+### Fixed — a shared language server no longer freezes for every session
+
+- **The defect.** The process that shares one language server (the mux) could stop for good: when a client sent a large document while the server was busy, or when one client stopped reading. Then no session got an answer, and the idle timeout and `SIGTERM` did nothing.
+- **The fix.** The mux goes on reading while it writes to the server, and it hangs up on a client that takes no message for 10 seconds. That client connects again at its next call.
+
 ### Fixed — `codescout start` runs on a system without CA certificates
 
 - **The defect.** With `[embeddings].url` set, the server aborted before its first answer when the system had no CA certificates (a minimal container, a sandbox without `/etc/ssl`), also for an `http://` url.

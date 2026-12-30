@@ -1419,8 +1419,8 @@ impl LspClient {
     /// task, which ends when the child closes its stdout. A SOCKET client does neither: its
     /// server is shared through a mux with other clients, so it only disconnects. The mux
     /// answers a `shutdown` itself and drops `exit` (and a mux started by an older codescout
-    /// would forward both and stop the server under every other client), and it never hangs up
-    /// on a client, so waiting for the reader would burn the whole timeout and leave the
+    /// would forward both and stop the server under every other client), and it hangs up only
+    /// on a client that does not read, so waiting for the reader would burn the whole timeout and leave the
     /// connection — and with it the mux's idle timer — held open by a detached task. Closing
     /// both halves is what ends the client's session on the mux (`handle_client_disconnect`).
     pub async fn shutdown(&self) -> Result<()> {
@@ -3476,7 +3476,7 @@ struct Point {
         );
     }
 
-    /// A mux never hangs up on a client, so a socket client that waited for its reader task
+    /// A mux does not hang up on a client that reads, so a socket client that waited for its reader task
     /// (which ends only on EOF) burned the whole 5 s, dropped the handle — which DETACHES the
     /// task — and kept the connection open: the mux's idle timer never started while the
     /// process lived. `workspace(post_compact)`, idle eviction and exit all pay this.
