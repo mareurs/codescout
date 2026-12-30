@@ -679,7 +679,7 @@ pub(crate) fn is_mux_disconnect(e: &anyhow::Error) -> bool {
     s.contains("Mux connection lost")
         || s.contains("Failed to spawn mux process")
         || s.contains("LSP server disconnected")
-        || s.contains("LSP server is not running")
+        || s.contains(crate::lsp::client::SERVER_NOT_RUNNING)
 }
 
 /// Run an LSP operation; on a transient mux disconnect, refetch a fresh
@@ -843,7 +843,7 @@ mod tests {
 
     #[test]
     fn is_mux_disconnect_matches_a_client_that_died_before_the_request() {
-        let e = anyhow::anyhow!("LSP server is not running");
+        let e = anyhow::anyhow!(crate::lsp::client::SERVER_NOT_RUNNING);
         assert!(is_mux_disconnect(&e));
     }
 

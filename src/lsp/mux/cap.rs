@@ -72,9 +72,7 @@ fn language_of(lock_path: &Path) -> Option<&str> {
 
 /// The running muxes of `lock_path`'s language in its directory, without the one of `lock_path`.
 ///
-/// A held flock is what makes a mux live: the file of one that ended stays. The probe takes a free
-/// lock for an instant, as `claim_mux_lock` does, and a mux that starts in that instant tries again
-/// (`MUX_LOCK_GRACE` in [`super::process`]).
+/// A held flock is what makes a mux live: the file of one that ended stays.
 fn other_live_muxes(lock_path: &Path) -> Vec<LiveMux> {
     let entries = lock_path.parent().map(std::fs::read_dir);
     let Some(Ok(entries)) = entries else {
@@ -89,11 +87,11 @@ fn other_live_muxes(lock_path: &Path) -> Vec<LiveMux> {
         .collect()
 }
 
+/// Whether a mux holds `lock_path`. The probe takes a free lock for an instant, and SHARED, so that
+/// two muxes that look at the same moment do not take each other for a third one. A mux that starts
+/// in that instant tries again (`MUX_LOCK_GRACE` in [`super::process`]).
 fn is_held(lock_path: &Path) -> bool {
-    File::options()
-        .write(true)
-        .open(lock_path)
-        .is_ok_and(|file| file.try_lock_exclusive().is_err())
+    File::open(lock_path).is_ok_and(|file| FileExt::try_lock_shared(&file).is_err())
 }
 
 fn last_use(lock_path: &Path) -> Option<SystemTime> {
@@ -237,6 +235,18 @@ mod tests {
         assert_eq!(surplus(&locks, 1), [0usize; 0]);
         let _rust = held(dir.path(), "rust", 4, 0);
         assert_eq!(surplus(&locks, 1), [0]);
+    }
+
+    /// Two muxes look at the same moment: the probe of one is not a mux to the other.
+    #[test]
+    fn the_probe_of_another_mux_does_not_count() {
+        let dir = tempfile::tempdir().unwrap();
+        let locks = [held(dir.path(), "rust", 1, 600)];
+        let (ended, path) = held(dir.path(), "rust", 2, 0);
+        drop(ended);
+        let probe = File::open(&path).unwrap();
+        FileExt::try_lock_shared(&probe).unwrap();
+        assert_eq!(surplus(&locks, 1), [0usize; 0]);
     }
 
     #[test]

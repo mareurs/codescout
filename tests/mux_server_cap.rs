@@ -121,17 +121,20 @@ fn over_the_cap_the_longest_unused_mux_ends_by_itself() {
     set_last_use(dir.path(), 2, 900);
     set_last_use(dir.path(), 1, 300);
 
-    wait_for_end(&mut muxes[1]);
-    assert!(
-        !file(dir.path(), 2, "sock").exists(),
-        "its socket must be gone, so that its clients start a new server"
-    );
     client
-        .set_read_timeout(Some(Duration::from_secs(5)))
+        .set_read_timeout(Some(Duration::from_secs(25)))
         .unwrap();
     client
         .read_to_end(&mut Vec::new())
         .expect("the client must see the end of the connection");
+    // The mux hangs up first and then takes about 0.5 s to stop its server. A request sent in that
+    // time would get no answer.
+    assert!(muxes[1].0.try_wait().unwrap().is_none(), "it hung up late");
+    assert!(
+        !file(dir.path(), 2, "sock").exists(),
+        "its socket must be gone, so that its clients start a new server"
+    );
+    wait_for_end(&mut muxes[1]);
     // One more look at the cap: two servers are left, and the cap allows two.
     std::thread::sleep(Duration::from_secs(11));
     assert!(muxes[0].0.try_wait().unwrap().is_none(), "the cap holds 2");

@@ -436,6 +436,10 @@ fn with_python_ranges_by_file(
     symbols
 }
 
+/// The error of a request that was never sent, because the connection to the server had ended.
+/// `fs::is_mux_disconnect` retries it with a new client.
+pub(crate) const SERVER_NOT_RUNNING: &str = "LSP server is not running";
+
 /// Configuration for launching a language server.
 #[derive(Debug, Clone)]
 pub struct LspServerConfig {
@@ -1151,7 +1155,7 @@ impl LspClient {
     ) -> Result<Value> {
         if !self.alive.load(Ordering::SeqCst) {
             return Err(RecoverableError::with_hint(
-                "LSP server is not running",
+                SERVER_NOT_RUNNING,
                 "The language server exited or failed to start. Try re-activating the \
                  project or check logs for server startup errors.",
             )
@@ -1242,7 +1246,7 @@ impl LspClient {
     pub async fn notify(&self, method: &str, params: Value) -> Result<()> {
         if !self.alive.load(Ordering::SeqCst) {
             return Err(RecoverableError::with_hint(
-                "LSP server is not running",
+                SERVER_NOT_RUNNING,
                 "The language server exited or failed to start.",
             )
             .into());
