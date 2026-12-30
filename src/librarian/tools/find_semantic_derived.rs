@@ -385,7 +385,7 @@ fn interleave_by_rank(per_member: Vec<Vec<PageItem>>) -> Vec<PageItem> {
 /// with text to embed, `embedded` those of them with a marker of this store under the embedding
 /// service's model key (a service without a vector cache keys its markers by the empty key, as the
 /// derived `reindex` does). When the store holds fewer vectors than it has markers, `lost_vectors`
-/// is the difference and `embedded` is lower by it. The coverage read opens the sidecar only when it exists; with the
+/// is the difference and `embedded` is lower by it ([`lost_vectors`] has the limit). The coverage read opens the sidecar only when it exists; with the
 /// sqlite-vec store the KNN has opened, and so created, it before.
 ///
 /// The store is the factory's for the checkout's canonical root, the root the derived `reindex`
@@ -575,9 +575,14 @@ pub(super) async fn semantic_page_under(
     }
 }
 
-/// How many vectors `store` lost: its `marked` markers less the vectors it holds. The caller reads
-/// the markers BEFORE this count: a sync that runs beside the read stores a vector before its
-/// marker, so its embeds never look like a loss.
+/// How many vectors `store` lost, at least: its `marked` markers less the vectors it holds. The
+/// caller reads the markers BEFORE this count: a sync that runs beside the read stores a vector
+/// before its marker, so its embeds never look like a loss. One that drops stale vectors, or
+/// recreates the store, between the two reads does, for that one read.
+///
+/// LIMIT: the two totals are compared, not the ids, which a read does not list. A vector with no
+/// marker hides one lost vector, so a store that lost as many as it has unmarked ones (an older
+/// store of the same checkout) reads as whole until the next sync, which compares the ids.
 async fn lost_vectors(store: &dyn DerivedVectorStore, marked: u64, scope: Scope) -> Result<usize> {
     let held = store
         .count()
@@ -2161,7 +2166,8 @@ mod tests {
         assert_eq!(v["semantic_coverage"]["embedded"], total, "{v}");
         assert!(v["hints"].get("semantic_store_empty_hint").is_none(), "{v}");
 
-        // Three dead markers of an older model against one unmarked vector: two vectors are lost.
+        // Three dead markers of an older model have no vector. The unmarked vector hides one of
+        // them (the LIMIT of `lost_vectors`), so the page says "at least 2".
         let dead = ["d1", "d2", "d3"].map(|id| (id.to_string(), "hash".to_string()));
         let mut conn = vectors::open_in(&fx.root).unwrap();
         vectors::record(&mut conn, IN_MEMORY, "older-model", &dead).unwrap();

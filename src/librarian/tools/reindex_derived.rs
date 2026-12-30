@@ -2916,6 +2916,31 @@ mod tests {
         }
     }
 
+    /// A store that cannot list its ids and an embedder that is down: the line that says the sync
+    /// stopped gives the embedder's error as the cause, not the store's.
+    // mutation: `push` the error of the listing in place of the insert at 0.
+    #[tokio::test]
+    async fn a_failed_listing_is_not_taken_for_the_cause_of_a_stopped_embed() {
+        let emb = CountingEmbedder::learning(8);
+        let store = Arc::new(InMemoryDerivedStore::new());
+        store.fail_listings();
+        let fx = dim_fx_emb(store, emb.clone(), 3);
+        emb.set_failing(true);
+
+        let svc = fx.ctx.embedding.as_ref().unwrap();
+        let outcome = run_incremental(&fx.ctx, &plain(&fx.root), svc, WhenBusy::Skip).await;
+
+        let AutoDerivedSyncOutcome::Ran(r) = outcome.unwrap() else {
+            panic!("the sync did not run")
+        };
+        assert!(r.errors[0].contains("is set to fail"), "{:?}", r.errors);
+        assert!(
+            r.errors.iter().any(|e| e.contains("were not listed")),
+            "the listing is named too: {:?}",
+            r.errors
+        );
+    }
+
     // mutation: take a vector from the cache for a sign that the embedder answers.
     #[tokio::test]
     async fn a_cached_vector_does_not_hide_that_the_embedder_is_down() {

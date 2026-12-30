@@ -164,7 +164,8 @@ pub trait DerivedVectorStore: Send + Sync {
     async fn stored_ids(&self) -> anyhow::Result<Vec<String>>;
 
     /// How many vectors the store holds, 0 when it holds none (no table, no collection). A read
-    /// compares it with the store's markers, so a backend answers it without listing its ids.
+    /// compares it with the store's markers on every page, so a backend must override this listing
+    /// with a count of its own; the default is for a test's store.
     async fn count(&self) -> anyhow::Result<u64> {
         Ok(self.stored_ids().await?.len() as u64)
     }
