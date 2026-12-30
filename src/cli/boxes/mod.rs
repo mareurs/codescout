@@ -1394,6 +1394,7 @@ async fn write_run(args: &BoxArgs, cwd: &Path, session: &Session) -> Evaluated {
                 .await
                 .unwrap_or_else(|e| not_done(json, &one_line(&e)));
             out.stdout = record::commit_line_from(&out.stdout, &root, cwd, json);
+            out = write::with_project(out, args.project.as_deref(), json);
             // Exit 2 says that nothing was written: a refusal after the make of the skeleton left files.
             if out.code == 2 && !made.is_empty() {
                 out.code = 1;
@@ -2048,6 +2049,97 @@ mod tests {
         done.outcome
     }
 
+    // mutation: drop `with_project`, leave out the quoting, or read the flag before `lift_project`
+    // moved it.
+    // docs/boxes/runtime/residuals/2026-12-30-follow-up-edit-command-in-box-add-notes-omits-project-dir.md
+    #[tokio::test]
+    async fn the_next_command_of_an_add_names_the_project_the_call_was_given() {
+        let readme = "---\ntitle: K\nlifetime: ledger\nentry_kinds: [note]\nstatuses: {open: open, done: terminal}\ninitial_status: open\n---\n\nK.\n\n## Entry template\n\n<one line>\n";
+        let (_tmp, root) =
+            crate::librarian::derived::testkit::opted_in(&[("docs/boxes/k/k/readme.md", readme)]);
+        std::fs::create_dir(root.join("a b")).unwrap();
+        let above = root.parent().unwrap();
+        let name = root.file_name().unwrap().to_str().unwrap();
+        let spaced = format!("{name}/a b");
+        let fill = "edit <entry> --text body -` replaces the whole body";
+        // The directory the call is made in, the `--project` of the flag's own place, the one among the
+        // arguments of the verb, and the start of the command of the note.
+        let cases = [
+            (root.as_path(), None, None, "`codescout box ".to_string()),
+            (
+                above,
+                Some(name),
+                None,
+                format!("`codescout box --project {name} "),
+            ),
+            (
+                above,
+                None,
+                Some(name),
+                format!("`codescout box --project {name} "),
+            ),
+            (
+                above,
+                None,
+                Some(spaced.as_str()),
+                format!("`codescout box --project '{spaced}' "),
+            ),
+        ];
+        for (n, (cwd, flag, lifted, start)) in cases.into_iter().enumerate() {
+            for json in [false, true] {
+                // A title that quotes a command is no next step: it stays as it is.
+                let title = format!("Case {n} {json} of `codescout box k list`");
+                let mut rest = vec!["--title", title.as_str()];
+                if let Some(dir) = lifted {
+                    rest.extend(["--project", dir]);
+                }
+                let mut args = args_of(Some("k/k"), Some("add"), &rest, false);
+                args.project = flag.map(PathBuf::from);
+                args.json = json;
+                let (args, _) = moved(args, cwd);
+                let out = write_run(&args, cwd, &Session::none()).await.outcome;
+                assert_eq!(out.code, 0, "{out:?}");
+                let said = match json {
+                    true => parse(&out)["notes"].to_string(),
+                    false => out.stdout.clone(),
+                };
+                assert!(said.contains(&format!("{start}k/k {fill}")), "{said}");
+                assert_eq!(
+                    said.matches("--project").count(),
+                    usize::from(cwd == above),
+                    "{said}"
+                );
+            }
+        }
+    }
+
+    // mutation: rewrite a line that is no note, a command that names a project already or one for the
+    // checkout of the target branch; or read only the commands that a backtick opens.
+    #[test]
+    fn with_project_names_it_in_the_notes_and_the_refusal_and_nowhere_else() {
+        let said = |stdout: &str, project: Option<&str>, json| {
+            let out = Outcome {
+                code: 0,
+                stdout: stdout.to_string(),
+            };
+            write::with_project(out, project.map(Path::new), json).stdout
+        };
+        let answer = "key of `codescout box k`\nnote: `codescout box k edit e`, `codescout box` or `codescout box --project q k`\n";
+        assert_eq!(
+            said(answer, Some("p"), false),
+            "key of `codescout box k`\nnote: `codescout box --project p k edit e`, `codescout box --project p` or `codescout box --project q k`\n"
+        );
+        assert_eq!(said(answer, None, false), answer);
+        let refusal = "NOT DONE — in no collection: codescout box k list\nclose each (codescout box k close <entry>), then `codescout box k end`\nfinish by hand:\ncodescout box k close e\ncd /t && codescout box k close e\n# codescout box find e names the box there\n";
+        let named = "NOT DONE — in no collection: codescout box --project p k list\nclose each (codescout box --project p k close <entry>), then `codescout box --project p k end`\nfinish by hand:\ncodescout box --project p k close e\ncd /t && codescout box k close e\n# codescout box find e names the box there\n";
+        assert_eq!(said(refusal, Some("p"), false), named);
+        let object =
+            |text: &str| json!({"title": refusal, "not_done": text, "hint": text, "notes": [text]});
+        let v: Value =
+            serde_json::from_str(&said(&object(refusal).to_string(), Some("p"), true)).unwrap();
+        assert_eq!(v, object(named));
+    }
+
     /// Two collections in the group `harness/evals` work through the real verbs: `new`, `add`, the
     /// group as a target (`list`), a bare leaf (`show`) and the first segment as a box (`find`), and a
     /// move of a flat collection into a group leaves `find` on the box working.
@@ -2177,6 +2269,7 @@ mod tests {
             let mut cmd = std::process::Command::new("git");
             cmd.current_dir(dir)
                 .args(["-c", "user.email=t@t", "-c", "user.name=t"])
+                .args(["-c", "commit.gpgsign=false"])
                 .args(args);
             for var in crate::util::git_env::GIT_REDIRECTING_ENV {
                 cmd.env_remove(var);

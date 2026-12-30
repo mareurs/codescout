@@ -187,6 +187,71 @@ fn refused_with(json: bool, r: &Refusal, landed: Option<&Landed>) -> Outcome {
     Outcome { code, stdout }
 }
 
+/// `out` with `--project <dir>` in each `codescout box …` command that its notes or its refusal name,
+/// when the call was given that `project`: without it the command works in the repository of the
+/// caller's directory. The directory stays as it was typed, for the same caller. The rest of an answer
+/// is left alone, because a title there may quote a command.
+pub(super) fn with_project(mut out: Outcome, project: Option<&Path>, json: bool) -> Outcome {
+    let Some(dir) = project else { return out };
+    let dir = super::promote::quoted(&dir.to_string_lossy());
+    let named = |text: &str| -> String {
+        text.split_inclusive('\n')
+            .map(|line| line_with_project(line, &dir))
+            .collect()
+    };
+    if json {
+        if let Ok(Value::Object(mut object)) = serde_json::from_str(out.stdout.trim()) {
+            for (name, value) in object.iter_mut() {
+                let texts = match (name.as_str(), value) {
+                    ("not_done" | "hint", text) => std::slice::from_mut(text),
+                    ("notes", Value::Array(notes)) => notes.as_mut_slice(),
+                    _ => continue,
+                };
+                for text in texts {
+                    if let Some(changed) = text.as_str().map(named) {
+                        *text = json!(changed);
+                    }
+                }
+            }
+            out.stdout = format!("{}\n", Value::Object(object));
+        }
+        return out;
+    }
+    if out.stdout.starts_with("NOT DONE") {
+        out.stdout = named(&out.stdout);
+        return out;
+    }
+    out.stdout = out
+        .stdout
+        .split_inclusive('\n')
+        .map(|line| match line.starts_with("note: ") {
+            true => named(line),
+            false => line.to_string(),
+        })
+        .collect();
+    out
+}
+
+/// `line` with `--project <dir>` (`dir` is quoted) after each `codescout box` that names no project. The
+/// remedy of a spent branch stays as it is: its `cd <checkout> && …` and `# …` lines are for the
+/// checkout of the target branch.
+fn line_with_project(line: &str, dir: &str) -> String {
+    const COMMAND: &str = "codescout box";
+    if line.starts_with("cd ") || line.starts_with('#') {
+        return line.to_string();
+    }
+    let mut parts = line.split(COMMAND);
+    let mut named = parts.next().unwrap_or_default().to_string();
+    for rest in parts {
+        named.push_str(COMMAND);
+        if rest.starts_with([' ', '`']) && !rest.starts_with(" --project") {
+            named.push_str(&format!(" --project {dir}"));
+        }
+        named.push_str(rest);
+    }
+    named
+}
+
 /// The arguments of `add`, before any input is read.
 #[derive(Debug, Default, PartialEq, Eq)]
 struct AddArgs {
