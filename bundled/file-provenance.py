@@ -950,8 +950,8 @@ def _modified_since(paths: list[Path], floor: float | None) -> list[Path]:
 
 # agy (Antigravity CLI) histories. The reader lives here and not in its own module because the
 # binary embeds these scripts by name (`EMBEDDED_SCRIPTS` in src/tools/run_command/attribution.rs).
-# It is not cached: this file is outside the cache key of `history_cache`, and a full parse is
-# short (0.6 s for 617 conversations, 232 MB, on 2026-12-30).
+# It is not cached: this file is outside the cache key of `history_cache`, and a full read is
+# short (about 1.2 s for 617 conversations, 232 MB, on 2026-12-30).
 _AGY_HEADER = re.compile(r"\s*Created At: [^\n]*\n(?:Completed At: [^\n]*\n)?\s*")
 
 
@@ -972,7 +972,7 @@ def _agy_index(data: Path) -> dict[str, tuple[str, Path | None]]:
     index = {}
     for conversation, parent, uris in rows:
         try:
-            # The first folder is the directory of the conversation; a second one is an added folder.
+            # Read as: the first folder is the directory of the conversation. 2 of 616 rows had two.
             uri = urlsplit(json.loads(uris)[0])
             workspace = Path(url2pathname(uri.path)) if uri.scheme == "file" else None
         except (ValueError, TypeError, IndexError, KeyError, AttributeError):
@@ -1009,7 +1009,7 @@ def discover_agy_histories(root: Path, environ) -> tuple[
         except ValueError:
             return {}, [CoverageGap("FILE_PROVENANCE_AGY_ROOTS_JSON", "malformed agy history-root override", root)]
         directories = [Path(p) for p in values]
-    elif "FILE_PROVENANCE_ROOTS" in environ or "FILE_PROVENANCE_CODEX_ROOTS_JSON" in environ:
+    elif environ.get("FILE_PROVENANCE_ROOTS") or "FILE_PROVENANCE_CODEX_ROOTS_JSON" in environ:
         return {}, []
     else:
         directories = [Path(environ.get("HOME", str(Path.home()))) / ".gemini" / "antigravity-cli"]
@@ -1028,18 +1028,27 @@ def discover_agy_histories(root: Path, environ) -> tuple[
             logs = entry / ".system_generated" / "logs"
             # `transcript.jsonl` beside it cuts long arguments and results short.
             path = logs / "transcript_full.jsonl"
-            if path.is_file():
+            try:
+                names = os.listdir(logs)
+            except (FileNotFoundError, NotADirectoryError):
+                continue
+            except OSError:
+                gaps.append(CoverageGap(str(logs), "unreadable agy history directory", workspace))
+                continue
+            if path.name in names:
                 found[path.resolve()] = (entry.name, _agy_root_of(entry.name, index), workspace)
-            elif (logs / "transcript.jsonl").is_file():
+            elif "transcript.jsonl" in names:
                 gaps.append(CoverageGap(str(logs), "agy conversation has no full transcript", workspace))
     return found, gaps
 
 
 def _agy_call(name: object, args: object) -> tuple[str, dict] | None:
-    """One agy call as the (tool name, input) the policy knows. None: its arguments are unusable.
+    """One agy call as the (tool name, input) the policy knows. None: a write that cannot be read.
 
     A tool of another MCP server keeps its own name, which the policy does not read as a writer."""
-    if not isinstance(name, str):
+    # The agy binary holds these writers too. No recorded call shows their arguments.
+    if not isinstance(name, str) or name in (
+            "write_to_file", "replace_file_content", "multi_replace_file_content"):
         return None
     if not isinstance(args, dict):
         writes = name in ("run_command", "write_file", "edit_file", "call_mcp_tool") or name.startswith("mcp_codescout_")
@@ -1120,13 +1129,14 @@ def read_agy_history(path: Path, conversation: str, root_conversation: str | Non
             source = f"agy:{conversation}/{at + 1}/{j}"
             decoded = _agy_call(call.get("name"), call.get("args")) if isinstance(call, dict) else None
             if decoded is None:
-                gaps.append(CoverageGap(source, "unsupported agy tool arguments", workspace))
+                gaps.append(CoverageGap(source, "unsupported agy tool call", workspace))
                 continue
             name, inp = decoded
             result = records[at + 1 + j] if at + 1 + j < len(records) else {}
             if result.get("type") != "GENERIC" or not isinstance(step, int) or result.get("step_index") != step + 1 + j:
                 result = {}
-            atomic = name not in _NON_ATOMIC_NAMES
+            # An INVALID shell call never ran, so it cannot have written before it failed.
+            atomic = name not in _NON_ATOMIC_NAMES or result.get("status") == "INVALID"
             refused = _agy_refused(name, result)
             outcome = ("no-write-refused" if atomic else "partial-error") if refused else (
                 "possible-write" if result else "missing-result")

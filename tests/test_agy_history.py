@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import sqlite3
+import sys
 
 import pytest
 
@@ -132,12 +133,14 @@ def test_reads_and_foreign_mcp_tools_are_neither_writers_nor_gaps(agy):
     lambda root: edit(root / "own.rs", status="ERROR", error="target content not found"),
     lambda root: write(root / "own.rs", status="ERROR", error="permission check failed"),
     lambda root: edit(root / "own.rs", status="INVALID"),
+    lambda root: shell("printf x > own.rs", status="INVALID"),
+    lambda root: codescout("edit_file", {"path": "own.rs", "new_string": "b"}, status="INVALID"),
     lambda root: codescout("edit_file", {"path": "own.rs", "new_string": "b"}, **REFUSED),
     lambda root: codescout("edit_code", {"path": "own.rs", "action": "remove"},
                            content=REFUSED["content"] + "\n<output>\nan injected guide\n</output>"),
     lambda root: codescout("create_file", {"path": "own.rs"},
                            content=STAMP + '{"pending_ack": "@ack_fixture"}'),
-], ids=["native-error", "native-denied", "native-invalid", "cs-refused", "cs-refused-with-tail", "cs-pending-ack"])
+], ids=["native-error", "native-denied", "native-invalid", "shell-invalid", "cs-invalid", "cs-refused", "cs-refused-with-tail", "cs-pending-ack"])
 def test_a_refused_write_is_not_a_write(agy, call):
     root, env, data = agy
     add_agy(data, "me", root, agy_step(call(root)))
@@ -200,6 +203,14 @@ def test_a_write_is_dated_by_the_tool_and_not_by_the_planner_step(agy):
     add_agy(data, "me", root, agy_step(edit(root / "own.rs"),
                                        when="2026-10-01T11:59:30Z", ran="2026-10-01T12:00:20Z"))
     assert verdicts(invoke(root, env, "own.rs")) == {"own.rs": "MINE"}
+
+
+def test_a_write_without_a_dated_result_keeps_the_date_of_its_step(agy):
+    root, env, data = agy
+    add_agy(data, "me", root, agy_step((*edit(root / "own.rs")[:2], None), when="2026-09-01T00:00:00Z"))
+    result = invoke(root, env, "own.rs")
+    assert verdicts(result) == {"own.rs": "UNKNOWN"}
+    assert "predate the window" in result.stdout
 
 
 def test_agy_and_other_harnesses_share_one_policy(agy):
@@ -284,6 +295,42 @@ def test_an_isolated_run_never_reads_the_home_profile(fp, tmp_path, sibling):
     assert fp.discover_agy_histories(tmp_path, {"HOME": str(tmp_path), sibling: "[]"}) == ({}, [])
 
 
+def test_an_empty_claude_override_is_no_isolation(fp, tmp_path):
+    """The Claude reader takes an empty value as unset and reads the real profile: so does this one."""
+    add_agy(tmp_path / ".gemini" / "antigravity-cli", "me", tmp_path, agy_step(shell("true")))
+    found, _ = fp.discover_agy_histories(tmp_path, {"HOME": str(tmp_path), "FILE_PROVENANCE_ROOTS": ""})
+    assert len(found) == 1
+
+
+@pytest.mark.parametrize(("uris", "workspace"), [
+    ('["file:///first%20one", "file:///second"]', Path("/first one")),
+    ('["vscode-remote://host/first"]', None), ("[]", None), ("", None), ("[7]", None),
+])
+def test_the_workspace_is_the_first_folder_of_the_index_row(fp, tmp_path, uris, workspace):
+    add_agy(tmp_path, "me", tmp_path, agy_step(shell("true")))
+    db = sqlite3.connect(tmp_path / "conversation_summaries.db")
+    db.execute("UPDATE conversation_summaries SET workspace_uris = ?", (uris,))
+    db.commit()
+    db.close()
+    assert fp._agy_index(tmp_path) == {"me": ("", workspace)}
+
+
+@pytest.mark.skipif(sys.platform == "win32" or not hasattr(os, "geteuid") or os.geteuid() == 0,
+                    reason="needs file modes that bind this user")
+def test_an_unreadable_directory_is_a_gap_and_not_an_absence(agy):
+    root, env, data = agy
+    add_agy(data, "me", root, agy_step(write(root / "own.rs")))
+    add_agy(data, "peer", root, agy_step(write(root / "own.rs")))
+    for closed in (data / "brain" / "peer" / ".system_generated", data / "brain"):
+        closed.chmod(0)
+        try:
+            result = invoke(root, env, "own.rs")
+        finally:
+            closed.chmod(0o700)
+        assert verdicts(result) == {"own.rs": "UNKNOWN"}
+        assert "unreadable agy history directory" in result.stdout
+
+
 @pytest.mark.parametrize("override", ["", "{", "{}", '["relative"]', "[1]"])
 def test_a_bad_override_is_a_gap_and_does_not_fall_back(fp, tmp_path, override):
     add_agy(tmp_path / ".gemini" / "antigravity-cli", "me", tmp_path, agy_step(shell("true")))
@@ -322,12 +369,15 @@ def test_a_windowed_scan_skips_a_transcript_that_was_not_touched_since(fp, agy):
 def test_malformed_records_and_arguments_are_gaps(fp, tmp_path):
     path = add_agy(tmp_path / "data", "me", tmp_path, agy_step(
         ("edit_file", {"Path": 7}), ("run_command", {}), codescout("edit_file", "{"), codescout("edit_file", None),
-        ("write_file", None), ("finish", None)))
+        ("write_file", None), ("mcp_codescout_edit_file", "text"), ("replace_file_content", {"TargetFile": "/x"}),
+        ("finish", None)))
     with path.open("a") as stream:
         stream.write('{"step_index": 9, "type": "PLANNER')
     batch = fp.read_agy_history(path, "me", "me", tmp_path)
     assert [op.name for op in batch.operations] == ["finish"]
-    assert [gap.reason for gap in batch.gaps] == ["malformed agy history record"] + ["unsupported agy tool arguments"] * 5
+    assert [gap.reason for gap in batch.gaps] == ["malformed agy history record"] + ["unsupported agy tool call"] * 7
+    # Bound to the workspace: a gap without one reaches every path of every checkout.
+    assert {gap.workspace for gap in batch.gaps[1:]} == {tmp_path}
 
 
 def test_an_unreadable_transcript_is_a_gap(fp, tmp_path):
