@@ -1394,6 +1394,10 @@ async fn write_run(args: &BoxArgs, cwd: &Path, session: &Session) -> Evaluated {
                 .await
                 .unwrap_or_else(|e| not_done(json, &one_line(&e)));
             out.stdout = record::commit_line_from(&out.stdout, &root, cwd, json);
+            // Exit 2 says that nothing was written: a refusal after the make of the skeleton left files.
+            if out.code == 2 && !made.is_empty() {
+                out.code = 1;
+            }
             (out, Some(root))
         }
         Err(e) => (not_shown(json, &one_line(&e)), None),
@@ -1511,12 +1515,10 @@ async fn write(
         };
         *made = step.lines;
         if let Some(why) = step.ledger_refused {
-            let mut out = not_done(json, &format!("{}: {why}", skeleton::LEDGER_NOT_MADE));
-            // Exit 2 says that nothing was written: a make that failed half way names its files.
-            if !made.is_empty() {
-                out.code = 1;
-            }
-            return Ok(out);
+            return Ok(not_done(
+                json,
+                &format!("{}: {why}", skeleton::LEDGER_NOT_MADE),
+            ));
         }
     }
     let mut input = std::io::Read::chain(std::io::Cursor::new(read), input);
@@ -1695,8 +1697,8 @@ pub async fn run(args: BoxArgs) -> Result<()> {
             let out = not_shown(
                 true,
                 &format!(
-                    "no boxes in this repository; the first {}, or codescout box new, makes the root ledger",
-                    skeleton::add_command(root)
+                    "no boxes in this repository; the first write makes the root ledger: {}",
+                    skeleton::first_write(root)
                 ),
             );
             let mut stdout = std::io::stdout();
@@ -1716,7 +1718,7 @@ pub async fn run(args: BoxArgs) -> Result<()> {
     // The first box call of a session takes its `changes` baseline here, before the call acts, so
     // what the call writes shows in the next `changes`. Read-only `--json` calls skip baseline
     // writes, batched-box sweeps, and dead-scratch promotion so they never mutate git or disk state. A
-    // repository with no box has nothing to compare, and a call there leaves no file of its own.
+    // repository with no box has nothing to compare, and a bare call there leaves no file.
     if !read_only_json {
         if let Some(root) = resolved_root.as_deref().filter(|r| has_boxes(r)) {
             changes::ensure_baseline(&args, root, &session);

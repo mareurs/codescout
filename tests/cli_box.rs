@@ -13515,11 +13515,15 @@ fn a_refused_first_write_leaves_nothing_behind() {
     let new = ["new", "adr", "knowledge/adr", "--title", "ADR"];
     let no_kind = ["add", "--title", "T"];
     let no_template = ["new", "nope", "knowledge/adr", "--title", "ADR"];
+    let anchored = [
+        "add", "--title", "T", "--kind", "decision", "--anchor", "nope.rs",
+    ];
     for (opted, args, why) in [
         (false, &FIRST_ADD[..], "has not opted in"),
         (false, &new, "has not opted in"),
         (true, &no_kind, "no entry kind was given"),
         (true, &["add"], "no entry was given"),
+        (true, &anchored, "the file does not exist"),
         (true, &no_template, "no template named"),
     ] {
         let fx = fresh_repository(opted);
@@ -13537,6 +13541,29 @@ fn a_refused_first_write_leaves_nothing_behind() {
             "",
             "{args:?}"
         );
+    }
+}
+
+// The core card: exit 2 says that nothing was written. What only a live ledger can judge is refused
+// after the make, so that call exits 1 and names the files.
+// mutation: keep exit 2 in `write_run` for a refusal with `made` lines.
+#[test]
+fn a_first_add_refused_after_the_make_exits_1_and_names_what_it_made() {
+    for json in [false, true] {
+        let fx = fresh_repository(true);
+        let mut args = [&FIRST_ADD[..], &["--rel", "supports=nope"]].concat();
+        if json {
+            args.push("--json");
+        }
+        let out = boxed(&fx, &args);
+        let shown = text(&out.stdout);
+        assert_eq!(out.status.code(), Some(1), "{shown}{}", text(&out.stderr));
+        assert!(shown.contains("broken_relation_target"), "{shown}");
+        assert!(shown.contains(SKELETON_MADE), "{shown}");
+        assert!(root_entries(&fx.root).is_empty(), "{shown}");
+        // The same call against the ledger that is there now writes nothing: exit 2.
+        let again = boxed(&fx, &args);
+        assert_eq!(again.status.code(), Some(2), "{}", text(&again.stdout));
     }
 }
 
@@ -13558,6 +13585,10 @@ fn a_first_write_in_a_linked_worktree_makes_no_skeleton_and_names_the_main_check
     // The view of the worktree names the call that works, not the one that is refused here.
     let view = text(&boxed_at(&fx, &wt, None, &[]).stdout);
     assert!(view.contains(&remedy), "{view}");
+    assert!(
+        !view.contains("box new"),
+        "a `new` here makes no ledger: {view}"
+    );
 
     // A box of the branch is made in the worktree, and the skeleton is left to the main checkout.
     let args = ["new", "adr", "knowledge/adr", "--title", "ADR"];
@@ -13612,6 +13643,13 @@ fn a_linked_worktree_that_has_the_skeleton_adds_when_the_main_checkout_lacks_it_
     assert_eq!(out.status.code(), Some(0), "{shown}{}", text(&out.stderr));
     assert!(skeleton_lines(&shown).is_empty(), "{shown}");
     assert_eq!(root_entries(&wt).len(), 1);
+    // A write in the worktree makes no index, so its view does not say that one will.
+    std::fs::remove_file(wt.join(".codescout/harness.md")).unwrap();
+    let view = text(&boxed_at(&fx, &wt, None, &[]).stdout);
+    assert!(
+        view.contains("The root index .codescout/harness.md is missing.\n"),
+        "{view}"
+    );
 }
 
 // mutation: go on to `root::refusal` when the make failed; the reason is then "make it with: codescout

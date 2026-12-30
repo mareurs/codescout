@@ -1755,8 +1755,10 @@ fn root_head(f: &RootFacts, root: &Path) -> String {
             }
         }
         None => {
-            // With no root ledger, its line below names the write that makes both.
-            let made_by = if matches!(f.runtime, Runtime::Missing) {
+            // With no root ledger, its line below names the write that makes both. A write in a linked
+            // worktree makes no index.
+            let named_below = matches!(f.runtime, Runtime::Missing);
+            let made_by = if named_below || crate::util::path_security::is_linked_worktree(root) {
                 "."
             } else {
                 "; the next codescout box add or codescout box new makes it."
@@ -1788,8 +1790,8 @@ fn root_head(f: &RootFacts, root: &Path) -> String {
         Runtime::Missing => {
             let _ = writeln!(
                 head_text,
-                "{ROOT_LEDGER_NAME}: none; the first write makes the root ledger: {}, or codescout box new <template> <box>/<collection> --title \"<title>\"",
-                super::skeleton::add_command(root)
+                "{ROOT_LEDGER_NAME}: none; the first write makes the root ledger: {}",
+                super::skeleton::first_write(root)
             );
         }
         Runtime::Broken(why) => {

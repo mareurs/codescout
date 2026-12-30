@@ -1141,8 +1141,7 @@ fn parse(
 /// Why an `add` of `args` and `stdin` would be refused by a root ledger with the schema `schema`, asked
 /// before the ledger exists ([`super::skeleton::before_first_add`]): the input is read as [`add`] reads
 /// it, and the entry is rendered as the lifecycle writer renders it, with no file written. It is never
-/// stricter than the add. A `memory` and a `proposed` entry are left to the add, which completes them
-/// first, and so is what only a live box can judge (`--rel`, `distinct_from`, `--anchor`).
+/// stricter than the add. What only a live box can judge (`--rel`, `distinct_from`) is left to the add.
 pub(super) fn first_add_refusal(
     root: &Path,
     args: &[String],
@@ -1150,19 +1149,23 @@ pub(super) fn first_add_refusal(
     stdin: &mut dyn Read,
 ) -> Option<Refusal> {
     use crate::librarian::lifecycle::write::{new_entry_with_stem, NewEntry};
-    let entry = match parse(root, args, &schema.fields, stdin, &mut Vec::new()) {
+    let mut entry = match parse(root, args, &schema.fields, stdin, &mut Vec::new()) {
         Ok(entry) => entry,
         Err(refused) => return Some(refused),
     };
+    // The add teaches the ledger the kind `memory` and completes the entry, so both are done here too.
+    let mut schema = schema.clone();
+    if entry.kind.as_deref() == Some("memory") {
+        schema = memory_setup(&schema, None).map_or(schema, |m| m.next);
+        defer_memory(&schema, &mut entry);
+    }
+    let schema = &schema;
     let kinds = schema.entry_kinds.join(", ");
     let Some(kind) = entry.kind.as_deref().or_else(|| schema.default_kind()) else {
         return Some(Refusal::new(format!(
             "no entry kind was given; name one with `--kind`; the root ledger takes: {kinds}"
         )));
     };
-    if kind == "memory" || entry.status.as_deref() == Some("proposed") {
-        return None;
-    }
     if !schema.entry_kinds.iter().any(|k| k == kind) {
         return Some(Refusal::new(format!(
             "`{kind}` is no entry kind of the root ledger; it takes: {kinds}"
@@ -1181,7 +1184,23 @@ pub(super) fn first_add_refusal(
             .and_then(|v| v.as_str().map(str::to_string))
     };
     let (valid, revisit_when, stem) = (own("valid"), own("revisit_when"), own("fixed_stem"));
-    let revisit_by = own("revisit_by").and_then(|d| d.parse().ok());
+    let revisit_by = match fields.remove("revisit_by") {
+        None | Some(Value::Null) => None,
+        Some(v) => match v.as_str().and_then(|d| d.parse().ok()) {
+            Some(date) => Some(date),
+            None => {
+                return Some(Refusal::new(
+                    "revisit_by is not a YYYY-MM-DD date; pass a date such as 2026-12-01",
+                ))
+            }
+        },
+    };
+    // As the add does it: a proposal with no date waits for its ruling.
+    let proposal = entry.status.as_deref() == Some("proposed")
+        && schema.statuses.get("proposed")
+            == Some(&crate::librarian::lifecycle::schema::StatusClass::Deferred);
+    let revisit_when = revisit_when
+        .or_else(|| (proposal && revisit_by.is_none()).then(|| "ruling on proposal".to_string()));
     let input = NewEntry {
         entry_kind: kind,
         title: &entry.title,
@@ -1198,12 +1217,26 @@ pub(super) fn first_add_refusal(
     };
     let today = chrono::Utc::now().date_naive();
     let dir = super::new::ROOT_LEDGER;
-    let problems = new_entry_with_stem(schema, dir, None, &input, today, "-", stem).err()?;
-    let problems: Vec<String> = problems.iter().map(ToString::to_string).collect();
-    Some(Refusal::new(format!(
-        "the entry cannot be created: {}",
-        problems.join("; ")
-    )))
+    if let Err(problems) = new_entry_with_stem(schema, dir, None, &input, today, "-", stem) {
+        let problems: Vec<String> = problems.iter().map(ToString::to_string).collect();
+        return Some(Refusal::new(format!(
+            "the entry cannot be created: {}",
+            problems.join("; ")
+        )));
+    }
+    if entry.anchors.is_empty() {
+        return None;
+    }
+    let anchored = schema.anchored();
+    if !anchored.contains(&kind) {
+        return Some(Refusal::new(format!(
+            "`--anchor` is only for a kind the root ledger anchors ({}), and this entry is of kind `{kind}`",
+            anchored.join(", ")
+        )));
+    }
+    crate::librarian::lifecycle::anchor::prepare_with_notes(root, &entry.anchors)
+        .err()
+        .map(|e| Refusal::new(e.to_string()))
 }
 
 /// The refusal of a write on a box that cannot be found: a key that is no key, a key no folder holds
@@ -1582,27 +1615,32 @@ async fn set_up_memory(
             undo: m.undo,
         });
     }
-    if entry.status.is_none() {
-        let deferred = schema
-            .statuses
-            .iter()
-            .find(|(_, c)| **c == crate::librarian::lifecycle::schema::StatusClass::Deferred)
-            .map(|(name, _)| name.clone());
-        if let Some(name) = deferred {
-            let due =
-                chrono::Local::now().date_naive() + chrono::Duration::days(MEMORY_REVISIT_DAYS);
-            let mut fields = match entry.fields.take() {
-                Some(Value::Object(m)) => m,
-                _ => Map::new(),
-            };
-            fields
-                .entry("revisit_by")
-                .or_insert_with(|| json!(due.to_string()));
-            entry.fields = Some(Value::Object(fields));
-            entry.status = Some(name);
-        }
-    }
+    defer_memory(schema, entry);
     Ok(setup)
+}
+
+/// The first status and the `revisit_by` of a memory given no `--status` ([`set_up_memory`]).
+fn defer_memory(schema: &CollectionSchema, entry: &mut AddEntry) {
+    if entry.status.is_some() {
+        return;
+    }
+    let deferred = schema
+        .statuses
+        .iter()
+        .find(|(_, c)| **c == crate::librarian::lifecycle::schema::StatusClass::Deferred)
+        .map(|(name, _)| name.clone());
+    if let Some(name) = deferred {
+        let due = chrono::Local::now().date_naive() + chrono::Duration::days(MEMORY_REVISIT_DAYS);
+        let mut fields = match entry.fields.take() {
+            Some(Value::Object(m)) => m,
+            _ => Map::new(),
+        };
+        fields
+            .entry("revisit_by")
+            .or_insert_with(|| json!(due.to_string()));
+        entry.fields = Some(Value::Object(fields));
+        entry.status = Some(name);
+    }
 }
 
 /// Convert a path from a document write reply into a checkout-relative path.

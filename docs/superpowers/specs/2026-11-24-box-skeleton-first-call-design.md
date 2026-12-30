@@ -14,7 +14,7 @@ Bug: `docs/boxes/quality/bugs/2026-11-24-release-gap-a-repository-that-adopts-bo
 
 Decided by the operator on 2026-12-30 (Option B). Reason: `docs/boxes/quality/frictions/2026-12-29-a-bare-codescout-box-call-writes-files-into-a-repository.md`. Agents that were told to change nothing ran a bare `codescout box` to look for notes, and the call wrote files into the repository.
 
-**A read makes nothing.** A bare `codescout box`, as text or with `--json`, writes no `.codescout/harness.md`, no `docs/boxes/` and no line of `.gitignore`. The text view names what is missing and the command that makes it. In a repository with neither `docs/boxes/` nor `.codescout/`, `--json` keeps its `not_shown` object and exit 2, a contract of its readers (`tests/oss_boundary_contracts.rs`), and its reason names the same commands. The `changes` baseline is taken only where `docs/boxes/` exists, so a call in a fresh repository leaves no file at all.
+**A read makes nothing.** A bare `codescout box`, as text or with `--json`, writes no `.codescout/harness.md`, no `docs/boxes/` and no line of `.gitignore`. The text view names what is missing and the command that makes it. In a repository with neither `docs/boxes/` nor `.codescout/`, `--json` keeps its `not_shown` object and exit 2, a contract of its readers (`tests/oss_boundary_contracts.rs`), and its reason names the same commands. The `changes` baseline is taken only where `docs/boxes/` exists, so a bare call in a fresh repository leaves no file at all.
 
 **The first write makes what is missing, in the same call.** Two calls count: a key-less `codescout box add`, and `codescout box new`.
 
@@ -27,11 +27,11 @@ Decided by the operator on 2026-12-30 (Option B). Reason: `docs/boxes/quality/fr
 2. A checkout that has not opted in to the derived index is refused, with the line to commit.
 3. The entry is read and rendered against the schema that the ledger will have (`first_add_refusal`). The root ledger has no default kind, so an `add` with no `--kind` is refused here.
 
-What only a live ledger can judge (`--rel`, `distinct_from`, `--anchor`) is refused after the make. The answer then holds the refusal and the `skeleton:` lines with their commit commands.
+What only a live ledger can judge (`--rel`, `distinct_from`) is refused after the make. That call exits 1 ("failed after write"), and its answer holds the refusal and the `skeleton:` lines with their commit commands.
 
 The ledger is made before the index, and the index only beside a ledger that is there. A make that fails gives `NOT DONE — the root ledger was not made: <reason>` and leaves no index. When it wrote the box readme first, the exit code is 1 and the lines name that file.
 
-**A linked worktree.** `box new` works there, for a box of the branch. It makes no skeleton. One line names `codescout box --project <main> new runtime --title Runtime` when neither checkout has the ledger; there is no line for a missing index, which the next write in the main checkout makes.
+**A linked worktree.** `box new` works there, for a box of the branch. It makes no skeleton. One line names `codescout box --project <main> new runtime --title Runtime` when neither checkout has the ledger; there is no line for a missing index, which the next write in the main checkout makes. The root view there names only commands that work there.
 
 **`.gitignore`.** The step adds one line, `.hidden/`, when git does not ignore that folder: `make_box` adds it with every first collection, and the lines say so. It never adds a line that un-ignores a made path; it prints that line, or `git add -f`.
 

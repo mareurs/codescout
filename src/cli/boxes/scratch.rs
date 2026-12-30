@@ -693,7 +693,7 @@ fn no_target_text(root: &Path, kind: &str, promote: &str) -> Option<String> {
     found.is_none().then(|| {
         if role.contains('/') {
             // The one address of [`PROMOTE_TARGETS`] is the root ledger.
-            format!("no target for {kind} here: {role} is missing; make it with: codescout box new {ROOT_LEDGER_NAME} --title Runtime (the first codescout box add makes it too), or {promote} --to <box>/<collection>")
+            format!("no target for {kind} here: {role} is missing; make it with: codescout box new {ROOT_LEDGER_NAME} --title Runtime, or {promote} --to <box>/<collection>")
         } else {
             format!(
                 "no target for {kind} here: {promote} --to <box>/<collection>, or set [roles] {role} = \"<box>/<collection>\" in .codescout/box/roles.toml"
@@ -10087,7 +10087,7 @@ mod promote_dead_tests {
             p.promote(None, &dead, &Recorder::none()).await,
             [
                 "scratch: gone-1: promoted 0, left open 1 (no target for kind question)",
-                "scratch: no target for question here: runtime/runtime is missing; make it with: codescout box new runtime --title Runtime (the first codescout box add makes it too), or codescout box scratch --session <id> promote <entry> --to <box>/<collection>",
+                "scratch: no target for question here: runtime/runtime is missing; make it with: codescout box new runtime --title Runtime, or codescout box scratch --session <id> promote <entry> --to <box>/<collection>",
             ]
         );
     }

@@ -135,13 +135,23 @@ pub(super) fn makes_the_ledger(args: &BoxArgs, root: &Path) -> bool {
 
 /// The command that files the first entry of a repository with no root ledger, and makes the ledger.
 /// In a linked worktree the first `add` makes nothing, so the command is for the main checkout.
-pub(super) fn add_command(root: &Path) -> String {
+fn add_command(root: &Path) -> String {
     let project = is_linked_worktree(root)
         .then(|| worktree_main_root(root))
         .flatten()
         .map(|main| format!(" --project {}", quoted_root(&main)))
         .unwrap_or_default();
     format!("codescout box{project} add --kind note --title \"<title>\" --text body -")
+}
+
+/// The writes that make the root ledger, as the views name them: in a linked worktree a `box new`
+/// makes no ledger, so only the `add` for the main checkout is one.
+pub(super) fn first_write(root: &Path) -> String {
+    let add = add_command(root);
+    if is_linked_worktree(root) {
+        return add;
+    }
+    format!("{add}, or codescout box new <template> <box>/<collection> --title \"<title>\"")
 }
 
 /// The refusal of a first `add` in a checkout where the step may not write, before anything is read
@@ -958,6 +968,50 @@ mod tests {
             ),
             (&["-"], "{\"title\":", "stdin"),
             (
+                &["--title", "T", "--kind", "note", "--status", "proposed"],
+                "",
+                "status \"proposed\" is not declared",
+            ),
+            (
+                &["--title", "T", "--kind", "memory", "--status", "nope"],
+                "",
+                "status \"nope\" is not declared",
+            ),
+            (
+                &[
+                    "--title",
+                    "T",
+                    "--kind",
+                    "note",
+                    "--status",
+                    "blocked",
+                    "--revisit-by",
+                    "soon",
+                ],
+                "",
+                "not a YYYY-MM-DD date",
+            ),
+            (
+                &["-"],
+                "{\"title\":\"T\",\"kind\":\"note\",\"status\":\"blocked\",\"revisit_by\":12}",
+                "not a YYYY-MM-DD date",
+            ),
+            (
+                &["--title", "T", "--kind", "note", "--anchor", ".gitignore"],
+                "",
+                "of kind `note`",
+            ),
+            (
+                &["--title", "T", "--kind", "decision", "--anchor", "nope.rs"],
+                "",
+                "the file does not exist",
+            ),
+            (
+                &["--title", "T", "--kind", "memory", "--anchor", "nope.rs"],
+                "",
+                "the file does not exist",
+            ),
+            (
                 &["-"],
                 "{\"title\":\"T\",\"kind\":\"note\",\"fields\":{\"foo\":\"x\"}}",
                 "field \"foo\"",
@@ -993,6 +1047,8 @@ mod tests {
             r#"{"title":"T","kind":"residual","status":"blocked","fields":{"revisit_by":"2099-01-01"}}"#,
             r#"{"title":"T","kind":"residual","status":"blocked","revisit_when":"the release"}"#,
             r#"{"title":"T","kind":"decision","status":"done"}"#,
+            r#"{"title":"T","kind":"memory","status":"kept","revisit_by":"2099-01-01"}"#,
+            r#"{"title":"T","kind":"memory","body":"b","revisit_by":"2099-01-01"}"#,
         ] {
             let words = [json.to_string()];
             let refused = super::super::write::first_add_refusal(
