@@ -1,12 +1,13 @@
 ---
 kind: entry
-status: inbox
+status: fixing
 title: 'doc find: a filter object with two fields is refused, though the text says "MongoDB-style" and MongoDB reads it as "and"'
 created: 2026-12-30
 entry_kind: friction
 friction_kind: other
 log:
 - '2026-12-30 inbox created codescout:82e667fc-d86d-4a9f-a136-54b9d8fa74e9'
+- '2026-12-30 inbox -> fixing codescout:82e667fc-d86d-4a9f-a136-54b9d8fa74e9'
 session: 82e667fc-d86d-4a9f-a136-54b9d8fa74e9
 severity: low
 status_since: 2026-12-30
@@ -21,6 +22,10 @@ codescout call doc '{"action":"find","kind":"bug","limit":1,"filter":{"status":{
 ```
 
 The same query with `{"and":[{...},{...}]}` works.
+
+**Worse case, found on 2026-12-31:** `and`, `or` or `not` beside a field dropped the field in silence. `{"and":[{"kind":{"eq":"bug"}}],"status":{"eq":"fixed"}}` gave 380 `fixed` of 500 rows, with `wontfix` and `mitigated` among the rest; the wrapped form gives 500 of 500.
+
+**Fix:** `de0cd850f` on the branch `filter-implicit-and` (worktree of the same name), not merged yet: the merge waits for the word of the operator.
 
 **Why agents write it:** the text of `filter` says "MongoDB-style filter without `$`". In MongoDB, several fields in one object mean "and". The text does not say that this part is missing, so the name promises more than the filter does.
 
