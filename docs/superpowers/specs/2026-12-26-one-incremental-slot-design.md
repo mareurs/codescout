@@ -1,7 +1,7 @@
 ---
 anchors:
 - scripts/slot-pool.sh#lease_gate_target sha256:a8a34288baaa77d7e7e835a3eeb08114a55019cfa26ad4122701b546ba21246f
-- scripts/slot-pool.sh#slot_drop_incremental sha256:87bf2f98f41d1a39334718b8b4906d372a826b61470c2ee94812f29599ef556d
+- scripts/slot-pool.sh#slot_drop_incremental sha256:af08be99c1cbf350761eccce9983891e6219ff5d64384a25326ad02e125f23bf
 - scripts/slot-pool.sh#disk_budget_admit sha256:9a57cf4f1fcd06571e1de362a7b734532a609d975d597536ec2623f360b84b65
 ---
 

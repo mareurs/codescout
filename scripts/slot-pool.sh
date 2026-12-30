@@ -24,7 +24,7 @@
 #
 # A fourth bound is the same cause for the workspace crates themselves: `slot_evict_foreign_members`
 # stamps the slot with the checkout that last leased it and, when the lessee changes, removes
-# the fingerprints of every workspace crate (and its build-script units), because cargo
+# every compiled unit that is not proven to be a registry or git dependency's, because cargo
 # trusts a fingerprint by mtime and a checkout older than the slot's last build is handed
 # the other checkout's compiled crate (bug 2026-10-16, E0432 on a module the source declares).
 #
@@ -622,6 +622,40 @@ ram_pool_make_room() {
     return 1
 }
 
+# slot_is_profile <dir> — true for a directory that has a mark of a cargo profile. The lock file is in both layouts
+# that slot_evict_foreign_members knows.
+slot_is_profile() {
+    [ -d "$1" ] && [ ! -L "$1" ] || return 1
+    [ -d "$1/.fingerprint" ] || [ -e "$1/.cargo-lock" ]
+}
+
+# slot_profiles <tree> — print each profile directory of <tree>: `<profile>` and `<triple>/<profile>`. `debug` and
+# `release` at the top need no mark, for a layout that has neither; one level down the name may be anybody's.
+slot_profiles() {
+    local d e
+    for d in "$1"/*/; do
+        d="${d%/}"
+        [ ! -L "$d" ] || continue
+        if [ "${d##*/}" = debug ] || [ "${d##*/}" = release ] || slot_is_profile "$d"; then printf '%s\n' "$d"; continue; fi
+        for e in "$d"/*/; do ! slot_is_profile "${e%/}" || printf '%s\n' "${e%/}"; done
+    done
+}
+
+# slot_dep_shared <dep-info file> <cargo-home> — whose unit a dep-info file describes, by its FIRST source: 0 for a
+# registry or git dependency (under <cargo-home>), 1 for any other crate, 2 when the file names no source.
+slot_dep_shared() {
+    local line="" src
+    { IFS= read -r line < "$1"; } 2>/dev/null || [ -n "$line" ] || return 2
+    case "$line" in *".d: "*) ;; *) return 2 ;; esac
+    # The test below is a prefix test, so the first source decides: no need to cut it.
+    src="${line#*.d: }"
+    [ -n "$src" ] || return 2
+    # An empty <cargo-home> would make the pattern `/*`, which matches every path.
+    [ -n "$2" ] || return 1
+    case "$src" in "$2"/*) return 0 ;; esac
+    return 1
+}
+
 # slot_evict_foreign_build_scripts <who> <tree> <checkout> <cargo-home>
 # Call it holding a lease. Removes each compiled build script in <tree> whose recorded
 # CARGO_MANIFEST_DIR is neither inside <checkout> nor inside <cargo-home>, so cargo
@@ -648,27 +682,34 @@ ram_pool_make_room() {
 # SCOPE. It catches the `env!` form only, which is the one cross-checkout hazard observed.
 # A script that bakes a path some other way records nothing here, and stays shared.
 slot_evict_foreign_build_scripts() {
-    local who="$1" tree="$2" checkout="$3" cargo_home="$4" dep line manifest
-    # The whole directory holding the dep-info is removed, so `-path` confines the search to
-    # a directory cargo named build/<pkg>-<hash>; the same file name under deps/ would
-    # otherwise take deps/ with it. Depth 5 reaches a `--target <triple>` layout.
-    while IFS= read -r dep; do
-        line="$(grep -m1 '^# env-dep:CARGO_MANIFEST_DIR=' "$dep" 2>/dev/null)" || continue
-        manifest="${line#*CARGO_MANIFEST_DIR=}"
+    local who="$1" tree="$2" checkout="$3" cargo_home="$4" prof dep line manifest unit
+    local -a deps=()
+    # The file is named after the script's source: build_script_main for build/main.rs. The whole unit goes, so both
+    # globs name a directory that holds one unit: `build/<pkg>-<hash>/`, and `build/<pkg>/<hash>/out/` since cargo 1.101.
+    while IFS= read -r prof; do
+        for dep in "$prof"/build/*/build_script_*.d "$prof"/build/*/*/out/build_script_*.d; do
+            [ ! -r "$dep" ] || deps+=("$dep")
+        done
+    done < <(slot_profiles "$tree")
+    [ "${#deps[@]}" -gt 0 ] || return 0
+    while IFS= read -r line; do
+        dep="${line%%:# env-dep:*}"
+        manifest="${line#*:# env-dep:CARGO_MANIFEST_DIR=}"
         case "$manifest/" in "$checkout"/*) continue ;; esac
         # An empty <cargo-home> would make the pattern `/*`, which matches every path.
         if [ -n "$cargo_home" ]; then
             case "$manifest/" in "$cargo_home"/*) continue ;; esac
         fi
-        echo "$who: evicting ${dep%/*}: its build script was compiled for $manifest, not for $checkout" >&2
-        rm -rf -- "${dep%/*}"
-        done < <(find "$tree" -maxdepth 5 -path '*/build/*' -name 'build_script_build-*.d' 2>/dev/null)
+        unit="${dep%/*}"; unit="${unit%/out}"
+        echo "$who: evicting $unit: its build script was compiled for $manifest, not for $checkout" >&2
+        rm -rf -- "$unit"
+    done < <(printf '%s\0' "${deps[@]}" | xargs -0 grep -H -m1 '^# env-dep:CARGO_MANIFEST_DIR=' -- 2>/dev/null)
 }
 
 # slot_evict_foreign_members <who> <tree> <checkout> <cargo-home>
 # Call it holding a lease. When <tree> was last leased for a different checkout than
-# <checkout> (or for none on record), removes the cargo fingerprint of every compiled unit
-# of a WORKSPACE crate, so cargo compiles the lessee's own crates again, then records
+# <checkout> (or for none on record), removes every compiled unit of a WORKSPACE crate from
+# what cargo trusts, so cargo compiles the lessee's own crates again, then records
 # <checkout> as the lessee. With an empty <checkout> (not a git tree, or git refused) it
 # removes the record instead and evicts nothing: nobody can be named as the lessee, and a
 # stale record would let this lease write units its previous owner then trusts.
@@ -687,23 +728,26 @@ slot_evict_foreign_build_scripts() {
 # `Finished` and runs the other checkout's code. `slot_evict_foreign_build_scripts` closes
 # the same hole for the `env!`-baked path of a compiled build script only.
 #
-# WHAT IS EVICTED, in two passes over each `<profile>/.fingerprint` directory (`debug`,
-# `release`, and the same under a `--target <triple>` directory):
-#   1. every unit whose `<profile>/deps/<crate>-<hash>.d` lists, as its FIRST source, a path
-#      that is not under <cargo-home>. A workspace member lists relative paths, a path
-#      dependency outside the workspace lists absolute ones, and a registry or git
-#      dependency lists absolute ones under <cargo-home>, which is kept because it is meant to
-#      be shared and recompiling C would cost minutes. The fingerprint directory is
-#      `.fingerprint/<package>-<hash>`, the same hash.
-#   2. the build-script units, compile and run, of every package pass 1 evicted. They carry
-#      no `deps/*.d` (the run unit's fingerprint records only package-relative paths), so
-#      the package NAME is the only link to them, and the matching `build/<package>-<hash>`
-#      directories go too, because the run unit's OUT_DIR holds files such as
-#      `include_str!`-ed copies of the other checkout's sources. Measured 2026-10-17: a
-#      build.rs copying a file of its own tree into OUT_DIR printed the other tree's marker
-#      after pass 1 alone.
-# Removing a fingerprint is what makes cargo call the unit dirty, and a dirty unit dirties
-# everything that depends on it.
+# WHAT IS EVICTED, in each profile directory (slot_profiles): every unit that is not PROVEN to be a registry or git
+# dependency. The proof is its dep-info: a workspace member lists relative sources, a path dependency outside the
+# workspace absolute ones, and a registry or git dependency absolute ones under <cargo-home>, which is kept because it
+# is meant to be shared and recompiling C would cost minutes. Removing a fingerprint is what makes cargo call the unit
+# dirty, and a dirty unit dirties everything that depends on it. Cargo has two layouts, and a slot holds both after
+# the pin moves:
+#   Before 1.101: `.fingerprint/<package>-<hash>`, and the dep-info in `deps/<crate>-<hash>.d`, the same hash.
+#      A build script has its dep-info in `build/<package>-<hash>/` and its run has none (the run unit's fingerprint
+#      records only package-relative paths), so both go by the package NAME, when any unit of that name is foreign. The
+#      script's own dep-info counts too: a member whose build failed, or that only rustdoc saw, has no other. The matching `build/<package>-<hash>`
+#      goes too, because the run unit's OUT_DIR holds files such as `include_str!`-ed copies of the other checkout's
+#      sources. Measured 2026-10-17: a build.rs copying a file of its own tree into OUT_DIR printed the other tree's
+#      marker without it. An example has its dep-info in `examples/`, and rustdoc writes none: both go.
+#   From 1.101: `build/<package>/<hash>/` holds the whole unit: `fingerprint/`, `out/` (the dep-info, whose name has no
+#      hash for a binary or a build script) and, for a build script's run, `run/`. A run's `out/` is its OUT_DIR, so a
+#      `.d` file there is some C compiler's. A package goes or stays whole: that covers its build script and its docs.
+#      Read off trees of cargo 1.101.0 on 2026-12-30, when the code knew the first layout only: it found no unit, said
+#      nothing, and the second checkout ran the first one's binary.
+#   Any other directory of a profile is a layout that nobody has read yet. It goes, with a line that names it: a cold
+#   build costs minutes, another checkout's binary a false verdict. Teach this function the layout when you see it.
 #
 # THE OWNER FIELD. Cargo records no checkout, so the lessee is stamped in
 # `<tree>/.codescout-lessee`, AFTER the eviction: a run interrupted part-way leaves the old
@@ -716,55 +760,82 @@ slot_evict_foreign_build_scripts() {
 # command starts later, in another checkout or for another `--manifest-path`, goes through scripts/slot-bin/cargo and
 # slot_cargo_enter below, which call this again. Not seen: a cargo started by its absolute path or under a PATH that
 # the command rebuilt, one that a test or a build script starts, one that reaches the slot by `--target-dir` or in a
-# subdirectory of it, and one that is sent elsewhere by `-C`. `cargo run <arg> --manifest-path <path>`, where the path
+# subdirectory of it, and one that is sent elsewhere by `-C`. Units that a later cargo keeps outside the profile
+# directories, or in a separate `build.build-dir`, are not seen either. `cargo run <arg> --manifest-path <path>`, where the path
 # is the program's own argument, stamps the wrong checkout. A tree outside git evicts nothing, and two workspaces in
 # one checkout with equal package names are one owner. A cargo in a PID namespace of its own evicts as any
 # other, but neither side can see whether the other one's pid still runs, so two checkouts at the same time are not
 # refused there. One lease per checkout stays the rule.
 #
 # COST. One lease that changes lessee reads the dep-info of every unit and removes the
-# workspace ones, with no per-unit `find` or fork: measured on a copy of a real slot, see
-# the issue record for this change. The next build compiles the workspace crates, not the
+# workspace ones, with no per-unit `find` or fork: 0.37 s on a copy of a real slot of 1078 units (2026-12-30). The next build compiles the workspace crates, not the
 # registry dependencies.
 slot_evict_foreign_members() {
     local who="$1" tree="$2" checkout="$3" cargo_home="$4" stamp owner="" n=0
-    local fpdir prof dep line src base fp name
-    local -A foreign pkgs
+    local prof dep rc base fp name pkg keep d i
+    local -A origin pkgs
+    local -a doomed units unknown=()
     stamp="$tree/.codescout-lessee"
     [ -n "$checkout" ] || { rm -f -- "$stamp"; return 0; }
     [ -r "$stamp" ] && IFS= read -r owner < "$stamp"
     if [ "$owner" != "$checkout" ]; then
-        # One find, pruned at each `.fingerprint`; depth 3 reaches `<triple>/debug`.
-        while IFS= read -r fpdir; do
-            prof="${fpdir%/.fingerprint}"
-            foreign=(); pkgs=()
+        while IFS= read -r prof; do
+            origin=(); pkgs=(); doomed=()
+            # Cargo before 1.101.
             for dep in "$prof"/deps/*.d; do
                 [ -r "$dep" ] || continue
-                line=""; IFS= read -r line < "$dep" || [ -n "$line" ] || continue
-                case "$line" in *".d: "*) ;; *) continue ;; esac
-                # The pattern below is a prefix test, so the first source decides: no need to cut it.
-                src="${line#*.d: }"
-                [ -n "$src" ] || continue
-                # An empty <cargo-home> would make the pattern `/*`, which matches every path.
-                if [ -n "$cargo_home" ]; then
-                    case "$src" in "$cargo_home"/*) continue ;; esac
-                fi
-                base="${dep##*/}"; base="${base%.d}"; foreign["${base##*-}"]=1
+                base="${dep##*/}"; base="${base%.d}"
+                rc=0; slot_dep_shared "$dep" "$cargo_home" || rc=$?
+                case "$rc" in 0) origin["${base##*-}"]=shared ;; 1) origin["${base##*-}"]=foreign ;; esac
             done
-            for fp in "$fpdir"/*/; do
+            for dep in "$prof"/build/*/build_script_*.d; do
+                [ -r "$dep" ] || continue
+                rc=0; slot_dep_shared "$dep" "$cargo_home" || rc=$?
+                name="${dep%/*}"; name="${name##*/}"
+                [ "$rc" -ne 1 ] || pkgs["${name%-*}"]=1
+            done
+            for fp in "$prof"/.fingerprint/*/; do
+                [ -d "$fp" ] || continue
                 fp="${fp%/}"; name="${fp##*/}"
-                [ -n "${foreign["${name##*-}"]:-}" ] || continue
-                pkgs["${name%-*}"]=1
-                rm -rf -- "$fp"; n=$((n + 1))
+                case "${origin["${name##*-}"]:-}" in
+                    shared) continue ;;
+                    foreign) pkgs["${name%-*}"]=1 ;;
+                    *) ! compgen -G "$fp/*build-script-*" >/dev/null || continue ;; # the next loop has these
+                esac
+                doomed+=("$fp"); n=$((n + 1))
             done
-            for fp in "$fpdir"/*/; do
+            for fp in "$prof"/.fingerprint/*/; do
                 fp="${fp%/}"; name="${fp##*/}"
                 [ -n "${pkgs["${name%-*}"]:-}" ] || continue
                 compgen -G "$fp/*build-script-*" >/dev/null || continue
-                rm -rf -- "$fp" "$prof/build/$name"; n=$((n + 1))
+                doomed+=("$fp" "$prof/build/$name"); n=$((n + 1))
             done
-        done < <(find "$tree" -maxdepth 3 -type d -name .fingerprint -prune -print 2>/dev/null)
+            # Cargo from 1.101. A directory that `.fingerprint` names too is a unit of the old layout.
+            for pkg in "$prof"/build/*/; do
+                pkg="${pkg%/}"
+                [ -d "$pkg" ] && [ ! -d "$prof/.fingerprint/${pkg##*/}" ] || continue
+                keep=0
+                for dep in "$pkg"/*/out/*.d; do
+                    [ -r "$dep" ] && [ ! -d "${dep%/out/*}/run" ] || continue
+                    rc=0; slot_dep_shared "$dep" "$cargo_home" || rc=$?
+                    case "$rc" in 0) keep=1 ;; 1) keep=0; break ;; esac
+                done
+                [ "$keep" -eq 0 ] || continue
+                units=("$pkg"/*/); doomed+=("$pkg"); n=$((n + ${#units[@]}))
+            done
+            for d in "$prof"/*/ "$prof"/.[!.]*/; do
+                d="${d%/}"
+                [ -d "$d" ] || continue
+                case "${d##*/}" in deps|.fingerprint|build|incremental|examples) ;; *) unknown+=("$d") ;; esac
+            done
+            # In parts: one call with more paths than the kernel takes removes nothing.
+            for ((i = 0; i < ${#doomed[@]}; i += 1000)); do rm -rf -- "${doomed[@]:i:1000}"; done
+        done < <(slot_profiles "$tree")
         [ "$n" -eq 0 ] || echo "$who: evicted $n compiled units of workspace crates from $tree: it was last leased for ${owner:-no recorded checkout}, not for $checkout" >&2
+        if [ "${#unknown[@]}" -gt 0 ]; then
+            echo "$who: evicted ${unknown[*]}: slot_evict_foreign_members does not know this part of cargo's target layout, so it cannot tell which checkout compiled it" >&2
+            rm -rf -- "${unknown[@]}"
+        fi
         slot_drop_incremental "$who" "$tree"
     fi
     mkdir -p "$tree" 2>/dev/null && printf '%s\n' "$checkout" > "$stamp"
@@ -1715,9 +1786,8 @@ ram_tier_report() {
 }
 
 # slot_drop_incremental <who> <tree> [why] — call it where the lessee of <tree> has just changed, before the
-# new stamp is written, or with a <why> for another cause (slot_tend, over the ceiling). It removes every `incremental` directory that sits next to a `.fingerprint`
-# (`<profile>` and `<triple>/<profile>`, depth 3, as in the eviction above). It leaves `deps`, `build`
-# and `.fingerprint`: a registry crate is meant to be shared.
+# new stamp is written, or with a <why> for another cause (slot_tend, over the ceiling). It removes the `incremental` directory of every
+# profile (slot_profiles, as in the eviction above). It leaves the compiled units: a registry crate is meant to be shared.
 #
 # WHY. The incremental state of rustc belongs to the absolute path of the source. A new checkout does
 # not use it: the first build of a new lessee took 140.7 s with the state of another path, against
@@ -1733,9 +1803,10 @@ slot_drop_incremental() {
     [ "${CODESCOUT_SLOT_GC:-on}" != off ] || return 0
     [ ! -e "$tree/.codescout-canon-path" ] || return 0
     while IFS= read -r d; do
-        [ -d "${d%/incremental}/.fingerprint" ] || continue
+        d="$d/incremental"
+        [ -d "$d" ] || continue
         rm -rf -- "$d"; n=$((n + 1))
-    done < <(find "$tree" -maxdepth 3 -type d -name incremental -prune -print 2>/dev/null)
+    done < <(slot_profiles "$tree")
     [ "$n" -eq 0 ] || echo "$who: removed the incremental state of $tree (directories: $n): $why (CODESCOUT_SLOT_GC=off keeps it)" >&2
 }
 
