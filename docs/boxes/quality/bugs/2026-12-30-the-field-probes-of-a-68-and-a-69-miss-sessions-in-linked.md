@@ -1,16 +1,19 @@
 ---
 kind: entry
-status: open
+status: taken
 title: The field probes of A-68 and A-69 miss sessions in linked worktrees, and A-68 counts a write as a read
+anchors:
+- scripts/probe_law1_field_use.py sha256:183c976819af5ad4c56c4e90abe1a81f53c5522a6afeb15a393c3dd713b8da4a
+- scripts/probe_law45_field_use.py sha256:8f2bda294c387b09800eb9bc6b2bc4a8e7833b1438284dc77d487de4420202be
+claimed_by: a68-a69-field-probes-and-verdict
 created: 2026-12-30
 entry_kind: bug
 log:
 - '2026-12-30 open created codescout:891cf4ff-63ff-4a84-a63b-ab3c2fe013f2'
+- '2026-12-30 open -> taken codescout:711c98b2-0f50-43a5-ae33-760b668bb0a0'
+- '2026-12-30 edited:claimed_by codescout:711c98b2-0f50-43a5-ae33-760b668bb0a0'
 severity: med
 status_since: 2026-12-30
-anchors:
-- scripts/probe_law1_field_use.py sha256:183c976819af5ad4c56c4e90abe1a81f53c5522a6afeb15a393c3dd713b8da4a
-- scripts/probe_law45_field_use.py sha256:8f2bda294c387b09800eb9bc6b2bc4a8e7833b1438284dc77d487de4420202be
 ---
 
 ## Summary
