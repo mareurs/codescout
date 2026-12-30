@@ -25,7 +25,9 @@ The same query with `{"and":[{...},{...}]}` works.
 
 **Worse case, found on 2026-12-31:** `and`, `or` or `not` beside a field dropped the field in silence. `{"and":[{"kind":{"eq":"bug"}}],"status":{"eq":"fixed"}}` gave 380 `fixed` of 500 rows, with `wontfix` and `mitigated` among the rest; the wrapped form gives 500 of 500.
 
-**Fix:** `de0cd850f` on the branch `filter-implicit-and` (worktree of the same name), not merged yet: the merge waits for the word of the operator.
+**A review found more:** both real calls also wrote a plain value (`"severity":"high"`, `eq` in MongoDB) and asked for a field of a box entry, which `doc find` does not have. And `eq` on `tags` compared the whole list, so it found nothing in silence.
+
+**Fix:** `de0cd850f` and `260197430` (plain value, `{}`, `eq` on a list, the unknown-field text names `codescout box <key> list`) on the branch `filter-implicit-and` (worktree of the same name), not merged yet: the merge waits for the word of the operator.
 
 **Why agents write it:** the text of `filter` says "MongoDB-style filter without `$`". In MongoDB, several fields in one object mean "and". The text does not say that this part is missing, so the name promises more than the filter does.
 
