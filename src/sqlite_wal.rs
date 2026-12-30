@@ -40,10 +40,10 @@ pub(crate) mod test_support {
     use std::sync::Barrier;
     use std::time::Duration;
 
-    /// The busy timeout for a test that many openers of one file must all succeed. An open that
-    /// fails to wait fails at once, whatever the timeout, so a long one loses nothing. With the 5 s
-    /// of production, one holder of the lock that a loaded machine stalls for 5 s fails all the
-    /// others.
+    /// The busy timeout for a test that many openers of one file must all succeed. An open that does
+    /// not wait fails at once, whatever the timeout. With the 5 s of production, one holder of the
+    /// lock that a loaded machine stalls for 5 s fails all the others. An opener that others pass
+    /// over for 5 to 60 s goes unseen here.
     /// docs/boxes/quality/bugs/2026-12-30-three-simultaneous-open-tests-of-the-derived-index-fail-with.md
     pub(crate) const PATIENT: Duration = Duration::from_secs(60);
 
@@ -80,12 +80,15 @@ pub(crate) mod test_support {
                     failures.push(format!("round {round}: {e}"));
                 }
             }
+            // One failed round tells: the rest could wait out the timeout 59 times more.
+            if !failures.is_empty() {
+                break;
+            }
         }
         assert!(
             failures.is_empty(),
-            "{what}: {} of {} opens failed; first: {:?}",
+            "{what}: {} of {openers} opens failed in one round; first: {:?}",
             failures.len(),
-            rounds * openers,
             failures.first()
         );
     }
@@ -131,12 +134,14 @@ mod tests {
                     Err(e) => failures.push(format!("round {round}: {e}")),
                 }
             }
+            if !failures.is_empty() {
+                break;
+            }
         }
         assert!(
             failures.is_empty(),
-            "{} of {} switches failed; first: {:?}",
+            "{} of {openers} switches failed in one round; first: {:?}",
             failures.len(),
-            rounds * openers,
             failures.first()
         );
     }

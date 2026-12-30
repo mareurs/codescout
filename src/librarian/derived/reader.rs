@@ -460,10 +460,13 @@ mod tests {
     };
     use crate::librarian::derived::query::document_at;
     use crate::librarian::derived::scan::open_commit;
-    use crate::librarian::derived::schema::{self, derived_catalog_in, dump_all, open_in_memory};
+    use crate::librarian::derived::schema::{
+        self, derived_catalog_in, dump_all, open_in_memory, with_busy_timeout,
+    };
     use crate::librarian::derived::testkit::{clone_repo, commit_files_at, git};
     use crate::librarian::derived::worktree::update_with_working_tree;
     use crate::librarian::tools::LibrarianRecoverableError;
+    use crate::sqlite_wal::test_support::PATIENT;
 
     /// The committer time of the origin's first commit; each later one is 100 s after the last.
     const T0: i64 = 1_700_000_000;
@@ -1124,7 +1127,8 @@ mod tests {
                 let root = root.to_path_buf();
                 std::thread::spawn(move || {
                     barrier.wait();
-                    open_fresh(&root).map(|fresh| fresh.refresh)
+                    with_busy_timeout(PATIENT.as_millis() as i64, || open_fresh(&root))
+                        .map(|fresh| fresh.refresh)
                 })
             })
             .collect();
@@ -1191,8 +1195,6 @@ mod tests {
     // look with `is_current` after the lock.
     #[test]
     fn concurrent_cold_opens_build_the_index_once() {
-        use crate::librarian::derived::schema::with_busy_timeout;
-        use crate::sqlite_wal::test_support::PATIENT;
         const OPENS: usize = 6;
         let fx = checkout_of(&two_commits());
         assert!(!exists(&derived_catalog_in(&fx.root)));
