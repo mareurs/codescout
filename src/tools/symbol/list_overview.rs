@@ -876,7 +876,9 @@ pub(super) async fn list_overview(input: Value, ctx: &ToolContext) -> anyhow::Re
 /// ([`crate::util::text::json_quote`]) like every other route. The single-quoted positional form
 /// this replaces was not a call that parses, and a `'` in the directory's name ended it early.
 /// A `*`, `?` or `[` in the name is still a glob character: quoting cannot change that.
+/// An empty path means the project root, and `/**/*` would not.
 pub(super) fn full_tree_call(rel_path: &str) -> String {
+    let rel_path = if rel_path.is_empty() { "." } else { rel_path };
     format!(
         "symbols(path={})",
         crate::util::text::json_quote(&format!("{rel_path}/**/*"))
