@@ -11,6 +11,11 @@ All notable changes to codescout are documented here.
 - **The setting.** `CODESCOUT_LSP_MAX_RUST_SERVERS=<n>` replaces the cap, and `0` turns it off.
 - **Known limits.** Linux only without the setting. The count passes the cap while more servers are in use. A server that an older codescout started counts, but does not end itself for the cap.
 
+### Fixed — `codescout doc event list` no longer aborts on a long payload with non-ASCII text
+
+- **The defect.** The table cuts a payload over 80 bytes at byte 79. When that byte was inside a character such as `—` or `ă`, the command aborted.
+- **The fix.** The cut moves back to the start of that character.
+
 ### Fixed — a shared language server no longer freezes for every session
 
 - **The defect.** The process that shares one language server (the mux) could stop for good: when a client sent a large document while the server was busy, or when one client stopped reading. Then no session got an answer, and the idle timeout and `SIGTERM` did nothing.
