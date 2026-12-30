@@ -1,0 +1,183 @@
+diff --git a/crates/codescout-embed/src/chunker.rs b/crates/codescout-embed/src/chunker.rs
+index 17af134e0..f925df3d4 100644
+--- a/crates/codescout-embed/src/chunker.rs
++++ b/crates/codescout-embed/src/chunker.rs
+@@ -103,29 +103,77 @@ pub fn split_markdown_with_depth(
+     let mut sections: Vec<(usize, usize)> = vec![];
+     let mut section_start = 0;
+ 
++    // EXPERIMENT, not for merge: CS_MD = b | f | t | p
++    let mode = std::env::var("CS_MD").unwrap_or_default();
++    let fences = matches!(mode.as_str(), "f" | "t" | "p");
++    let mut open: Option<(char, usize)> = None;
++    let mut trail: Vec<(usize, String)> = vec![];
++    let mut trails: Vec<String> = vec![];
++    let title = front_title(&lines);
++    let join = |t: &[(usize, String)]| -> String {
++        let mut parts: Vec<&str> = vec![];
++        if let Some(x) = &title {
++            parts.push(x);
++        }
++        parts.extend(t.iter().map(|(_, h)| h.as_str()));
++        parts.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
++        parts.join(" > ")
++    };
++    trails.push(String::new());
+     for (i, line) in lines.iter().enumerate() {
+-        if i > 0 && heading_level(line).is_some_and(|l| l <= depth) {
+-            sections.push((section_start, i));
+-            section_start = i;
++        if fences {
++            let t = line.trim_start();
++            let c = t.chars().next().unwrap_or(' ');
++            let n = t.chars().take_while(|x| *x == c).count();
++            if matches!(c, '`' | '~') && n >= 3 {
++                match open {
++                    None => open = Some((c, n)),
++                    Some((oc, on)) if oc == c && n >= on && t[n..].trim().is_empty() => open = None,
++                    _ => {}
++                }
++                continue;
++            }
++            if open.is_some() {
++                continue;
++            }
++        }
++        if let Some(l) = heading_level(line).filter(|l| *l <= depth) {
++            trail.retain(|(x, _)| *x < l);
++            if i > 0 {
++                sections.push((section_start, i));
++                section_start = i;
++                trails.push(join(&trail));
++            }
++            trail.push((
++                l,
++                line.trim_start_matches('#')
++                    .trim()
++                    .chars()
++                    .take(160)
++                    .collect(),
++            ));
+         }
+     }
+     sections.push((section_start, lines.len()));
++    let headers = matches!(mode.as_str(), "t" | "p");
+ 
+     let mut chunks = vec![];
+-    for (start, end) in sections {
++    for (k, (start, end)) in sections.into_iter().enumerate() {
++        let meta = (headers && !trails[k].is_empty()).then(|| trails[k].clone());
+         let section_text = lines[start..end].join("\n");
+         if section_text.len() <= chunk_size {
+             chunks.push(RawChunk {
+                 content: section_text,
+                 start_line: start + 1, // 1-indexed
+                 end_line: end,         // end is exclusive in lines[], so this is the last line
+-                metadata: None,
++                metadata: meta.clone(),
+             });
+         } else {
+             let sub_chunks = split(&section_text, chunk_size, chunk_overlap);
+             for mut sc in sub_chunks {
+                 sc.start_line += start;
+                 sc.end_line += start;
++                sc.metadata = meta.clone();
+                 chunks.push(sc);
+             }
+         }
+@@ -133,6 +181,23 @@ pub fn split_markdown_with_depth(
+     chunks
+ }
+ 
++fn front_title(lines: &[&str]) -> Option<String> {
++    if lines.first()?.trim() != "---" {
++        return None;
++    }
++    lines[1..]
++        .iter()
++        .take_while(|l| l.trim() != "---")
++        .find_map(|l| l.strip_prefix("title:"))
++        .map(|t| {
++            t.trim()
++                .trim_matches(['\'', '"'])
++                .chars()
++                .take(200)
++                .collect()
++        })
++}
++
+ /// ATX heading level of `line` (1..=6), or `None` when it is not a heading.
+ /// Requires the space after the hashes, so `#hashtag` is not a heading.
+ fn heading_level(line: &str) -> Option<usize> {
+diff --git a/src/embed/ast_chunker.rs b/src/embed/ast_chunker.rs
+index 44f169fb0..9fbca297b 100644
+--- a/src/embed/ast_chunker.rs
++++ b/src/embed/ast_chunker.rs
+@@ -1032,7 +1032,16 @@ pub fn split_file(source: &str, lang: &str, path: &Path, chunk_size: usize) -> V
+     let container_path: Vec<String> = Vec::new();
+ 
+     let chunks = if is_markdown(path) {
+-        codescout_embed::chunker::split_markdown(source, target, 0)
++        let mut md = codescout_embed::chunker::split_markdown(source, target, 0);
++        if std::env::var("CS_MD").as_deref() == Ok("p") {
++            for c in &mut md {
++                c.metadata = Some(match c.metadata.take() {
++                    Some(t) => format!("{file_path_str} :: {t}"),
++                    None => file_path_str.to_string(),
++                });
++            }
++        }
++        md
+     } else if let Some(ts_lang) = crate::ast::get_ts_language(lang) {
+         let spec = get_language_spec(lang);
+         if let Ok(nodes) = extract_ast_nodes(source, &ts_lang, spec) {
+@@ -1096,7 +1105,7 @@ fn enforce_max_chunk_size(chunks: Vec<RawChunk>, target: usize) -> Vec<RawChunk>
+                     content: sub.content,
+                     start_line: sub.start_line + parent_offset,
+                     end_line: sub.end_line + parent_offset,
+-                    metadata: None,
++                    metadata: chunk.metadata.clone(),
+                 });
+                 continue;
+             }
+@@ -1110,7 +1119,7 @@ fn enforce_max_chunk_size(chunks: Vec<RawChunk>, target: usize) -> Vec<RawChunk>
+                     content: piece,
+                     start_line: abs_start,
+                     end_line: abs_end,
+-                    metadata: None,
++                    metadata: chunk.metadata.clone(),
+                 });
+             }
+         }
+diff --git a/src/retrieval/qdrant.rs b/src/retrieval/qdrant.rs
+index 254db0419..55b763bfd 100644
+--- a/src/retrieval/qdrant.rs
++++ b/src/retrieval/qdrant.rs
+@@ -208,6 +208,11 @@ fn build_query_points(
+     disable_sparse: bool,
+ ) -> qdrant_client::qdrant::QueryPoints {
+     let dense_limit = limit as u64;
++    // EXPERIMENT, not for merge: CS_EXACT=1
++    let params = qdrant_client::qdrant::SearchParams {
++        exact: std::env::var("CS_EXACT").is_ok().then_some(true),
++        ..Default::default()
++    };
+     if disable_sparse {
+         // Pure dense ANN — no fusion, no sparse leg. Add a small tie-margin so
+         // equal cosine scores at the `limit` cut can be tie-broken in Rust.
+@@ -215,6 +220,7 @@ fn build_query_points(
+         QueryPointsBuilder::new(collection)
+             .query(Query::new_nearest(VectorInput::new_dense(dense.to_vec())))
+             .using("dense")
++            .params(params)
+             .filter(filter)
+             .limit(dense_limit.saturating_add(tie_margin))
+             .with_payload(true)
+@@ -228,6 +234,7 @@ fn build_query_points(
+         let dense_prefetch = PrefetchQueryBuilder::default()
+             .query(Query::new_nearest(VectorInput::new_dense(dense.to_vec())))
+             .using("dense")
++            .params(params)
+             .filter(filter.clone())
+             .limit(dense_limit)
+             .build();
