@@ -310,7 +310,7 @@ pub fn debug_requested(args: &[String]) -> bool {
 }
 
 /// The directory the log files go in: `<project>/.codescout` when `args` name an existing
-/// directory with `--project`, else `<cwd>/.codescout`.
+/// directory with `--project` or `-p`, else `<cwd>/.codescout`.
 ///
 /// Logging starts before the CLI is parsed, so it cannot ask clap. A server started with
 /// `--project /x` from another directory wrote its logs under that other directory. A path
@@ -318,12 +318,14 @@ pub fn debug_requested(args: &[String]) -> bool {
 /// directory appears where no project exists.
 pub(crate) fn log_dir_for(args: &[String], cwd: &Path) -> PathBuf {
     let named = args.iter().enumerate().find_map(|(i, arg)| {
-        if let Some(value) = arg.strip_prefix("--project=") {
-            Some(value.to_string())
-        } else if arg == "--project" {
+        if arg == "--project" || arg == "-p" {
             args.get(i + 1).cloned()
         } else {
-            None
+            // clap reads `-p=/x` and `-p/x` alike.
+            arg.strip_prefix("--project=")
+                .or_else(|| arg.strip_prefix("-p="))
+                .or_else(|| arg.strip_prefix("-p"))
+                .map(str::to_string)
         }
     });
     named
@@ -931,7 +933,7 @@ mod tests {
         let args = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         let p = project.path().to_str().unwrap();
 
-        // Both spellings clap accepts.
+        // The long spellings clap accepts.
         assert_eq!(
             log_dir_for(
                 &args(&["codescout", "start", "--debug", "--project", p]),
@@ -946,6 +948,18 @@ mod tests {
             ),
             project.path().join(".codescout")
         );
+        // The short ones: separate, joined with `=`, and attached.
+        for short in [
+            vec!["codescout", "start", "-p", p, "--locked-project"],
+            vec!["codescout", "start", &format!("-p={p}")],
+            vec!["codescout", "start", &format!("-p{p}")],
+        ] {
+            assert_eq!(
+                log_dir_for(&args(&short), cwd.path()),
+                project.path().join(".codescout"),
+                "{short:?}"
+            );
+        }
         // A relative path is relative to the cwd, as clap would resolve it.
         std::fs::create_dir(cwd.path().join("sub")).unwrap();
         assert_eq!(
@@ -963,6 +977,10 @@ mod tests {
         );
         assert_eq!(
             log_dir_for(&args(&["codescout", "start", "--project"]), cwd.path()),
+            fallback
+        );
+        assert_eq!(
+            log_dir_for(&args(&["codescout", "start", "-p"]), cwd.path()),
             fallback
         );
         assert_eq!(
