@@ -11164,7 +11164,7 @@ async fn search_on_a_populated_tree_returns_a_bare_zero_for_a_missing_symbol() {
     assert_eq!(hit["total"].as_u64(), Some(1), "fixture must be searchable");
 }
 
-async fn path_scoped_ctx(
+pub(super) async fn path_scoped_ctx(
     dir: &std::path::Path,
     lsp: std::sync::Arc<dyn crate::lsp::ops::LspProvider>,
 ) -> ToolContext {
