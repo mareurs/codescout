@@ -172,16 +172,18 @@ fn named_by(root: &Path, typed: &str) -> Vec<Address> {
     }
 }
 
-/// Whether the `/` of `word` is in the title of an entry and not behind an address: no collection
-/// that the address names holds the entry, and `word` as it stands names one of some collection.
-pub(super) fn is_title(root: &Path, word: &str) -> bool {
+/// The collections that hold `word` as it stands when its `/` is in the title of an entry and not
+/// behind an address. None when a collection that the address names holds the entry.
+pub(super) fn titled(root: &Path, word: &str) -> Vec<Address> {
     let Some((typed, entry)) = word.rsplit_once('/') else {
-        return false;
+        return Vec::new();
     };
-    !named_by(root, typed).iter().any(|a| holds(root, a, entry))
-        && collection_addresses(root)
-            .iter()
-            .any(|a| holds(root, a, word))
+    if named_by(root, typed).iter().any(|a| holds(root, a, entry)) {
+        return Vec::new();
+    }
+    let mut all = collection_addresses(root);
+    all.retain(|a| holds(root, a, word));
+    all
 }
 
 /// The collection of `collections` that holds the entry `args` names for `verb`. An entry key is
@@ -481,14 +483,17 @@ fn of_another_collection(
     if !ENTRY_VERBS.contains(&verb) || verb == "supersede" {
         return None;
     }
+    // `timeline` reads its last `--entry`; any other verb here has one entry.
     let slots = entry_slots(verb, args);
-    let (_, word) = slots.first()?;
+    let (_, word) = slots.last()?;
     let (typed, entry) = word.rsplit_once('/')?;
     // Whether the address names `a` too, as that of its box does.
     let names_a = entry_under(a, word).is_some();
     if (names_a && holds(root, a, entry)) || holds(root, a, word) {
         return None;
     }
+    // The verb says why `a` cannot be loaded.
+    load_collection_lenient(root, &a.to_string()).ok()?;
     let scope = named_by(root, typed);
     if scope.is_empty() {
         return None;
@@ -505,8 +510,9 @@ fn of_another_collection(
         Ok((home, _)) if home == a => return None,
         Ok((home, why)) if verb == "show" && home.box_key == a.box_key => Ok((home.clone(), why)),
         Ok((home, _)) => Err(refused(home)),
-        // The `show` without a box key, which is at the root ledger here, looks for the title.
-        Err(_) if is_title(root, word) => return None,
+        // The address holds no such entry, and a title elsewhere has the words: `a` says that it has
+        // none, or it is the root ledger of a `show` without a box key, which then finds the title.
+        Err(_) if !titled(root, word).is_empty() => return None,
         Err(why) => match scope.as_slice() {
             [_] if names_a => return None,
             [home] => Err(refused(home)),
@@ -853,8 +859,13 @@ mod tests {
             );
         }
         // So does a call that names an entry of the collection beside one that no collection has.
-        let both = ["--entry", "q/nope", "--entry", "2026-11-20-alpha"];
-        assert_eq!(one("timeline", &both).unwrap().target, "q/one");
+        // `timeline` reads the last one.
+        for both in [
+            ["--entry", "q/2026-11-21-beta", "--entry", "alpha"],
+            ["--entry", "2026-11-20-alpha", "--entry", "q/nope"],
+        ] {
+            assert_eq!(one("timeline", &both).unwrap().target, "q/one");
+        }
         // A write, or another verb than `show`, names the command.
         for (verb, args, command) in [
             (
@@ -890,6 +901,13 @@ mod tests {
         std::fs::create_dir_all(&other).unwrap();
         std::fs::write(other.join("readme.md"), LEDGER).unwrap();
         assert_eq!(one("show", &["one/nope"]).unwrap().target, "q/one");
+        // A collection of the key that cannot be loaded says so; no sibling answers for it.
+        std::fs::write(
+            d.path().join("docs/boxes/q/one/readme.md"),
+            "---\nx: [\n---\n",
+        )
+        .unwrap();
+        assert_eq!(one("show", &["q/beta"]).unwrap().target, "q/one");
     }
 
     // mutation: take the first sibling that fits when several do.
@@ -927,11 +945,13 @@ mod tests {
             // Neither: the refusal of the address stays.
             ("two/nope", false),
         ] {
-            assert_eq!(is_title(d.path(), typed), title, "{typed}");
+            let found = titled(d.path(), typed);
+            assert_eq!(found == [a("q", "one")], title, "{typed}");
+            assert!(title || found.is_empty(), "{typed}: {found:?}");
         }
         // An entry file that cannot be read is an entry of the address.
         std::fs::write(d.path().join("docs/boxes/q/two/halves.md"), "no entry\n").unwrap();
-        assert!(!is_title(d.path(), "two/halves"));
+        assert!(titled(d.path(), "two/halves").is_empty());
     }
 
     // mutation: give a flag another width than the parser of its verb gives it.

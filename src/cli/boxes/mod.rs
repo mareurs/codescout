@@ -2948,21 +2948,32 @@ mod tests {
             alpha.replace("Alpha thing", "The two/halves of a q/part"),
         )
         .unwrap();
-        // `two` is a collection and `q` a box; a flag may stand in front.
-        for (first, rest) in [
-            ("two/halves", &[][..]),
-            ("q/part", &[]),
-            ("--full", &["two/halves"]),
-        ] {
-            let out = drive(&root, "show", first, rest).await;
-            assert_eq!(out.code, 0, "{}", out.stdout);
+        // `two` is a collection and `q` a box. The key slot reads the words the same way.
+        let found = |out: Outcome, said: &str| {
+            let text = &out.stdout;
+            assert!(out.code == 0 && text.contains(said), "{text}");
             assert!(
-                out.stdout
-                    .starts_with("understood: r/three\n2026-11-23-split "),
-                "{}",
-                out.stdout
+                text.contains("\npath: docs/boxes/r/three/2026-11-23-split.md\n"),
+                "{text}"
             );
+        };
+        for words in ["two/halves", "q/part"] {
+            let said = format!("as `box r/three show {words}`");
+            found(drive(&root, "show", words, &[]).await, &said);
+            found(drive(&root, words, "show", &[]).await, &said);
         }
+        // Behind a flag, and when two collections have the words, the ledger looks further.
+        let understood = "understood: r/three\n";
+        found(
+            drive(&root, "show", "--full", &["two/halves"]).await,
+            understood,
+        );
+        let twin = boxes.join("q/one/2026-11-24-twin.md");
+        std::fs::write(&twin, alpha.replace("Alpha thing", "Also two/halves")).unwrap();
+        let out = drive(&root, "show", "two/halves", &[]).await;
+        let both = "fits entries of several collections: q/one, r/three";
+        assert!(out.code == 2 && out.stdout.contains(both), "{}", out.stdout);
+        std::fs::remove_file(twin).unwrap();
         // Controls: an address that holds the entry is read as before, and one that no reading fits
         // is refused by the collection it names.
         let out = drive(&root, "show", "two/beta", &[]).await;
@@ -2971,6 +2982,10 @@ mod tests {
         let out = drive(&root, "show", "two/nope", &[]).await;
         let list = "two list --all`";
         assert!(out.code == 2 && out.stdout.contains(list), "{}", out.stdout);
+        // None of it needs a root ledger.
+        std::fs::remove_dir_all(boxes.join("runtime")).unwrap();
+        let said = "as `box r/three show two/halves`";
+        found(drive(&root, "show", "two/halves", &[]).await, said);
     }
 
     /// A checkout (a `.git` folder is enough) with one collection of the old layout.

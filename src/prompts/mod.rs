@@ -917,14 +917,15 @@ pub struct WorktreeInfo {
     pub branch: Option<String>,
     /// Filesystem path of the main repo this worktree belongs to, or of the
     /// superproject of a submodule: what lies above `.git` in the `gitdir:`
-    /// pointer. `None` when the pointer does not name the checkout it belongs to:
-    /// a linked worktree of a submodule (`.git/modules/<sub>/worktrees/<name>`)
-    /// and a submodule in a linked worktree (`.git/worktrees/<wt>/modules/<sub>`).
+    /// pointer. It is the first half of an index key, not always the checkout that
+    /// `root` was made from: for a linked worktree of a submodule it is the
+    /// superproject, where `path_security::worktree_main_root` answers `None`.
     pub main_repo: Option<std::path::PathBuf>,
     /// The **git name** — the `<name>` in `gitdir: <main>/.git/worktrees/<name>`
     /// or `<main>/.git/modules/<name>`. The name of a submodule is a path, and
     /// this is one segment of an index key, so each `/` in it is `%2F`: `a/x`
-    /// and `b/x` stay two names. For any other pointer, its last segment.
+    /// and `b/x` stay two names. A submodule in a linked worktree has the whole
+    /// `worktrees/<wt>/modules/<name>`, because each worktree has its own.
     ///
     /// Git guarantees this is unique per repository, which the worktree's
     /// directory basename is not: `/a/wt` and `/b/wt` of the same repo share a
@@ -967,19 +968,22 @@ fn main_repo_and_name(gitdir: &std::path::Path) -> (Option<std::path::PathBuf>, 
         .collect();
     let words: Vec<&str> = words.iter().map(|w| w.as_ref()).collect();
     let last = gitdir.file_name().map(|s| s.to_string_lossy().into_owned());
-    let dot_git = words.iter().rposition(|w| *w == ".git");
-    let below = dot_git.map_or(&[][..], |at| &words[at + 1..]);
-    match below {
-        // The checkout that owns this one is not in the pointer.
-        ["modules", .., "worktrees", _] | ["worktrees", _, "modules", ..] => (None, last),
-        ["modules", name @ ..] if !name.is_empty() => (
-            dot_git.map(|at| parts[..at].iter().collect()),
-            Some(name.join("%2F")),
-        ),
+    // The git folder of the repository. That of a bare one has any name, and only a submodule in one
+    // of its worktrees needs it.
+    let git_dir = words.iter().rposition(|w| *w == ".git").or_else(|| {
+        words
+            .windows(3)
+            .position(|w| matches!(w, ["worktrees", _, "modules"]))?
+            .checked_sub(1)
+    });
+    let name = match git_dir.map_or(&[][..], |at| &words[at + 1..]) {
+        ["modules", name @ ..] if !name.is_empty() => name.join("%2F"),
+        whole @ ["worktrees", _, "modules", ..] => whole.join("%2F"),
         // `<main_repo>/.git/worktrees/<name>`, and a worktree of a bare repository, which takes the
         // folder above the repository.
-        _ => (gitdir.ancestors().nth(3).map(Into::into), last),
-    }
+        _ => return (gitdir.ancestors().nth(3).map(Into::into), last),
+    };
+    (git_dir.map(|at| parts[..at].iter().collect()), Some(name))
 }
 
 /// Detect whether `root` is a git worktree or a submodule and return basic context if so.
@@ -2631,19 +2635,25 @@ mod tests {
                 Some("superproj"),
                 "feat",
             ),
-            // The checkout that these two belong to is not in the pointer: a linked worktree of a
-            // submodule, and a submodule in a linked worktree.
+            // A linked worktree of a submodule, and a submodule in a linked worktree, also of a bare
+            // repository: each has a name that no other checkout of the repository has.
             (
                 "subwt",
-                "../superproj/.git/modules/member/worktrees/feat",
-                None,
-                "feat",
+                "../superproj/.git/modules/deep/member/worktrees/feat",
+                Some("superproj"),
+                "deep%2Fmember%2Fworktrees%2Ffeat",
             ),
             (
                 "superwt/member",
                 "../../superproj/.git/worktrees/superwt/modules/member",
-                None,
-                "member",
+                Some("superproj"),
+                "worktrees%2Fsuperwt%2Fmodules%2Fmember",
+            ),
+            (
+                "superwt/member",
+                "../../srv/bare/worktrees/superwt/modules/member",
+                Some("srv"),
+                "worktrees%2Fsuperwt%2Fmodules%2Fmember",
             ),
             // A worktree of a bare repository is keyed by the folder above it, as before.
             ("wt", "../srv/repo.git/worktrees/feat", Some("srv"), "feat"),
