@@ -471,14 +471,21 @@ async fn remove_cross_embedded_memory(
             "If there is one, remove it",
         ),
     };
-    // A pin at the workspace root means the project that is focused there, perhaps another one.
-    let is_workspace_root = call_pin(ctx).await.is_some_and(|workspace| {
-        std::fs::canonicalize(&workspace).ok() == std::fs::canonicalize(&root).ok()
-    });
-    let call = if is_workspace_root {
-        format!("memory(action=\"delete\", topic=\"{topic}\") in a server started in {dir}")
-    } else {
+    // A pinned delete is named only when it finds that project under that name: a locked server
+    // drops the pin, and a workspace that is focused on another project answers with that one.
+    let same_place = |p: &crate::agent::ActiveProject| {
+        let same_root = std::fs::canonicalize(p.root()).ok() == std::fs::canonicalize(&root).ok();
+        Ok(same_root && p.project_id() == own_name)
+    };
+    let pin_finds_it = crate::tools::invocation_context::locked_project_root().is_none()
+        && matches!(
+            ctx.agent.with_project_at(Some(&root), same_place).await,
+            Ok(true)
+        );
+    let call = if pin_finds_it {
         format!("memory(action=\"delete\", topic=\"{topic}\", workspace=\"{dir}\")")
+    } else {
+        format!("memory(action=\"delete\", topic=\"{topic}\") in a server started in {dir}")
     };
     let edit = two_names.map_or_else(String::new, |two| format!(". For one name, {}", two.edit()));
     Ok(Some(format!("{stays}. {remove} with {call}{edit}")))

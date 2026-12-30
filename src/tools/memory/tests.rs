@@ -3524,7 +3524,7 @@ mod declared_member_whose_id_is_not_its_name {
 
     /// A pin at the workspace root means the project that the session is focused on there, so the
     /// pinned call would delete the member's topic, not the root's.
-    // mutation: print the pinned call for every directory.
+    // mutation: make `pin_finds_it` true in `remove_cross_embedded_memory`.
     #[cfg(not(feature = "server-stack"))]
     #[tokio::test]
     async fn a_delete_of_the_roots_topic_from_a_focused_member_names_no_pinned_call() {
@@ -3554,6 +3554,26 @@ mod declared_member_whose_id_is_not_its_name {
             "{warning}"
         );
         assert_eq!(call(&m.server(&m.root).await, delete()).await, json!("ok"));
+    }
+
+    /// A server with `--locked-project` drops `workspace=`, so the pinned call would delete the
+    /// topic of the project it is locked to.
+    // mutation: drop the lock from `pin_finds_it`.
+    #[tokio::test]
+    async fn a_delete_in_a_locked_server_names_no_pinned_call() {
+        let m = Machine::new();
+        call(&m.server(&m.member).await, write("text")).await;
+        let workspace = m.server(&m.root).await;
+
+        let answer = crate::tools::invocation_context::scope_locked_project(
+            Some(m.root.clone()),
+            call(&workspace, by_id(delete())),
+        )
+        .await;
+
+        let warning = answer["warnings"][0].as_str().unwrap();
+        assert!(!warning.contains("workspace=\""), "{warning}");
+        assert!(warning.contains("in a server started in"), "{warning}");
     }
 
     /// A member's database that cannot be read does not keep the point of this call.
