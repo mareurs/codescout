@@ -46,3 +46,60 @@ A real-MCP A/B (A-70, A-71; two binaries off one tree, 100 runs, 9.5 USD) found 
 
 - `symbols` is under the RESTORE line of 15%. If it holds at the verdict, the rule restores law 1.
 - Read with care: only 10 of the 24 sessions used `symbols` at all. The share was already falling before the change (31%, 24%, 20% in the three sub-windows of the baseline). `8ba5da906` and A-69 are in the same window.
+
+**Note 2026-12-30 (14-day field reading, stratified by sub-window and model).** Read at 2026-12-30T18:14Z with the probe unchanged. `--since 2026-11-27 --until 2026-12-14` gives the baseline above to the call. `--since 2026-12-16 --until 2026-12-30` is the trial; its last day is partial. Both gates are met: 14 full days (2026-12-16 to 2026-12-29) hold 2,462 calls, with the same verdict (symbols 4.8%, whole 0.4%).
+
+**1. The literal rule on the pooled numbers says RESTORE**, on `symbols` (4.6%, line 15% or less). `whole` does not trigger it (0.4%, line 6% or more).
+
+| Route | Baseline (472 sessions, 4,357 calls) | Trial (39 sessions, 2,580 calls) |
+|---|---|---|
+| symbols | 25.8% | 4.6% |
+| whole | 1.9% | 0.4% |
+| range | 34.2% | 19.1% |
+| shell (no verdict) | 38.1% | 75.9% |
+
+By sub-window of the trial:
+
+| Days | Sessions | Calls | symbols | whole | range | shell | Calls by model |
+|---|---|---|---|---|---|---|---|
+| 12-16 to 12-21 | 21 | 1,008 | 10.0% | 0.5% | 40.4% | 49.1% | 5.5: 1,007; 5.6: 1 |
+| 12-22 to 12-23 | 4 | 70 | 2.9% | 0.0% | 12.9% | 84.3% | 5.5: 1; 5.6: 69 |
+| 12-24 to 12-30 | 16 | 1,502 | 1.1% | 0.3% | 5.2% | 93.4% | 5.6: 1,502 |
+
+By `message.model` of the record that made the call (same files, deduplication and classes as the probe; sessions with at least one source read; a session that changed model counts in each):
+
+| Window | Model | Sessions | Calls | symbols | whole | range | shell |
+|---|---|---|---|---|---|---|---|
+| Baseline | `claude-sonnet-5-5` | 148 | 3,006 | 21.0% | 0.7% | 38.3% | 40.1% |
+| Baseline | `claude-opus-5-5` | 20 | 826 | 33.2% | 1.1% | 32.2% | 33.5% |
+| Baseline | `claude-haiku-5-5` (all headless) | 114 | 293 | 69.3% | 0.0% | 18.4% | 12.3% |
+| Baseline | `claude-fable-5-2` | 1 | 34 | 11.8% | 0.0% | 0.0% | 88.2% |
+| Baseline | no model named (`<synthetic>`) | 2 | 198 | 7.1% | 27.8% | 9.1% | 56.1% |
+| Trial | `claude-sonnet-5-5` | 13 | 750 | 10.1% | 0.5% | 36.0% | 53.3% |
+| Trial | `claude-opus-5-5` | 6 | 258 | 9.7% | 0.4% | 53.1% | 36.8% |
+| Trial | `claude-sonnet-5-6` | 2 | 41 | 2.4% | 0.0% | 0.0% | 97.6% |
+| Trial | `claude-opus-5-6` | 14 | 1,531 | 1.1% | 0.3% | 5.7% | 92.9% |
+
+Session concentration. All source reads of the trial are in interactive sessions, so the like-for-like baseline is the interactive Sonnet and Opus 5.5 sessions. The interval is a 95% bootstrap over sessions (10,000 draws):
+
+| Group | Sessions with a read | Used `symbols` | symbols, pooled | Interval | Median of sessions with 10 or more reads | Largest session, share of calls | Pooled, leaving out any one session |
+|---|---|---|---|---|---|---|---|
+| Baseline, 5.5 interactive | 74 | 60 | 22.4% | 18.9 to 25.8 | 19.8% (60 sessions) | 7% | 21.4 to 23.1 |
+| Trial, 5.5 | 17 | 9 | 10.0% | 7.0 to 13.7 | 7.7% (13 sessions) | 32% | 8.6 to 11.4 |
+| Trial, 5.6 | 16 | 8 | 1.1% | 0.6 to 1.9 | 0.0% (13 sessions) | 33% | 0.9 to 1.4 |
+
+**2. What explains the fall of `symbols`.**
+- **The model change explains a part, not the verdict.** On 5.5 alone `symbols` falls from 22.4% to 10.0%, which is also under the 15% line. That stratum has 1,008 calls but only 6 full days, so it passes the call gate and not the day gate. The 5.6 calls take the pooled number from 10.0% down to 4.6%. The baseline has no 5.6 call, so this reading cannot say what 5.6 does with law 1 served.
+- **An earlier decline is not excluded.** Inside the baseline window the interactive sessions are flat (21.0%, 24.6%, 20.1%); the 31% of its first third comes from headless runs (403 calls, 68.2% `symbols`). But before that window, with law 1 served, `symbols` on interactive 5.5 was already falling: 46.8% (11-03 to 11-08), 50.4% (11-09 to 11-14), 48.0% (11-15 to 11-20), 36.6% (11-21 to 11-26), then 22.4% in the baseline. It lost more than half with the law in place.
+- **The `8ba5da906` shell shift is not excluded.** It is in the same build, and it also took `(never cat/sed/awk)` out of law 1. More shell in the denominator is not enough: on 5.5, `symbols` is 36.9% of the non-shell source reads before and 19.7% after, and 2.79 against 1.33 per 100 tool calls. But shell reads that replaced `symbols` calls would give the same picture.
+- **A regression from the removal is possible, not proven, and the timing does not point to it.** The served laws agree with the design: law 1 is in the stored prompt text of the baseline's interactive sessions with a source read, and in none of the trial. On 12-15, the mixed day outside both windows, the four 5.5 sessions that only ever got the prompt without law 1 are at 30.2% (162 calls). By day the law-free 5.5 sessions then go 19.4%, 14.6%, 9.6%, 7.6%, 7.8%, 4.9% (12-16 to 12-21; 31 to 268 calls a day): a slide, not a step at the build. That build also carries `8ba5da906` and A-69, and the days have no control. A-71 found no route change from the law in a controlled run.
+- **A text of the harness confounds the shell row and the 5.6 row.** In auto mode Claude Code tells the agent to read files with `cat`, `head` or `sed -n`. Calls made after that text in the transcript: 1,146 of 3,722 in the baseline (5.5 interactive), 339 of 1,008 in the trial on 5.5, 1,157 of 1,572 on 5.6. It does not explain the fall on 5.5: calls with no such text before them go from 19.6% to 12.1% `symbols`.
+- **The form that law 1 forbids did not grow.** `whole` on 5.5 interactive is 0.8% before and 0.5% after; 5.6 is at 0.3%. The loss is in the form that the law teaches. The 1.9% of the baseline is mostly two sessions with no model named (55 of the 84 calls); without them it is 0.7%.
+
+**Limits of the instrument, found in this reading.**
+- The probe reads only sessions started in the main checkout. In the trial, 58 sessions started in a linked worktree hold 2,670 more source reads, all on 5.6: symbols 1.6%, whole 0.1%, range 12.2%, shell 86.1%. The baseline window has none. They are not in the tables above; with them the pooled `symbols` is 3.1%, the same verdict.
+- The probe counts a shell read once per command segment, and the other routes once per call. Counted once per call, `symbols` on 5.5 is 24.7% before and 11.3% after, and 1.7% on 5.6: the same reading.
+
+**3. Recommendation: RESTORE, because the rule says so and the cost is 153 bytes.** The pooled number and the 5.5 stratum are on the same side of the line, so the model change is no ground to set the rule aside. The evidence that the law caused the fall is weak, so do not expect the text to bring `symbols` back. After the restore, run the probe again on 5.6 sessions: 5.6 without the law is now measured (1.1%), and a share that stays near it would suggest that the law does not bind on 5.6. Only a controlled A/B on 5.6 can show it.
+
+The entry stays `open`: the operator decides, and nothing is reverted here.
