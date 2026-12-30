@@ -1,11 +1,13 @@
 ---
 kind: entry
-status: open
+status: fixed
 title: Three simultaneous-open tests of the derived index fail with database is locked in a full gate on a loaded machine
+closed: 2026-12-30
 created: 2026-12-30
 entry_kind: bug
 log:
 - '2026-12-30 open created codescout:a5df1763-2b2a-4ecd-a477-eb4ca3bf4205'
+- '2026-12-30 open -> fixed codescout:a5df1763-2b2a-4ecd-a477-eb4ca3bf4205'
 severity: med
 status_since: 2026-12-30
 ---
@@ -21,3 +23,7 @@ status_since: 2026-12-30
 **Why it may be real:** the tests stand for two processes that start together (`2026-11-23-two-codescout-cli-processes-that-start-together-can-fail`). On a loaded machine some statement of the open still answers busy, either past the deadline of `src/sqlite_wal.rs` or outside it. Which one is not known.
 
 **Next:** run the three beside a load of about twice the number of cores, and print which statement returned busy and after how long.
+
+## Closed
+
+Fixed in 4c8411da7 and 17585d710 (tests only; the 5 s timeouts of production stay). Likely cause: one holder of the lock stalled for more than 5 s. A holder made to sleep 6 s gives the same three errors with the 5 s timeout and none with 60 s. What stalled it in the gate is not known: the log was deleted, and more than 120,000 opens beside up to 120 busy processes, or in 40 test processes at once, gave no error. An unguarded WAL switch still fails all four open tests at once.
