@@ -1133,21 +1133,33 @@ pub(crate) fn not_found_hint(missing: &std::path::Path) -> String {
     }
 }
 
-/// Whether a file that is not text is an image, by its extension or its first bytes.
-fn is_image(path: &std::path::Path, bytes: &[u8]) -> bool {
-    const EXTENSIONS: &[&str] = &[
-        "png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "tiff", "tif", "heic", "heif", "avif",
-    ];
-    path.extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(|e| EXTENSIONS.iter().any(|x| e.eq_ignore_ascii_case(x)))
+/// Image names that Claude Code's `Read` opens, and that the companion's guard lets through to it.
+const VIEWABLE_IMAGE_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "gif", "webp"];
+/// Image names that `Read` refuses.
+const OTHER_IMAGE_EXTENSIONS: &[&str] = &["bmp", "ico", "tiff", "tif", "heic", "heif", "avif"];
+
+/// How to view a file that is not text, or `None` when neither its extension nor its first bytes
+/// say that it is an image.
+fn image_hint(path: &std::path::Path, bytes: &[u8]) -> Option<&'static str> {
+    let named = |extensions: &[&str]| {
+        path.extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| extensions.iter().any(|x| e.eq_ignore_ascii_case(x)))
+    };
+    if named(VIEWABLE_IMAGE_EXTENSIONS) {
+        return Some("View it with your harness's native file reader (e.g. Read).");
+    }
+    let image = named(OTHER_IMAGE_EXTENSIONS)
         || bytes.starts_with(b"\x89PNG\r\n\x1a\n")
         || bytes.starts_with(b"\xff\xd8\xff")
         || bytes.starts_with(b"GIF87a")
         || bytes.starts_with(b"GIF89a")
         || (bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP"))
         // `BM` alone is two letters: the reserved field of a bitmap header is zero.
-        || (bytes.starts_with(b"BM") && bytes.get(6..10) == Some(&[0; 4]))
+        || (bytes.starts_with(b"BM") && bytes.get(6..10) == Some(&[0; 4]));
+    image.then_some(
+        "Make a .png copy of it and view that with your harness's native file reader (e.g. Read).",
+    )
 }
 
 /// Read file contents with user-friendly error messages.
@@ -1165,16 +1177,15 @@ fn read_file_text(path: &str, resolved: &std::path::PathBuf) -> Result<String> {
         _ => anyhow::anyhow!("failed to read {}: {}", resolved.display(), e),
     })?;
     String::from_utf8(bytes).map_err(|e| {
-        if is_image(resolved, e.as_bytes()) {
-            RecoverableError::with_hint(
+        match image_hint(resolved, e.as_bytes()) {
+            Some(hint) => RecoverableError::with_hint(
                 "image file: codescout's read_file reads text only",
-                "View it with your harness's native file reader (e.g. Read).",
-            )
-        } else {
-            RecoverableError::with_hint(
+                hint,
+            ),
+            None => RecoverableError::with_hint(
                 "file contains non-UTF-8 data (binary file?)",
                 "read_file only works with text files. Use tree to check file types.",
-            )
+            ),
         }
         .into()
     })
@@ -2312,27 +2323,37 @@ mod tests {
         (err.to_string(), err.hint().unwrap_or_default().to_string())
     }
 
-    /// An image is named as one, and the hint gives the reader that shows it, whether the name or
-    /// the first bytes tell.
+    /// An image is named as one, whether its extension or its first bytes tell. The hint names the
+    /// native reader at once only for a name that this reader opens; any other image needs a
+    /// `.png` copy first, or the reader refuses it and the agent comes back here.
     #[tokio::test]
     async fn an_image_is_sent_to_the_harness_reader() {
+        let viewable = ["a.png", "a.JPG", "a.jpeg", "a.gif", "a.webp"];
+        let other = [
+            "a.bmp", "a.ico", "a.TIFF", "a.tif", "a.heic", "a.heif", "a.avif",
+        ];
         // `\xff` alone is no magic number: these are known by their extension only.
-        for name in ["a.png", "b.JPG", "c.jpeg", "d.heic", "e.tiff"] {
-            let (error, hint) = refused_read(name, b"\xff\x00\x01").await;
-            assert!(error.contains("image"), "{name}: {error}");
-            assert!(hint.contains("harness") && hint.contains("Read"), "{hint}");
-        }
-        for magic in [
+        let by_name = [(&viewable[..], false), (&other[..], true)]
+            .into_iter()
+            .flat_map(|(names, copy)| {
+                names
+                    .iter()
+                    .map(move |n| (*n, b"\xff\x00".as_slice(), copy))
+            });
+        let by_bytes = [
             b"\x89PNG\r\n\x1a\n\x00".as_slice(),
             b"\xff\xd8\xff\xe0",
             b"GIF87a\xff",
             b"GIF89a\xff",
             b"RIFF\xff\x00\x00\x00WEBPVP8 ",
             b"BM\xff\x00\x00\x00\x00\x00\x00\x00\x36",
-        ] {
-            let (error, hint) = refused_read("screenshot", magic).await;
-            assert!(error.contains("image"), "{magic:?}: {error}");
-            assert!(hint.contains("harness"), "{magic:?}: {hint}");
+        ]
+        .map(|magic| ("screenshot", magic, true));
+        for (name, bytes, copy) in by_name.chain(by_bytes) {
+            let (error, hint) = refused_read(name, bytes).await;
+            assert!(error.contains("image file"), "{name} {bytes:?}: {error}");
+            assert!(hint.contains("native file reader (e.g. Read)"), "{hint}");
+            assert_eq!(hint.contains(".png copy"), copy, "{name} {bytes:?}: {hint}");
         }
     }
 
