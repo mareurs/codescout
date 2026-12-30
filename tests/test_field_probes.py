@@ -262,6 +262,17 @@ class Law45(ProbeCase):
         self.assertEqual(self.calls(linked, "read range"), 0)
         self.assertEqual(self.calls(both, "read range"), 1)
 
+    def test_every_profile_counts_and_the_total_adds_the_sessions(self):
+        read = "mcp__codescout__read_file"
+        self.transcript(MAIN, "a", use("main", read, path="a.md"))
+        profiles = (".claude", ".claude-kat", ".claude-stef", ".claude-albert", ".claude-sdd", ".claude-codemode")
+        for i, profile in enumerate(profiles):
+            self.transcript(WORKTREE, f"s{i}", use(f"w{i}", read, path="a.md"), profile=profile)
+        t = self.probe()
+        self.assertEqual(self.calls(t["linked worktrees"], "read bare"), 6)
+        both = [line for line in t["main + linked worktrees"] if line.startswith(f"{'read bare':16} ")][0].split()
+        self.assertEqual(both[2:4], ["7", "7"])
+
 
 if __name__ == "__main__":
     unittest.main()
