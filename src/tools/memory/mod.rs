@@ -424,20 +424,44 @@ async fn cross_embed_memory(
 
 /// Remove the point that [`cross_embed_memory`] filed for `topic`: this checkout's own, so a
 /// worktree leaves main's in place. An `Err` from any step means that the point can still be there.
+/// `Some` warns of a point that stays in the member's own place.
 async fn remove_cross_embedded_memory(
     ctx: &ToolContext,
     input: &Value,
     topic: &str,
-) -> anyhow::Result<()> {
-    let keys = semantic_keys(input, ctx).await?;
-    let store = ctx
-        .agent
-        .semantic_memory_store_for(ctx.workspace_override.as_deref())
-        .await?;
+) -> anyhow::Result<Option<String>> {
+    let pin = ctx.workspace_override.as_deref();
+    let project_id = input.get("project_id").and_then(Value::as_str);
+    let (keys, root) = ctx.agent.checkout_keys_and_dir(pin, project_id).await?;
+    let store = ctx.agent.semantic_memory_store_for(pin).await?;
     keys.claim()?;
     // The id derives from (key, bucket, topic), so no lookup is needed.
     let id = crate::retrieval::memory_payload::point_id_for(&keys.own, "structured", topic);
-    store.delete(&keys.own, id).await
+    store.delete(&keys.own, id).await?;
+
+    let two_names = crate::workspace::TwoNames::of(&root, &keys.name);
+    // The focused project with one name has no other place.
+    if two_names.is_none() && project_id.is_none() {
+        return Ok(None);
+    }
+    let own_name = two_names.as_ref().map_or(&keys.name, |two| &two.name);
+    let dir = root.display();
+    let stays = match ctx.agent.server_at_holds_topic(&root, own_name, topic).await {
+        Ok(false) => return Ok(None),
+        Ok(true) => format!(
+            "a point of '{topic}' stays where a server started in {dir} files it (as `{own_name}`), \
+             so a search from there may still return it"
+        ),
+        Err(e) => format!(
+            "a server started in {dir} files its points as `{own_name}`, and the look for one of \
+             '{topic}' there failed: {e:#}"
+        ),
+    };
+    let edit = two_names.map_or_else(String::new, |two| format!(". For one name, {}", two.edit()));
+    Ok(Some(format!(
+        "{stays}. Remove it with memory(action=\"delete\", topic=\"{topic}\", workspace=\"{dir}\")\
+         {edit}"
+    )))
 }
 
 /// The keys the semantic store files this call's memories under: those of the project its
@@ -1742,18 +1766,21 @@ impl Tool for Memory {
                 }
                 // Remove the cross-embedded entry (best-effort, non-fatal: the file is gone).
                 if !private {
-                    if let Err(e) = remove_cross_embedded_memory(ctx, &input, topic).await {
-                        tracing::warn!("removing the index point of '{topic}' failed: {e:#}");
-                        let remedy = if repeat_is_refused {
-                            "write the topic here again, then delete it again"
-                        } else {
-                            "repeat this delete"
-                        };
-                        warnings.push(format!(
-                            "the file of '{topic}' is deleted, but removing its semantic index \
-                             point failed, so a search may still return it: {e:#}. When the store \
-                             works, {remedy}"
-                        ));
+                    match remove_cross_embedded_memory(ctx, &input, topic).await {
+                        Ok(stays) => warnings.extend(stays),
+                        Err(e) => {
+                            tracing::warn!("removing the index point of '{topic}' failed: {e:#}");
+                            let remedy = if repeat_is_refused {
+                                "write the topic here again, then delete it again"
+                            } else {
+                                "repeat this delete"
+                            };
+                            warnings.push(format!(
+                                "the file of '{topic}' is deleted, but removing its semantic index \
+                                 point failed, so a search may still return it: {e:#}. When the \
+                                 store works, {remedy}"
+                            ));
+                        }
                     }
                 }
 

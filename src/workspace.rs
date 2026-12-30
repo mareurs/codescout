@@ -683,6 +683,72 @@ pub fn member_memory_dir(
         .join("memories")
 }
 
+/// A workspace member with two names: the id its workspace gives it, and the name that a server
+/// started in its directory uses. The memory points and the code index are filed under a name, so
+/// each side misses what the other one filed. codescout does not choose: it names the fix.
+/// docs/boxes/quality/bugs/2026-12-29-a-declared-workspace-member-whose-id-differs-from-its.md
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TwoNames {
+    pub root: PathBuf,
+    /// The id in the workspace.
+    pub id: String,
+    /// The name in the member's own `project.toml`, or that of its directory without the file.
+    pub name: String,
+}
+
+impl TwoNames {
+    /// `None` when `root` calls itself `id` too, when its `project.toml` gives no name (the loader
+    /// refuses such a file), and in a linked worktree: a note there would name the wrong file.
+    pub fn of(root: &Path, id: &str) -> Option<Self> {
+        // `--project .` has no name of its own.
+        let root = std::fs::canonicalize(root).ok()?;
+        if crate::memory::checkout::main_twin(&root).is_some() {
+            return None;
+        }
+        let name = if Self::file(&root).exists() {
+            // The name only: `load_or_default` can scan the directory for its languages.
+            let file = crate::config::project::ProjectConfig::read_project_toml_table(&root)?;
+            file.get("project")?.get("name")?.as_str()?.to_string()
+        } else {
+            root.file_name()?.to_str()?.to_string()
+        };
+        (name != id).then(|| Self {
+            root,
+            id: id.to_string(),
+            name,
+        })
+    }
+
+    fn file(root: &Path) -> PathBuf {
+        root.join(".codescout").join("project.toml")
+    }
+
+    /// The edit that gives the member one name, and what must run after it.
+    pub fn edit(&self) -> String {
+        let Self { root, id, name } = self;
+        let file = Self::file(root);
+        let verb = if file.exists() { "set" } else { "create" };
+        let file = file.display();
+        format!(
+            "{verb} `name = \"{id}\"` under `[project]` in {file}, then run `codescout \
+             migrate-memories --in-place` and `codescout index` there. What is filed under `{name}` \
+             stays and is not read there again: topics come back from their files, a remembered fact \
+             must be remembered again."
+        )
+    }
+
+    /// What is wrong, and [`Self::edit`].
+    pub fn note(&self) -> String {
+        let Self { id, name, .. } = self;
+        let edit = self.edit();
+        format!(
+            "this project has two names: its workspace calls it `{id}`, and a server started in its \
+             directory calls it `{name}`. Memory points and the code index are filed under a name, so \
+             each side misses what the other one filed. For one name, {edit}"
+        )
+    }
+}
+
 /// Resolve which project a file path belongs to using longest-prefix match.
 ///
 /// The input path is lexically normalized (`..` collapsed) before the prefix
@@ -1134,6 +1200,78 @@ pub fn infer_depends_on(
         }
     }
     deps.into_iter().collect()
+}
+
+#[cfg(test)]
+mod two_names_tests {
+    use super::TwoNames;
+
+    /// `<tmp>/member`, with `project.toml` when a text is given.
+    fn member(project_toml: Option<&str>) -> (tempfile::TempDir, std::path::PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(dir.path()).unwrap().join("member");
+        std::fs::create_dir_all(root.join(".codescout")).unwrap();
+        if let Some(text) = project_toml {
+            std::fs::write(root.join(".codescout/project.toml"), text).unwrap();
+        }
+        (dir, root)
+    }
+
+    #[test]
+    fn a_member_has_two_names_when_its_own_name_is_not_its_id() {
+        for (toml, id, name) in [
+            (Some("[project]\nname = \"own\"\n"), "id", Some("own")),
+            (Some("[project]\nname = \"id\"\n"), "id", None),
+            (None, "id", Some("member")),
+            (None, "member", None),
+            (Some("not toml"), "id", None),
+            (Some("[security]\n"), "id", None),
+            (Some(""), "id", None),
+        ] {
+            let (_dir, root) = member(toml);
+            for spelling in [root.clone(), root.join(".codescout/..")] {
+                let found = TwoNames::of(&spelling, id).map(|two| two.name);
+                assert_eq!(found.as_deref(), name, "{toml:?} {id} {spelling:?}");
+            }
+        }
+    }
+
+    // mutation: drop the `main_twin` check of `TwoNames::of`.
+    #[test]
+    fn a_linked_worktree_has_no_second_name() {
+        let (dir, root) = member(None);
+        let meta = dir.path().join("main/.git/worktrees/member");
+        std::fs::create_dir_all(&meta).unwrap();
+        std::fs::write(meta.join("HEAD"), "ref: refs/heads/x\n").unwrap();
+        std::fs::write(root.join(".git"), format!("gitdir: {}\n", meta.display())).unwrap();
+        assert!(crate::memory::checkout::main_twin(&root).is_some());
+
+        assert_eq!(TwoNames::of(&root, "id"), None);
+    }
+
+    #[test]
+    fn the_note_names_the_file_the_line_and_what_stays_behind() {
+        for (toml, verb) in [
+            (Some("[project]\nname = \"own\"\n"), "set"),
+            (None, "create"),
+        ] {
+            let (_dir, root) = member(toml);
+            let two = TwoNames::of(&root, "id").unwrap();
+            let note = two.note();
+            let file = root.join(".codescout").join("project.toml");
+            for part in [
+                verb,
+                "name = \"id\"",
+                "[project]",
+                &file.display().to_string(),
+                "codescout migrate-memories --in-place",
+                "codescout index",
+                &format!("under `{}`", two.name),
+            ] {
+                assert!(note.contains(part), "{part}: {note}");
+            }
+        }
+    }
 }
 
 #[cfg(test)]

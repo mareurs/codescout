@@ -892,6 +892,11 @@ pub async fn workspace_member_id(member_root: &std::path::Path) -> Option<String
     member_in(member_root, true).await.map(|(id, _)| id)
 }
 
+/// The sqlite-vec directory of the project at `root`.
+fn sqlite_dir_of(root: Option<&Path>) -> Result<PathBuf> {
+    Ok(crate::retrieval::config::RetrievalConfig::from_env_and_project(root)?.sqlite_dir)
+}
+
 /// [`workspace_member_id`] from the `[[project]]` entries the ancestors declare, with no look for a
 /// manifest in any directory. `None` when no ancestor declares the directory: a member only the
 /// walk finds is not seen here, so a caller that wants the walk's answer asks
@@ -1640,11 +1645,37 @@ impl Agent {
                 .await?
             }
         };
-        let owners = crate::memory::checkout::NameOwners::of_store_for(&root);
+        Ok((self.checkout_keys_of(&root, name), root))
+    }
+
+    /// Whether a server that is started at `root`, and calls it `name`, has a point of `topic`.
+    /// Under sqlite-vec that server has the store of its own directory.
+    pub(crate) async fn server_at_holds_topic(
+        &self,
+        root: &Path,
+        name: &str,
+        topic: &str,
+    ) -> Result<bool> {
+        use crate::retrieval::code_store::VectorBackend;
+        let key = self.checkout_keys_of(root, name.to_string()).own;
+        let store = match VectorBackend::resolve() {
+            VectorBackend::SqliteVec => self.sqlite_memory_store_of(Some(root), &sqlite_dir_of)?,
+            VectorBackend::Qdrant => self.semantic_memory_store().await?,
+        };
+        let topics = crate::memory::semantic_store::MemoryFilter {
+            bucket: Some("structured".into()),
+            ..Default::default()
+        };
+        let hits = store.list(&key, topics).await?;
+        Ok(hits.iter().any(|hit| hit.memory.title == topic))
+    }
+
+    /// The memory keys of the project at `root` when a server calls it `name`.
+    fn checkout_keys_of(&self, root: &Path, name: String) -> crate::memory::checkout::CheckoutKeys {
+        let owners = crate::memory::checkout::NameOwners::of_store_for(root);
         #[cfg(test)]
         let owners = self.memory_name_owners.get().cloned().or(owners);
-        let keys = crate::memory::checkout::checkout_keys(&root, name, owners);
-        Ok((keys, root))
+        crate::memory::checkout::checkout_keys(root, name, owners)
     }
 
     /// Pinned twin of `project_root`: focused root of the workspace named by
@@ -2946,12 +2977,7 @@ impl Agent {
         self.semantic_memory_store_for_backend(
             crate::retrieval::code_store::VectorBackend::resolve(),
             workspace_override,
-            |root| {
-                Ok(
-                    crate::retrieval::config::RetrievalConfig::from_env_and_project(root)?
-                        .sqlite_dir,
-                )
-            },
+            sqlite_dir_of,
         )
         .await
     }
@@ -3019,12 +3045,7 @@ impl Agent {
             own,
             keys,
             workspace_override,
-            |root| {
-                Ok(
-                    crate::retrieval::config::RetrievalConfig::from_env_and_project(root)?
-                        .sqlite_dir,
-                )
-            },
+            sqlite_dir_of,
         )
         .await
     }

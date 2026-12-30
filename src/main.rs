@@ -776,6 +776,7 @@ async fn run_main() -> Result<()> {
             let project_id = codescout::agent::workspace_member_id(&root)
                 .await
                 .unwrap_or(project_id);
+            let two_names = codescout::workspace::TwoNames::of(&root, &project_id);
             // A linked worktree has its own key, the one its memory tool reads.
             let owners = codescout::memory::checkout::NameOwners::of_store_for(&root);
             let keys = codescout::memory::checkout::checkout_keys(&root, project_id, owners);
@@ -829,28 +830,29 @@ async fn run_main() -> Result<()> {
                 .await?
             };
 
-            println!(
-                "{}",
-                serde_json::json!({
-                    "read": report.read,
-                    "upserted": report.upserted,
-                    "skipped": report.skipped,
-                    "anchors_attached": report.anchors_attached,
-                    "refreshed": report.refreshed,
-                    "copied": report.copied,
-                    "preferences_not_copied": report.preferences_not_copied,
-                    "dry_run": report.dry_run,
-                    "mode": if in_place { "in-place-reembed" } else { "legacy-import" },
-                    "next_step": match (report.dry_run, in_place) {
-                        (true, _) => "Re-run without --dry-run to perform the upserts.".to_owned(),
-                        (false, true) => "Review upserted and skipped: skipped rows retain their previous vectors. SQLite dimension changes require rebuild-memory-vectors on a coherent copy with a fresh backup.".to_owned(),
-                        (false, false) => format!(
-                            "Verify memory recall and resolve any skipped rows before removing the legacy database at {}.",
-                            db_path.display()
-                        ),
-                    },
-                })
-            );
+            let mut out = serde_json::json!({
+                "read": report.read,
+                "upserted": report.upserted,
+                "skipped": report.skipped,
+                "anchors_attached": report.anchors_attached,
+                "refreshed": report.refreshed,
+                "copied": report.copied,
+                "preferences_not_copied": report.preferences_not_copied,
+                "dry_run": report.dry_run,
+                "mode": if in_place { "in-place-reembed" } else { "legacy-import" },
+                "next_step": match (report.dry_run, in_place) {
+                    (true, _) => "Re-run without --dry-run to perform the upserts.".to_owned(),
+                    (false, true) => "Review upserted and skipped: skipped rows retain their previous vectors. SQLite dimension changes require rebuild-memory-vectors on a coherent copy with a fresh backup.".to_owned(),
+                    (false, false) => format!(
+                        "Verify memory recall and resolve any skipped rows before removing the legacy database at {}.",
+                        db_path.display()
+                    ),
+                },
+            });
+            if let Some(two) = two_names {
+                out["two_names"] = serde_json::json!(two.note());
+            }
+            println!("{out}");
         }
         Commands::RebuildMemoryVectors {
             db,

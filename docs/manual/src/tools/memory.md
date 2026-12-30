@@ -218,7 +218,7 @@ Remove a memory topic that is no longer accurate or needed.
 { "action": "delete", "topic": "debugging/lsp-timeouts" }
 ```
 
-**Output:** `"ok"`, or `{ "status": "ok", "warnings": [...] }` when the topic file is deleted but something of the topic stays: its point in the semantic store could not be removed, or another copy of the file is still read (in the main checkout of a linked worktree, or in a workspace member's own `.codescout/memories/`). Each warning says what stays and how to remove it.
+**Output:** `"ok"`, or `{ "status": "ok", "warnings": [...] }` when the topic file is deleted but something of the topic stays: its point in the semantic store could not be removed, a point stays under the other name of a [member with two names](../concepts/multi-project-workspace.md#one-name-for-a-member), or another copy of the file is still read (in the main checkout of a linked worktree, or in a workspace member's own `.codescout/memories/`). Each warning says what stays and how to remove it.
 
 **Tips:** Delete memories when a refactor changes the architecture they describe, or when a bug they document has been fixed. Stale memories are worse than no memories. Deleting a topic that does not exist is a no-op. To remove one section of a topic, use `drop`.
 

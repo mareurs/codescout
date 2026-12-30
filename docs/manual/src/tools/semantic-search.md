@@ -443,6 +443,9 @@ the other project first, then delete them. The key follows the path, so a projec
 that moves to another directory must run the command again, and its later facts stay under the
 old key.
 
+`two_names` appears for a workspace member whose `id` is not its own name, and names the edit
+that gives it one: see [One name for a member](../concepts/multi-project-workspace.md#one-name-for-a-member).
+
 In a linked worktree, the report covers both checkouts. Run `codescout index --verify`
 from the main checkout to check its memory index separately. Apply repairs in the
 checkout that owns the affected topics. The texts are not compared there: `stale_count`

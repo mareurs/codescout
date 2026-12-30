@@ -3244,9 +3244,9 @@ mod delete_when_the_index_point_stays {
 }
 
 /// A member that `workspace.toml` declares with an id that is not its `project.toml` name has two
-/// memory keys. A server that starts in the member's directory uses the name; the workspace's server
-/// and the CLI use the id. These tests pin that gap, they do not approve it: a fix turns them red,
-/// and `GAP` says what to assert then.
+/// memory keys: a server that starts in the member's directory uses the name, the workspace's server
+/// and the CLI use the id. That is decided, and codescout names the fix (one name for both).
+/// docs/boxes/quality/bugs/2026-12-29-a-declared-workspace-member-whose-id-differs-from-its.md
 mod declared_member_whose_id_is_not_its_name {
     use super::*;
     use crate::cli::tool_ctx::lookup_tool_ctx;
@@ -3256,17 +3256,23 @@ mod declared_member_whose_id_is_not_its_name {
 
     const ID: &str = "declared-id";
     const NAME: &str = "name-on-disk";
-    const GAP: &str =
-        "KNOWN GAP: a declared member has two memory keys. If this fails because one \
-                       key is left, the gap is closed on this path: assert the one key here, and check \
-                       the other test of this module";
 
     /// One store for every context, as Qdrant is.
     struct Machine {
         _dir: tempfile::TempDir,
         root: PathBuf,
         member: PathBuf,
-        store: Arc<InMemorySemanticMemoryStore>,
+        /// `None`: each context has the store that production gives it.
+        store: Option<Arc<InMemorySemanticMemoryStore>>,
+        owners: Option<crate::memory::checkout::NameOwners>,
+    }
+
+    /// The url is never contacted; it lets `codescout index --verify` build its client.
+    fn project_toml(name: &str) -> String {
+        format!(
+            "[project]\nname = \"{name}\"\nlanguages = [\"markdown\"]\n\n\
+             [embeddings]\nmodel = \"fixture-model\"\nurl = \"http://127.0.0.1:9/v1\"\n"
+        )
     }
 
     impl Machine {
@@ -3278,8 +3284,7 @@ mod declared_member_whose_id_is_not_its_name {
             std::fs::create_dir_all(member.join(".git")).unwrap();
             for (at, name) in [(&root, "home"), (&member, NAME)] {
                 std::fs::create_dir_all(at.join(".codescout")).unwrap();
-                let toml = format!("[project]\nname = \"{name}\"\n");
-                std::fs::write(at.join(".codescout/project.toml"), toml).unwrap();
+                std::fs::write(at.join(".codescout/project.toml"), project_toml(name)).unwrap();
             }
             std::fs::write(
                 crate::config::workspace::workspace_config_path(&root),
@@ -3293,11 +3298,15 @@ mod declared_member_whose_id_is_not_its_name {
                 _dir: dir,
                 root,
                 member,
-                store: Arc::new(InMemorySemanticMemoryStore::new()),
+                store: Some(Arc::new(InMemorySemanticMemoryStore::new())),
+                owners: None,
             }
         }
 
         fn isolated(&self, ctx: ToolContext) -> ToolContext {
+            if let Some(owners) = &self.owners {
+                ctx.agent.memory_name_owners.set(owners.clone()).unwrap();
+            }
             ctx.agent.set_code_search_for_test(
                 Arc::new(NoCodeSearch) as Arc<dyn crate::retrieval::search::CodeChunkSearch>
             );
@@ -3305,12 +3314,14 @@ mod declared_member_whose_id_is_not_its_name {
                 .set_memory_embedder_for_test(Arc::new(FixedEmbedder) as Arc<dyn DenseEmbedder>)
                 .map_err(|_| ())
                 .expect("set embedder");
-            ctx.agent
-                .set_semantic_memory_store_for_test(
-                    self.store.clone() as Arc<dyn SemanticMemoryStore>
-                )
-                .map_err(|_| ())
-                .expect("set store");
+            if let Some(store) = &self.store {
+                ctx.agent
+                    .set_semantic_memory_store_for_test(
+                        store.clone() as Arc<dyn SemanticMemoryStore>
+                    )
+                    .map_err(|_| ())
+                    .expect("set store");
+            }
             ctx
         }
 
@@ -3327,7 +3338,8 @@ mod declared_member_whose_id_is_not_its_name {
         }
 
         async fn points(&self, key: &str) -> usize {
-            let listed = self.store.list(key, MemoryFilter::default());
+            let store = self.store.as_ref().unwrap();
+            let listed = store.list(key, MemoryFilter::default());
             listed.await.unwrap().len()
         }
 
@@ -3340,33 +3352,70 @@ mod declared_member_whose_id_is_not_its_name {
         Memory.call(input, ctx).await.unwrap()
     }
 
+    fn write(text: &str) -> Value {
+        json!({ "action": "write", "topic": "gotchas", "content": text })
+    }
+
+    fn delete() -> Value {
+        json!({ "action": "delete", "topic": "gotchas" })
+    }
+
+    fn by_id(mut input: Value) -> Value {
+        input["project_id"] = json!(ID);
+        input
+    }
+
+    // mutation: skip the look under the other name in `remove_cross_embedded_memory`.
     #[tokio::test]
-    async fn a_cli_delete_misses_the_point_of_a_server_in_the_member() {
+    async fn a_delete_by_id_names_the_point_under_the_other_name_and_how_to_remove_it() {
         let m = Machine::new();
-        let write = json!({ "action": "write", "topic": "gotchas", "content": "text" });
-        call(&m.server(&m.member).await, write).await;
-        assert!(m.file().exists());
+        for from_cli in [true, false] {
+            call(&m.server(&m.member).await, write("text")).await;
+            assert!(m.file().exists());
 
-        let cli = m.cli(&m.member).await;
-        let key = cli.agent.checkout_keys(None, None).await.unwrap().own;
-        assert_eq!(key, ID, "{GAP} (the key of the CLI context)");
-        let delete = json!({ "action": "delete", "topic": "gotchas" });
-        let answer = call(&cli, delete).await;
+            let answer = if from_cli {
+                call(&m.cli(&m.member).await, delete()).await
+            } else {
+                call(&m.server(&m.root).await, by_id(delete())).await
+            };
 
-        assert_eq!(answer, json!("ok"));
-        assert!(!m.file().exists());
-        let left = (m.points(NAME).await, m.points(ID).await);
-        assert_eq!(left, (1, 0), "{GAP} (no point left, not one)");
+            assert!(!m.file().exists());
+            assert_eq!((m.points(NAME).await, m.points(ID).await), (1, 0));
+            assert_eq!(answer["status"], "ok", "{answer}");
+            let warnings = answer["warnings"].as_array().unwrap();
+            assert_eq!(warnings.len(), 1, "{answer}");
+            let warning = warnings[0].as_str().unwrap();
+            let there = format!("workspace=\"{}\"", m.member.display());
+            let edit = format!("set `name = \"{ID}\"`");
+            for part in [NAME, "gotchas", there.as_str(), edit.as_str()] {
+                assert!(warning.contains(part), "{part}: {warning}");
+            }
+
+            // The call that the warning names removes the point.
+            let mut pinned = m.server(&m.root).await;
+            pinned.workspace_override = Some(m.member.clone());
+            assert_eq!(call(&pinned, delete()).await, json!("ok"));
+            assert_eq!((m.points(NAME).await, m.points(ID).await), (0, 0));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_delete_by_id_with_nothing_under_the_other_name_answers_ok() {
+        let m = Machine::new();
+        let workspace = m.server(&m.root).await;
+        let other = json!({ "action": "write", "topic": "other", "content": "stays" });
+        call(&m.server(&m.member).await, other).await;
+        call(&workspace, by_id(write("text"))).await;
+
+        assert_eq!(call(&workspace, by_id(delete())).await, json!("ok"));
+        assert_eq!((m.points(NAME).await, m.points(ID).await), (1, 0));
     }
 
     #[tokio::test]
     async fn two_servers_file_one_topic_under_two_keys() {
         let m = Machine::new();
-        let write = |text: &str| json!({ "action": "write", "topic": "gotchas", "content": text });
-        let mut by_id = write("from the workspace");
-        by_id["project_id"] = json!(ID);
         let workspace = m.server(&m.root).await;
-        call(&workspace, by_id).await;
+        call(&workspace, by_id(write("from the workspace"))).await;
         assert!(m.file().exists(), "both servers write this one file");
 
         call(&m.server(&m.member).await, write("from the member")).await;
@@ -3375,14 +3424,139 @@ mod declared_member_whose_id_is_not_its_name {
             std::fs::read_to_string(m.file()).unwrap(),
             "from the member"
         );
-        let points = (m.points(NAME).await, m.points(ID).await);
-        assert_eq!(points, (1, 1), "{GAP} (one point, not two)");
-        let search = json!({ "action": "read", "query": "anything", "project_id": ID });
+        assert_eq!((m.points(NAME).await, m.points(ID).await), (1, 1));
+        let search = by_id(json!({ "action": "read", "query": "anything" }));
         let found = call(&workspace, search).await;
+        assert_eq!(found["results"][0]["content"], "from the workspace");
+    }
+
+    /// The fix that the note of `codescout index --verify` names.
+    #[tokio::test]
+    async fn a_member_whose_name_is_made_its_id_has_one_key() {
+        let m = Machine::new();
+        call(&m.server(&m.member).await, write("old")).await;
+        std::fs::write(m.member.join(".codescout/project.toml"), project_toml(ID)).unwrap();
+
+        let workspace = m.server(&m.root).await;
+        call(&workspace, by_id(write("from the workspace"))).await;
+        call(&m.server(&m.member).await, write("from the member")).await;
+
+        let old_and_one = (m.points(NAME).await, m.points(ID).await);
+        assert_eq!(old_and_one, (1, 1), "the point under the old name stays");
+        let search = by_id(json!({ "action": "read", "query": "anything" }));
+        let found = call(&workspace, search).await;
+        let results = found["results"].as_array().unwrap();
+        assert_eq!(results.len(), 1, "{found}");
+        assert_eq!(results[0]["content"], "from the member");
         assert_eq!(
-            found["results"][0]["content"], "from the workspace",
-            "{GAP} (the search answers with the text of the file)"
+            call(&m.cli(&m.member).await, delete()).await,
+            json!("ok"),
+            "one name, so no second place to look"
         );
+        assert_eq!((m.points(NAME).await, m.points(ID).await), (1, 0));
+    }
+
+    /// Another directory owns `NAME`, so its point is not this member's, and a server here files
+    /// under a key of its own.
+    // mutation: look under the bare name in `Agent::server_at_holds_topic`.
+    #[tokio::test]
+    async fn a_delete_by_id_does_not_name_a_point_of_another_owner_of_the_name() {
+        use crate::memory::checkout::{checkout_keys, NameOwners};
+        let mut m = Machine::new();
+        let owners = NameOwners {
+            memory: m.root.join("owners"),
+            index: None,
+        };
+        m.owners = Some(owners.clone());
+        let owner = m.root.join("owner");
+        std::fs::create_dir_all(owner.join(".codescout")).unwrap();
+        std::fs::write(owner.join(".codescout/project.toml"), project_toml(NAME)).unwrap();
+        call(&m.server(&owner).await, write("of the owner")).await;
+        let key =
+            |root: &std::path::Path| checkout_keys(root, NAME.into(), Some(owners.clone())).own;
+        assert_eq!(key(&owner), NAME);
+        let split = key(&m.member);
+        assert_ne!(split, NAME);
+
+        let workspace = m.server(&m.root).await;
+        call(&workspace, by_id(write("text"))).await;
+        assert_eq!(call(&workspace, by_id(delete())).await, json!("ok"));
+
+        call(&m.server(&m.member).await, write("of the member")).await;
+        assert_eq!(m.points(&split).await, 1);
+        let answer = call(&workspace, by_id(delete())).await;
+        assert_eq!(answer["warnings"].as_array().unwrap().len(), 1, "{answer}");
+        assert_eq!(m.points(NAME).await, 1);
+    }
+
+    /// Under sqlite-vec the workspace's server and the member's have a store each, so a point can
+    /// stay there with two names and with one.
+    // mutation: read `semantic_memory_store_for(pin)` in `Agent::server_at_holds_topic`.
+    #[cfg(not(feature = "server-stack"))]
+    #[tokio::test]
+    async fn a_delete_by_id_names_a_point_in_the_store_of_the_members_directory() {
+        for name in [NAME, ID] {
+            let mut m = Machine::new();
+            m.store = None;
+            std::fs::write(m.member.join(".codescout/project.toml"), project_toml(name)).unwrap();
+            call(&m.server(&m.member).await, write("text")).await;
+            let workspace = m.server(&m.root).await;
+
+            let answer = call(&workspace, by_id(delete())).await;
+            let warnings = answer["warnings"].as_array().unwrap();
+            assert_eq!(warnings.len(), 1, "{name}: {answer}");
+            let warning = warnings[0].as_str().unwrap();
+            assert_eq!(warning.contains("set `name"), name == NAME, "{warning}");
+
+            let mut pinned = m.server(&m.root).await;
+            pinned.workspace_override = Some(m.member.clone());
+            assert_eq!(call(&pinned, delete()).await, json!("ok"));
+            assert_eq!(call(&workspace, by_id(delete())).await, json!("ok"));
+        }
+    }
+
+    /// A member's database that cannot be read does not keep the point of this call.
+    #[cfg(not(feature = "server-stack"))]
+    #[tokio::test]
+    async fn a_failed_look_in_the_members_store_is_said_and_the_delete_is_done() {
+        let mut m = Machine::new();
+        m.store = None;
+        let workspace = m.server(&m.root).await;
+        call(&workspace, by_id(write("text"))).await;
+        let found = || async {
+            let search = by_id(json!({ "action": "read", "query": "anything" }));
+            let found = call(&workspace, search).await;
+            found["results"].as_array().map_or(0, Vec::len)
+        };
+        assert_eq!(found().await, 1);
+        let dir = m.member.join(".codescout/embeddings");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(format!("{NAME}.memories.db")), "not a database").unwrap();
+
+        let answer = call(&workspace, by_id(delete())).await;
+        let warning = answer["warnings"][0].as_str().unwrap();
+        assert!(
+            warning.contains("the look for one of 'gotchas' there failed"),
+            "{warning}"
+        );
+        assert_eq!(found().await, 0);
+    }
+
+    // mutation: leave `two_names` out of the report of `IndexVerify`.
+    #[cfg(all(feature = "remote-embed", not(feature = "server-stack")))]
+    #[tokio::test]
+    async fn verify_names_the_fix_of_a_member_with_two_names() {
+        let m = Machine::new();
+        let verify = |ctx| async move {
+            let tool = crate::tools::semantic::IndexVerify;
+            tool.call(json!({}), &ctx).await.unwrap()
+        };
+        let report = verify(m.cli(&m.member).await).await;
+        let note = report["two_names"].as_str().unwrap();
+        assert!(note.contains(&format!("name = \"{ID}\"")), "{note}");
+
+        let report = verify(m.cli(&m.root).await).await;
+        assert!(report.get("two_names").is_none(), "{report}");
     }
 }
 

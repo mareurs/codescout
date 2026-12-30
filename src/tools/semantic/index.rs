@@ -674,6 +674,9 @@ impl crate::tools::Tool for IndexVerify {
         if let Some(warning) = warning {
             report["worktree_state_warning"] = json!(warning);
         }
+        if let Some(two) = crate::workspace::TwoNames::of(&root, &project_id) {
+            report["two_names"] = json!(two.note());
+        }
         Ok(report)
     }
 

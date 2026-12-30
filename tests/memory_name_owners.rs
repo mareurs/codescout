@@ -180,3 +180,30 @@ fn the_command_does_not_walk_the_trees_beside_the_project() {
     assert!(read_in(&log, &deeper) > 0, "the control: {log}");
     assert_eq!(read_in(&log, &deepest), 0, "{log}");
 }
+
+/// A member that its workspace calls by another id: the report names the one edit that gives it one
+/// name. After the edit the command has nothing to say.
+#[test]
+fn migrate_memories_names_the_fix_of_a_member_with_two_names() {
+    let dir = tempfile::tempdir().unwrap();
+    let workspace = std::fs::canonicalize(dir.path()).unwrap().join("ws");
+    let member = project(&workspace, "addon");
+    std::fs::create_dir_all(workspace.join(".codescout")).unwrap();
+    std::fs::write(
+        workspace.join(".codescout/workspace.toml"),
+        "[workspace]\nname = \"ws\"\n\n[[project]]\nid = \"declared-id\"\nroot = \"addon\"\n\
+         languages = [\"markdown\"]\n",
+    )
+    .unwrap();
+
+    let report = migrate(dir.path(), &member, None, PREVIEW);
+    let note = report["two_names"].as_str().unwrap_or_default();
+    assert!(note.contains("name = \"declared-id\""), "{report}");
+    assert!(note.contains("`svc`"), "{report}");
+
+    let toml = member.join(".codescout/project.toml");
+    let fixed = std::fs::read_to_string(&toml).unwrap();
+    std::fs::write(&toml, fixed.replace("\"svc\"", "\"declared-id\"")).unwrap();
+    let report = migrate(dir.path(), &member, None, PREVIEW);
+    assert!(report.get("two_names").is_none(), "{report}");
+}

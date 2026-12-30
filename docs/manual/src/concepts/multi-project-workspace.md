@@ -34,6 +34,23 @@ built each one, and a project never reads the index of another repository with t
 member falls back to the index of its workspace root, and a root is told which repository owns the
 name and to choose another.
 
+### One name for a member
+
+A server started in a member's directory does not use the `id`: it takes the name from the
+member's own `project.toml`, or the name of the directory. When the two differ, the member has
+two sets of memory points and two indexes, and each side misses what the other one filed.
+`codescout index --verify` and `codescout migrate-memories` then answer with `two_names`, which
+names the fix: set `name` under `[project]` in the member's `.codescout/project.toml` to the
+`id`, then run `codescout migrate-memories --in-place` and `codescout index` in the member. What
+was filed under the old name stays in the store and is not read there again: topics come back
+from their files, a remembered fact must be remembered again. The points of the member's linked
+worktrees (`<name>@<worktree>`) stay behind too.
+
+One name joins the two sides in a shared store: Qdrant, or one `CODESCOUT_SQLITE_DIR`. Without
+one, sqlite-vec keeps the memory points of each directory in that directory, so a server at the
+workspace root and one in the member still have points of their own. A `memory` delete with
+`project_id` warns when a point stays in the member's.
+
 ### Declared projects and discovered projects
 
 codescout finds projects by walking the workspace for build manifests (`Cargo.toml`,
