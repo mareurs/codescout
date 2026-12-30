@@ -2,10 +2,12 @@
 kind: entry
 status: open
 title: Identity refusals of commit-mine, git-safe-reset and mutation-probe name only Claude and Codex, not agy
+claimed_by: 9bb52739
 created: 2026-12-19
 entry_kind: residual
 log:
 - '2026-12-19 open created codescout:261bdafd-1b36-4487-af3f-4bb115b415a2'
+- '2026-12-30 edited:claimed_by codescout:9bb52739-139c-415c-b94d-93334dcc2d2c'
 status_since: 2026-12-19
 ---
 
