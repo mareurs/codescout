@@ -26,12 +26,7 @@ pub async fn get_index(State(state): State<DashboardState>) -> Json<Value> {
         }
     };
 
-    let project_id = state
-        .project_root
-        .file_name()
-        .and_then(|s| s.to_str())
-        .unwrap_or("root")
-        .to_string();
+    let project_id = index_id(&state.project_root).await;
     let collection = client.config.collection("code_chunks");
     match client.project_index_stats(&collection, &project_id).await {
         Ok((chunks, files)) => Json(json!({
@@ -45,6 +40,20 @@ pub async fn get_index(State(state): State<DashboardState>) -> Json<Value> {
             "available": false,
             "reason": format!("Index status query failed: {e}"),
         })),
+    }
+}
+
+/// The id under which `codescout index` stores the project at `root`: the one its workspace gives
+/// it, else its own name.
+async fn index_id(root: &std::path::Path) -> String {
+    if let Some(id) = crate::agent::workspace_member_id(root).await {
+        return id;
+    }
+    match crate::config::project::ProjectConfig::load_or_default(root) {
+        Ok(config) => config.project.name,
+        Err(_) => root
+            .file_name()
+            .map_or_else(|| "root".into(), |name| name.to_string_lossy().into_owned()),
     }
 }
 
@@ -68,4 +77,32 @@ pub async fn get_drift(
         "files": [],
         "note": "Drift detection was removed in L-01 step 8. Track in issue if needed.",
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    // mutation: answer with the directory name, or skip `workspace_member_id`.
+    #[tokio::test]
+    async fn the_index_id_is_the_one_that_codescout_index_uses() {
+        let host = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(host.path()).unwrap().join("dir");
+        let member = root.join("addon");
+        std::fs::create_dir_all(member.join(".codescout")).unwrap();
+        std::fs::create_dir_all(root.join(".codescout")).unwrap();
+        for (at, name) in [(&root, "home"), (&member, "own-name")] {
+            let toml = format!("[project]\nname = \"{name}\"\n");
+            std::fs::write(at.join(".codescout/project.toml"), toml).unwrap();
+        }
+        assert_eq!(super::index_id(&root).await, "home");
+        assert_eq!(super::index_id(&member).await, "own-name");
+
+        let workspace = "[workspace]\nname = \"home\"\n\n\
+                         [[project]]\nid = \"addon-id\"\nroot = \"addon\"\nlanguages = [\"python\"]\n";
+        std::fs::write(
+            crate::config::workspace::workspace_config_path(&root),
+            workspace,
+        )
+        .unwrap();
+        assert_eq!(super::index_id(&member).await, "addon-id");
+    }
 }
