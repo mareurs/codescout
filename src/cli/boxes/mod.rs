@@ -41,7 +41,7 @@
 //! reserved key ([`root::is_reserved_key`]), and a key-less core verb that a live box has as its key
 //! is refused in one line ([`root::refusal`]). Their usage row has a `null` key. A
 //! repository with no root ledger refuses a moved core verb with the command that makes it, except
-//! `add`, which makes it.
+//! `add`, which makes it, and the reads that need none ([`root::refusal`]).
 //!
 //! A natural verb of a typed collection, such as `fix` or `block`, is `close` or `edit` of its target
 //! status, rewritten in `moved` too ([`natural::apply`]); its answer says what it was read as, and its
@@ -2980,7 +2980,7 @@ mod tests {
             "{}",
             out.stdout
         );
-        std::fs::remove_file(twin).unwrap();
+        std::fs::remove_file(&twin).unwrap();
         // Controls: an address that holds the entry is read as before, and one that no reading fits
         // is refused by the collection it names.
         let out = drive(&root, "show", "two/beta", &[]).await;
@@ -2993,6 +2993,13 @@ mod tests {
         std::fs::remove_dir_all(boxes.join("runtime")).unwrap();
         let said = "as `box r/three show two/halves`";
         found(drive(&root, "show", "two/halves", &[]).await, said);
+        found(
+            drive(&root, "show", "--full", &["two/halves"]).await,
+            understood,
+        );
+        std::fs::write(&twin, alpha.replace("Alpha thing", "Also two/halves")).unwrap();
+        let out = drive(&root, "show", "two/halves", &[]).await;
+        assert!(out.code == 2 && out.stdout.contains(both), "{}", out.stdout);
     }
 
     /// A checkout (a `.git` folder is enough) with one collection of the old layout.

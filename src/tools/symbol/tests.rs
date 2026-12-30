@@ -7,7 +7,7 @@ use super::display::{
 };
 use super::list_overview::{
     ast_class_names_for_dir, class_overview_rows, count_files_by_subdir, find_split_point,
-    flat_symbol_count, overview_files, LIST_SYMBOLS_SINGLE_FILE_FLAT_CAP,
+    flat_symbol_count, overview_files, Walks, LIST_SYMBOLS_SINGLE_FILE_FLAT_CAP,
 };
 use super::symbols::{build_by_file, make_search_symbols_hint};
 use super::*;
@@ -10441,7 +10441,7 @@ fn find_split_point_collapses_single_child_chain() {
     for i in 0..3 {
         std::fs::write(root.join(format!("a/b/c/file{i}.rs")), "").unwrap();
     }
-    let split = find_split_point(root, &CancellationToken::new());
+    let split = find_split_point(root, &Walks::new(&CancellationToken::new()));
     assert_eq!(split, root.join("a/b/c"));
 }
 
@@ -10453,7 +10453,7 @@ fn find_split_point_stops_at_branch() {
     std::fs::create_dir_all(root.join("a/c")).unwrap();
     std::fs::write(root.join("a/b/file.rs"), "").unwrap();
     std::fs::write(root.join("a/c/file.rs"), "").unwrap();
-    let split = find_split_point(root, &CancellationToken::new());
+    let split = find_split_point(root, &Walks::new(&CancellationToken::new()));
     assert_eq!(split, root.join("a"), "should stop at branching dir");
 }
 
@@ -10465,7 +10465,7 @@ fn find_split_point_stops_when_dir_has_direct_files() {
     std::fs::create_dir_all(root.join("a/b")).unwrap();
     std::fs::write(root.join("a/root.rs"), "").unwrap();
     std::fs::write(root.join("a/b/file.rs"), "").unwrap();
-    let split = find_split_point(root, &CancellationToken::new());
+    let split = find_split_point(root, &Walks::new(&CancellationToken::new()));
     assert_eq!(split, root.join("a"), "mixed dir stops descent");
 }
 
@@ -10484,7 +10484,8 @@ fn count_files_by_subdir_groups_and_sorts() {
     // 1 file directly in root (counted in total, not in subdirs)
     std::fs::write(root.join("root.rs"), "").unwrap();
 
-    let (total, subdirs) = count_files_by_subdir(root, root, &CancellationToken::new());
+    let (total, subdirs) =
+        count_files_by_subdir(root, root, &Walks::new(&CancellationToken::new()));
 
     assert_eq!(total, 9);
     assert_eq!(subdirs.len(), 2);
@@ -10505,8 +10506,11 @@ fn count_files_by_subdir_collapses_passthrough() {
             std::fs::write(root.join(format!("kotlin/edu/planner/{sub}/f{i}.rs")), "").unwrap();
         }
     }
-    let (total, subdirs) =
-        count_files_by_subdir(root, &root.join("kotlin"), &CancellationToken::new());
+    let (total, subdirs) = count_files_by_subdir(
+        root,
+        &root.join("kotlin"),
+        &Walks::new(&CancellationToken::new()),
+    );
     assert_eq!(total, 5);
     assert_eq!(subdirs.len(), 2, "collapsed to planner/ children, not edu/");
     assert!(subdirs[0].0.contains("api"), "api (3) before domain (2)");
@@ -10520,7 +10524,8 @@ fn count_files_by_subdir_flat_dir_returns_empty_subdirs() {
     for i in 0..4 {
         std::fs::write(root.join(format!("file{i}.rs")), "").unwrap();
     }
-    let (total, subdirs) = count_files_by_subdir(root, root, &CancellationToken::new());
+    let (total, subdirs) =
+        count_files_by_subdir(root, root, &Walks::new(&CancellationToken::new()));
     assert_eq!(total, 4);
     assert!(subdirs.is_empty());
 }
@@ -10532,7 +10537,8 @@ fn count_files_by_subdir_ignores_non_source_files() {
     std::fs::create_dir_all(root.join("sub")).unwrap();
     std::fs::write(root.join("sub/README.md"), "").unwrap(); // ignored
     std::fs::write(root.join("sub/build.rs"), "").unwrap(); // counted
-    let (total, _subdirs) = count_files_by_subdir(root, root, &CancellationToken::new());
+    let (total, _subdirs) =
+        count_files_by_subdir(root, root, &Walks::new(&CancellationToken::new()));
     assert_eq!(total, 1, "markdown should not be counted as source");
 }
 
@@ -10552,7 +10558,7 @@ const SKIP: i32 = 1;
     .unwrap();
     std::fs::write(dir.path().join("README.md"), "# hi").unwrap();
 
-    let names = ast_class_names_for_dir(dir.path(), &CancellationToken::new());
+    let names = ast_class_names_for_dir(dir.path(), &Walks::new(&CancellationToken::new()));
 
     assert!(names.contains(&"Foo".to_string()));
     assert!(names.contains(&"Bar".to_string()));
@@ -10574,7 +10580,7 @@ fn ast_class_names_for_dir_does_not_recurse_into_subdirs() {
     std::fs::write(dir.path().join("sub/deep.rs"), "struct DeepClass;").unwrap();
     std::fs::write(dir.path().join("top.rs"), "struct TopClass;").unwrap();
 
-    let names = ast_class_names_for_dir(dir.path(), &CancellationToken::new());
+    let names = ast_class_names_for_dir(dir.path(), &Walks::new(&CancellationToken::new()));
 
     assert!(names.contains(&"TopClass".to_string()));
     assert!(!names.contains(&"DeepClass".to_string()));
@@ -10582,7 +10588,7 @@ fn ast_class_names_for_dir_does_not_recurse_into_subdirs() {
 
 /// Each step of the directory overview looks at its token: the first half shows what the same call
 /// finds when nothing cancelled it.
-// mutation: `walker.flatten()` in place of `entries(walker, stop)`, at each of its uses.
+// mutation: `walker.flatten()` in place of `walks.entries(walker)`, at each of its uses.
 #[test]
 fn each_step_of_the_directory_overview_reads_nothing_after_a_cancel() {
     let dir = tempdir().unwrap();
@@ -10591,13 +10597,14 @@ fn each_step_of_the_directory_overview_reads_nothing_after_a_cancel() {
     std::fs::write(root.join("a/b/f.rs"), "struct Foo;").unwrap();
     let libs = [("lib".to_string(), root.join("a/b"))];
     let stop = CancellationToken::new();
+    let walks = Walks::new(&stop);
     let run = || {
         (
-            find_split_point(root, &stop),
-            count_files_by_subdir(root, &root.join("a/b"), &stop).0,
-            ast_class_names_for_dir(&root.join("a/b"), &stop).len(),
-            overview_files(root, Some(root), &[], &stop).len(),
-            overview_files(root, None, &libs, &stop).len(),
+            find_split_point(root, &walks),
+            count_files_by_subdir(root, &root.join("a/b"), &walks).0,
+            ast_class_names_for_dir(&root.join("a/b"), &walks).len(),
+            overview_files(root, Some(root), &[], &walks).len(),
+            overview_files(root, None, &libs, &walks).len(),
         )
     };
     assert_eq!(run(), (root.join("a/b"), 1, 1, 1, 1));
@@ -10618,7 +10625,7 @@ fn overview_files_obeys_git_ignore_in_the_project_only() {
         std::fs::write(root.join(name), "").unwrap();
     }
     let shown = |dir, libs: &[(String, PathBuf)]| {
-        let files = overview_files(root, dir, libs, &CancellationToken::new());
+        let files = overview_files(root, dir, libs, &Walks::new(&CancellationToken::new()));
         let mut shown: Vec<String> = files.into_iter().map(|(shown, _)| shown).collect();
         shown.sort();
         shown
@@ -10647,6 +10654,142 @@ fn a_dropped_class_overview_stops_its_walk() {
     let rows = class_overview_rows(root.clone(), vec![("a".into(), 3), ("b".into(), 3)]);
     let entries = crate::tools::blocking::held_walk::entries_after_a_drop(&root, rows);
     assert_eq!(entries, 1, "the walk went on after the drop");
+}
+
+/// The overview that `input` asks for: its JSON, its text, and the cause that the call recorded.
+#[cfg(unix)]
+async fn overview_with_cause(
+    ctx: &ToolContext,
+    input: Value,
+) -> (
+    Value,
+    String,
+    Option<crate::usage::completeness_cause::Cause>,
+) {
+    use crate::usage::completeness_cause::CAUSE_SINK;
+    CAUSE_SINK
+        .scope(std::cell::RefCell::new(None), async move {
+            let got = Symbols.call(input, ctx).await.unwrap();
+            let text = Symbols.format_compact(&got).unwrap();
+            (got, text, CAUSE_SINK.with(|s| *s.borrow()))
+        })
+        .await
+}
+
+/// Each form of the overview says below its header how many entries its walk could not read, and
+/// records the cause. It is quiet while the walk read everything, and then a malformed pattern in
+/// an ignore file above the project is no unread entry.
+// mutation: drop one call of `warn_of_unread`, or its `record`; in `warn_of_unread`, drop the early
+// return; in `format_overview_symbols`, put `overflow_head` in place of `overview_head`.
+#[cfg(unix)]
+#[tokio::test]
+async fn each_form_of_the_overview_says_what_its_walk_could_not_read() {
+    use crate::lsp::mock::{MockLspClient, MockLspProvider};
+    use crate::tools::symbol::scan_budget::test_support::lock;
+    use crate::usage::completeness_cause::Cause;
+
+    let dir = tempdir().unwrap();
+    let outer = std::fs::canonicalize(dir.path()).unwrap();
+    let root = outer.join("project");
+    std::fs::create_dir_all(root.join(".codescout")).unwrap();
+    std::fs::write(outer.join(".ignore"), "foo{\n").unwrap();
+    // The number of files picks the form.
+    for (top, files) in [("small", 1), ("classes", 20), ("map", 50)] {
+        for sub in ["a", "b"] {
+            std::fs::create_dir_all(root.join(top).join(sub)).unwrap();
+            for i in 0..files {
+                let file = root.join(format!("{top}/{sub}/f{i}.rs"));
+                std::fs::write(file, "pub struct S;").unwrap();
+            }
+        }
+        std::fs::create_dir(root.join(top).join("locked")).unwrap();
+    }
+    std::fs::create_dir(root.join("map/locked_too")).unwrap();
+    std::fs::create_dir_all(root.join("none/locked")).unwrap();
+    // An ignored directory is no part of the overview, so it hides nothing.
+    std::fs::create_dir(root.join("small/ignored")).unwrap();
+    std::fs::write(root.join("small/.ignore"), "ignored\n").unwrap();
+    let ctx = path_scoped_ctx(&root, MockLspProvider::with_client(MockLspClient::new())).await;
+
+    let forms = [
+        ("small", None, "1 entry"),
+        ("small/**/*.rs", None, "1 entry"),
+        ("classes", Some("class_overview"), "1 entry"),
+        ("map", Some("directory_map"), "2 entries"),
+        ("none", None, "1 entry"),
+    ];
+    for (path, mode, _) in forms {
+        let (got, text, cause) = overview_with_cause(&ctx, json!({ "path": path })).await;
+        assert_eq!(got["mode"].as_str(), mode, "{got}");
+        assert!(got.get("completeness_warning").is_none(), "{path}: {got}");
+        assert!(!text.contains("warning"), "{path}: {text}");
+        assert_eq!(cause, None, "{path}");
+    }
+
+    let closed = [
+        "small/locked",
+        "small/ignored",
+        "classes/locked",
+        "map/locked",
+        "map/locked_too",
+        "none/locked",
+    ];
+    let test = "each_form_of_the_overview_says_what_its_walk_could_not_read";
+    let locks: Option<Vec<_>> = closed.iter().map(|d| lock(&root.join(d), test)).collect();
+    let Some(_locks) = locks else {
+        return;
+    };
+    for (path, mode, unread) in forms {
+        let (got, text, cause) = overview_with_cause(&ctx, json!({ "path": path })).await;
+        assert_eq!(got["mode"].as_str(), mode, "{got}");
+        let below_header = text.lines().nth(1).unwrap_or_default();
+        let said = format!("warning: the walk could not read {unread}, ");
+        assert!(below_header.starts_with(&said), "{path}: {text}");
+        assert_eq!(cause, Some(Cause::WalkIncomplete), "{path}");
+    }
+
+    // The project is no part of this answer, so what is unread in it does not matter.
+    let input = json!({ "path": "small", "scope": "libraries" });
+    let (got, _, cause) = overview_with_cause(&ctx, input).await;
+    assert_eq!(got["files"], json!([]), "{got}");
+    assert!(got.get("completeness_warning").is_none(), "{got}");
+    assert_eq!(cause, None);
+}
+
+/// A directory that several steps of one overview could not read counts once, and the listing of a
+/// library and the rows of a class overview report theirs too.
+// mutation: in `Walks::entries`, keep the unread entries in a `Vec`; in `class_overview_rows`,
+// return an empty set.
+#[cfg(unix)]
+#[tokio::test]
+async fn an_unread_directory_counts_once_in_each_step_of_the_overview() {
+    use crate::tools::symbol::scan_budget::test_support::lock;
+
+    let dir = tempdir().unwrap();
+    let root = std::fs::canonicalize(dir.path()).unwrap();
+    let locked = root.join("only/locked");
+    std::fs::create_dir_all(&locked).unwrap();
+    let test = "an_unread_directory_counts_once_in_each_step_of_the_overview";
+    let Some(_lock) = lock(&locked, test) else {
+        return;
+    };
+    let want = std::collections::BTreeSet::from([locked]);
+    let stop = CancellationToken::new();
+
+    // The split point reads the directory twice, and the count reads it again.
+    let walks = Walks::new(&stop);
+    count_files_by_subdir(&root, &root.join("only"), &walks);
+    assert_eq!(walks.into_unread(), want);
+
+    let walks = Walks::new(&stop);
+    let libs = [("lib".to_string(), root.join("only"))];
+    overview_files(&root, None, &libs, &walks);
+    assert_eq!(walks.into_unread(), want);
+
+    let rows = class_overview_rows(root.clone(), vec![("only/locked".into(), 3)]);
+    let (rows, unread) = rows.await.unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(unread, want);
 }
 
 #[tokio::test]
