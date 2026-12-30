@@ -1,10 +1,13 @@
 ---
 kind: entry
-status: open
+status: landed
 title: '`entry_filter={}` is rejected instead of meaning "every entry"'
+closed: 2026-12-30
 created: 2026-08-18
 entry_kind: friction
-status_since: 2026-08-18
+log:
+- '2026-12-30 open -> landed codescout:82e667fc-d86d-4a9f-a136-54b9d8fa74e9'
+status_since: 2026-12-30
 ---
 
 ### U-49 — `entry_filter={}` is rejected instead of meaning "every entry"
@@ -25,8 +28,12 @@ artifact(action="get", id="52451519052d207c", entry_filter={})
 
 **Fix idea:** treat `{}` as the identity filter and return the whole collection, or refuse it with a hint that names the tautology workaround. The first is better: an empty AST node has one sensible meaning, and the filter engine already reports `entry_total` for the unfiltered set.
 
-**Fix (2026-12-31):** `{}` matches every entry: `260197430` on the branch `filter-implicit-and`, not merged yet. Close this entry after the merge.
+**Fix (2026-12-31):** `{}` matches every entry: `a710d9eb6`, merged into `experiments`.
 
 **Status:** open.
 
 ---
+
+### Closed
+
+a710d9eb6: an empty entry_filter gives all 45 entries of codescout-pika
