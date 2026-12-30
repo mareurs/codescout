@@ -2187,8 +2187,9 @@ pub fn door_shell_hazard(command: &str) -> Option<DoorShellHazard> {
 /// The door gate of `run_command`: the refusal of [`door_shell_hazard`] and the live text that
 /// keeps the command from the exemption, or `None` when the command may run.
 ///
-/// It refuses only when the shell expands something in the tail that starts at the first place the
-/// gate judges ([`door_tail_start`] from 0). What the gate found then decides two things:
+/// It refuses only when [`door_tail_live_text`] finds live text in the tail that starts at the
+/// first place the gate judges ([`door_tail_start`] from 0). What the gate found then decides the
+/// rest:
 ///
 /// - **A heredoc:** a `"{` or a `--body "` in front of the first [`door_invocation`] does not start
 ///   the tail, so JSON text of an earlier command does not put a safe heredoc under the gate. The
@@ -2197,11 +2198,12 @@ pub fn door_shell_hazard(command: &str) -> Option<DoorShellHazard> {
 ///   word.
 /// - **A JSON or `--body` word:** the refusal stands, also when the word is in front of the door
 ///   call, because its text can still reach it (`J="{…}"; codescout call doc "$J"`, or a pipe). The
-///   live text is taken from that word on when there is some, so the hint names the word that the
-///   error quotes and not an earlier command.
+///   live text is the first one from that word on, or the first one of the tail when there is none.
+///   The word is found again by its excerpt, at the first match in the tail.
 pub fn door_shell_refusal(command: &str) -> Option<(DoorShellHazard, String)> {
     let hazard = door_shell_hazard(command)?;
-    let first = door_tail_live_text(command, door_tail_start(command, 0).unwrap_or(0))?;
+    let judged = door_tail_start(command, 0).unwrap_or(0);
+    let first = door_tail_live_text(command, judged)?;
     let live = match &hazard {
         DoorShellHazard::UnquotedHeredoc { .. } => {
             let door = door_invocation()
@@ -2213,9 +2215,10 @@ pub fn door_shell_refusal(command: &str) -> Option<(DoorShellHazard, String)> {
             }
         }
         DoorShellHazard::DoubleQuotedJson { excerpt }
-        | DoorShellHazard::DoubleQuotedBody { excerpt } => command
-            .find(excerpt.as_str())
-            .and_then(|at| door_tail_live_text(command, at))
+        | DoorShellHazard::DoubleQuotedBody { excerpt } => command[judged..]
+            // The gate's scan ends every line with a line break, also the last one.
+            .find(excerpt.trim_end_matches('\n'))
+            .and_then(|at| door_tail_live_text(command, judged + at))
             .unwrap_or(first),
     };
     Some((hazard, live))
@@ -11725,6 +11728,23 @@ EOF"##,
                 "PATH=/bin:$PATH; J=\"{$A}\"; codescout call doc \"$J\"; cat <<EOF\n$B\nEOF",
                 "DoubleQuotedJson",
                 "$A}\"; codescout call doc \"$J\"; cat <<EOF",
+            ),
+            // an earlier or a later text that reads like the word is not that word
+            (
+                "cd $HOME/x; codescout doc update ID --body \"$H\"; echo \"$HOME\"",
+                "DoubleQuotedBody",
+                "$H\"; echo \"$HOME\"",
+            ),
+            (
+                "echo '$K'; K=1; codescout doc update ID --body \"$K\"; echo \"$U\"",
+                "DoubleQuotedBody",
+                "$U\"",
+            ),
+            // a word at the end of the command, after a quoted heredoc and a decoy
+            (
+                "printf '\"{}\"'; PATH=/bin:$PATH true\ncat <<'A'\nx\nA\ncodescout call doc \"{$U}\"",
+                "DoubleQuotedJson",
+                "$U}\"",
             ),
             // the gate names a word that is fine, but a later one is live
             (
