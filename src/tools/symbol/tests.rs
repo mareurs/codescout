@@ -6,8 +6,8 @@ use super::display::{
     format_goto_definition, format_hover, format_overview_symbols, format_search_symbols,
 };
 use super::list_overview::{
-    ast_class_names_for_dir, count_files_by_subdir, find_split_point, flat_symbol_count,
-    LIST_SYMBOLS_SINGLE_FILE_FLAT_CAP,
+    ast_class_names_for_dir, class_overview_rows, count_files_by_subdir, find_split_point,
+    flat_symbol_count, overview_files, LIST_SYMBOLS_SINGLE_FILE_FLAT_CAP,
 };
 use super::symbols::{build_by_file, make_search_symbols_hint};
 use super::*;
@@ -32,6 +32,7 @@ use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::sync::Arc;
 use tempfile::tempdir;
+use tokio_util::sync::CancellationToken;
 
 fn lsp() -> Arc<dyn crate::lsp::LspProvider> {
     crate::lsp::LspManager::new_arc()
@@ -10440,7 +10441,7 @@ fn find_split_point_collapses_single_child_chain() {
     for i in 0..3 {
         std::fs::write(root.join(format!("a/b/c/file{i}.rs")), "").unwrap();
     }
-    let split = find_split_point(root);
+    let split = find_split_point(root, &CancellationToken::new());
     assert_eq!(split, root.join("a/b/c"));
 }
 
@@ -10452,7 +10453,7 @@ fn find_split_point_stops_at_branch() {
     std::fs::create_dir_all(root.join("a/c")).unwrap();
     std::fs::write(root.join("a/b/file.rs"), "").unwrap();
     std::fs::write(root.join("a/c/file.rs"), "").unwrap();
-    let split = find_split_point(root);
+    let split = find_split_point(root, &CancellationToken::new());
     assert_eq!(split, root.join("a"), "should stop at branching dir");
 }
 
@@ -10464,7 +10465,7 @@ fn find_split_point_stops_when_dir_has_direct_files() {
     std::fs::create_dir_all(root.join("a/b")).unwrap();
     std::fs::write(root.join("a/root.rs"), "").unwrap();
     std::fs::write(root.join("a/b/file.rs"), "").unwrap();
-    let split = find_split_point(root);
+    let split = find_split_point(root, &CancellationToken::new());
     assert_eq!(split, root.join("a"), "mixed dir stops descent");
 }
 
@@ -10483,7 +10484,7 @@ fn count_files_by_subdir_groups_and_sorts() {
     // 1 file directly in root (counted in total, not in subdirs)
     std::fs::write(root.join("root.rs"), "").unwrap();
 
-    let (total, subdirs) = count_files_by_subdir(root, root);
+    let (total, subdirs) = count_files_by_subdir(root, root, &CancellationToken::new());
 
     assert_eq!(total, 9);
     assert_eq!(subdirs.len(), 2);
@@ -10504,7 +10505,8 @@ fn count_files_by_subdir_collapses_passthrough() {
             std::fs::write(root.join(format!("kotlin/edu/planner/{sub}/f{i}.rs")), "").unwrap();
         }
     }
-    let (total, subdirs) = count_files_by_subdir(root, &root.join("kotlin"));
+    let (total, subdirs) =
+        count_files_by_subdir(root, &root.join("kotlin"), &CancellationToken::new());
     assert_eq!(total, 5);
     assert_eq!(subdirs.len(), 2, "collapsed to planner/ children, not edu/");
     assert!(subdirs[0].0.contains("api"), "api (3) before domain (2)");
@@ -10518,7 +10520,7 @@ fn count_files_by_subdir_flat_dir_returns_empty_subdirs() {
     for i in 0..4 {
         std::fs::write(root.join(format!("file{i}.rs")), "").unwrap();
     }
-    let (total, subdirs) = count_files_by_subdir(root, root);
+    let (total, subdirs) = count_files_by_subdir(root, root, &CancellationToken::new());
     assert_eq!(total, 4);
     assert!(subdirs.is_empty());
 }
@@ -10530,7 +10532,7 @@ fn count_files_by_subdir_ignores_non_source_files() {
     std::fs::create_dir_all(root.join("sub")).unwrap();
     std::fs::write(root.join("sub/README.md"), "").unwrap(); // ignored
     std::fs::write(root.join("sub/build.rs"), "").unwrap(); // counted
-    let (total, _subdirs) = count_files_by_subdir(root, root);
+    let (total, _subdirs) = count_files_by_subdir(root, root, &CancellationToken::new());
     assert_eq!(total, 1, "markdown should not be counted as source");
 }
 
@@ -10550,7 +10552,7 @@ const SKIP: i32 = 1;
     .unwrap();
     std::fs::write(dir.path().join("README.md"), "# hi").unwrap();
 
-    let names = ast_class_names_for_dir(dir.path());
+    let names = ast_class_names_for_dir(dir.path(), &CancellationToken::new());
 
     assert!(names.contains(&"Foo".to_string()));
     assert!(names.contains(&"Bar".to_string()));
@@ -10572,10 +10574,79 @@ fn ast_class_names_for_dir_does_not_recurse_into_subdirs() {
     std::fs::write(dir.path().join("sub/deep.rs"), "struct DeepClass;").unwrap();
     std::fs::write(dir.path().join("top.rs"), "struct TopClass;").unwrap();
 
-    let names = ast_class_names_for_dir(dir.path());
+    let names = ast_class_names_for_dir(dir.path(), &CancellationToken::new());
 
     assert!(names.contains(&"TopClass".to_string()));
     assert!(!names.contains(&"DeepClass".to_string()));
+}
+
+/// Each step of the directory overview looks at its token: the first half shows what the same call
+/// finds when nothing cancelled it.
+// mutation: `walker.flatten()` in place of `entries(walker, stop)`, at each of its uses.
+#[test]
+fn each_step_of_the_directory_overview_reads_nothing_after_a_cancel() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    std::fs::create_dir_all(root.join("a/b")).unwrap();
+    std::fs::write(root.join("a/b/f.rs"), "struct Foo;").unwrap();
+    let libs = [("lib".to_string(), root.join("a/b"))];
+    let stop = CancellationToken::new();
+    let run = || {
+        (
+            find_split_point(root, &stop),
+            count_files_by_subdir(root, &root.join("a/b"), &stop).0,
+            ast_class_names_for_dir(&root.join("a/b"), &stop).len(),
+            overview_files(root, Some(root), &[], &stop).len(),
+            overview_files(root, None, &libs, &stop).len(),
+        )
+    };
+    assert_eq!(run(), (root.join("a/b"), 1, 1, 1, 1));
+    stop.cancel();
+    assert_eq!(run(), (root.to_path_buf(), 0, 0, 0, 0));
+}
+
+/// The full listing keeps source files only. Git ignore rules hold for the project and not for a
+/// library.
+// mutation: in `overview_files`, swap either `git_ignore` value, or drop the language filter.
+#[test]
+fn overview_files_obeys_git_ignore_in_the_project_only() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    std::fs::create_dir(root.join(".git")).unwrap();
+    std::fs::write(root.join(".gitignore"), "skipped.rs\n").unwrap();
+    for name in ["kept.rs", "skipped.rs", "data.bin"] {
+        std::fs::write(root.join(name), "").unwrap();
+    }
+    let shown = |dir, libs: &[(String, PathBuf)]| {
+        let files = overview_files(root, dir, libs, &CancellationToken::new());
+        let mut shown: Vec<String> = files.into_iter().map(|(shown, _)| shown).collect();
+        shown.sort();
+        shown
+    };
+    assert_eq!(shown(Some(root), &[]), ["kept.rs"]);
+    let libs = [("lib".to_string(), root.to_path_buf())];
+    assert_eq!(
+        shown(None, &libs),
+        ["lib:lib/kept.rs", "lib:lib/skipped.rs"]
+    );
+}
+
+/// The overview parses the files of each subdirectory off the async worker, and stops with the
+/// call. Its own test: in `list_overview` the count walks the same tree first.
+// mutation: run `class_overview_rows` inline, or with a token of its own.
+#[test]
+fn a_dropped_class_overview_stops_its_walk() {
+    let dir = tempdir().unwrap();
+    let root = std::fs::canonicalize(dir.path()).unwrap();
+    for sub in ["a", "b"] {
+        std::fs::create_dir(root.join(sub)).unwrap();
+        for i in 0..3 {
+            std::fs::write(root.join(format!("{sub}/f{i}.rs")), "struct Foo;").unwrap();
+        }
+    }
+    let rows = class_overview_rows(root.clone(), vec![("a".into(), 3), ("b".into(), 3)]);
+    let entries = crate::tools::blocking::held_walk::entries_after_a_drop(&root, rows);
+    assert_eq!(entries, 1, "the walk went on after the drop");
 }
 
 #[tokio::test]

@@ -22,7 +22,8 @@ use crate::usage::completeness_cause::Cause;
 use super::display::{format_overview_symbols, format_search_symbols};
 use super::list_overview::list_overview;
 use crate::fs::{
-    format_library_path, get_path_param, is_glob, resolve_glob_for, resolve_library_roots, LspTimer,
+    format_library_path, get_path_param, is_glob, resolve_glob_for, resolve_library_roots,
+    GlobFiles, LspTimer,
 };
 use crate::symbol::query::{
     collect_matching, find_matching_symbol, matches_kind_filter, symbol_name_matches,
@@ -608,8 +609,11 @@ async fn search_files_restricted(
     matches: &mut Vec<Value>,
 ) -> anyhow::Result<RestrictedSearch> {
     // Restricted search: per-file textDocument/documentSymbol
-    let mut unread_by_walk = None;
-    let files: Vec<PathBuf> = if is_glob(rel) {
+    let GlobFiles {
+        files,
+        base: walked,
+        unread: errors,
+    } = if is_glob(rel) {
         resolve_glob_for(&ctx.agent, ctx.workspace_override.as_deref(), rel).await?
     } else {
         // The same resolution as the overview mode: a path that does not exist is refused here,
@@ -626,19 +630,33 @@ async fn search_files_restricted(
                 (files_needing_fallback(&walk.files), walk.errors)
             })
             .await?;
-            // Only for read errors: a directory with no source file is a true zero for its path.
-            if errors > 0 {
-                let audit = WalkAudit {
-                    errors,
-                    accepted: files.len(),
-                    ..Default::default()
-                };
-                unread_by_walk = audit.completeness_warning(&dir);
+            GlobFiles {
+                files,
+                base: dir,
+                unread: errors,
             }
-            files
         } else {
-            vec![full]
+            GlobFiles {
+                files: vec![full.clone()],
+                base: full,
+                unread: 0,
+            }
         }
+    };
+    // Only for read errors: a directory with no source file is a true zero for its path.
+    let unread_by_walk = if errors > 0 {
+        let audit = WalkAudit {
+            errors,
+            // A glob also matches files that are not source.
+            accepted: files
+                .iter()
+                .filter(|f| ast::detect_language(f).is_some())
+                .count(),
+            ..Default::default()
+        };
+        audit.completeness_warning(&walked)
+    } else {
+        None
     };
 
     let search = search_files(
@@ -2190,8 +2208,132 @@ pub(crate) fn attach_docstrings(matches: &mut [Value], root: &std::path::Path) {
 
 #[cfg(test)]
 mod walk_audit_tests {
+    use super::super::tests::path_scoped_ctx;
     use super::*;
+    use crate::lsp::mock::{MockLspClient, MockLspProvider};
     use std::path::Path;
+
+    /// Opens the directory again when the test panics too, so the temp dir can go.
+    #[cfg(unix)]
+    struct Reopen(PathBuf);
+
+    #[cfg(unix)]
+    impl Drop for Reopen {
+        fn drop(&mut self) {
+            use std::os::unix::fs::PermissionsExt;
+            let open = std::fs::Permissions::from_mode(0o755);
+            let _ = std::fs::set_permissions(&self.0, open);
+        }
+    }
+
+    /// Make `dir` unreadable until the guard goes.
+    #[cfg(unix)]
+    fn close(dir: PathBuf) -> Reopen {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o000)).unwrap();
+        Reopen(dir)
+    }
+
+    /// Search `alpha` under `path`: the answer, and the cause that the call recorded.
+    #[cfg(unix)]
+    async fn search_alpha(ctx: &ToolContext, path: &str) -> (anyhow::Result<Value>, Option<Cause>) {
+        use crate::usage::completeness_cause::CAUSE_SINK;
+        CAUSE_SINK
+            .scope(std::cell::RefCell::new(None), async move {
+                let got = Symbols
+                    .call(json!({ "name": "alpha", "path": path }), ctx)
+                    .await;
+                (got, CAUSE_SINK.with(|s| *s.borrow()))
+            })
+            .await
+    }
+
+    /// A glob search is quiet while the walk read all that the glob can match, and says so when it
+    /// did not. The walk starts at the project root, so what it could not read elsewhere is no
+    /// reason to doubt the zero.
+    // mutation: in `resolve_glob_for`, drop the count of read errors, count them all, or skip the
+    // note and the cause when no file matched; in `search_files_restricted`, count each file, or
+    // build the warning without a read error.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_glob_search_says_that_a_part_of_its_directory_was_not_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let outer = std::fs::canonicalize(dir.path()).unwrap();
+        let root = outer.join("project");
+        let locked = root.join("src/locked");
+        std::fs::create_dir_all(root.join(".codescout")).unwrap();
+        std::fs::create_dir_all(locked.join("deep")).unwrap();
+        std::fs::create_dir_all(root.join("open")).unwrap();
+        std::fs::write(root.join("other.rs"), "fn alpha() {}\n").unwrap();
+        std::fs::write(root.join("src/a.rs"), "fn beta() {}\n").unwrap();
+        std::fs::write(root.join("src/a.bin"), "beta\n").unwrap();
+        std::fs::write(root.join("open/a.rs"), "fn beta() {}\n").unwrap();
+        // The walker reports a malformed pattern above its root as an error, and walks everything.
+        std::fs::write(outer.join(".ignore"), "foo{\n").unwrap();
+        let ctx = path_scoped_ctx(&root, MockLspProvider::with_client(MockLspClient::new())).await;
+
+        // The control: a readable tree gives a true zero, which points elsewhere.
+        let (got, cause) = search_alpha(&ctx, "src/**/*.rs").await;
+        let got = got.unwrap();
+        assert!(got.get("completeness_warning").is_none(), "{got}");
+        assert!(got.get("found_elsewhere").is_some(), "{got}");
+        assert_eq!(cause, None);
+        // A glob that matches no source file: the zero is true for its files.
+        let (got, cause) = search_alpha(&ctx, "src/*.bin").await;
+        let got = got.unwrap();
+        assert!(got.get("completeness_warning").is_none(), "{got}");
+        assert_eq!(cause, None);
+        let (none, cause) = search_alpha(&ctx, "src/**/*.kt").await;
+        let none = format!("{:?}", none.unwrap_err());
+        assert!(!none.contains("could not read"), "{none}");
+        assert_eq!(cause, None);
+
+        let _reopen = close(locked.clone());
+        if std::fs::read_dir(&locked).is_ok() {
+            eprintln!("mode 000 does not bind this process; skipping");
+            return;
+        }
+        // `a.bin` matches the second glob, and it is no source file.
+        for (glob, walked, found) in [
+            ("src/**/*.rs", root.join("src"), 1),
+            ("src/**/a.*", root.join("src"), 1),
+            ("**/a.rs", root.clone(), 2),
+        ] {
+            let (got, cause) = search_alpha(&ctx, glob).await;
+            let got = got.unwrap();
+            let w = got["completeness_warning"].as_str().unwrap_or_default();
+            let named = format!(
+                "under {} could not read 1 entry, and found {found} source file(s)",
+                walked.display()
+            );
+            assert!(w.contains(&named), "{glob}: {got}");
+            assert!(got.get("found_elsewhere").is_none(), "{glob}: {got}");
+            assert_eq!(cause, Some(Cause::WalkIncomplete), "{glob}");
+        }
+
+        // The unread directory lies outside this glob.
+        let (got, cause) = search_alpha(&ctx, "open/**/*.rs").await;
+        let got = got.unwrap();
+        assert!(got.get("completeness_warning").is_none(), "{got}");
+        assert_eq!(cause, None);
+
+        // No file matched: the refusal says why that proves nothing, also when the directory of
+        // the glob lies below the unread one.
+        for glob in ["src/**/*.kt", "src/locked/deep/*.rs"] {
+            let (got, cause) = search_alpha(&ctx, glob).await;
+            let err = got.unwrap_err();
+            let hint = err
+                .downcast_ref::<RecoverableError>()
+                .and_then(|e| e.hint())
+                .unwrap_or_default();
+            let walked = root.join(glob).parent().unwrap().display().to_string();
+            let named = format!("under {} could not", walked.trim_end_matches("/**"));
+            assert!(hint.contains(&named), "{glob}: {hint}");
+            assert!(hint.contains("read 1 entry"), "{glob}: {hint}");
+            assert!(hint.contains("tree"), "{glob}: the advice stays: {hint}");
+            assert_eq!(cause, Some(Cause::WalkIncomplete), "{glob}");
+        }
+    }
 
     /// A name that lives only below an unreadable directory gave a bare zero, and the search then
     /// pointed elsewhere as if the whole path was read.
@@ -2199,18 +2341,6 @@ mod walk_audit_tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn a_directory_search_says_that_a_part_of_the_directory_was_not_read() {
-        use super::super::tests::path_scoped_ctx;
-        use crate::lsp::mock::{MockLspClient, MockLspProvider};
-        use crate::usage::completeness_cause::CAUSE_SINK;
-        use std::os::unix::fs::PermissionsExt;
-        /// Opens the directory again when the test panics too, so the temp dir can go.
-        struct Reopen(PathBuf);
-        impl Drop for Reopen {
-            fn drop(&mut self) {
-                let open = std::fs::Permissions::from_mode(0o755);
-                let _ = std::fs::set_permissions(&self.0, open);
-            }
-        }
         let dir = tempfile::tempdir().unwrap();
         let root = std::fs::canonicalize(dir.path()).unwrap();
         let locked = root.join("src/locked");
@@ -2228,11 +2358,10 @@ mod walk_audit_tests {
         let ctx = path_scoped_ctx(&root, MockLspProvider::with_client(mock)).await;
         let search = |path: &'static str| {
             let ctx = &ctx;
-            CAUSE_SINK.scope(std::cell::RefCell::new(None), async move {
-                let input = json!({ "name": "alpha", "path": path });
-                let got = Symbols.call(input, ctx).await.unwrap();
-                (got, CAUSE_SINK.with(|s| *s.borrow()))
-            })
+            async move {
+                let (got, cause) = search_alpha(ctx, path).await;
+                (got.unwrap(), cause)
+            }
         };
 
         // The control: the same zero over a readable directory is true, and it points elsewhere.
@@ -2241,10 +2370,6 @@ mod walk_audit_tests {
         assert!(got.get("found_elsewhere").is_some(), "{got}");
         assert_eq!(cause, None);
 
-        let close = |dir: PathBuf| {
-            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o000)).unwrap();
-            Reopen(dir)
-        };
         let _reopen = [close(locked.clone()), close(root.join("both/locked"))];
         if std::fs::read_dir(&locked).is_ok() {
             eprintln!("mode 000 does not bind this process; skipping");
@@ -2945,30 +3070,59 @@ mod blocking_phase_tests {
         }
     }
 
-    /// Each walk of a `symbols` search runs off the async worker and ends when the call is dropped.
+    /// Each walk of a `symbols` call runs off the async worker and ends when the call is dropped.
     // mutation: walk with a token of its own, or without `run_blocking_until_dropped`, in
-    // `search_project_symbols`, `search_files_restricted` or `search_library_symbols`.
+    // `search_project_symbols`, `search_files_restricted`, `search_library_symbols`,
+    // `resolve_glob_for` or `list_overview`.
     #[test]
     fn a_dropped_search_stops_its_walk() {
         for (input, walks_library) in [
             (json!({ "name": "alpha" }), false),
             (json!({ "name": "alpha", "path": "src" }), false),
             (json!({ "name": "alpha", "scope": "libraries" }), true),
+            (json!({ "name": "alpha", "path": "src/**/*.rs" }), false),
+            (json!({ "path": "src/**/*.rs" }), false),
+            (json!({ "path": "src" }), false),
+            (json!({ "path": "src", "scope": "libraries" }), true),
         ] {
             let (_dir, root) = project();
             let (_lib_dir, lib_root) = project();
             std::fs::create_dir(root.join("src")).unwrap();
+            // The server finds the name: after a zero, the pointer search walks too, and its walk
+            // would be held in place of one that cannot stop.
+            let mut mock = MockLspClient::new();
             for i in 0..FILES {
-                std::fs::write(root.join(format!("src/g{i}.rs")), "fn alpha() {}\n").unwrap();
+                let file = root.join(format!("src/g{i}.rs"));
+                std::fs::write(&file, "fn alpha() {}\n").unwrap();
+                mock = mock.with_symbols(file.clone(), alpha_in(&file));
             }
             let walked = if walks_library { &lib_root } else { &root };
             let entries = crate::tools::blocking::held_walk::entries_after_a_drop(walked, async {
-                let ctx = ctx(&root).await;
+                let ctx = path_scoped_ctx(&root, MockLspProvider::with_client(mock)).await;
                 register_library(&ctx, &lib_root).await;
                 Symbols.call(input.clone(), &ctx).await
             });
             assert_eq!(entries, 1, "{input}: the walk went on after the drop");
         }
+    }
+
+    // mutation: list the project whatever the scope is, in `list_overview`.
+    #[tokio::test]
+    async fn a_directory_overview_of_the_libraries_lists_no_project_file() {
+        let (_dir, root) = project();
+        let (_lib_dir, lib_root) = project();
+        let ctx = ctx(&root).await;
+        register_library(&ctx, &lib_root).await;
+        let input = json!({ "path": ".", "scope": "libraries" });
+        let got = Symbols.call(input, &ctx).await.unwrap();
+        let files: Vec<&str> = got["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|f| f["file"].as_str().unwrap())
+            .collect();
+        assert_eq!(files.len(), FILES, "{got}");
+        assert!(files.iter().all(|f| f.starts_with("lib:lib/")), "{got}");
     }
 
     async fn register_library(ctx: &ToolContext, lib_root: &std::path::Path) {
