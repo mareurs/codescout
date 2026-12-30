@@ -2187,27 +2187,36 @@ pub fn door_shell_hazard(command: &str) -> Option<DoorShellHazard> {
 /// The door gate of `run_command`: the refusal of [`door_shell_hazard`] and the live text that
 /// keeps the command from the exemption, or `None` when the command may run.
 ///
-/// A `"{` or a `--body "` in front of the first text that reads as a door invocation is no
-/// argument of a door call. Whether it counts depends on what the gate found:
+/// It refuses only when the shell expands something in the tail that starts at the first place the
+/// gate judges ([`door_tail_start`] from 0). What the gate found then decides two things:
 ///
-/// - **A heredoc:** it does not count. The gate reads from the left and stops at its first
-///   hazard, so it has already passed every word before that opener.
-/// - **A JSON or `--body` word:** it counts, because that word can be the one the gate means, and
-///   its text can still reach the door (`J="{…}"; codescout call doc "$J"`, or a pipe). The live
-///   text is taken from the door call on when there is some, so the hint does not name an earlier
-///   command.
-///
-/// A `<<` counts wherever it stands: a redirection may precede the command word.
+/// - **A heredoc:** a `"{` or a `--body "` in front of the first [`door_invocation`] does not start
+///   the tail, so JSON text of an earlier command does not put a safe heredoc under the gate. The
+///   gate reads from the left and stops at its first hazard, so it has already passed every word
+///   before that opener. A `<<` counts wherever it stands: a redirection may precede the command
+///   word.
+/// - **A JSON or `--body` word:** the refusal stands, also when the word is in front of the door
+///   call, because its text can still reach it (`J="{…}"; codescout call doc "$J"`, or a pipe). The
+///   live text is taken from that word on when there is some, so the hint names the word that the
+///   error quotes and not an earlier command.
 pub fn door_shell_refusal(command: &str) -> Option<(DoorShellHazard, String)> {
     let hazard = door_shell_hazard(command)?;
-    let door = door_invocation()
-        .find(command)
-        .map_or(0, |found| found.start());
-    let from_door = door_tail_start(command, door).map(|at| door_tail_live_text(command, at));
-    let live = match from_door {
-        Some(Some(live)) => live,
-        Some(None) if matches!(hazard, DoorShellHazard::UnquotedHeredoc { .. }) => return None,
-        _ => door_tail_live_text(command, door_tail_start(command, 0).unwrap_or(0))?,
+    let first = door_tail_live_text(command, door_tail_start(command, 0).unwrap_or(0))?;
+    let live = match &hazard {
+        DoorShellHazard::UnquotedHeredoc { .. } => {
+            let door = door_invocation()
+                .find(command)
+                .map_or(0, |found| found.start());
+            match door_tail_start(command, door) {
+                Some(at) => door_tail_live_text(command, at)?,
+                None => first,
+            }
+        }
+        DoorShellHazard::DoubleQuotedJson { excerpt }
+        | DoorShellHazard::DoubleQuotedBody { excerpt } => command
+            .find(excerpt.as_str())
+            .and_then(|at| door_tail_live_text(command, at))
+            .unwrap_or(first),
     };
     Some((hazard, live))
 }
@@ -2230,8 +2239,9 @@ pub fn door_shell_refusal(command: &str) -> Option<(DoorShellHazard, String)> {
 /// with `$K`; a name set but empty; text that only looks like an assignment (an argument on a
 /// continued line, `echo export K=1`) or a prefix of an earlier command (`K=1 cmd; … $K`);
 /// `\\` and backslash-newline in a body are still changed by the shell; when the gate names a
-/// heredoc, a `"{` or `--body "` word before the door call that its scan did not see (an
-/// apostrophe in a comment can hide one). What
+/// heredoc, a live `"{` or `--body "` word in front of the first [`door_invocation`] that its scan
+/// did not see (an apostrophe in a comment can hide one) or does not judge for this verb (JSON
+/// beside a doc verb), as without the heredoc. What
 /// [`door_shell_hazard`] passes alone still passes, for example `<<`, a backslash-newline and
 /// `EOF` as the only opener.
 ///
@@ -11650,6 +11660,19 @@ printf '"{\"a\": null}"' >/dev/null; PATH=/usr/bin:$PATH true
 codescout box b add --text body - <<EOF
 Entry: $E
 EOF"##,
+            // the same with a clean JSON argument and a clean --body word of the door call itself
+            r##"E=x; printf '"{}"'; PATH=/usr/bin:$PATH true
+codescout call doc "{}"; cat <<EOF
+Entry: $E
+EOF"##,
+            r##"E=x; echo '--body "y"'; PATH=/usr/bin:$PATH true
+codescout doc update ID --body "plain"; cat <<EOF
+Entry: $E
+EOF"##,
+            // `IFS=` directly before a `read` in front of the heredoc
+            r##"IFS="{}"; read -r a <f; codescout call doc - <<EOF
+[$IFS]
+EOF"##,
             // a `--body "` of another command
             r##"E=x; echo '--body "y"'; PATH=/usr/bin:$PATH true
 codescout doc update ID --body - <<EOF
@@ -11691,11 +11714,23 @@ EOF"##,
                 "UnquotedHeredoc",
                 "$UNSET",
             ),
-            // the same, split by a backslash-newline, before a clean JSON argument
+            // the same, split by a backslash-newline
             (
-                "<\\\n<EOF codescout box b add --text body -\n$UNSET\nEOF\ncodescout call doc \"{$K}\"",
-                "DoubleQuotedJson",
+                "<\\\n<EOF codescout box b add --text body -\n$UNSET\nEOF\ncat <<B\nplain\nB",
+                "UnquotedHeredoc",
                 "$UNSET",
+            ),
+            // the hint reads the word that the gate names, not a later or an earlier live text
+            (
+                "PATH=/bin:$PATH; J=\"{$A}\"; codescout call doc \"$J\"; cat <<EOF\n$B\nEOF",
+                "DoubleQuotedJson",
+                "$A}\"; codescout call doc \"$J\"; cat <<EOF",
+            ),
+            // the gate names a word that is fine, but a later one is live
+            (
+                "K=1; codescout call doc \"{$K}\" \"{$UNSET}\"",
+                "DoubleQuotedJson",
+                "$UNSET}\"",
             ),
             // JSON built in a variable, then a clean heredoc
             (
@@ -11717,13 +11752,19 @@ EOF"##,
             ),
             // the apostrophes hide the JSON argument from the gate's own scan, not from the tail
             (
-                "codescout box list # don't\ncodescout call doc \"{`date`}\" # won't\ncat <<EOF\nplain\nEOF",
+                "cd /src/tree; codescout box list # don't\ncodescout call doc \"{`date`}\" # won't\ncat <<EOF\nplain\nEOF",
+                "UnquotedHeredoc",
+                "`date`}\" # won't",
+            ),
+            // the same with a second door call after it
+            (
+                "codescout box list # don't\ncodescout call doc \"{`date`}\" # won't\ncodescout box list\ncat <<EOF\nplain\nEOF",
                 "UnquotedHeredoc",
                 "`date`}\" # won't",
             ),
             // the same for a --body word
             (
-                "codescout box list # don't\ncodescout doc update ID --body \"`date`\" # won't\ncat <<EOF\nplain\nEOF",
+                "cd /src/tree; codescout box list # don't\ncodescout doc update ID --body \"`date`\" # won't\ncat <<EOF\nplain\nEOF",
                 "UnquotedHeredoc",
                 "`date`\" # won't",
             ),
