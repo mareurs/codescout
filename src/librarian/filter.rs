@@ -8,7 +8,9 @@ use std::cmp::Ordering;
 /// (Apache-2.0). See CREDITS.md.
 ///
 /// Several keys in one object mean "and", as in MongoDB: the parse makes them an [`Self::And`] of
-/// one-key nodes, so every walk below sees one key a node and no key is dropped.
+/// one-key nodes, so every walk below sees one key a node and no key is dropped. Also as there,
+/// `{field: value}` with a plain value means `eq`, `{}` matches everything, and `eq` on a field
+/// that holds a list matches an item of it.
 #[derive(Debug, Clone, Serialize)]
 #[serde(untagged)]
 pub enum FilterNode {
@@ -18,39 +20,54 @@ pub enum FilterNode {
     Leaf(serde_json::Map<String, Value>),
 }
 
-/// The forms of an object with at most one key. serde ignores a second key beside `and`, `or` or
-/// `not`, so [`FilterNode`] splits the keys before it reads one of these.
-#[derive(Deserialize)]
-#[serde(untagged)]
-enum OneKey {
-    And { and: Vec<FilterNode> },
-    Or { or: Vec<FilterNode> },
-    Not { not: Box<FilterNode> },
-    Leaf(serde_json::Map<String, Value>),
-}
-
 impl<'de> Deserialize<'de> for FilterNode {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
         let map = serde_json::Map::<String, Value>::deserialize(deserializer)?;
-        let one = |map| {
-            OneKey::deserialize(Value::Object(map))
-                .map(|node| match node {
-                    OneKey::And { and } => Self::And { and },
-                    OneKey::Or { or } => Self::Or { or },
-                    OneKey::Not { not } => Self::Not { not },
-                    OneKey::Leaf(map) => Self::Leaf(map),
-                })
-                .map_err(serde::de::Error::custom)
-        };
-        if map.len() < 2 {
-            return one(map);
+        let is_op = |key: &String| key.parse::<LeafOp>().is_ok();
+        if map.get("field").is_some_and(Value::is_string)
+            && map.keys().any(|key| key == "op" || is_op(key))
+        {
+            return Err(serde::de::Error::custom(
+                "a leaf is `{field: {op: value}}`, with the name of the field as its key, \
+                 e.g. {\"kind\": {\"eq\": \"spec\"}}",
+            ));
         }
-        let and = map
+        let mut nodes = map
             .into_iter()
-            .map(|entry| one(serde_json::Map::from_iter([entry])))
-            .collect::<std::result::Result<_, _>>()?;
-        Ok(Self::And { and })
+            .map(|(key, value)| one_key(key, value))
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .map_err(serde::de::Error::custom)?;
+        Ok(match nodes.len() {
+            0 => Self::Leaf(serde_json::Map::new()),
+            1 => nodes.remove(0),
+            _ => Self::And { and: nodes },
+        })
     }
+}
+
+/// The node of one key. A composition over the wrong type, and an op name in the place of the
+/// field, stay a leaf as written, which the walks refuse.
+fn one_key(key: String, value: Value) -> serde_json::Result<FilterNode> {
+    let nodes = |items: Vec<Value>| -> serde_json::Result<Vec<FilterNode>> {
+        items.into_iter().map(serde_json::from_value).collect()
+    };
+    Ok(match (key.as_str(), value) {
+        ("and", Value::Array(items)) => FilterNode::And { and: nodes(items)? },
+        ("or", Value::Array(items)) => FilterNode::Or { or: nodes(items)? },
+        ("not", value @ Value::Object(_)) => FilterNode::Not {
+            not: serde_json::from_value(value)?,
+        },
+        (name, value) => {
+            let plain = matches!(value, Value::String(_) | Value::Number(_) | Value::Bool(_));
+            let field = !matches!(name, "and" | "or" | "not") && name.parse::<LeafOp>().is_err();
+            let ops = if plain && field {
+                serde_json::json!({ "eq": value })
+            } else {
+                value
+            };
+            FilterNode::Leaf(serde_json::Map::from_iter([(key, ops)]))
+        }
+    })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -171,6 +188,12 @@ fn compile_composition(op: &str, children: &[FilterNode], extra: &[&str]) -> Res
 }
 
 fn compile_leaf(map: &serde_json::Map<String, Value>, extra: &[&str]) -> Result<SqlFragment> {
+    if map.is_empty() {
+        return Ok(SqlFragment {
+            sql: "1".into(),
+            params: vec![],
+        });
+    }
     if map.len() != 1 {
         return Err(RecoverableError::with_hint(
             format!("leaf must have exactly one field, got {}", map.len()),
@@ -220,10 +243,16 @@ fn compile_leaf(map: &serde_json::Map<String, Value>, extra: &[&str]) -> Result<
     let is_array_col = matches!(field.as_str(), "tags" | "owners");
     if is_array_col {
         match op {
-            LeafOp::Contains => {
+            LeafOp::Contains | LeafOp::Eq | LeafOp::Ne => {
                 let lit = json_value_to_sql(value)?;
+                let exists =
+                    format!("EXISTS (SELECT 1 FROM json_each({sql_field}) WHERE value = ?)");
                 return Ok(SqlFragment {
-                    sql: format!("EXISTS (SELECT 1 FROM json_each({sql_field}) WHERE value = ?)"),
+                    sql: if op == LeafOp::Ne {
+                        format!("NOT {exists}")
+                    } else {
+                        exists
+                    },
                     params: vec![lit],
                 });
             }
@@ -405,11 +434,11 @@ fn check_field(field: &str, extra: &[&str]) -> Result<()> {
         return Ok(());
     }
     let allowed: Vec<&str> = ALLOWED_FIELDS.iter().chain(extra).copied().collect();
-    Err(RecoverableError::with_hint(
-        format!("unknown field `{}`", field),
-        format!("allowed fields: {:?}", allowed),
-    )
-    .into())
+    let mut hint = format!("allowed fields: {allowed:?}");
+    if !extra.is_empty() {
+        hint.push_str("; for a field of box entries: `codescout box <key> list --<field> V` (entry_kind: `--kind`)");
+    }
+    Err(RecoverableError::with_hint(format!("unknown field `{}`", field), hint).into())
 }
 
 /// The refusal of the range op `op_name` on `rel_path`, for [`compile`] and, with `relative` set
@@ -555,7 +584,7 @@ fn eval_with(
 /// Refuse, for an AST that [`eval_catalog`] will run over the derived index's documents, exactly
 /// what [`compile`] refuses, with the same recoverable errors, whatever the documents in scope
 /// (`eval` checks an operand only when a document holds the field, and `and`/`or` stop early):
-/// an empty composition, a leaf that is not one field with one known op, an unknown field, an
+/// an empty composition, a field without exactly one known op, an unknown field, an
 /// operand of the wrong type, an empty `in`/`nin` list, a range op on `rel_path`. It is
 /// [`compile`]'s own walk, with the fields of `extra` accepted as well. A non-empty `extra` is the
 /// derived path's dialect, and two texts say so: the unknown-field hint lists `extra` among the
@@ -600,11 +629,22 @@ fn empty_composition_err(op: &str) -> anyhow::Error {
     .into()
 }
 
+/// `eq`: equal, or an item of the list that the entry holds, as in MongoDB.
+fn eq_or_holds(actual: &Value, value: &Value) -> bool {
+    json_eq(actual, value)
+        || actual
+            .as_array()
+            .is_some_and(|items| items.iter().any(|item| json_eq(item, value)))
+}
+
 fn eval_leaf(
     map: &serde_json::Map<String, Value>,
     entry: &serde_json::Map<String, Value>,
     prefix_ignores_case: bool,
 ) -> Result<bool> {
+    if map.is_empty() {
+        return Ok(true);
+    }
     if map.len() != 1 {
         return Err(RecoverableError::with_hint(
             format!("leaf must have exactly one field, got {}", map.len()),
@@ -640,8 +680,8 @@ fn eval_leaf(
     };
 
     Ok(match op {
-        LeafOp::Eq => json_eq(actual, value),
-        LeafOp::Ne => !json_eq(actual, value),
+        LeafOp::Eq => eq_or_holds(actual, value),
+        LeafOp::Ne => !eq_or_holds(actual, value),
         LeafOp::In | LeafOp::Nin => {
             let arr = value.as_array().ok_or_else(|| {
                 RecoverableError::with_hint(
@@ -1047,15 +1087,86 @@ mod tests {
         assert!(!eval(&low, entry).unwrap());
     }
 
-    /// A key that is wrong beside a right one is refused, not dropped; an empty object still is.
+    /// `{field: value}` is `eq`, and `{}` matches everything, as in MongoDB.
+    #[test]
+    fn a_plain_value_means_eq_and_an_empty_object_everything() {
+        let entry = json!({"status": "open", "n": 3, "done": false});
+        let entry = entry.as_object().unwrap();
+        for (filter, hit) in [
+            (json!({"status": "open"}), true),
+            (json!({"status": "closed"}), false),
+            (json!({"n": 3, "done": false}), true),
+            (json!({"n": 4, "done": false}), false),
+            (json!({}), true),
+            (json!({"not": {}}), false),
+        ] {
+            assert_eq!(
+                eval(&parse(filter.clone()), entry).unwrap(),
+                hit,
+                "{filter}"
+            );
+        }
+        let sql = |f| {
+            let f = compile(&parse(f)).unwrap();
+            (f.sql, f.params)
+        };
+        assert_eq!(
+            sql(json!({"kind": "bug"})),
+            sql(json!({"kind": {"eq": "bug"}}))
+        );
+        assert_eq!(sql(json!({})), ("1".into(), vec![]));
+        for bad in [
+            json!({"contains": "x"}),
+            json!({"and": "x"}),
+            json!({"not": {"not": "x"}}),
+        ] {
+            assert!(eval(&parse(bad.clone()), entry).is_err(), "{bad}");
+        }
+        for bad in [
+            json!({"field": "status", "op": "eq", "value": "open"}),
+            json!({"field": "status", "eq": "open"}),
+            json!({"not": {"field": "status", "eq": "open"}}),
+        ] {
+            let e = serde_json::from_value::<FilterNode>(bad.clone()).unwrap_err();
+            assert!(e.to_string().contains("{field: {op: value}}"), "{bad}: {e}");
+        }
+    }
+
+    /// `eq` on a list matches an item, on both engines: it used to compare the whole list, so
+    /// `{"tags": {"eq": "goal"}}` found nothing and `ne` found everything, in silence.
+    #[test]
+    fn eq_on_a_list_field_matches_an_item() {
+        let entry = json!({"tags": ["goal", "x"]});
+        let entry = entry.as_object().unwrap();
+        for (filter, hit) in [
+            (json!({"tags": "goal"}), true),
+            (json!({"tags": {"eq": "goal"}}), true),
+            (json!({"tags": {"eq": ["goal", "x"]}}), true),
+            (json!({"tags": {"eq": "other"}}), false),
+            (json!({"tags": {"ne": "goal"}}), false),
+            (json!({"tags": {"ne": "other"}}), true),
+        ] {
+            assert_eq!(
+                eval(&parse(filter.clone()), entry).unwrap(),
+                hit,
+                "{filter}"
+            );
+        }
+        let sql = |f| compile(&parse(f)).unwrap().sql;
+        let holds = sql(json!({"tags": {"contains": "goal"}}));
+        assert_eq!(sql(json!({"tags": "goal"})), holds);
+        assert_eq!(sql(json!({"tags": {"ne": "goal"}})), format!("NOT {holds}"));
+    }
+
+    /// A key that is wrong beside a right one is refused, not dropped.
     #[test]
     fn a_wrong_key_beside_a_right_one_is_refused() {
         for bad in [
+            json!({"and": [{"kind": {"eq": "bug"}}], "nope": {"eq": 1}}),
             json!({"kind": {"eq": "bug"}, "nope": {"eq": 1}}),
             json!({"kind": {"eq": "bug"}, "and": "x"}),
             json!({"kind": {"eq": "bug"}, "or": []}),
-            json!({"kind": {"eq": "bug"}, "status": "open"}),
-            json!({}),
+            json!({"kind": {"eq": "bug"}, "status": ["open"]}),
         ] {
             assert!(compile(&parse(bad.clone())).is_err(), "{bad}");
         }
@@ -1592,9 +1703,9 @@ mod tests {
             json!({"rel_path": {"in": []}}),
             json!({"topic": {"eq": {"a": 1}}}),
             json!({"topic": {"near": "a"}}),
-            json!({"topic": "a"}),
+            json!({"topic": ["a"]}),
             json!({"topic": {"eq": "a", "ne": "b"}}),
-            json!({"topic": {"eq": "a"}, "kind": "b"}),
+            json!({"topic": {"eq": "a"}, "kind": ["b"]}),
             json!({"and": []}),
             json!({"or": []}),
         ] {
@@ -1634,7 +1745,8 @@ mod tests {
             hint_of(&derived),
             "allowed fields: [\"kind\", \"status\", \"topic\", \"time_scope\", \"updated_at\", \
              \"created_at\", \"confidence\", \"tags\", \"owners\", \"rel_path\", \"abs_path\", \
-             \"title\", \"id\", \"key\"]"
+             \"title\", \"id\", \"key\"]; for a field of box entries: `codescout box <key> list \
+             --<field> V` (entry_kind: `--kind`)"
         );
 
         let range = parse(json!({"rel_path": {"gte": "docs/"}}));
