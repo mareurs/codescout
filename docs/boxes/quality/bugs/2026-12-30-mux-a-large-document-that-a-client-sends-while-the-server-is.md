@@ -1,11 +1,14 @@
 ---
 kind: entry
-status: open
+status: fixed
 title: 'mux: a large document that a client sends while the server is busy can freeze the server for every session'
+closed: 2026-12-30
 created: 2026-12-30
 entry_kind: bug
 log:
 - '2026-12-30 open created codescout:277c7017-e194-4264-aba3-01acaa359b8c'
+- '2026-12-30 open -> landed codescout:277c7017-e194-4264-aba3-01acaa359b8c'
+- '2026-12-30 landed -> fixed codescout:277c7017-e194-4264-aba3-01acaa359b8c'
 severity: high
 status_since: 2026-12-30
 ---
@@ -24,3 +27,12 @@ Measured on 2026-12-30 with the installed `c04c5097f` and a fake language server
 A reviewer (a subagent) reports the same freeze with real `rust-analyzer`, all clients reading, 30 `documentSymbol` and 30 `didChange` of a file with 3000 functions. How often it happens in real use is not known.
 
 Found in the review of the fix of [[2026-12-30-mux-a-client-that-does-not-read-freezes-the-server-for-every]].
+
+## Fix provenance
+
+- **SHA:** `ca2ec1c20ee92d276e75d5ee16fd7976bea9f3c9` (`experiments`)
+- **patch-id:** `627f9cbc41936d7a0ce36714fa4f1d563c48ac7d`
+
+## Closed
+
+The event loop hands its messages for the server to a task (`send_to_server_later` in `src/lsp/mux/process.rs`) and goes on reading. The reproduction repeated with the fixed binary: the 1 MB document gets its answer after 1.1 s. The review ran real `rust-analyzer`, three times each: 1 of 30 answers and `SIGTERM` ignored before, 30 of 30 within 8 s and `SIGTERM` obeyed after. Works after the next install.
