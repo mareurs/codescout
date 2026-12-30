@@ -19,4 +19,4 @@ Identified during `symbols-glob-and-overview-async-walks` (`6b2e025e8`): directo
 
 ## Closed
 
-Fixed in b0b8c78aa and 665295cfd (merged into experiments at 7be4bb3a0). Glob, listing, class_overview, directory_map, and empty overviews now carry completeness_warning below the header when project entries could not be read and record Cause::WalkIncomplete, while complete walks add nothing.
+Fixed in b0b8c78aa, 665295cfd, 9a15378b0, and d9e3dfc7a (merged into experiments at 7be4bb3a0 and c693cab22; 9a15378b0 and d9e3dfc7a also count source files that cannot be opened once per path). Glob, listing, class_overview, directory_map, and empty overviews now carry completeness_warning below the header when project entries could not be read and record Cause::WalkIncomplete, while complete walks add nothing.
