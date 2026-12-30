@@ -194,16 +194,12 @@ fn refused_with(json: bool, r: &Refusal, landed: Option<&Landed>) -> Outcome {
 pub(super) fn with_project(mut out: Outcome, project: Option<&Path>, json: bool) -> Outcome {
     let Some(dir) = project else { return out };
     let dir = super::promote::quoted(&dir.to_string_lossy());
-    let named = |text: &str| -> String {
-        text.split_inclusive('\n')
-            .map(|line| line_with_project(line, &dir))
-            .collect()
-    };
+    let named = |text: &str| text_with_project(text, &dir);
     if json {
         if let Ok(Value::Object(mut object)) = serde_json::from_str(out.stdout.trim()) {
             for (name, value) in object.iter_mut() {
                 let texts = match (name.as_str(), value) {
-                    ("not_done" | "hint", text) => std::slice::from_mut(text),
+                    ("not_done" | "not_shown" | "hint", text) => std::slice::from_mut(text),
                     ("notes", Value::Array(notes)) => notes.as_mut_slice(),
                     _ => continue,
                 };
@@ -217,7 +213,7 @@ pub(super) fn with_project(mut out: Outcome, project: Option<&Path>, json: bool)
         }
         return out;
     }
-    if out.stdout.starts_with("NOT DONE") {
+    if out.stdout.starts_with("NOT DONE") || out.stdout.starts_with("NOT SHOWN") {
         out.stdout = named(&out.stdout);
         return out;
     }
@@ -230,6 +226,13 @@ pub(super) fn with_project(mut out: Outcome, project: Option<&Path>, json: bool)
         })
         .collect();
     out
+}
+
+/// Each line of `text` as [`line_with_project`] gives it.
+pub(super) fn text_with_project(text: &str, dir: &str) -> String {
+    text.split_inclusive('\n')
+        .map(|line| line_with_project(line, dir))
+        .collect()
 }
 
 /// `line` with `--project <dir>` (`dir` is quoted) after each `codescout box` that names no project. The

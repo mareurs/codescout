@@ -242,7 +242,8 @@ fn promoted_without_target(root: &Path, loaded: &LoadedCollection) -> Vec<String
 /// `edit` of the body writes the text it is given and nothing else.
 pub(super) fn fill_hint(key: &str, entry: &str) -> String {
     format!(
-        "`codescout box {key} edit {entry} --text body -` replaces the whole body, a `## Relations` section too"
+        "`{} {key} edit {entry} --text body -` replaces the whole body, a `## Relations` section too",
+        super::box_command()
     )
 }
 
@@ -353,8 +354,8 @@ fn outside_evidence(root: &Path, loaded: &LoadedCollection) -> Vec<String> {
             };
             let remedy = if alive {
                 format!(
-                    "keep what must stay with `codescout box {} edit {} --attach <path>` (`--hidden` when it must not be committed)",
-                    loaded.address, e.key
+                    "keep what must stay with `{} {} edit {} --attach <path>` (`--hidden` when it must not be committed)",
+                    super::box_command(), loaded.address, e.key
                 )
             } else {
                 "the files are gone: say in the entry what they held".to_string()
@@ -462,7 +463,8 @@ fn layout_findings(root: &Path, address: &Address) -> Vec<String> {
         if let Some(outer) = collection_above(root, inner) {
             if address == inner || *address == outer {
                 out.push(format!(
-                    "{inner} is a collection inside the collection {outer}: move it out (codescout box mv {inner} <box>/<group>/<name>) or make {outer} a group by moving its entries"
+                    "{inner} is a collection inside the collection {outer}: move it out ({} mv {inner} <box>/<group>/<name>) or make {outer} a group by moving its entries",
+                    super::box_command()
                 ));
             }
         }
@@ -475,8 +477,9 @@ fn layout_findings(root: &Path, address: &Address) -> Vec<String> {
         {
             if address == a || address == b {
                 out.push(format!(
-                    "{a} and {b} share the readme key {}: rename one with codescout box mv",
-                    a.readme_key()
+                    "{a} and {b} share the readme key {}: rename one with {} mv",
+                    a.readme_key(),
+                    super::box_command()
                 ));
             }
         }
@@ -571,8 +574,9 @@ fn findings_with(
         .flat_map(|j| {
             j.live_targets.iter().map(move |(target, holder)| {
                 format!(
-                    "{}: supersedes [[{target}]], which is still in force; run `codescout box {holder} close {target} superseded`",
-                    j.rel_path
+                    "{}: supersedes [[{target}]], which is still in force; run `{} {holder} close {target} superseded`",
+                    j.rel_path,
+                    super::box_command()
                 )
             })
         })
@@ -1060,7 +1064,8 @@ fn render_text(f: &Findings, extra: Option<&Addendum>) -> String {
         .iter()
         .map(|verb| {
             format!(
-                "{verb}: the box verb runs at codescout box {box_key} {verb}; this one runs at codescout box {address} {verb}",
+                "{verb}: the box verb runs at {command} {box_key} {verb}; this one runs at {command} {address} {verb}",
+                command = super::box_command(),
                 box_key = f.address.box_key,
                 address = f.address,
             )

@@ -368,11 +368,12 @@ fn legacy_folder_problems(root: &Path) -> Vec<String> {
             };
             if new == OLD_SCRIPTS_DIR {
                 // The verbs are read from the box folders now: `migrate` places them.
-                sentence.push_str("; then run codescout box migrate");
+                sentence.push_str(&format!("; then run {} migrate", super::box_command()));
             }
             if old == OLD_STATE_DIR && pending {
                 sentence.push_str(&format!(
-                    "; it holds pending records: run codescout box flush {then}"
+                    "; it holds pending records: run {} flush {then}",
+                    super::box_command()
                 ));
             }
             Some(sentence)
@@ -536,9 +537,10 @@ fn render_candidates(found: &[Candidate]) -> String {
     // The root ledger's readme key, `<box>-<collection>`, is what a `[[...]]` citation of it names.
     let grown_from = ROOT_LEDGER.replace('/', "-");
     text.push_str(&format!(
-        "to grow a box: make it with codescout box new <template> <box>/<collection> --title <title>, and add the line **Grown from:** [[{grown_from}]] to its readme\n\
-         to move an entry into it: codescout box promote <entry> --to <box>/<collection>\n\
+        "to grow a box: make it with {command} new <template> <box>/<collection> --title <title>, and add the line **Grown from:** [[{grown_from}]] to its readme\n\
+         to move an entry into it: {command} promote <entry> --to <box>/<collection>\n\
          to reject a candidate: file a `decision` entry with `not_a_box: <topic>` and a `topics` value\n",
+        command = super::box_command(),
     ));
     text
 }
@@ -569,7 +571,10 @@ pub fn check_root(
     let no_topic = without_topic(&loaded);
     let problems = root_problems(root);
     let found = candidates(&loaded);
-    let layout = layout_notes(root);
+    let layout: Vec<String> = layout_notes(root)
+        .iter()
+        .map(|note| super::naming_project(note))
+        .collect();
     let mut notes = render_candidates(&found);
     check::push_list(&mut notes, "layout notes", &layout);
     let live = collection_addresses(root).len();
@@ -1373,6 +1378,9 @@ mod tests {
             entries: ["g-1", "g-2"].map(String::from).to_vec(),
         }];
         let text = render_candidates(&found);
+        let named = super::super::in_project(Some(Path::new("a b")), || render_candidates(&found));
+        assert_eq!(named.matches("codescout box --project 'a b' ").count(), 2);
+        assert_eq!(named.replace(" --project 'a b'", ""), text);
         assert!(
             text.starts_with("box candidates (1):\n- gate: 5 open entries (g-1, g-2)\n"),
             "{text}"

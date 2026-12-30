@@ -623,11 +623,12 @@ fn decisions_text(boxes: &[BoxReport]) -> String {
     if anchor_changed {
         // The order is the one `reaffirm` enforces: it hashes the committed file, so the change
         // is committed first.
-        out.push_str(
+        out.push_str(&format!(
             "next, for a changed anchor: commit the file, then refresh existing anchors with \
-             codescout box <box> reaffirm <entry> --text reason - (stdin says what changed; it is \
+             {} <box> reaffirm <entry> --text reason - (stdin says what changed; it is \
              kept, dated, under Reaffirmed)\n",
-        );
+            super::box_command()
+        ));
     }
     out
 }

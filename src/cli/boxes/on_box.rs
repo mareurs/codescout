@@ -7,6 +7,10 @@
 //! they name in one collection of the box and run there; an own verb runs in the one collection
 //! that has it; `end` needs a collection. `add` is routed by its kind in [`write::add`]. Every
 //! refusal to choose names the command for each collection, so the next call is one copy away.
+//!
+//! An entry verb also reads an entry written with its address (`<collection>/<entry>`,
+//! `<box>/<collection>/<entry>`, `<box>/<entry>`), on a box key and on the key of one collection
+//! alike: [`aimed`] removes the address, so the verb gets the entry as it reads it.
 
 use std::path::Path;
 
@@ -15,8 +19,10 @@ use serde_json::{json, Value};
 
 use super::write::is_json_arg;
 use super::{names, not_done, read, Outcome};
+use crate::librarian::identity::key::Key;
 use crate::librarian::lifecycle::address::Address;
-use crate::librarian::lifecycle::collection::load_collection_lenient;
+use crate::librarian::lifecycle::collection::{load_collection_lenient, resolve};
+use crate::librarian::lifecycle::listing::Row;
 
 /// The core verbs that act on one entry, which a box key routes to the collection that holds it.
 const ENTRY_VERBS: &[&str] = &[
@@ -57,18 +63,99 @@ fn empty_box(key: &str) -> String {
     )
 }
 
-/// The words of `args` that can name an entry: not a flag, not the JSON slot.
-fn words(args: &[String]) -> Vec<&str> {
+/// Whether `arg` can name an entry: not a flag, not the JSON slot.
+fn is_word(arg: &str) -> bool {
+    !arg.starts_with('-') && !is_json_arg(arg)
+}
+
+/// The value of each `--entry` in `args`, with the index of the argument that holds it. It is the one
+/// place where `timeline` names an entry.
+fn entry_values(args: &[String]) -> Vec<(usize, &str)> {
     args.iter()
-        .map(String::as_str)
-        .filter(|a| !a.starts_with('-') && !is_json_arg(a))
+        .enumerate()
+        .filter_map(|(i, arg)| match arg.strip_prefix("--entry=") {
+            Some(value) => Some((i, value)),
+            None => (i > 0 && args[i - 1] == "--entry" && is_word(arg)).then_some((i, arg)),
+        })
         .collect()
 }
 
+/// How many of `args` the flag at `args[i]` takes with it for `verb`, itself included. `--text` is read
+/// as [`super::write::text_arg_for`] reads it: a field and a source, or the text alone.
+fn flag_width(verb: &str, args: &[String], i: usize) -> usize {
+    let is_value = |a: &String| !a.starts_with("--") && !is_json_arg(a);
+    match args[i].as_str() {
+        flag if flag.contains('=') => 1,
+        "--full" | "--hidden" | "--force" | "--encoded" | "--json" => 1,
+        "--text" if args.get(i + 2).is_some_and(is_value) => 3,
+        // `show` ignores a flag that it does not have, and shows the word that follows.
+        flag if verb == "show" && flag != "--section" => 1,
+        _ => 2,
+    }
+}
+
+/// The arguments that stand where `verb` reads an entry, with their index: every name of
+/// `supersede`, the `--entry` of `timeline`, and for another verb the first word that belongs to no
+/// flag. A reason, a text or a title is none of them, so it neither chooses the collection nor is
+/// changed by [`aimed`].
+fn entry_slots<'a>(verb: &str, args: &'a [String]) -> Vec<(usize, &'a str)> {
+    if verb == "timeline" {
+        return entry_values(args);
+    }
+    let mut slots = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        if args[i].starts_with("--") {
+            i += flag_width(verb, args, i);
+            continue;
+        }
+        if is_word(&args[i]) {
+            slots.push((i, args[i].as_str()));
+            if verb != "supersede" {
+                break;
+            }
+        }
+        i += 1;
+    }
+    slots
+}
+
+/// `word` split before its last `/`, when what stands in front reads as an address.
+fn split_address(word: &str) -> Option<(Vec<Key>, &str)> {
+    let (head, entry) = word.rsplit_once('/')?;
+    let scope: Vec<Key> = head
+        .split('/')
+        .map(Key::parse)
+        .collect::<Result<_, _>>()
+        .ok()?;
+    (!entry.trim().is_empty()).then_some((scope, entry))
+}
+
+/// The entry in `word` when the address in front of it names the collection `a`: its last keys, its
+/// whole address, or the box or group it lies in.
+fn entry_under<'w>(a: &Address, word: &'w str) -> Option<&'w str> {
+    let (scope, entry) = split_address(word)?;
+    (a.ends_with(&scope) || a.is_within(&scope)).then_some(entry)
+}
+
+/// Whether `word` is the key of an entry file of the collection `a`.
+fn is_entry_file(root: &Path, a: &Address, word: &str) -> bool {
+    names::plain_name(word).is_ok() && root.join(a.dir()).join(format!("{word}.md")).is_file()
+}
+
+/// `word` as the collection `a` with the entries `rows` reads it: without the address in front when
+/// an entry fits what is left, else as typed, because a title can hold a `/`.
+fn read_as<'w>(a: &Address, rows: &[Row<'_>], word: &'w str) -> &'w str {
+    entry_under(a, word)
+        .filter(|entry| read::matching_pool(rows, entry).is_some())
+        .unwrap_or(word)
+}
+
 /// The collection of `collections` that holds the entry `args` names for `verb`. An entry key is
-/// unique in the repository, so a word of `args` that is the key of an entry file of one
-/// collection decides. Otherwise the first word is read as `show` reads it (a key, or a fragment of
+/// unique in the repository, so an entry of the call ([`entry_slots`]) that is the key of an entry file
+/// of one collection decides. Otherwise the first of them is read as `show` reads it (a key, or a fragment of
 /// a key or a title: [`read::resolve`]), and the one collection where it fits one entry decides.
+/// An address in front of the word limits it to the collections that the address names.
 /// A tie inside any collection is refused with that collection's candidates, and no fit or a fit in
 /// several collections is a refusal that names the command per collection.
 fn entry_home<'a>(
@@ -79,13 +166,13 @@ fn entry_home<'a>(
     args: &[String],
 ) -> Result<(&'a Address, String), String> {
     let all: Vec<&Address> = collections.iter().collect();
-    let words = words(args);
+    let slots = entry_slots(verb, args);
     let by_key: Vec<&Address> = collections
         .iter()
         .filter(|a| {
-            words.iter().any(|w| {
-                names::plain_name(w).is_ok() && root.join(a.dir()).join(format!("{w}.md")).is_file()
-            })
+            slots
+                .iter()
+                .any(|(_, w)| is_entry_file(root, a, entry_under(a, w).unwrap_or(w)))
         })
         .collect();
     match by_key.as_slice() {
@@ -102,7 +189,7 @@ fn entry_home<'a>(
             ))
         }
     }
-    let Some(wanted) = words.first() else {
+    let Some((_, wanted)) = slots.first() else {
         return Err(name_one(
             &format!("`{verb}` names an entry, and box `{key}` holds several collections"),
             &all,
@@ -111,30 +198,56 @@ fn entry_home<'a>(
     };
     // Per collection, as `show` reads the word: no fit, one entry, or a tie of several. A tie in
     // any collection refuses, whatever the others hold: a write never guesses its entry.
-    let mut fits: Vec<&Address> = Vec::new();
-    for a in collections {
-        let Ok(loaded) = load_collection_lenient(root, &a.to_string()) else {
-            continue;
-        };
-        let rows = read::rows(&loaded);
-        match read::matching_pool(&rows, wanted) {
-            None => {}
-            Some(pool) if pool.len() == 1 => fits.push(a),
-            Some(_) => {
-                let why = read::resolve(&rows, wanted, &a.to_string())
-                    .err()
-                    .unwrap_or_default();
-                return Err(format!(
-                    "in {a}: {why}; name the entry by its key: codescout box {a} {verb} <key>"
-                ));
+    let fits_in = |among: &[&'a Address], addressed: bool| -> Result<Vec<&'a Address>, String> {
+        let mut fits: Vec<&'a Address> = Vec::new();
+        for a in among {
+            let Ok(loaded) = load_collection_lenient(root, &a.to_string()) else {
+                continue;
+            };
+            let rows = read::rows(&loaded);
+            let word = match addressed {
+                true => entry_under(a, wanted).unwrap_or(wanted),
+                false => wanted,
+            };
+            match read::matching_pool(&rows, word) {
+                None => {}
+                Some(pool) if pool.len() == 1 => fits.push(a),
+                Some(_) => {
+                    let why = read::resolve(&rows, word, &a.to_string())
+                        .err()
+                        .unwrap_or_default();
+                    return Err(format!(
+                        "in {a}: {why}; name the entry by its key: codescout box {a} {verb} <key>"
+                    ));
+                }
             }
+        }
+        Ok(fits)
+    };
+    // The address in front of the word is read first; a title can hold a `/`, so a word that fits no
+    // entry that way is then read as it stands.
+    let named: Vec<&Address> = collections
+        .iter()
+        .filter(|a| entry_under(a, wanted).is_some())
+        .collect();
+    let mut fits = fits_in(&named, true)?;
+    if fits.is_empty() {
+        fits = fits_in(&all, false)?;
+    }
+    // `supersede` may replace a decision of another box, so there the address refuses nothing.
+    if fits.is_empty() && named.is_empty() && verb != "supersede" {
+        if let Some((typed, home, entry)) = elsewhere(root, collections, wanted) {
+            return Err(format!(
+                "`{typed}` is not a collection of box `{key}`; name its own: codescout box {home} \
+                 {verb} {entry}"
+            ));
         }
     }
     match fits.as_slice() {
         [one] => Ok((one, format!("{wanted:?} is an entry of {one}"))),
         [] => Err(name_one(
             &format!("no collection of box `{key}` holds an entry {wanted:?}"),
-            &all,
+            if named.is_empty() { &all } else { &named },
             // A decision that `supersede` replaces may live in another box: the new one is
             // filed in the collection named.
             if verb == "supersede" { verb } else { "list" },
@@ -148,6 +261,21 @@ fn entry_home<'a>(
             verb,
         )),
     }
+}
+
+/// The address that `word` holds in front of its entry as typed, the collection of the repository it
+/// names, and the entry, when that collection is none of `collections`.
+fn elsewhere(root: &Path, collections: &[Address], word: &str) -> Option<(String, String, String)> {
+    split_address(word)?;
+    let (typed, entry) = word.rsplit_once('/')?;
+    let home = resolve(root, typed).ok()?;
+    (!collections.contains(&home)).then(|| {
+        (
+            typed.to_string(),
+            home.to_string(),
+            super::promote::quoted(entry),
+        )
+    })
 }
 
 /// The one collection of `collections` that has the own verb `verb`, or the refusal that names it
@@ -235,6 +363,87 @@ pub(super) fn route(
         Ok((address, why)) => Routed::To(address.clone(), why),
         Err(why) => Routed::Done(not_done(json, &why)),
     }
+}
+
+/// A verb at one collection, ready to run.
+#[derive(Debug)]
+pub(super) struct Aimed {
+    /// The target that names the collection.
+    pub(super) target: String,
+    /// The arguments of the verb, with no address in front of an entry.
+    pub(super) args: Vec<String>,
+    /// The one line that says how the call was read, when it was not run as typed.
+    pub(super) note: Option<String>,
+}
+
+/// `verb` with `args` at the collection that `aim` names or that [`route`] finds in the box, and the
+/// arguments as that collection's verb reads them. The error is the refusal to choose.
+pub(super) fn aimed(
+    root: &Path,
+    aim: names::Aim,
+    verb: &str,
+    args: &[String],
+    json: bool,
+) -> Result<Aimed, Outcome> {
+    let (target, address, routed) = match aim {
+        names::Aim::Collection(target) => {
+            let address = resolve(root, &target).ok();
+            (target, address, None)
+        }
+        names::Aim::Box { key, collections } => {
+            match route(root, &key, &collections, verb, args, json) {
+                Routed::To(address, why) => {
+                    let target = address.to_string();
+                    let note = format!("ran in {target}: {why}");
+                    (target, Some(address), Some(note))
+                }
+                Routed::Done(out) => return Err(out),
+            }
+        }
+    };
+    let (args, read) = match address {
+        Some(a) if ENTRY_VERBS.contains(&verb) => without_address(root, &a, verb, args),
+        _ => (args.to_vec(), None),
+    };
+    Ok(Aimed {
+        target,
+        args,
+        note: routed.or(read),
+    })
+}
+
+/// `args` with the address removed in front of each entry of the collection `a` that `verb` names
+/// ([`entry_slots`]), and the note that says so; `args` as they are and no note when none has one.
+fn without_address(
+    root: &Path,
+    a: &Address,
+    verb: &str,
+    args: &[String],
+) -> (Vec<String>, Option<String>) {
+    let mut bare = args.to_vec();
+    let mut said: Vec<String> = Vec::new();
+    let slots: Vec<(usize, &str)> = entry_slots(verb, args)
+        .into_iter()
+        .filter(|(_, word)| entry_under(a, word).is_some())
+        .collect();
+    if slots.is_empty() {
+        return (bare, None);
+    }
+    let Ok(loaded) = load_collection_lenient(root, &a.to_string()) else {
+        return (bare, None);
+    };
+    let rows = read::rows(&loaded);
+    for (i, word) in slots {
+        let entry = read_as(a, &rows, word);
+        if entry != word {
+            // The word ends its argument: `--entry=<word>` keeps its flag.
+            let flag = args[i].strip_suffix(word).unwrap_or_default();
+            bare[i] = format!("{flag}{entry}");
+            said.push(format!("read `{word}` as the entry `{entry}` of {a}"));
+        }
+    }
+    let note = (!said.is_empty()).then(|| said.join("; "));
+    (bare, note)
 }
 
 /// Whether `verb` on a box key reads every collection instead of being routed: `list`, `find` and
@@ -413,6 +622,71 @@ mod tests {
                 && out.stdout.contains("codescout box q/two list"),
             "{out:?}"
         );
+    }
+
+    // mutation: let an address name a collection of another box, or hide which command is right.
+    #[test]
+    fn an_address_of_another_collection_is_refused_with_its_own_command() {
+        let d = checkout();
+        let cols = [a("q", "one"), a("q", "two")];
+        let other = d.path().join("docs/boxes/r/three");
+        std::fs::create_dir_all(&other).unwrap();
+        std::fs::write(other.join("readme.md"), LEDGER).unwrap();
+        for (entry, wants) in [
+            (
+                "three/2026-11-21-beta",
+                &["`three` is not a collection of box `q`; name its own: codescout box r/three show 2026-11-21-beta\n"][..],
+            ),
+            // The entry is in `two`, and the address says `one`: only `one` is named.
+            (
+                "one/2026-11-21-beta",
+                &["holds an entry \"one/2026-11-21-beta\"; name the collection: codescout box q/one list\n"][..],
+            ),
+            // No collection has this name: both are named.
+            (
+                "nope/2026-11-21-beta",
+                &["codescout box q/one list", "codescout box q/two list"][..],
+            ),
+        ] {
+            let Routed::Done(out) = route(d.path(), "q", &cols, "show", &strings(&[entry]), false)
+            else {
+                panic!("{entry} must not be routed");
+            };
+            assert_eq!(out.code, 2, "{out:?}");
+            for want in wants {
+                assert!(out.stdout.contains(want), "{out:?}");
+            }
+        }
+    }
+
+    // mutation: read the address alone, so a title that holds a `/` is lost, or read the text first.
+    #[test]
+    fn a_slash_in_a_title_is_no_address_unless_an_entry_fits_what_follows() {
+        let d = checkout();
+        let titled = |name: &str, title: &str| {
+            std::fs::write(
+                d.path().join(format!("docs/boxes/q/one/{name}.md")),
+                format!("---\nentry_kind: f\ntitle: {title}\nstatus: open\nstatus_since: 2026-11-22\ncreated: 2026-11-22\n---\n"),
+            )
+            .unwrap();
+        };
+        titled("2026-11-22-split", "The two/halves of a call");
+        titled("2026-11-23-rival", "The two/beta of a call");
+        let aim = || names::Aim::Box {
+            key: "q".to_string(),
+            collections: vec![a("q", "one"), a("q", "two")],
+        };
+        for (typed, target, entry) in [
+            ("two/halves", "q/one", "two/halves"),
+            ("two/beta", "q/two", "beta"),
+        ] {
+            let got = aimed(d.path(), aim(), "show", &strings(&[typed]), false).unwrap();
+            assert_eq!((got.target.as_str(), got.args), (target, strings(&[entry])));
+        }
+        // On the key of the collection the same words are read the same way.
+        let one = names::Aim::Collection("q/one".to_string());
+        let got = aimed(d.path(), one, "show", &strings(&["two/halves"]), false).unwrap();
+        assert_eq!((got.args, got.note), (strings(&["two/halves"]), None));
     }
 
     // mutation: count a collection where the fragment ties as no fit (the old `resolve(..).is_ok()`).

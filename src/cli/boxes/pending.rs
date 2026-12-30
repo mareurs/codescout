@@ -114,30 +114,36 @@ pub(super) fn read(root: &Path) -> Pending {
 /// command, the line says where both commands are, and names no `git diff` of its own: a plain one is
 /// empty for a new entry. Each form with a hand commit says that the diff comes first.
 fn root_stuck_line(path: &str, why: &str) -> String {
+    // The `--project` of the pointer comes on top, so that no clip cuts it.
+    let cap = ROOT_LINE_BYTES + super::box_command().len() - "codescout box".len();
     let whole = format!("stuck: {path}: {why}");
-    if whole.len() <= ROOT_LINE_BYTES {
-        return one_line_bytes(&whole, ROOT_LINE_BYTES);
+    if whole.len() <= cap {
+        return one_line_bytes(&whole, cap);
     }
     let head = format!("stuck: {path}: ");
     let Some((what, diff, commit)) = batch::split_advice(why, path) else {
         let line = format!("{head}{}", batch::with_short_diff(why, path));
-        return one_line_bytes(&line, ROOT_LINE_BYTES);
+        return one_line_bytes(&line, cap);
     };
-    let pointer = "read its diff, then commit: commands in codescout box --json";
+    let pointer = format!(
+        "read its diff, then commit: commands in {} --json",
+        super::box_command()
+    );
+    let pointer = pointer.as_str();
     let command = format!("read {diff}, then: {commit}");
-    let fits = |way: &&str| head.len() + way.len() <= ROOT_LINE_BYTES;
+    let fits = |way: &&str| head.len() + way.len() <= cap;
     let way = [command.as_str(), pointer]
         .into_iter()
         .find(fits)
         .unwrap_or(pointer);
     // Less room than this shows no word of what is wrong.
     const LEAST: usize = 16;
-    let room = ROOT_LINE_BYTES.saturating_sub(head.len() + way.len() + "; ".len());
+    let room = cap.saturating_sub(head.len() + way.len() + "; ".len());
     let line = match room >= LEAST {
         true => format!("{head}{}; {way}", one_line_bytes(what, room)),
         false => format!("{head}{way}"),
     };
-    one_line_bytes(&line, ROOT_LINE_BYTES)
+    one_line_bytes(&line, cap)
 }
 
 impl Pending {
@@ -194,7 +200,8 @@ impl Pending {
         }
         if let Some(more) = self.stuck.len().checked_sub(ROOT_SHOWN).filter(|n| *n > 0) {
             t.push_str(&format!(
-                "stuck: and {more} more paths (codescout box --json)\n"
+                "stuck: and {more} more paths ({} --json)\n",
+                super::box_command()
             ));
         }
         for (file, line) in self.torn.iter().take(ROOT_SHOWN) {
@@ -217,9 +224,10 @@ impl Pending {
         }
         let records: usize = self.sessions.iter().map(|(_, n)| n).sum();
         format!(
-            "pending: {records} records in {} sessions; stuck: {} paths (codescout box --json)\n",
+            "pending: {records} records in {} sessions; stuck: {} paths ({} --json)\n",
             self.sessions.len(),
-            self.stuck.len()
+            self.stuck.len(),
+            super::box_command()
         )
     }
 
@@ -582,6 +590,26 @@ mod tests {
             }
         }
         assert!(whole > 100 && pointed > 100, "{whole} {pointed}");
+    }
+
+    // mutation: keep the plain cap for a line whose pointer names a project.
+    #[test]
+    fn a_root_stuck_line_of_a_project_call_keeps_its_whole_pointer() {
+        let path = format!("d/{}.md", "a".repeat(160));
+        let why = &reasons_with_commit(&path)[0];
+        let project = "p/".repeat(60);
+        let pending = Pending {
+            stuck: vec![(path.clone(), why.clone())],
+            ..Pending::default()
+        };
+        let plain = pending.root_text();
+        assert!(
+            plain.ends_with("in codescout box --json\n"),
+            "control: {plain}"
+        );
+        let named = super::super::in_project(Some(Path::new(&project)), || pending.root_text());
+        assert_eq!(named.replace(&format!(" --project {project}"), ""), plain);
+        assert_ne!(named, plain);
     }
 
     // mutation: cut the command of a long root, or print one command of the line without the root.
