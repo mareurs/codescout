@@ -401,8 +401,8 @@ fn hidden_directory_in_glob_prefix(pattern: &str) -> Option<&str> {
 }
 
 /// `glob` relative to `root`, in the form of the paths that the matcher sees: no root in front, no
-/// `.` between two `/`, no doubled or trailing `/`. `None` for an absolute glob that does not start
-/// with `root`.
+/// `.` between two `/`, no doubled or trailing `/`. A `..` stays, and such a glob matches nothing.
+/// `None` for an absolute glob that does not start with `root`.
 fn glob_below_root(glob: &str, root: &Path) -> Option<String> {
     let glob = Path::new(glob);
     let below = [root, &strip_verbatim(root)]

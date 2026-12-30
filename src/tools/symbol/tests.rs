@@ -10684,8 +10684,8 @@ async fn symbols_overview_nested_dir_returns_overview_mode() {
     );
 
     // The call that the hint offers must list the files: it is `./**/*` for the root.
-    // An empty path is the root too.
-    for path in [".", ""] {
+    // An empty path is the root too, and so is `sub_a/..`, which is no use in a glob.
+    for path in [".", "", "sub_a/.."] {
         let result = Symbols.call(json!({ "path": path }), &ctx).await.unwrap();
         let hint = result["hint"].as_str().unwrap();
         let offered = hint.split("symbols(path=").last().unwrap();

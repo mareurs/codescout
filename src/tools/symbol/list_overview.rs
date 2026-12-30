@@ -798,10 +798,12 @@ pub(super) async fn list_overview(input: Value, ctx: &ToolContext) -> anyhow::Re
             return Ok(result_json);
         }
 
-        // A glob matches below the project root only, so no scan is offered for a directory outside it.
+        // A glob matches below the project root only, so no scan is offered for a directory outside
+        // it, and the call names the resolved directory: `src/../src` as a glob matches nothing.
         let full_tree = full_path
-            .starts_with(&root)
-            .then(|| full_tree_call(rel_path));
+            .strip_prefix(&root)
+            .ok()
+            .map(|dir| full_tree_call(&display_path(dir)));
 
         // class_overview mode: 31–80 files, has subdirs
         if total_files <= LIST_SYMBOLS_RECURSE_MEDIUM {
