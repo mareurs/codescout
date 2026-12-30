@@ -1,0 +1,18 @@
+---
+kind: entry
+status: open
+title: In a linked worktree without its own workspace.toml, CLI index --verify and migrate-memories do not find the workspace
+created: 2026-12-30
+direction: memory-and-surface
+entry_kind: residual
+log:
+- '2026-12-30 open created codescout:9bb52739-139c-415c-b94d-93334dcc2d2c'
+source: declared-member-two-keys
+status_since: 2026-12-30
+---
+
+In a linked worktree that does not carry its own `.codescout/workspace.toml`, `codescout index --verify` and `codescout migrate-memories` do not find the enclosing workspace: no two-name mismatch note is emitted, and the CLI keys a member by its own name.
+
+Older than `declared-member-two-keys` (`285428dbe`, `928ee734e`); both the ADR (`2026-12-30-a-workspace-member-keeps-the-name-in-its-own-project-toml`) and the closed bug entry state this limit.
+
+**Next step:** Decide who owns the index of a worktree's member (`src/retrieval/index_owner.rs`), then file in `quality/bugs` if it should resolve through the main checkout's `workspace.toml`.
