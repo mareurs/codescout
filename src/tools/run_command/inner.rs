@@ -497,7 +497,7 @@ async fn spawn_background_command(
             .as_ref()
             .and_then(super::output::read_capture)
             .and_then(|read| {
-                // A `tee` stopped while it still ran had not reached the stream's end.
+                // A `tee` that did not reach the stream's end left a prefix.
                 let stopped = tee_stop.as_ref().is_some_and(super::output::read_tee_stop);
                 super::output::store_capture(
                     read.text,
@@ -668,8 +668,8 @@ pub(super) struct TeeInjection {
     /// `output::read_producer_status` once the command has ended.
     pub(super) producer_status: Option<TmpfileGuard>,
     /// Deletes the pid file for `AfterFilter::StopTee` when dropped. The filter side stops
-    /// `tee` on exit and writes `cut` there if `tee` was still running. Read the marker back
-    /// with `output::read_tee_stop`.
+    /// `tee` on exit, and the `tee` stage writes `end` there once `tee` has copied the whole
+    /// stream. Read it back with `output::read_tee_stop`.
     pub(super) tee_stop: Option<TmpfileGuard>,
 }
 

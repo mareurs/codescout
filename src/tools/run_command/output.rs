@@ -1034,7 +1034,7 @@ pub(crate) struct LateKeys {
     pub redacted: usize,
     /// Why a wanted tee capture was not made: `unfiltered_output_skipped`.
     pub tee_skipped: Option<String>,
-    /// Whether the filter stopped tee before it finished copying the source.
+    /// Whether `tee` ended before it finished copying the source (`read_tee_stop`).
     pub tee_stopped: bool,
     /// The keys `run_command` puts on every response shape (`super::envelope_keys`):
     /// `buffer_truncated`, `jobs`, `timeout_hint`.
@@ -1269,16 +1269,16 @@ pub(super) fn read_producer_status(file: &TmpfileGuard) -> Option<i32> {
     (0..=255).contains(&code).then_some(code)
 }
 
-/// Whether the filter side of a background splice stopped a `tee` that was still running
-/// (`AfterFilter::StopTee` writes `cut` over the pid in `file`): such a `tee` had not reached the
-/// stream's end, so the capture is a prefix. `false` when `tee` had ended on its own, and when the
-/// file cannot be read.
+/// Whether the `tee` of an `AfterFilter::StopTee` splice stopped before the stream's end, so that the
+/// capture is a prefix. Its stage writes `end` over the pid in `file` once `tee` has copied the whole
+/// stream; anything else there means that it did not: the filter side stopped it, a closed pipe or
+/// the timeout ended it, or a write failed. Call it once the command has ended. `true` also when the
+/// file cannot be read, because then nothing shows that the capture is whole.
 pub(super) fn read_tee_stop(file: &TmpfileGuard) -> bool {
     use std::io::Read;
     let mut text = String::new();
-    std::fs::File::open(&file.0)
-        .and_then(|f| f.take(16).read_to_string(&mut text))
-        .is_ok_and(|_| text.trim() == "cut")
+    let read = std::fs::File::open(&file.0).and_then(|f| f.take(16).read_to_string(&mut text));
+    read.is_err() || text.trim() != "end"
 }
 
 /// What [`read_capture`] read of a capture file.
