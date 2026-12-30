@@ -1,12 +1,14 @@
 ---
 kind: entry
-status: open
+status: done
 title: 'S2 of the repo-memories ADR, measured over 14 days live: rule (a) fails at 60.0% (68.5% on clean builds only) against 80%'
+closed: 2026-12-30
 created: 2026-12-08
 entry_kind: measurement
 log:
 - '2026-12-08 open created codescout:75ee41c9-b84a-45d5-a2bd-58ade40328ea'
-status_since: 2026-12-08
+- '2026-12-30 open -> done codescout:cb639ab8-c5d6-4286-b936-ff79c6861737'
+status_since: 2026-12-30
 ---
 
 Measured 2026-12-08 with `python3 -I docs/research/data/2026-11-24-s2-delivery-replay/s2_live_measure.py <repo root>`, window 2026-11-24 to 2026-12-08 (14.2 days, over the 7 the ADR amendment of 2026-11-24 asks for). ADR: `2026-11-23-repo-memories-live-in-boxes-only-with-an-entry-cap-a`, status `proposed`.
@@ -44,3 +46,7 @@ Two causes that I tested and that do not explain B: the edit without a prior rea
 | Also without the unclear same-day ones and the A entries dated on or after the edit day | 93 of 111 = 83.8% | 61 of 74 = 82.4% |
 
 Rule (a) still fails on the realistic correction (71.5% and 75.3% against 80%). Only the most favourable reading passes. Limits: the key date stands for the creation date, at day granularity; the 7 and 5 "real misses" may include entries whose anchors were added later, so they are an upper bound; the denominators are small. The ADR is not ruled. The next measurement should judge by the anchors that held at the time of the call, or leave out entries created after the read.
+
+## Closed
+
+Operator, 2026-12-30: the measurement stands as filed. Its ADR [[2026-11-23-repo-memories-live-in-boxes-only-with-an-entry-cap-a]] is adopted since 2026-12-25, and [[2026-12-21-s2-experiment-anchored-box-entries-arrive-at-the-edit]] carries the question on.
