@@ -4,8 +4,9 @@
 //! derived `cross_repo` edges. Every test goes through `call`, so what it asserts is the report.
 
 use super::*;
+use crate::librarian::derived::fanout::held::{open_unless_held, Held};
 use crate::librarian::derived::guard::IGNORE_LINE;
-use crate::librarian::derived::reader::{open_fresh, Fresh};
+use crate::librarian::derived::reader::open_fresh;
 use crate::librarian::derived::testkit::{committed_checkout, git, linked_worktree};
 use crate::librarian::tools::doc_ref::OldIds;
 use crate::librarian::tools::find_derived::find_derived_tests::{
@@ -346,15 +347,6 @@ async fn doctor_umbrella_serves_each_member_from_its_own_store_and_says_so() {
     );
 }
 
-/// `open_fresh`, held three seconds for a member whose directory is `slow`: past a 1 s fan-out
-/// budget, so that member is pending. The thread finishes on its own after the test.
-fn open_slowly(root: &Path) -> anyhow::Result<Fresh> {
-    if root.file_name() == Some(std::ffi::OsStr::new("slow")) {
-        std::thread::sleep(std::time::Duration::from_secs(3));
-    }
-    open_fresh(root)
-}
-
 /// E4d-R14/R16 with real failures: a member whose `derived.db` is not a database, one whose git
 /// config does not parse (its opt-in cannot be read, ruling P16), and one still opening at the
 /// deadline. The report exists; each is named `failed` or `pending` in `served`, no row of it is
@@ -362,8 +354,8 @@ fn open_slowly(root: &Path) -> anyhow::Result<Fresh> {
 /// names no path; the session's own checkout is still read and its key checks ran.
 // mutation: refuse the whole call when one member's opt-in cannot be read (`members_of`); serve a
 // failed member silently, with no `served` entry; drop its `not_run` entries.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn doctor_umbrella_reports_a_pending_and_a_failed_member() {
+#[test]
+fn doctor_umbrella_reports_a_pending_and_a_failed_member() {
     let tmp = tempfile::tempdir().unwrap();
     let base = base_of(&tmp);
     let alpha = member(&base, "alpha", "alpha", &[("docs/notes/fence.md", FENCE)]);
@@ -377,16 +369,19 @@ async fn doctor_umbrella_reports_a_pending_and_a_failed_member() {
     .unwrap();
     let slow = member(&base, "slow", "slow", &[]);
     open_fresh(&alpha).unwrap();
-    // 2 s: a fan-out budget of 1 s.
     let ctx = umbrella_ctx_with(
         in_umbrella(&alpha),
         &[&alpha, &broken, &badgit, &slow],
         Some(2),
     );
 
-    let report = crate::librarian::tools::find_derived::MEMBER_OPENER
-        .scope(open_slowly, call(&ctx, json!({"scope": "umbrella"})))
-        .await
+    // The budget is half of the 2 s of `ctx`.
+    let report = Held::new(&[&slow])
+        .answer_at_deadline(
+            std::time::Duration::from_secs(1),
+            crate::librarian::tools::find_derived::MEMBER_OPENER
+                .scope(open_unless_held, call(&ctx, json!({"scope": "umbrella"}))),
+        )
         .expect("a member that cannot be read must not refuse the report");
 
     assert_eq!(
@@ -439,8 +434,8 @@ async fn doctor_umbrella_reports_a_pending_and_a_failed_member() {
 /// and `slow` (still opening at the fan-out deadline: pending). Each has a document with an unclosed
 /// fence (`unterminated_fence` if its documents were read). Only `alpha`'s reaches the report.
 // mutation: read a pending or failed member's documents again; drop it from `served`.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn doctor_names_a_pending_and_a_failed_member_and_reads_none_of_their_documents() {
+#[test]
+fn doctor_names_a_pending_and_a_failed_member_and_reads_none_of_their_documents() {
     let tmp = tempfile::tempdir().unwrap();
     let base = base_of(&tmp);
     let fence = [("docs/notes/fence.md", FENCE)];
@@ -453,12 +448,15 @@ async fn doctor_names_a_pending_and_a_failed_member_and_reads_none_of_their_docu
     .unwrap();
     let slow = member(&base, "slow", "slow", &fence);
     open_fresh(&alpha).unwrap();
-    // 2 s: a fan-out budget of 1 s.
     let ctx = umbrella_ctx_with(in_umbrella(&alpha), &[&alpha, &badgit, &slow], Some(2));
 
-    let report = crate::librarian::tools::find_derived::MEMBER_OPENER
-        .scope(open_slowly, call(&ctx, json!({"scope": "umbrella"})))
-        .await
+    // The budget is half of the 2 s of `ctx`.
+    let report = Held::new(&[&slow])
+        .answer_at_deadline(
+            std::time::Duration::from_secs(1),
+            crate::librarian::tools::find_derived::MEMBER_OPENER
+                .scope(open_unless_held, call(&ctx, json!({"scope": "umbrella"}))),
+        )
         .expect("a member that cannot be read must not refuse the report");
 
     assert_eq!(

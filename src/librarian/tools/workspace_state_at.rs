@@ -569,7 +569,8 @@ mod tests {
     // -----------------------------------------------------------------------------------------
 
     use crate::librarian::current_project::CurrentProject;
-    use crate::librarian::derived::reader::{open_fresh, Fresh};
+    use crate::librarian::derived::fanout::held::{open_unless_held, Held};
+    use crate::librarian::derived::reader::open_fresh;
     use crate::librarian::derived::testkit::{git, linked_worktree, opted_in};
     use crate::librarian::text::event_text::{render_event_section, EventText};
     use crate::librarian::tools::find_derived::find_derived_tests as fdt;
@@ -1371,42 +1372,16 @@ mod tests {
         );
     }
 
-    /// Released by [`scope_umbrella_reads_every_member_or_names_the_pending_ones`] once it has its
-    /// answer.
-    static SLOW_RELEASED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-    /// Releases [`SLOW_RELEASED`] when dropped, so a failing test leaves no thread waiting.
-    struct ReleaseSlow;
-
-    impl Drop for ReleaseSlow {
-        fn drop(&mut self) {
-            SLOW_RELEASED.store(true, std::sync::atomic::Ordering::SeqCst);
-        }
-    }
-
-    /// `open_fresh`, held for the member at a directory named `slow` until [`SLOW_RELEASED`] (at
-    /// most 20 s, so a test that fails early still ends).
-    fn open_slow_member(root: &Path) -> anyhow::Result<Fresh> {
-        if root.file_name() == Some(std::ffi::OsStr::new("slow")) {
-            let started = std::time::Instant::now();
-            while !SLOW_RELEASED.load(std::sync::atomic::Ordering::SeqCst)
-                && started.elapsed() < std::time::Duration::from_secs(20)
-            {
-                std::thread::sleep(std::time::Duration::from_millis(10));
-            }
-        }
-        open_fresh(root)
-    }
-
     // mutation: read only the first member; order by `rel_path` before the repo name; give every
     // member the session's ids; read the other members at the session's commit (which their
     // histories do not hold) or at the caller's time when the caller named a commit; drop the
     // pending member's name or `partial`; wait for it past the deadline.
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn scope_umbrella_reads_every_member_or_names_the_pending_ones() {
-        let _release = ReleaseSlow;
+    #[test]
+    fn scope_umbrella_reads_every_member_or_names_the_pending_ones() {
         let tmp = TempDir::new().unwrap();
         let base = fdt::base_of(&tmp);
+        // The member `slow` is made for the last call, and only that call opens it.
+        let mut held = Held::new(&[base.join("slow")]);
         let text = doc("spec", "active");
         let alpha = fdt::member(&base, "alpha", "alpha", &[]);
         // Its directory is not its repo name: items and the order use the name.
@@ -1419,11 +1394,10 @@ mod tests {
         let beta_c2 = head_of(&beta);
         let ctx = fdt::umbrella_ctx(fdt::in_umbrella(&alpha), &[&alpha, &beta]);
 
-        let v = state(
+        let v = held.block_on(state(
             &ctx,
             json!({"scope": "umbrella", "timestamp": (T2 + 50) * 1000}),
-        )
-        .await;
+        ));
         assert_eq!(
             repo_paths(&v),
             [
@@ -1462,11 +1436,10 @@ mod tests {
 
         // A commit names a point of the session's own history: the other members are read at its
         // time, here before `beta`'s `docs/c.md`.
-        let by_commit = state(
+        let by_commit = held.block_on(state(
             &ctx,
             json!({"scope": "umbrella", "commit": &alpha_c1[..10]}),
-        )
-        .await;
+        ));
         assert_eq!(
             repo_paths(&by_commit),
             [
@@ -1486,24 +1459,20 @@ mod tests {
 
         let slow = fdt::member(&base, "slow", "slow", &[("docs/s.md", &text)]);
         open_fresh(&alpha).unwrap();
-        // 4 s: a budget of 2 s, ample for the current index of `alpha`.
         let ctx = fdt::umbrella_ctx_with(fdt::in_umbrella(&alpha), &[&alpha, &slow], Some(4));
-        let started = std::time::Instant::now();
-        let v = MEMBER_OPENER
-            .scope(
-                open_slow_member,
-                call(
-                    &ctx,
-                    json!({"scope": "umbrella", "timestamp": fdt::LATE * 1000}),
+        // The budget is half of the 4 s of `ctx`.
+        let v = held
+            .answer_at_deadline(
+                std::time::Duration::from_secs(2),
+                MEMBER_OPENER.scope(
+                    open_unless_held,
+                    call(
+                        &ctx,
+                        json!({"scope": "umbrella", "timestamp": fdt::LATE * 1000}),
+                    ),
                 ),
             )
-            .await
             .unwrap();
-        assert!(
-            started.elapsed() < std::time::Duration::from_secs(10),
-            "the deadline was not kept: {:?}",
-            started.elapsed()
-        );
         assert_eq!(
             repo_paths(&v),
             [

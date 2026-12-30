@@ -219,77 +219,172 @@ pub(crate) fn dir_name(path: &Path) -> String {
         .unwrap_or_else(|| "checkout".to_owned())
 }
 
+/// Members whose open a test holds, and a clock that only the test moves: the load of the machine
+/// cannot decide which member of a fan-out is pending.
+#[cfg(test)]
+pub(crate) mod held {
+    use std::future::Future;
+    use std::sync::mpsc;
+
+    use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
+
+    use super::*;
+    use crate::librarian::derived::reader::open_fresh;
+
+    // cap-class: NOT_A_CAP — a test's wall-clock bound on how long a held open waits, so a test whose held opens never all begin still ends; it shapes no result
+    const HELD_MAX_WAIT: Duration = Duration::from_secs(300);
+
+    /// Where the open of each held root reports itself, with the sender whose drop releases it.
+    /// Keyed by root, and each test has its own temp dir, so parallel tests do not meet.
+    static HELD: Mutex<BTreeMap<PathBuf, UnboundedSender<mpsc::Sender<()>>>> =
+        Mutex::new(BTreeMap::new());
+
+    fn held() -> std::sync::MutexGuard<'static, BTreeMap<PathBuf, UnboundedSender<mpsc::Sender<()>>>>
+    {
+        HELD.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Report the open of `root` and wait for its release, when a [`Held`] holds `root`.
+    pub(crate) fn wait_if_held(root: &Path) {
+        let Some(opens) = held().get(root).cloned() else {
+            return;
+        };
+        let (release, released) = mpsc::channel();
+        // A test that already released took the receiver with it: the failed send drops `release`.
+        let _ = opens.send(release);
+        let _ = released.recv_timeout(HELD_MAX_WAIT);
+    }
+
+    /// [`open_fresh`], after [`wait_if_held`].
+    pub(crate) fn open_unless_held(root: &Path) -> anyhow::Result<Fresh> {
+        wait_if_held(root);
+        open_fresh(root)
+    }
+
+    /// Holds the open of each of its roots until [`Held::release`] or its drop (so a failing test
+    /// leaves no thread waiting), and owns the paused runtime the fan-out runs on. Make it after
+    /// the temp dir: its drop then waits for the opens before the directory goes.
+    ///
+    /// The runtime has one blocking thread per held root. Its pool runs tasks in the order they
+    /// were spawned, and a thread takes the next one when the one before has completed. So when
+    /// the LAST root of the fan-out is a held one and all the held opens have begun, every member
+    /// that is not held has finished its read.
+    pub(crate) struct Held {
+        roots: Vec<PathBuf>,
+        opens: UnboundedReceiver<mpsc::Sender<()>>,
+        waiting: Vec<mpsc::Sender<()>>,
+        runtime: tokio::runtime::Runtime,
+    }
+
+    impl Held {
+        pub(crate) fn new<P: AsRef<Path>>(roots: &[P]) -> Self {
+            let (report, opens) = unbounded_channel();
+            let roots: Vec<PathBuf> = roots.iter().map(|r| r.as_ref().to_path_buf()).collect();
+            held().extend(roots.iter().map(|root| (root.clone(), report.clone())));
+            Held {
+                opens,
+                waiting: Vec::new(),
+                runtime: tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .start_paused(true)
+                    .max_blocking_threads(roots.len())
+                    .build()
+                    .unwrap(),
+                roots,
+            }
+        }
+
+        pub(crate) fn block_on<T>(&self, call: impl Future<Output = T>) -> T {
+            self.runtime.block_on(call)
+        }
+
+        /// The answer of `call`, whose fan-out of `budget` ends with a held root. Once the held
+        /// opens have begun, move the clock to just before the deadline and then just past it. An
+        /// answer before the deadline is a panic. So is no answer after it: the opens are still
+        /// held then, and a call that waits for them did not keep its deadline.
+        pub(crate) fn answer_at_deadline<T>(
+            &mut self,
+            budget: Duration,
+            call: impl Future<Output = T>,
+        ) -> T {
+            /// Move the paused clock by `by`, and give the call the turns to see it.
+            async fn pass(by: Duration) {
+                tokio::time::advance(by).await;
+                for _ in 0..16 {
+                    tokio::task::yield_now().await;
+                }
+            }
+
+            let margin = Duration::from_millis(100);
+            let mut call = std::pin::pin!(call);
+            let Held {
+                roots,
+                opens,
+                waiting,
+                runtime,
+            } = self;
+            runtime.block_on(async {
+                while waiting.len() < roots.len() {
+                    tokio::select! {
+                        biased;
+                        _ = &mut call => panic!("answered before the held opens began"),
+                        Some(release) = opens.recv() => waiting.push(release),
+                    }
+                }
+                tokio::select! {
+                    biased;
+                    _ = &mut call => panic!("answered before the deadline, {budget:?}"),
+                    () = pass(budget - margin) => {}
+                }
+                tokio::select! {
+                    biased;
+                    answer = &mut call => answer,
+                    () = pass(margin * 2) => panic!("no answer at the deadline, {budget:?}"),
+                }
+            })
+        }
+
+        /// Let every held open go on, and hold none that begins later.
+        pub(crate) fn release(&mut self) {
+            for root in self.roots.drain(..) {
+                held().remove(&root);
+            }
+            self.opens.close();
+            while self.opens.try_recv().is_ok() {}
+            self.waiting.clear();
+        }
+
+        /// [`Held::release`], then wait until every open has ended: tokio moves a paused clock to
+        /// the next timer only when no blocking task is running or queued.
+        pub(crate) fn finish(&mut self) {
+            self.release();
+            self.block_on(async { tokio::time::sleep(Duration::from_millis(1)).await });
+        }
+    }
+
+    impl Drop for Held {
+        fn drop(&mut self) {
+            self.release();
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::sync::Condvar;
     use std::time::Instant;
 
+    use futures::FutureExt as _;
+
+    use super::held::{open_unless_held, wait_if_held, Held};
     use super::*;
     use crate::librarian::derived::query;
     use crate::librarian::derived::reader::{open_fresh, Refresh};
     use crate::librarian::derived::schema::{derived_catalog_in, with_busy_timeout};
     use crate::librarian::derived::testkit::{committed_checkout, git, opted_in};
 
-    /// The longest a gated opener waits: a test that fails before it opens its gate still ends.
-    // cap-class: NOT_A_CAP — a test's wall-clock bound on how long a gated opener waits, so a test that fails before it opens its gate still ends; it shapes no result
-    const GATE_MAX_WAIT: Duration = Duration::from_secs(10);
-
-    /// A gate a test opener waits at until the test opens it, or [`GATE_MAX_WAIT`] passes. One
-    /// static per test: an opener is a plain function, and tests run in parallel.
-    struct Gate {
-        open: Mutex<bool>,
-        cv: Condvar,
-        entered: AtomicUsize,
-    }
-
-    impl Gate {
-        const fn new() -> Self {
-            Gate {
-                open: Mutex::new(false),
-                cv: Condvar::new(),
-                entered: AtomicUsize::new(0),
-            }
-        }
-
-        fn wait(&self) {
-            self.entered.fetch_add(1, Ordering::SeqCst);
-            let open = self.open.lock().unwrap();
-            let _ = self
-                .cv
-                .wait_timeout_while(open, GATE_MAX_WAIT, |open| !*open)
-                .unwrap();
-        }
-
-        fn release(&self) {
-            *self.open.lock().unwrap() = true;
-            self.cv.notify_all();
-        }
-    }
-
-    /// Opens its gate when dropped, so a test that fails early does not keep a thread waiting.
-    struct ReleaseOnDrop(&'static Gate);
-
-    impl Drop for ReleaseOnDrop {
-        fn drop(&mut self) {
-            self.0.release();
-        }
-    }
-
     fn is_in_flight(root: &Path) -> bool {
         in_flight().contains_key(root)
-    }
-
-    /// Wait (bounded) until no open of `root` is running.
-    fn wait_until_idle(root: &Path) {
-        let started = Instant::now();
-        while is_in_flight(root) {
-            assert!(
-                started.elapsed() < GATE_MAX_WAIT,
-                "the open of a member never left the in-flight registry"
-            );
-            std::thread::sleep(Duration::from_millis(10));
-        }
     }
 
     fn soon(ms: u64) -> tokio::time::Instant {
@@ -384,40 +479,38 @@ mod tests {
         assert!(fanout.pending.is_empty());
     }
 
-    static OVER_DEADLINE: Gate = Gate::new();
-    fn open_after_the_gate(root: &Path) -> anyhow::Result<Fresh> {
-        OVER_DEADLINE.wait();
-        open_fresh(root)
-    }
-
     // mutation: wait for the thread with no deadline; cancel or skip the open of a pending member.
-    #[tokio::test]
-    async fn a_member_over_the_deadline_is_pending_and_its_open_still_finishes() {
-        let _release = ReleaseOnDrop(&OVER_DEADLINE);
+    #[test]
+    fn a_member_over_the_deadline_is_pending_and_its_open_still_finishes() {
         let (_tmp, root) = opted_in(&[("docs/a.md", "# A\n")]);
         assert!(
             !derived_catalog_in(&root).exists(),
             "precondition: no index yet"
         );
+        let mut held = Held::new(&[&root]);
 
-        let started = Instant::now();
-        let fanout = read_members(
-            std::slice::from_ref(&root),
-            soon(200),
-            open_after_the_gate,
-            documents,
-        )
-        .await;
-        assert!(
-            started.elapsed() < Duration::from_secs(5),
-            "the deadline was not kept"
+        let fanout = held.answer_at_deadline(Duration::from_millis(200), async {
+            read_members(
+                std::slice::from_ref(&root),
+                soon(200),
+                open_unless_held,
+                documents,
+            )
+            .await
+        });
+        assert_eq!(
+            fanout.pending,
+            ["checkout"],
+            "the deadline was not kept: {fanout:?}"
         );
-        assert_eq!(fanout.pending, ["checkout"], "{fanout:?}");
         assert!(fanout.answered.is_empty() && fanout.failed.is_empty());
         assert!(is_in_flight(&root), "the open is still running");
 
-        OVER_DEADLINE.release();
-        wait_until_idle(&root);
+        held.finish();
+        assert!(
+            !is_in_flight(&root),
+            "an ended open left the root in flight"
+        );
         assert_eq!(
             open_fresh(&root).unwrap().refresh,
             Refresh::Current,
@@ -425,81 +518,67 @@ mod tests {
         );
     }
 
-    static MANY_SLOW: Gate = Gate::new();
-    fn slow_open(_root: &Path) -> anyhow::Result<Fresh> {
-        MANY_SLOW.wait();
-        anyhow::bail!("released")
+    fn held_then_failing_open(root: &Path) -> anyhow::Result<Fresh> {
+        wait_if_held(root);
+        anyhow::bail!("this member does not open")
     }
 
     // mutation: give each member its own budget (N waits); wait with no deadline.
-    #[tokio::test]
-    async fn one_deadline_bounds_the_wait_for_many_slow_members() {
-        let _release = ReleaseOnDrop(&MANY_SLOW);
+    #[test]
+    fn one_deadline_bounds_the_wait_for_many_slow_members() {
         let tmp = tempfile::tempdir().unwrap();
         let base = std::fs::canonicalize(tmp.path()).unwrap();
         let roots: Vec<PathBuf> = (0..4).map(|i| base.join(format!("slow-{i}"))).collect();
-        let budget = Duration::from_millis(300);
+        let mut held = Held::new(&roots);
 
-        let started = Instant::now();
-        let fanout = read_members(
-            &roots,
-            tokio::time::Instant::now() + budget,
-            slow_open,
-            documents,
-        )
-        .await;
-        let waited = started.elapsed();
+        let fanout = held.answer_at_deadline(Duration::from_millis(300), async {
+            read_members(&roots, soon(300), held_then_failing_open, documents).await
+        });
 
         assert_eq!(
             fanout.pending,
             ["slow-0", "slow-1", "slow-2", "slow-3"],
-            "{fanout:?}"
+            "four slow members were not all pending after one budget: {fanout:?}"
         );
-        assert!(
-            waited < budget * 2,
-            "four slow members waited {waited:?}, more than one budget of {budget:?}"
-        );
-        MANY_SLOW.release();
-        for root in &roots {
-            wait_until_idle(root);
-        }
     }
 
-    static RETRY: Gate = Gate::new();
     static RETRY_OPENS: AtomicUsize = AtomicUsize::new(0);
     fn counted_open(root: &Path) -> anyhow::Result<Fresh> {
         RETRY_OPENS.fetch_add(1, Ordering::SeqCst);
-        RETRY.wait();
-        open_fresh(root)
+        open_unless_held(root)
     }
 
-    // mutation: drop the in-flight check.
-    #[tokio::test]
-    async fn a_retry_while_an_open_is_in_flight_is_pending_at_once_and_starts_no_second_open() {
-        let _release = ReleaseOnDrop(&RETRY);
+    // mutation: drop the in-flight check; wait for the running open; start a second open and
+    // report the member pending without waiting for it.
+    #[test]
+    fn a_retry_while_an_open_is_in_flight_is_pending_at_once_and_starts_no_second_open() {
         let (_tmp, root) = opted_in(&[("docs/a.md", "# A\n")]);
         let roots = std::slice::from_ref(&root);
+        let mut held = Held::new(roots);
 
-        let first = read_members(roots, soon(200), counted_open, documents).await;
+        let first = held.answer_at_deadline(Duration::from_millis(200), async {
+            read_members(roots, soon(200), counted_open, documents).await
+        });
         assert_eq!(first.pending, ["checkout"], "{first:?}");
 
-        let started = Instant::now();
-        let retry = read_members(roots, soon(5_000), counted_open, documents).await;
-        assert!(
-            started.elapsed() < Duration::from_secs(2),
-            "the retry waited for the running open ({:?})",
-            started.elapsed()
-        );
+        // "At once" is one poll: a retry that waits for anything has no answer yet.
+        let retry = held
+            .block_on(async {
+                read_members(roots, soon(5_000), counted_open, documents).now_or_never()
+            })
+            .expect("the retry waited for the running open");
         assert_eq!(retry.pending, ["checkout"], "{retry:?}");
+
+        // Counted when every open has ended, so a second one cannot start after the count.
+        held.finish();
         assert_eq!(
             RETRY_OPENS.load(Ordering::SeqCst),
             1,
             "a second open started"
         );
 
-        RETRY.release();
-        wait_until_idle(&root);
-        let after = read_members(roots, soon(30_000), counted_open, documents).await;
+        let after = held
+            .block_on(async { read_members(roots, soon(30_000), counted_open, documents).await });
         assert_eq!(after.answered.len(), 1, "{after:?}");
         assert_eq!(after.answered[0].value, 1);
         assert_eq!(RETRY_OPENS.load(Ordering::SeqCst), 2);
@@ -554,7 +633,13 @@ mod tests {
             &[stale.clone(), current.clone()],
             soon(30_000),
             short_busy_open,
-            documents,
+            |fresh| {
+                let ms: i64 = fresh
+                    .conn
+                    .query_row("PRAGMA busy_timeout", [], |row| row.get(0))?;
+                assert_eq!(ms, 200, "precondition: the test's busy timeout applies");
+                documents(fresh)
+            },
         )
         .await;
         let waited = started.elapsed();
@@ -565,8 +650,8 @@ mod tests {
             "{fanout:?}"
         );
         assert!(
-            waited >= Duration::from_millis(200) && waited < Duration::from_secs(4),
-            "the test's busy timeout of 200 ms did not apply: {waited:?}"
+            waited >= Duration::from_millis(200),
+            "failed without waiting the busy timeout of 200 ms: {waited:?}"
         );
         let answered: Vec<(&Path, usize)> = fanout
             .answered
@@ -630,18 +715,10 @@ mod tests {
         );
     }
 
-    static NAMING: Gate = Gate::new();
-    fn slow_or_failing_open(root: &Path) -> anyhow::Result<Fresh> {
-        if dir_name(root).starts_with("slow") {
-            NAMING.wait();
-        }
-        anyhow::bail!("this member does not open")
-    }
-
-    // mutation: name a member by its directory always; by the fallback `repo` of an unnamed repo.
-    #[tokio::test]
-    async fn pending_and_failed_members_are_named_from_repo_toml_else_the_directory_name() {
-        let _release = ReleaseOnDrop(&NAMING);
+    // mutation: name a member by its directory always; by the fallback `repo` of an unnamed repo;
+    // take every member after the first pending one for pending.
+    #[test]
+    fn pending_and_failed_members_are_named_from_repo_toml_else_the_directory_name() {
         let tmp = tempfile::tempdir().unwrap();
         let base = std::fs::canonicalize(tmp.path()).unwrap();
         let named = |dir: &str, name: &str| {
@@ -657,20 +734,19 @@ mod tests {
         };
         let roots = vec![
             named("slow-named", "alpha-repo"),
-            plain("slow-plain"),
             named("fail-named", "gamma-repo"),
             plain("fail-plain"),
+            plain("slow-plain"),
         ];
+        let mut held = Held::new(&[&roots[0], &roots[3]]);
 
-        let fanout = read_members(&roots, soon(1_500), slow_or_failing_open, documents).await;
+        let fanout = held.answer_at_deadline(Duration::from_millis(300), async {
+            read_members(&roots, soon(300), held_then_failing_open, documents).await
+        });
 
         assert_eq!(fanout.pending, ["alpha-repo", "slow-plain"], "{fanout:?}");
         let failed: Vec<&str> = fanout.failed.iter().map(|(n, _)| n.as_str()).collect();
         assert_eq!(failed, ["gamma-repo", "fail-plain"]);
-        NAMING.release();
-        for root in &roots {
-            wait_until_idle(root);
-        }
     }
 
     #[test]
