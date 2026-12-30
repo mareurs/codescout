@@ -147,18 +147,14 @@ pub struct ToolContext {
 }
 
 /// The current project, when a read of `ctx` comes from its checkout's derived index: there is a
-/// current project, its `git_root` opens as a git repository, and the root `.gitignore` committed
-/// at `HEAD` has a line equal to [`IGNORE_LINE`] once its trailing whitespace is trimmed (E4a-R4,
-/// E4a-R17). Otherwise `None` (no project, or a checkout that has not opted in): a repository that
-/// has not committed the line has not opted in, and neither has one with
-/// an unborn `HEAD`, no `.gitignore` at `HEAD`, or one that is not UTF-8. A `git_root` with no
-/// repository at it (git2's `NotFound`; the repository is not searched for upward) is no checkout.
+/// current project, its `git_root` opens as a git repository, and the root `.gitignore`, at `HEAD`
+/// or in the checkout, has a line equal to [`IGNORE_LINE`] once its trailing whitespace is trimmed
+/// (E4a-R4, E4a-R17). Otherwise `None` (no project, or a checkout that has not opted in). A
+/// `git_root` with no repository at it (git2's `NotFound`; the repository is not searched for upward) is no checkout.
 /// A read tells a checkout that has not opted in from the other two through
 /// [`derived_checkout_for_read`], which refuses it.
 ///
-/// The opt-in is the committed line, not what git ignores: libgit2's ignore rules also read the
-/// repository's `info/exclude` and the machine's global excludes, so two clones at one commit
-/// could disagree on which store answers. The checkout guard in `open_fresh` still refuses a
+/// The opt-in is that line, not what git ignores ([`opted_in`] says why). The checkout guard in `open_fresh` still refuses a
 /// catalog path that git does not ignore.
 ///
 /// A repository that git cannot open, or whose `HEAD` or committed `.gitignore` git cannot read,
@@ -619,7 +615,7 @@ pub(crate) fn refuse_no_project(ctx: &ToolContext) -> Result<()> {
 /// that its checkout has not opted in: the current project when its checkout has opted in
 /// ([`derived_checkout`]). Otherwise a recoverable refusal that names no absolute path:
 /// no current project ([`refuse_no_project`]), or a project whose checkout has not opted in (the
-/// line to commit, [`read_refusal`]), returned before the call reads anything. A git error while
+/// line to add, [`read_refusal`]), returned before the call reads anything. A git error while
 /// reading the opt-in is [`derived_checkout`]'s own refusal, unchanged.
 ///
 /// Its refusal and [`derived_checkout_for_write`]'s share one text ([`not_opted_in_refusal`]).
@@ -702,7 +698,7 @@ pub(crate) fn unopted_session(ctx: &ToolContext) -> Option<(String, bool)> {
 
 /// The refusal of an umbrella read none of whose members has opted in (`members.checkouts` is
 /// empty): what (no member of the `scope` has opted in), why (reads come from the derived index),
-/// where instead (commit the line in the root `.gitignore` of each member that is a git
+/// where instead (add the line to the root `.gitignore` of each member that is a git
 /// repository), and the members by [`scope::Members::not_opted_in`] name, never by path. The same
 /// members and names `mark_skipped_members` reports on a page.
 pub(crate) fn umbrella_refusal(scope: &str, members: &scope::Members) -> anyhow::Error {
@@ -754,7 +750,7 @@ pub(crate) fn members_listed(not_opted_in: &[String], no_git: &[String]) -> Stri
         .join(", ")
 }
 
-/// Where instead for several members that have not opted in: the line to commit in the root
+/// Where instead for several members that have not opted in: the line to add to the root
 /// `.gitignore` of each one that is a git repository ([`members_remedy`], when one is), and, once,
 /// what to do about a directory that is not one ([`no_git_remedy`], when one is listed).
 fn members_where_instead(not_opted_in: &[String], no_git: &[String]) -> String {
@@ -777,14 +773,13 @@ pub(crate) fn no_git_remedy() -> String {
     )
 }
 
-/// Where instead for several members that have not opted in: the line to commit in the root
+/// Where instead for several members that have not opted in: the line to add to the root
 /// `.gitignore` of each one that is a git repository.
 pub(crate) fn members_remedy() -> String {
     let line = crate::librarian::derived::guard::IGNORE_LINE;
     format!(
-        "commit the exact line `{line}` in the root `.gitignore` of each member that is a git \
-         repository (only that exact line at `HEAD` counts; a broader pattern such as \
-         `.codescout/*` does not)"
+        "add the exact line `{line}` to the root `.gitignore` of each member that is a git \
+         repository, and commit it (a broader pattern such as `.codescout/*` does not count)"
     )
 }
 
@@ -824,13 +819,13 @@ fn not_opted_in_refusal(no_repository: bool, goes: &str) -> String {
     }
 }
 
-/// Where instead for one git checkout that has not opted in: the line to commit in its root
-/// `.gitignore` (the opt-in reads the root file at `HEAD` only).
+/// Where instead for one git checkout that has not opted in: the line to add to its root
+/// `.gitignore`. It counts from the checkout at once, and the commit carries it to every clone.
 pub(crate) fn opt_in_remedy() -> String {
     let line = crate::librarian::derived::guard::IGNORE_LINE;
     format!(
-        "commit the exact line `{line}` in its root `.gitignore` (only that exact line at `HEAD` \
-         counts; a broader pattern such as `.codescout/*` does not)"
+        "add the exact line `{line}` to its root `.gitignore`, and commit it (a broader pattern \
+         such as `.codescout/*` does not count)"
     )
 }
 
@@ -1161,11 +1156,11 @@ mod g6_sweep_tests;
 #[cfg(test)]
 mod lifecycle_update_tests;
 
-/// The write guard: a write needs an opted-in checkout and is refused with the line to commit.
+/// The write guard: a write needs an opted-in checkout and is refused with the line to add.
 #[cfg(test)]
 mod write_guard_tests;
 
-/// The read gate: a read needs an opted-in checkout and is refused with the line to commit.
+/// The read gate: a read needs an opted-in checkout and is refused with the line to add.
 #[cfg(test)]
 mod read_gate_tests;
 

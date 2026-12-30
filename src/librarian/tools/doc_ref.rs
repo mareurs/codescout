@@ -1545,14 +1545,14 @@ mod tests {
         assert_ne!(ids.id_for("docs/plan.md"), ids.id_for("docs/other.md"));
     }
 
-    /// A repository opts in by the line committed in its root `.gitignore` at `HEAD` (E4a-R17, I-1),
-    /// not by what git ignores: a line only in the working tree, a broader committed rule that also
-    /// ignores the four names, or a near miss of the line does not opt it in. None of these cases
+    /// A repository opts in by the line in its root `.gitignore`, at `HEAD` or in the checkout
+    /// (E4a-R17, I-1), not by what git ignores: a broader committed rule that also ignores the four
+    /// names, or a near miss of the line does not opt it in. None of these cases
     /// asks libgit2's ignore rules, so the answer does not depend on the machine's global excludes.
-    // mutation: decide by `is_path_ignored`; read the working-tree `.gitignore`; compare a line
-    // untrimmed; count an unborn `HEAD` as opted in.
+    // mutation: decide by `is_path_ignored`; read `HEAD` alone, or the checkout alone; compare a line
+    // untrimmed; count an unborn `HEAD` as not opted in.
     #[test]
-    fn a_repository_opts_in_only_by_the_line_committed_in_its_gitignore() {
+    fn a_repository_opts_in_only_by_the_line_in_its_root_gitignore() {
         use crate::librarian::derived::guard::IGNORE_LINE;
         use crate::librarian::derived::testkit::{committed_checkout, git};
 
@@ -1583,8 +1583,8 @@ mod tests {
 
         std::fs::write(root.join(".gitignore"), format!("{IGNORE_LINE}\n")).unwrap();
         assert!(
-            !opted(&root),
-            "the line is only in the working tree, not committed"
+            opted(&root),
+            "the line counts from the checkout, before its commit"
         );
 
         let root = base.join("broader-rule");
@@ -1628,10 +1628,11 @@ mod tests {
         let root = base.join("unborn");
         std::fs::create_dir_all(&root).unwrap();
         git(&root, &["init", "--quiet"]);
+        assert!(!opted(&root), "no commit and no .gitignore");
         std::fs::write(root.join(".gitignore"), format!("{IGNORE_LINE}\n")).unwrap();
         assert!(
-            !opted(&root),
-            "an unborn HEAD has no committed .gitignore: the checkout has not opted in"
+            opted(&root),
+            "the line in the checkout counts before its commit, with an unborn HEAD too"
         );
     }
 

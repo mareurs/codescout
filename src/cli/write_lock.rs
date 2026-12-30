@@ -97,6 +97,9 @@ fn lock_target(ctx: &crate::librarian::tools::ToolContext) -> Result<(PathBuf, D
 /// The in-process mutex is fresh, because a CLI process runs one command and nothing else in it
 /// contends; the cross-process flock is what excludes MCP and other CLI processes. A refusal
 /// carries the holder record (for example `codescout:sid-beta append_entry`) in its message.
+///
+/// The lock files it makes are machine-local, so git is told to ignore them in the repository's
+/// `info/exclude` ([`crate::memory::ignore_local_files`]), as a server start does.
 pub(crate) async fn take_at(root: &Path, timeout: Duration, command: &str) -> Result<WriteGuard> {
     let file = open_lock_file(root).context("opening the project write lock file")?;
     let guard = acquire_write_guard(
@@ -107,6 +110,8 @@ pub(crate) async fn take_at(root: &Path, timeout: Duration, command: &str) -> Re
         &format!("codescout-cli {command}"),
     )
     .await?;
+    // Under the lock, so two CLI writers never rewrite the exclude file at once.
+    crate::memory::ignore_local_files(root);
     Ok(guard)
 }
 
@@ -198,6 +203,30 @@ mod tests {
             repo2,
             "with no project.toml anywhere the git root is the lock root"
         );
+    }
+
+    /// The lock files are out of `git status` with no server ever started, also for a project below the
+    /// git root: its document writes take the checkout lock at the root.
+    // mutation: drop `ignore_local_files`, or the checkout lock at the root from `append_to_git_exclude`.
+    #[tokio::test]
+    async fn a_cli_lock_leaves_no_lock_file_in_git_status() {
+        use crate::librarian::derived::testkit::{committed_checkout, git};
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("repo");
+        committed_checkout(&root, &[("README.md", "x\n")]);
+        let sub = root.join("packages/app");
+        std::fs::create_dir_all(&sub).unwrap();
+        for dir in [&sub, &root] {
+            let _lock = take_at(dir, Duration::from_secs(5), "box x add")
+                .await
+                .unwrap();
+            let _checkout = crate::agent::acquire_checkout_lock(&root, Duration::from_secs(5), "t")
+                .await
+                .unwrap();
+            assert!(dir.join(".codescout/write.lock").exists());
+            assert_eq!(git(&root, &["status", "--porcelain", "-uall"]), "");
+        }
+        assert!(!root.join(".gitignore").exists());
     }
 
     // mutation: open the lock file under `root.join("sub")` in `take_at`.

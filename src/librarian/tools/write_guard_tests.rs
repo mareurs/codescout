@@ -75,7 +75,7 @@ fn a_broader_gitignore_pattern_does_not_opt_in_and_the_refusal_says_so() {
     assert!(!msg.contains('\n'), "one line: {msg}");
     assert!(msg.contains(IGNORE_LINE), "exact ignore line: {msg}");
     assert!(msg.contains("exact line"), "says exact line: {msg}");
-    assert!(msg.contains("HEAD"), "says HEAD: {msg}");
+    assert!(msg.contains("commit it"), "says to commit it: {msg}");
     assert!(
         msg.contains(".codescout/*"),
         "names broader pattern example: {msg}"

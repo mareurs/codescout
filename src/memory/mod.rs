@@ -61,7 +61,8 @@ pub use crate::util::shrink_guard::{ShrinkReport, SHRINK_GUARD_MIN_BYTES};
 /// like `private-memories/` (no leading slash): each entry holds a slash, so git anchors it
 /// to the repository root either way.
 ///
-/// Activation writes these to `.git/info/exclude` rather than the tracked root `.gitignore` so
+/// Activation, and every CLI command that takes the write lock ([`ignore_local_files`]), write these
+/// to `.git/info/exclude` rather than the tracked root `.gitignore` so
 /// starting the server in a repository that never adopted codescout leaves tracked files and
 /// `git status` clean. Explicit project adoption (`onboarding`) writes shared rules to `.gitignore`.
 const IGNORED_AT_ACTIVATION: [&str; 15] = [
@@ -179,6 +180,73 @@ fn resolve_git_exclude(project_root: &Path) -> Option<(PathBuf, String)> {
     Some((repo.commondir().join("info").join("exclude"), prefix))
 }
 
+/// Append the `entries` that the repository's local `<git-common-dir>/info/exclude` lacks, in one
+/// write. `Ok(())` also outside any git repository, where nothing is written. `Err` holds the exclude
+/// file and why it was left as it is: a link, a directory, or a file system that refuses the write.
+///
+/// For a `project_root` below the repository workdir, each entry gets the workdir-relative prefix, and
+/// the checkout lock with its holder record is added without one: a document write takes that lock at
+/// the git root, not at the project.
+fn append_to_git_exclude(
+    project_root: &Path,
+    entries: &[&str],
+) -> std::result::Result<(), (PathBuf, String)> {
+    let Some((exclude_path, prefix)) = resolve_git_exclude(project_root) else {
+        return Ok(());
+    };
+    let anchored: Vec<String> = if prefix.is_empty() {
+        entries.iter().map(|e| (*e).to_string()).collect()
+    } else {
+        entries
+            .iter()
+            .map(|e| format!("{prefix}/{e}"))
+            .chain(LOCK_IGNORES[2..].iter().map(|e| (*e).to_string()))
+            .collect()
+    };
+    let entry_refs: Vec<&str> = anchored.iter().map(String::as_str).collect();
+    let same_line =
+        |l: &str, entry: &str| l.trim().trim_start_matches('/') == entry.trim_start_matches('/');
+
+    let info_dir = exclude_path
+        .parent()
+        .expect("info/exclude always has an info/ parent");
+    let common_dir = info_dir
+        .parent()
+        .expect("commondir/info always has a commondir parent");
+    let info_ready = match std::fs::symlink_metadata(common_dir) {
+        Ok(m) if m.file_type().is_dir() => match std::fs::symlink_metadata(info_dir) {
+            Ok(m) if m.file_type().is_dir() => Ok(()),
+            Ok(_) => Err("info directory is not a real directory".to_string()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                std::fs::create_dir(info_dir).map_err(|err| err.to_string())
+            }
+            Err(e) => Err(e.to_string()),
+        },
+        Ok(_) => Err("git common directory is not a real directory".to_string()),
+        Err(e) => Err(e.to_string()),
+    };
+    let reason = match info_ready {
+        Err(why) => why,
+        Ok(()) => match append_to_ignore_file(&exclude_path, &entry_refs, None, same_line) {
+            Ok(RootGitignore::Written | RootGitignore::Unchanged) => return Ok(()),
+            Ok(RootGitignore::NotRegular) => "not a regular file".to_string(),
+            Err(e) => e.to_string(),
+        },
+    };
+    Err((exclude_path, reason))
+}
+
+/// Keep the machine-local files of codescout out of `git status` for a CLI command that took the
+/// write lock of `project_root`: the lines a server start writes ([`IGNORED_AT_ACTIVATION`]), in the
+/// same `<git-common-dir>/info/exclude`, so a repository where no server ever ran shows no lock file
+/// either. Best effort: an exclude file that cannot be written (a sandbox with a read-only `.git`)
+/// never stops the write.
+pub(crate) fn ignore_local_files(project_root: &Path) {
+    if let Err((path, reason)) = append_to_git_exclude(project_root, &IGNORED_AT_ACTIVATION) {
+        tracing::debug!("could not update {} ({reason})", path.display());
+    }
+}
+
 /// Per-project memory store.
 #[derive(Debug, Clone)]
 pub struct MemoryStore {
@@ -263,49 +331,7 @@ impl MemoryStore {
     /// existing `.gitignore` there with other content or of another type), nothing is changed, a
     /// warning is logged, and the store is NOT known to be ignored.
     fn ensure_gitignored(project_root: &Path, entries: &[&str]) -> Result<()> {
-        let Some((exclude_path, prefix)) = resolve_git_exclude(project_root) else {
-            return Ok(());
-        };
-        let anchored: Vec<String> = if prefix.is_empty() {
-            entries.iter().map(|e| (*e).to_string()).collect()
-        } else {
-            entries.iter().map(|e| format!("{prefix}/{e}")).collect()
-        };
-        let entry_refs: Vec<&str> = anchored.iter().map(String::as_str).collect();
-        let same_line = |l: &str, entry: &str| {
-            l.trim().trim_start_matches('/') == entry.trim_start_matches('/')
-        };
-
-        let info_dir = exclude_path
-            .parent()
-            .expect("info/exclude always has an info/ parent");
-        let common_dir = info_dir
-            .parent()
-            .expect("commondir/info always has a commondir parent");
-
-        let info_ready = match std::fs::symlink_metadata(common_dir) {
-            Ok(m) if m.file_type().is_dir() => match std::fs::symlink_metadata(info_dir) {
-                Ok(m) if m.file_type().is_dir() => Ok(()),
-                Ok(_) => Err("info directory is not a real directory".to_string()),
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                    std::fs::create_dir(info_dir).map_err(|err| err.to_string())
-                }
-                Err(e) => Err(e.to_string()),
-            },
-            Ok(_) => Err("git common directory is not a real directory".to_string()),
-            Err(e) => Err(e.to_string()),
-        };
-
-        let fallback_reason = match info_ready {
-            Err(why) => Some(why),
-            Ok(()) => match append_to_ignore_file(&exclude_path, &entry_refs, None, same_line) {
-                Ok(RootGitignore::Written | RootGitignore::Unchanged) => None,
-                Ok(RootGitignore::NotRegular) => Some("not a regular file".to_string()),
-                Err(e) => Some(e.to_string()),
-            },
-        };
-
-        if let Some(reason) = fallback_reason {
+        if let Err((exclude_path, reason)) = append_to_git_exclude(project_root, entries) {
             tracing::warn!(
                 "could not update {} ({}); falling back to self-ignoring directories",
                 exclude_path.display(),

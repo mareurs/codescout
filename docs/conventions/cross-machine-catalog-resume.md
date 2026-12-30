@@ -83,7 +83,7 @@ The derived index itself needs no step: every read refreshes it from the files, 
 `doc(find)` right after the pull already lists what the pull brought. `reindex` fills its
 vectors for semantic `find`; its `derived_embed` block reports `chunks`, `embedded` (made by
 the embedder), `from_cache` and `errors`. A checkout that has not opted in (no
-`/.codescout/derived.db*` line in its root `.gitignore`) is refused with the line to commit.
+`/.codescout/derived.db*` line in its root `.gitignore`) is refused with the line to add.
 
 `codescout index` (step 4) also runs an incremental derived-vector sync for opted-in checkouts
 when an embedder is configured. Once derived vectors are initialized, `auto_reindex` and

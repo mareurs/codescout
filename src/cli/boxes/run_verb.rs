@@ -1652,7 +1652,7 @@ mod tests {
     }
 
     /// A batched box's script verb run from a linked worktree, with the checkout opted in to the
-    /// derived index (the committed line) or not: the run and the record around the verb ask no
+    /// derived index (the line in `.gitignore`) or not: the run and the record around the verb ask no
     /// opt-in and no worktree check, so the verb runs and its file is recorded in the worktree,
     /// and the main checkout is as it was. The stub verb writes its file directly; a real verb's
     /// own `doc` writes are guarded by themselves. No derived index is made in either checkout.

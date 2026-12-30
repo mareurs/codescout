@@ -279,8 +279,8 @@ fn build_workspace_instructions_claude_contains_parallel_dispatch() {
     assert!(!instructions.contains("onboarding-prompt.md"));
 }
 
-/// The memories box needs the committed `.gitignore` line, and only the agent that reads these
-/// instructions can ask the user, so the yes and the commit come before any memory is written.
+/// Only the agent that reads these instructions can ask the user, so the yes and the commit of the
+/// `.gitignore` lines come before any memory is written.
 #[test]
 fn build_workspace_instructions_ask_and_commit_before_the_first_memory() {
     let project_prompts = vec![("backend".to_string(), "PROJECT-PROMPT.md".to_string())];

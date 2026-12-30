@@ -5225,7 +5225,7 @@ mod redesign_invariants {
         .collect();
         assert!(
             steps.is_sorted(),
-            "the box needs the committed `.gitignore` line first: {finish}"
+            "the `.gitignore` commit comes before the box: {finish}"
         );
         assert_eq!(
             prompt.matches("memory(action=\"write\"").count(),

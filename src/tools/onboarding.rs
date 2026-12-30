@@ -1429,7 +1429,7 @@ fn embeddings_choice(
 }
 
 /// The lines a repository needs in its root `.gitignore` before the box machinery writes: the
-/// derived index (a checkout opts in to it by committing this line) and the two write locks with
+/// derived index (the line opts a checkout in to it) and the two write locks with
 /// their holder records, rooted.
 fn gitignore_lines() -> Vec<String> {
     std::iter::once(crate::librarian::derived::guard::IGNORE_LINE.to_string())
@@ -2081,11 +2081,11 @@ mod tests {
     }
 
     #[test]
-    fn the_derived_line_opts_in_once_it_is_committed() {
+    fn the_derived_line_opts_in_before_and_after_its_commit() {
         let d = fresh_repo();
         let line = ensure_gitignore_lines(d.path()).unwrap().unwrap();
         assert!(
-            !crate::librarian::derived::guard::opted_in(d.path()).unwrap(),
+            crate::librarian::derived::guard::opted_in(d.path()).unwrap(),
             "written, not committed"
         );
         commit_gitignore(d.path(), &line);
