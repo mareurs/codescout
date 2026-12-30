@@ -13672,7 +13672,8 @@ fn the_first_add_makes_the_skeleton_and_files_the_entry_and_the_second_only_file
     );
 }
 
-// mutation: print the lines on stderr under --json, as `pending::attach_lines` does for a write.
+// mutation: print the lines on stderr under --json, as `pending::attach_lines` does for a write;
+// mutation: drop `step.files = made`.
 #[test]
 fn the_json_of_a_first_write_carries_the_skeleton_lines() {
     for args in [
@@ -13686,6 +13687,14 @@ fn the_json_of_a_first_write_carries_the_skeleton_lines() {
         let v: serde_json::Value = serde_json::from_str(&shown).expect("one JSON object");
         assert_eq!(v["done"], true, "{v}");
         assert_eq!(v["skeleton"][0], SKELETON_MADE, "{v}");
+        // The files are named as data too: what a script commits, or removes when its commit fails.
+        let files = v["skeleton_files"].as_array().expect("the files").iter();
+        let files: Vec<&str> = files.map(|f| f.as_str().unwrap()).collect();
+        assert_eq!(
+            format!("skeleton: made {}", files.join(", ")),
+            SKELETON_MADE,
+            "{v}"
+        );
         let last = v["skeleton"].as_array().unwrap().last().unwrap();
         assert!(
             last.as_str()

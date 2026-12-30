@@ -1387,7 +1387,7 @@ async fn write_run(args: &BoxArgs, cwd: &Path, session: &Session) -> Evaluated {
     let card = core::first_box_call(session);
     let mut ran_reason = String::new();
     let rec = record::Recorder::of(session);
-    let mut made = Vec::new();
+    let mut made = skeleton::Step::default();
     let (mut out, root) = match project_root(args, cwd) {
         Ok(root) => {
             let mut out = write(args, &root, cwd, json, &mut ran_reason, &rec, &mut made)
@@ -1395,7 +1395,7 @@ async fn write_run(args: &BoxArgs, cwd: &Path, session: &Session) -> Evaluated {
                 .unwrap_or_else(|e| not_done(json, &one_line(&e)));
             out.stdout = record::commit_line_from(&out.stdout, &root, cwd, json);
             // Exit 2 says that nothing was written: a refusal after the make of the skeleton left files.
-            if out.code == 2 && !made.is_empty() {
+            if out.code == 2 && !made.lines.is_empty() {
                 out.code = 1;
             }
             (out, Some(root))
@@ -1407,7 +1407,9 @@ async fn write_run(args: &BoxArgs, cwd: &Path, session: &Session) -> Evaluated {
     } else {
         ran_reason
     };
-    made.extend(skeleton::after_a_write(args, cwd, out.code).await);
+    let after = skeleton::after_a_write(args, cwd, out.code).await;
+    made.lines.extend(after.lines);
+    made.files.extend(after.files);
     skeleton::attach(&mut out, &made, json);
     Evaluated {
         outcome: with_core(out, Answer::Whole, card, json),
@@ -1475,7 +1477,7 @@ async fn meaning_run(args: &BoxArgs, cwd: &Path, session: &Session) -> Evaluated
 }
 
 /// Run the write verb of `args` in `root` with this process's stdin. A terminal stdin is read as
-/// empty, so a call that sends nothing is refused instead of waiting for typing. `made` gets the lines
+/// empty, so a call that sends nothing is refused instead of waiting for typing. `made` gets the step
 /// of the skeleton that a first `add` makes before it files ([`skeleton::before_first_add`]).
 async fn write(
     args: &BoxArgs,
@@ -1484,7 +1486,7 @@ async fn write(
     json: bool,
     reason: &mut String,
     rec: &record::Recorder,
-    made: &mut Vec<String>,
+    made: &mut skeleton::Step,
 ) -> Result<Outcome> {
     use std::io::IsTerminal;
     let (Some(key), Some(verb)) = (args.key.as_deref(), args.verb.as_deref()) else {
@@ -1509,12 +1511,11 @@ async fn write(
             inner: &mut input,
             read: &mut read,
         };
-        let step = match skeleton::before_first_add(args, root, cwd, &rest, &mut kept).await {
+        *made = match skeleton::before_first_add(args, root, cwd, &rest, &mut kept).await {
             Ok(step) => step,
             Err(refused) => return Ok(write::refused(json, &refused)),
         };
-        *made = step.lines;
-        if let Some(why) = step.ledger_refused {
+        if let Some(why) = &made.ledger_refused {
             return Ok(not_done(
                 json,
                 &format!("{}: {why}", skeleton::LEDGER_NOT_MADE),
