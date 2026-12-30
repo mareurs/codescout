@@ -18,3 +18,7 @@ The entry's body is then `**What:** <one line>` and so on. Filling the skeleton 
 **Seen 2026-12-30:** in a throwaway repository, `codescout box add --kind note --title "..."` was committed with the placeholder lines, and `check` printed "no findings".
 
 **Suggested fix:** one note in the answer that the body is still the empty template, and a `check` finding for an open entry whose body equals the template.
+
+## Now
+
+**Fixed on `experiments` (branch `box-add-template-note-and-commit-subdir`, commits `ab56590c7`, `12c9edc87`), awaiting live install verification:** `codescout box [<key>] add` with no body now emits a `note:` (`notes` in `--json`) when filling from `## Entry template`, and `codescout box [<key>] check` reports an `unfilled_template` finding (exit 1) for any live open entry whose body still equals the bare template (even when `## Relations` is present). Verified 0 unfilled entries across all 50 collections of this repository.
