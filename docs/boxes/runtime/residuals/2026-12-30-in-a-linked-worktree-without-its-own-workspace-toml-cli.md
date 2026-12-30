@@ -16,3 +16,9 @@ In a linked worktree that does not carry its own `.codescout/workspace.toml`, `c
 Older than `declared-member-two-keys` (`285428dbe`, `928ee734e`); both the ADR (`2026-12-30-a-workspace-member-keeps-the-name-in-its-own-project-toml`) and the closed bug entry state this limit.
 
 **Next step:** Decide who owns the index of a worktree's member (`src/retrieval/index_owner.rs`), then file in `quality/bugs` if it should resolve through the main checkout's `workspace.toml`.
+
+## Now
+
+**Cause (verified 2026-12-30 by session 23ebf271):** Who owns the index is already decided (`src/retrieval/index_owner.rs::other_owner`: reading main's index from a worktree is safe and writing into it is not, so `claim` refuses). The actual gap is that `member_in` (`src/agent/mod.rs`) skips each ancestor without a `.codescout/workspace.toml`, whereas the MCP server reads through to main's file (`load_declared_projects`).
+
+**Fix direction:** Let `member_in` accept a linked-worktree root whose main checkout has `.codescout/workspace.toml`. Running `codescout index` in such a member on Qdrant is then refused while main holds the id; adjust that refusal's hint for a member inside a worktree so it does not advise `"Give this checkout its own name"` (which would undo the one-name `project.toml` alignment).
