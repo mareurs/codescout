@@ -182,7 +182,8 @@ fn count_files_by_subdir(root: &Path, dir: &Path, walks: &Walks) -> (usize, Vec<
 - This helper and the two below run off the async worker (`tools::blocking`). `Walks` holds the
   token that ends their walks when the call is dropped, and the entries that they could not read
 - An overview has a `completeness_warning`, shown below its header, with the number of entries that
-  the walks could not read and that its answer covers. So `scope="libraries"` leaves out the
+  could not be read and that its answer covers: those of its walks, and each source file that it
+  opens for symbols. So `scope="libraries"` leaves out the
   project, and a glob leaves out what lies beside its directory. Each entry counts once, and a
   complete walk adds nothing
 - Calls `find_split_point(dir, walks)` to resolve the meaningful branch directory (collapse
