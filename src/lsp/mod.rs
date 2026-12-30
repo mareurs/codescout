@@ -74,12 +74,29 @@ async fn start_history(
 /// that fails every time was retried on every activation (235 starts of `jdtls`, ~16 s each).
 /// Only the optional warm-up is skipped; a tool call that needs the server still starts it.
 ///
+/// A language at its cap of servers on this machine is skipped too ([`mux::cap`]).
+///
 /// Returns the spawned tasks. Production callers drop them; a test awaits them so it can
 /// assert on what the pre-warm did without sleeping.
 pub fn prewarm_lsp_background(
     lsp: std::sync::Arc<dyn LspProvider>,
     root: std::path::PathBuf,
     project_languages: &[String],
+) -> Vec<tokio::task::JoinHandle<()>> {
+    #[cfg(unix)]
+    let has_room = mux::cap::has_room;
+    #[cfg(not(unix))]
+    let has_room = |_: &str, _: &std::path::Path| true;
+    prewarm_where(lsp, root, project_languages, has_room)
+}
+
+/// [`prewarm_lsp_background`] with the question to the cap as a parameter, so that a test does not
+/// depend on the servers that run beside it.
+fn prewarm_where(
+    lsp: std::sync::Arc<dyn LspProvider>,
+    root: std::path::PathBuf,
+    project_languages: &[String],
+    has_room: fn(&str, &std::path::Path) -> bool,
 ) -> Vec<tokio::task::JoinHandle<()>> {
     let mut tasks = Vec::new();
     for lang in project_languages {
@@ -97,6 +114,10 @@ pub fn prewarm_lsp_background(
                         );
                         return;
                     }
+                }
+                if !has_room(&lang, &root) {
+                    tracing::info!("LSP pre-warm for {lang} skipped: the machine is at its cap of servers");
+                    return;
                 }
                 if let Err(e) = lsp.get_or_start(&lang, &root, None).await {
                     tracing::debug!("LSP pre-warm for {lang} skipped: {e}");
@@ -260,6 +281,14 @@ mod prewarm_tests {
     /// Seed `n` failed starts of `language` into a fresh project's `usage.db`, run the pre-warm
     /// for `language`, and return how many starts it attempted.
     async fn starts_after(language: &str, seed: impl FnOnce(&rusqlite::Connection)) -> usize {
+        starts_where(language, seed, |_, _| true).await
+    }
+
+    async fn starts_where(
+        language: &str,
+        seed: impl FnOnce(&rusqlite::Connection),
+        has_room: fn(&str, &Path) -> bool,
+    ) -> usize {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().to_path_buf();
         {
@@ -270,7 +299,7 @@ mod prewarm_tests {
         let lsp: Arc<dyn LspProvider> = Arc::new(FailingStart {
             calls: calls.clone(),
         });
-        for task in prewarm_lsp_background(lsp, root, &[language.to_string()]) {
+        for task in prewarm_where(lsp, root, &[language.to_string()], has_room) {
             task.await.unwrap();
         }
         calls.load(Ordering::SeqCst)
@@ -335,6 +364,12 @@ mod prewarm_tests {
         assert_eq!(starts_after("rust", |_| {}).await, 1);
         // The same back-off as the JVM languages: a start that fails every time is not retried.
         assert_eq!(starts_after("rust", |c| fail(c, "rust", 3)).await, 0);
+    }
+
+    /// A warm-up that nobody asked for must not stop a server that another session used.
+    #[tokio::test]
+    async fn nothing_is_pre_warmed_at_the_cap() {
+        assert_eq!(starts_where("rust", |_| {}, |_, _| false).await, 0);
     }
 
     /// The list stays narrow: a language nobody measured is not started eagerly.

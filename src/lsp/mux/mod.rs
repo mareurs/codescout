@@ -1,4 +1,6 @@
 #[cfg(unix)]
+pub mod cap;
+#[cfg(unix)]
 pub mod process;
 pub mod protocol;
 

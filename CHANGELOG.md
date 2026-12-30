@@ -4,6 +4,13 @@ All notable changes to codescout are documented here.
 
 ## [Unreleased]
 
+### Added — a cap on the `rust-analyzer` servers of the whole machine
+
+- **The problem.** Each worktree and each project has its own server of 4 to 8 GB, and nothing limited their number across sessions. Five at once filled a 54 GiB laptop, and `earlyoom` stopped three compiles.
+- **The cap.** One server for each 16 GiB of RAM, and at least two. At the cap a new server stops the one that was unused for longest, never one that was used in the last 2 minutes. The session that used it gets a new server at its next call. The warm-up at session start is skipped at the cap.
+- **The setting.** `CODESCOUT_LSP_MAX_RUST_SERVERS=<n>` replaces the cap, and `0` turns it off.
+- **Known limits.** Linux only without the setting. If all servers are in use, the count passes the cap.
+
 ### Fixed — `search_by_description` misses no chunk on Qdrant
 
 - **The defect.** The approximate vector search could not reach some chunks that pass the filter. One project of 11 got no document at all, with no sign of it; in the others about one query in four missed one of its true first ten.

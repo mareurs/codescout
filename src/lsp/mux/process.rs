@@ -1,7 +1,7 @@
 //! Mux process — multiplexes LSP messages between multiple clients and a single LSP server.
 //!
 //! Lifecycle:
-//! 1. Acquire exclusive flock on a lock file
+//! 1. Acquire exclusive flock on a lock file, and stop an unused mux at the cap ([`super::cap`])
 //! 2. Spawn the LSP server child process
 //! 3. Perform the LSP initialize handshake
 //! 4. Bind a Unix socket and signal "ready" to the parent
@@ -41,6 +41,9 @@ struct MuxState {
     edit_lock_owner: Option<ClientTag>,
     next_tag: u32,
     idle_since: Option<Instant>,
+    /// The mux's lock file. Its mtime is the time of the last client message, which another mux
+    /// reads when it looks for a server to stop ([`super::cap`]).
+    last_use: Option<std::fs::File>,
 }
 
 impl MuxState {
@@ -55,6 +58,7 @@ impl MuxState {
             edit_lock_owner: None,
             next_tag: 0,
             idle_since: Some(now),
+            last_use: None,
         }
     }
 
@@ -132,6 +136,7 @@ pub async fn run(
     // Write PID for diagnostics
     use std::io::Write;
     writeln!(&lock_file, "{}", std::process::id())?;
+    super::cap::make_room(lock_path);
 
     // Install SIGTERM/SIGINT handlers via the POSIX self-pipe BEFORE spawning the LSP child,
     // so any SIGTERM/SIGINT arriving during handshake, socket bind, or the event loop is caught
@@ -340,7 +345,9 @@ pub async fn run(
         // stdout is dropped here (goes out of scope)
 
         // Run the event loop
-        let state = Arc::new(Mutex::new(MuxState::new(init_result)));
+        let mut state = MuxState::new(init_result);
+        state.last_use = lock_file.try_clone().ok();
+        let state = Arc::new(Mutex::new(state));
         event_loop(
             &listener,
             &mut server_reader,
@@ -603,6 +610,9 @@ async fn handle_client_message(
     // Handle document synchronization
     if let Some(ref method) = method {
         let mut st = state.lock().await;
+        if let Some(lock_file) = &st.last_use {
+            let _ = lock_file.set_modified(std::time::SystemTime::now());
+        }
         match method.as_str() {
             "textDocument/didOpen" => {
                 if let Some(uri) = extract_text_document_uri(msg) {
@@ -928,7 +938,7 @@ async fn watch_memory(pid: u32, memkill_marker: std::path::PathBuf) {
         let Some((rss_kb, swap_kb)) = read_proc_memory(pid) else {
             break;
         };
-        let avail_kb = read_mem_available_kb();
+        let avail_kb = read_meminfo_kb("MemAvailable:");
         let total_kb = rss_kb + swap_kb;
         let rss_gib = rss_kb as f64 / (1024.0 * 1024.0);
         let swap_gib = swap_kb as f64 / (1024.0 * 1024.0);
@@ -998,13 +1008,13 @@ async fn kill_process_group(pgid: libc::pid_t) {
     }
 }
 
-/// Reads `MemAvailable` (KiB) from `/proc/meminfo`. Returns `None` if it cannot be
-/// read/parsed. Mirrors `hardware::probe_ram`'s line-scan idiom.
+/// Reads one field of `/proc/meminfo` in KiB, `"MemAvailable:"` for example. Returns `None` if it
+/// cannot be read or parsed. Mirrors `hardware::probe_ram`'s line-scan idiom.
 #[cfg(target_os = "linux")]
-fn read_mem_available_kb() -> Option<u64> {
+pub(super) fn read_meminfo_kb(field: &str) -> Option<u64> {
     let content = std::fs::read_to_string("/proc/meminfo").ok()?;
     for line in content.lines() {
-        if let Some(rest) = line.strip_prefix("MemAvailable:") {
+        if let Some(rest) = line.strip_prefix(field) {
             return rest.split_whitespace().next().and_then(|v| v.parse().ok());
         }
     }
@@ -1012,7 +1022,7 @@ fn read_mem_available_kb() -> Option<u64> {
 }
 
 #[cfg(not(target_os = "linux"))]
-fn read_mem_available_kb() -> Option<u64> {
+pub(super) fn read_meminfo_kb(_field: &str) -> Option<u64> {
     None
 }
 
@@ -1626,6 +1636,34 @@ mod tests {
     /// timeout, and the next call paid a cold start (or saw `Mux connection lost`). The client
     /// is answered by the mux, as the server would have answered.
     /// docs/issues/2026-10-17-symbols-name-lookup-on-kotlin-lsp-says-0-matches-for-a-symbol-that-exists.md
+    /// The mtime of the lock file says when the server was last used: another mux reads it to choose
+    /// the server that it stops (`super::cap`).
+    #[tokio::test]
+    async fn a_client_message_marks_the_server_as_used() {
+        let long_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(900);
+        let lock = tempfile::NamedTempFile::new().unwrap();
+        lock.as_file().set_modified(long_ago).unwrap();
+        let age = || {
+            let modified = lock.as_file().metadata().unwrap().modified().unwrap();
+            modified.elapsed().unwrap().as_secs()
+        };
+        let h = client_harness();
+        h.state.lock().await.last_use = Some(lock.reopen().unwrap());
+
+        // An answer to a request of the server is no use by a session.
+        let mut answer = json!({"jsonrpc": "2.0", "id": 7, "result": null});
+        handle_client_message("a", &mut answer, &h.server_writer, &h.state)
+            .await
+            .unwrap();
+        assert!(age() >= 899);
+
+        let mut request = json!({"jsonrpc": "2.0", "id": 1, "method": "textDocument/hover"});
+        handle_client_message("a", &mut request, &h.server_writer, &h.state)
+            .await
+            .unwrap();
+        assert!(age() < 60, "still {} s old", age());
+    }
+
     #[tokio::test]
     async fn a_clients_shutdown_request_is_answered_by_the_mux_not_forwarded_to_the_server() {
         let h = client_harness();
@@ -1884,7 +1922,7 @@ mod tests {
         assert!(to_server.is_empty(), "the server was sent nothing");
     }
 
-    // ---- memory watchdog (classify_memory / read_mem_available_kb) ----
+    // ---- memory watchdog (classify_memory / read_meminfo_kb) ----
 
     const GIB_KB: u64 = 1024 * 1024; // 1 GiB expressed in KiB
 
@@ -1973,10 +2011,10 @@ mod tests {
     }
 
     #[test]
-    fn read_mem_available_kb_smoke() {
+    fn read_meminfo_kb_smoke() {
         // On Linux this reads /proc/meminfo; elsewhere it returns None. Must not panic,
         // and when Some, must be a plausible positive value.
-        if let Some(kb) = read_mem_available_kb() {
+        if let Some(kb) = read_meminfo_kb("MemAvailable:") {
             assert!(kb > 0, "MemAvailable should be positive KiB when readable");
         }
     }
