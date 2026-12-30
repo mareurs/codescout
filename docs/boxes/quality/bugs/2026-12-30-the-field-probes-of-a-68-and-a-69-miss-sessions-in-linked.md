@@ -37,7 +37,9 @@ A test holds a session of a linked worktree and a `cat > file` call, and both pr
 - **patch-id:** `9c0230d547e259a6c0dc271853a1984f1858a713`
 - **SHA:** `b4c0be03f759cfc5f086577158fe88bf9f0be03c` (`a68-a69-field-probes-and-verdict`)
 - **patch-id:** `a736e1d5e0423456e7604dcbe51e1e36c0b194be`
+- **SHA:** `ed3dece4fac31bfa31d6cdb6c6d77d36d4f396d6` (`a68-a69-field-probes-and-verdict`)
+- **patch-id:** `2b933d0b35422831c0d9a379d17a3d7b581254fd`
 
 ## Closed
 
-Both probes print a main-checkout table, a linked-worktree table and a total, and `tests/test_field_probes.py` holds a worktree session and `cat >` writes. A review found that quoted separators, comments and heredoc marks hid real reads in the law-1 reader; the second commit reads a command with one lexer. On 2026-12-16 to 2026-12-30 the law-1 main-checkout `shell` row goes from 1,957 (old script) to 1,685. The A-69 numbers, with and without worktree sessions, are in that entry; its verdict waits for 100 markdown reads.
+Both probes print a main-checkout table, a linked-worktree table and a total, and `tests/test_field_probes.py` holds a worktree session and `cat >` writes. A review found that quoted separators, comments and heredoc marks hid real reads in the law-1 reader; the second commit reads a command with one lexer. On 2026-12-16 to 2026-12-30 the law-1 main-checkout `shell` row goes from 1,957 (old script) to 1,682. The A-69 numbers, with and without worktree sessions, are in that entry; its verdict waits for 100 markdown reads.
