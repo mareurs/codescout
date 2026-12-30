@@ -21,7 +21,7 @@ def _verify_lease(environ, prefix, root, before):
         _require((current.st_dev,current.st_ino) == (expected.st_dev,expected.st_ino),
                  "native lease descriptor points at another file")
     info = Path("/proc/self/fdinfo")/str(fd)
-    locks = [line.split()[2:] for line in info.read_text().splitlines() if line.startswith("lock:")]
+    locks = [line.split()[2:] for line in info.read_text(encoding="utf-8").splitlines() if line.startswith("lock:")]
     _require(len(locks) == 1 and len(locks[0]) == 7 and locks[0][:3] == ["FLOCK","ADVISORY","WRITE"]
              and locks[0][-2:] == ["0","EOF"], "native formatter does not hold an exclusive whole-file lease")
     with _regular(root/".codescout/native-provenance-v1.counter") as stream:
