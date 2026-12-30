@@ -206,6 +206,24 @@ impl DerivedVectorStore for QdrantDerivedStore {
         Ok(ids)
     }
 
+    /// The server's exact count; 0 when the collection is absent. A read asks it after its KNN, so
+    /// a failure carries the unreachable mark as the KNN's does.
+    async fn count(&self) -> anyhow::Result<u64> {
+        let unreachable = |e: anyhow::Error| e.context(StoreUnreachable);
+        let qdrant = self.client().await.map_err(unreachable)?;
+        if !qdrant
+            .collection_exists(&self.collection)
+            .await
+            .map_err(unreachable)?
+        {
+            return Ok(0);
+        }
+        qdrant
+            .collection_point_count(&self.collection)
+            .await
+            .map_err(unreachable)
+    }
+
     /// The `dense` size of the collection; `None` when it is absent or the server could not
     /// tell (fail-open: the upsert then fails loudly and the caller stops after one batch).
     async fn dimension(&self) -> anyhow::Result<Option<usize>> {
@@ -368,17 +386,25 @@ mod tests {
                 vector: &[0.0, 1.0],
             },
         ];
+        assert_eq!(store.count().await.expect("count"), 0, "no collection");
         store.upsert(&items).await.expect("upsert");
+        assert_eq!(store.count().await.expect("count"), 2);
         let hits = store.knn(&[1.0, 0.0], 2).await.expect("knn");
         assert_eq!(hits[0].0, "a");
         store.remove(&["a".to_string()]).await.expect("remove");
         let hits = store.knn(&[1.0, 0.0], 2).await.expect("knn");
         assert_eq!(hits.len(), 1);
+        assert_eq!(store.count().await.expect("count"), 1);
         // The probe and the recreate: a collection of size 2 reports 2, and `recreate(3)` leaves
         // it empty at 3.
         assert_eq!(store.dimension().await.expect("dimension"), Some(2));
         store.recreate(3).await.expect("recreate");
         assert_eq!(store.dimension().await.expect("dimension"), Some(3));
+        assert_eq!(
+            store.count().await.expect("count"),
+            0,
+            "an empty collection"
+        );
         assert!(store
             .knn(&[1.0, 0.0, 0.0], 2)
             .await

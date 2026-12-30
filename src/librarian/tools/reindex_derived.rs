@@ -383,10 +383,34 @@ async fn embed_with_lock(
     };
     let embedder_answers =
         recover_dimension(store.as_ref(), &mut sidecar, &store_id, svc, &mut report).await?;
-    let marked = vectors::markers(&sidecar, &store_id, &model_key)?;
     // Every chunk this store may hold a vector for, under any model: the markers are keyed by
     // `(chunk_id, store_id)`, so a chunk that died under an older model has a marker only here.
-    let marked_any_model = vectors::marked_ids(&sidecar, &store_id)?;
+    let mut candidates = vectors::marked_ids(&sidecar, &store_id)?;
+    // The store's ids, listed once per run, for both halves of the check: the markers whose vector
+    // is gone (here) and the vectors whose chunk is gone (after the loop). A vector is stored
+    // before its marker, so a marker without a vector means that the store lost it: a checkout
+    // moved to another machine, a reset volume. Forgotten, its chunk is embedded again below.
+    match store.stored_ids().await {
+        Ok(ids) => {
+            let stored: HashSet<String> = ids.into_iter().collect();
+            let lost: Vec<String> = candidates.difference(&stored).cloned().collect();
+            if !lost.is_empty() {
+                tracing::warn!(
+                    "the derived vector store holds no vector for {} marked chunk(s): forgetting \
+                     their markers",
+                    lost.len()
+                );
+                vectors::forget(&mut sidecar, &store_id, &lost)?;
+            }
+            candidates = stored;
+        }
+        // First: the last error is the cause that a stopped embed names below.
+        Err(e) => report.errors.insert(
+            0,
+            format!("the store's vector ids were not listed, so its markers were not checked: {e}"),
+        ),
+    }
+    let marked = vectors::markers(&sidecar, &store_id, &model_key)?;
 
     // `reembed=true` ignores every marker: the escape for a marker that lies.
     let todo: Vec<&Item> = items
@@ -496,23 +520,16 @@ async fn embed_with_lock(
     }
     let _ = svc.flush_cache();
 
-    // The vectors of every chunk, under any model, that is no longer live: the marked ones and the
-    // ones the store holds with no marker (an upsert whose marker write failed). The markers go
-    // only once the store has dropped the vectors, so a failed remove is retried next run.
+    // The vectors of every chunk, under any model, that is no longer live: all that the store held
+    // when the run began, marked or not (an upsert whose marker write failed), or the marked ones
+    // when it could not be listed. This run stores live chunks only. The markers go only once the
+    // store has dropped the vectors, so a failed remove is retried next run.
     let live: HashSet<&str> = items.iter().map(|item| item.chunk_id.as_str()).collect();
-    let mut candidates = marked_any_model;
-    match store.stored_ids().await {
-        Ok(ids) => candidates.extend(ids),
-        Err(e) => report
-            .errors
-            .push(format!("the store's vector ids were not listed: {e}")),
-    }
     let mut stale: Vec<String> = candidates
         .into_iter()
         .filter(|id| !live.contains(id.as_str()))
         .collect();
     stale.sort();
-    stale.dedup();
     if !stale.is_empty() {
         match store.remove(&stale).await {
             Ok(()) => {
@@ -544,11 +561,12 @@ async fn embed_with_lock(
 ///
 /// The order is the contract: take the vectors lock, read the derived index fresh (a list read
 /// before the lock would drop, as stale, a chunk that the sync before this one embedded), compose
-/// each chunk's input, open the store and the sidecar, take the markers of this store under `svc`'s model key, embed every
-/// chunk whose marker does not hold its input hash (all of them when `reembed`), write per
-/// [`UPSERT_BATCH`] (store, then the batch's markers, then the vector cache), drop the vectors and
-/// markers of chunks that are gone, and publish a progress row with `scope = "derived"` for the
-/// extent of the embed loop.
+/// each chunk's input, open the store and the sidecar, forget the markers whose vector the store no
+/// longer holds, take the markers of this store under `svc`'s model key, embed every chunk whose
+/// marker does not hold its input hash (all of them when `reembed`), write per [`UPSERT_BATCH`]
+/// (store, then the batch's markers, then the vector cache), drop the vectors and markers of
+/// chunks that are gone, and publish a progress row with `scope = "derived"` for the extent of the
+/// embed loop.
 ///
 /// An `Err` means the phase could not start (no store, an unreadable derived index, a store or a
 /// sidecar that does not open, or a store whose vector size differs from the embedder's and could
@@ -1130,6 +1148,17 @@ mod tests {
         fn stored(&self) -> BTreeSet<String> {
             self.store.chunk_ids().into_iter().collect()
         }
+
+        /// The same checkout, embedder and store with an empty vector cache, so that a chunk that is
+        /// embedded again is an embed call.
+        fn forget_cache(&mut self) {
+            self.cache = Arc::new(VectorCache::in_memory());
+            self.ctx = ctx_for(
+                plain(&self.root),
+                service(&self.emb, &self.cache, "test-model"),
+                Some(self.store.clone()),
+            );
+        }
     }
 
     fn live_of(root: &Path) -> BTreeSet<String> {
@@ -1392,6 +1421,109 @@ mod tests {
             live,
             "the orphan is gone, every live chunk kept"
         );
+    }
+
+    /// The store lost every vector (a checkout moved to another machine, a reset volume) while the
+    /// sidecar kept its markers: a plain reindex embeds every chunk again.
+    // mutation: drop the `vectors::forget` of the lost markers, or run it after `markers` is read.
+    #[tokio::test]
+    async fn an_emptied_store_is_filled_again_without_reembed() {
+        let mut fx = fx();
+        fx.derived(project_args()).await;
+        let live = fx.live();
+        fx.store.remove(&fx.store.chunk_ids()).await.unwrap();
+        assert!(fx.stored().is_empty(), "precondition: no vector");
+        assert_eq!(
+            fx.markers(IN_MEMORY, &fx.model_key()).len(),
+            live.len(),
+            "precondition: every marker"
+        );
+        fx.forget_cache();
+
+        let d = fx.derived(project_args()).await;
+
+        assert_eq!(n(&d, "embedded"), live.len(), "{d}");
+        assert_eq!(n(&d, "up_to_date"), 0, "{d}");
+        assert_eq!(n(&d, "error_count"), 0, "{d}");
+        assert_eq!(fx.stored(), live, "every chunk has its vector again");
+    }
+
+    /// The store holds the vectors of a few chunks (the writes after the move) and the sidecar the
+    /// markers of all: a reindex embeds the missing ones only, and the vectors that are there are
+    /// neither made nor written again. One vector with no marker and no live chunk hides a loss of
+    /// one from a comparison of the two counts, so the ids decide.
+    // mutation: forget every marker of the store; compare the counts and trust equal ones.
+    #[tokio::test]
+    async fn a_store_that_lost_some_vectors_gets_only_those_again() {
+        let mut fx = fx();
+        fx.derived(project_args()).await;
+        let live = fx.live();
+        assert!(live.len() >= 5, "precondition: several chunks");
+        let ids: Vec<String> = live.iter().cloned().collect();
+        for kept in [2, live.len() - 1] {
+            let lost: BTreeSet<String> = ids[kept..].iter().cloned().collect();
+            fx.store.remove(&ids[kept..]).await.unwrap();
+            fx.store
+                .upsert(&[DerivedVector {
+                    chunk_id: "orphan-chunk",
+                    rel_path: "docs/gone.md",
+                    vector: &[0.0, 1.0, 0.0, 0.0],
+                }])
+                .await
+                .unwrap();
+            let batches = fx.store.upsert_batches().len();
+            fx.forget_cache();
+
+            let d = fx.derived(project_args()).await;
+
+            assert_eq!(n(&d, "up_to_date"), kept, "{d}");
+            assert_eq!(n(&d, "embedded"), lost.len(), "{d}");
+            assert_eq!(n(&d, "removed"), 1, "the orphan only: {d}");
+            let written: BTreeSet<String> = fx.store.upsert_batches()[batches..]
+                .iter()
+                .flatten()
+                .cloned()
+                .collect();
+            assert_eq!(written, lost, "only the lost chunks are written");
+            assert_eq!(fx.stored(), live);
+            assert_eq!(
+                fx.markers(IN_MEMORY, &fx.model_key())
+                    .into_keys()
+                    .collect::<BTreeSet<_>>(),
+                live
+            );
+        }
+    }
+
+    /// One listing of the store serves both checks of a run: the markers with no vector and the
+    /// vectors with no chunk.
+    // mutation: list the store again for the stale vectors.
+    #[tokio::test]
+    async fn a_run_lists_the_store_once() {
+        let fx = fx();
+        fx.derived(project_args()).await;
+        assert_eq!(fx.store.listings(), 1, "the first run");
+        fx.derived(project_args()).await;
+        assert_eq!(fx.store.listings(), 2, "a run with nothing to do");
+    }
+
+    /// A store that cannot list its ids says nothing about its vectors: the markers stand, nothing
+    /// is embedded again, and the report names the failure.
+    // mutation: read a failed listing as an empty store.
+    #[tokio::test]
+    async fn a_failed_listing_keeps_the_markers_and_is_named() {
+        let fx = fx();
+        fx.derived(project_args()).await;
+        let markers = fx.markers(IN_MEMORY, &fx.model_key());
+        fx.store.fail_listings();
+
+        let d = fx.derived(project_args()).await;
+
+        assert_eq!(n(&d, "up_to_date"), markers.len(), "{d}");
+        assert_eq!(n(&d, "embedded"), 0, "{d}");
+        assert_eq!(n(&d, "error_count"), 1, "{d}");
+        assert!(errors(&d)[0].contains("were not listed"), "{d}");
+        assert_eq!(fx.markers(IN_MEMORY, &fx.model_key()), markers);
     }
 
     #[tokio::test]

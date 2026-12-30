@@ -10,7 +10,7 @@
 //! embedding service is refused by `find`. A checkout whose store holds vectors for some of its
 //! chunks or none answers with what it has; `find` puts the store's coverage beside the page.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::PathBuf;
 
 use anyhow::Result;
@@ -29,7 +29,9 @@ use crate::librarian::derived::fanout::{checkout_name, failure_text, fanout_budg
 use crate::librarian::derived::query::{self, AugmentationShape, DocumentRow};
 use crate::librarian::derived::reader::Fresh;
 use crate::librarian::derived::vectors;
-use crate::librarian::derived_vectors::{is_dimension_error, is_store_unreachable, DistanceMetric};
+use crate::librarian::derived_vectors::{
+    is_dimension_error, is_store_unreachable, DerivedVectorStore, DistanceMetric,
+};
 use crate::librarian::filter::{self, FilterNode};
 
 /// One page of a semantic `find` over the derived index, with what the KNN behind it did and how
@@ -50,13 +52,15 @@ pub(super) struct DerivedSemanticPage {
     pub cap_suppressed: usize,
     /// Candidates whose chunk id has no `chunk` row (a stale vector): never shown (`unresolved`).
     pub unresolved: usize,
-    /// The chunks with text to embed that have a marker of this store under the service's model.
+    /// The chunks with text to embed that have a marker of this store under the service's model,
+    /// less `lost_vectors`: a store that lost vectors does not say whose, so each counts against
+    /// the coverage.
     pub embedded: usize,
     /// The chunks of the checkout with text to embed: what a derived `reindex` embeds.
     pub chunks: usize,
-    /// The store's KNN returned no candidate at all: the store holds no vector, whatever the
-    /// markers say.
-    pub store_empty: bool,
+    /// How many more markers the store has than vectors: a vector is stored before its marker, so
+    /// the store lost at least this many (a checkout moved to another machine, a reset volume).
+    pub lost_vectors: usize,
     /// The distance the page's items carry. On a page of members with different metrics (see
     /// `mixed_metrics`) the metric of the first answering member, which no distance of the page
     /// compares with the others'.
@@ -76,7 +80,10 @@ pub(super) struct DerivedSemanticPage {
 struct IndexSnapshot {
     documents: Vec<DocumentRow>,
     shapes: HashMap<String, AugmentationShape>,
-    embedded: usize,
+    /// The live chunks with a marker of the store under the model, before the store is asked.
+    marked_live: usize,
+    /// Every marker of the store, of dead chunks and other models too.
+    marked: u64,
     chunks: usize,
 }
 
@@ -273,7 +280,7 @@ pub(super) async fn semantic_page_scoped(
     let unresolved = answered.iter().map(|(_, p)| p.unresolved).sum();
     let embedded = coverage.iter().map(|c| c.embedded).sum();
     let chunks = coverage.iter().map(|c| c.chunks).sum();
-    let store_empty = !answered.is_empty() && answered.iter().all(|(_, p)| p.store_empty);
+    let lost_vectors = answered.iter().map(|(_, p)| p.lost_vectors).sum();
     let augmented_total = answered.iter().map(|(_, p)| p.augmented_total).sum();
 
     let names: Vec<String> = answered.iter().map(|(name, _)| name.clone()).collect();
@@ -302,7 +309,7 @@ pub(super) async fn semantic_page_scoped(
             unresolved,
             embedded,
             chunks,
-            store_empty,
+            lost_vectors,
             metric,
             mixed_metrics,
             augmented_total,
@@ -367,7 +374,7 @@ fn interleave_by_rank(per_member: Vec<Vec<PageItem>>) -> Vec<PageItem> {
 /// clamped by the store's `max_knn_k`, and doubles per widening up to [`K_CAP`] (or the store's
 /// clamp) until the page holds `limit + offset` hits, the store returns fewer than `k`, `k` is at
 /// the clamp, or the filter matches no document of the scope (then the first pass ends it, with the
-/// page exhausted). A store that returns no candidate at all ends it at once, with `store_empty`.
+/// page exhausted). A store that returns no candidate at all ends it at once.
 /// KNN order is the ranking. A candidate whose chunk id has no `chunk` row is counted in
 /// `unresolved` and never shown; a chunk of a document the filter or the scope leaves out is
 /// skipped; of the rest each document keeps its `max_per_doc` closest chunks and the others are
@@ -377,7 +384,8 @@ fn interleave_by_rank(per_member: Vec<Vec<PageItem>>) -> Vec<PageItem> {
 /// The coverage is counted over the whole checkout, which one `reindex` embeds: `chunks` the chunks
 /// with text to embed, `embedded` those of them with a marker of this store under the embedding
 /// service's model key (a service without a vector cache keys its markers by the empty key, as the
-/// derived `reindex` does). The coverage read opens the sidecar only when it exists; with the
+/// derived `reindex` does). When the store holds fewer vectors than it has markers, `lost_vectors`
+/// is the difference and `embedded` is lower by it. The coverage read opens the sidecar only when it exists; with the
 /// sqlite-vec store the KNN has opened, and so created, it before.
 ///
 /// The store is the factory's for the checkout's canonical root, the root the derived `reindex`
@@ -465,7 +473,7 @@ pub(super) async fn semantic_page_under(
             .into_iter()
             .map(|(document, id)| (document.rel_path.clone(), (document, id)))
             .collect();
-        let embedded = snapshot.embedded;
+        let (marked, marked_live) = (snapshot.marked, snapshot.marked_live);
         let total_chunks = snapshot.chunks;
         let shapes = snapshot.shapes;
         let augmented_total = shapes.len();
@@ -473,6 +481,7 @@ pub(super) async fn semantic_page_under(
         // An empty store says nothing about the corpus, as the old path's empty KNN does not: the
         // coverage beside the page says why it is empty.
         if candidates.is_empty() {
+            let lost_vectors = lost_vectors(store.as_ref(), marked, scope).await?;
             return Ok(DerivedSemanticPage {
                 items: Vec::new(),
                 widenings,
@@ -480,9 +489,9 @@ pub(super) async fn semantic_page_under(
                 candidates_capped: false,
                 cap_suppressed: 0,
                 unresolved: 0,
-                embedded,
+                embedded: marked_live.saturating_sub(lost_vectors),
                 chunks: total_chunks,
-                store_empty: true,
+                lost_vectors,
                 metric,
                 mixed_metrics: false,
                 augmented_total,
@@ -522,6 +531,7 @@ pub(super) async fn semantic_page_under(
         // wider KNN can fill the page.
         let none_match = by_path.is_empty();
         if enough || store_exhausted || capped || none_match {
+            let lost_vectors = lost_vectors(store.as_ref(), marked, scope).await?;
             let items = hits
                 .into_iter()
                 .skip(offset)
@@ -551,9 +561,9 @@ pub(super) async fn semantic_page_under(
                 candidates_capped: !enough && capped && !store_exhausted && !none_match,
                 cap_suppressed,
                 unresolved,
-                embedded,
+                embedded: marked_live.saturating_sub(lost_vectors),
                 chunks: total_chunks,
-                store_empty: false,
+                lost_vectors,
                 metric,
                 mixed_metrics: false,
                 augmented_total,
@@ -565,8 +575,19 @@ pub(super) async fn semantic_page_under(
     }
 }
 
-/// The documents of the index, their sidecar shapes, and the coverage of the store `store_id`
-/// under `model_key`.
+/// How many vectors `store` lost: its `marked` markers less the vectors it holds. The caller reads
+/// the markers BEFORE this count: a sync that runs beside the read stores a vector before its
+/// marker, so its embeds never look like a loss.
+async fn lost_vectors(store: &dyn DerivedVectorStore, marked: u64, scope: Scope) -> Result<usize> {
+    let held = store
+        .count()
+        .await
+        .map_err(|e| dimension_refusal(e, scope, &store.store_id()))?;
+    Ok(usize::try_from(marked.saturating_sub(held)).unwrap_or(usize::MAX))
+}
+
+/// The documents of the index, their sidecar shapes, and what the sidecar marks as embedded in the
+/// store `store_id` (under `model_key`, and in all).
 fn read_snapshot(fresh: &Fresh, store_id: &str, model_key: &str) -> Result<IndexSnapshot> {
     let documents = query::documents(&fresh.conn)?;
     let shapes = query::augmentation_shapes(&fresh.conn)?;
@@ -575,21 +596,24 @@ fn read_snapshot(fresh: &Fresh, store_id: &str, model_key: &str) -> Result<Index
     // It may exist by now all the same: with the sqlite-vec store the KNN before this read opened
     // it through `open_in`, which creates the file, sets WAL and takes an IMMEDIATE transaction. A
     // link at its path exists, and `open_in` refuses it.
-    let markers = if vectors::vectors_in(&fresh.root).symlink_metadata().is_ok() {
+    let (markers, marked) = if vectors::vectors_in(&fresh.root).symlink_metadata().is_ok() {
         let conn = vectors::open_in(&fresh.root)?;
-        vectors::markers(&conn, store_id, model_key)?
+        (
+            vectors::markers(&conn, store_id, model_key)?,
+            vectors::marked_count(&conn, store_id)?,
+        )
     } else {
-        HashMap::new()
+        (HashMap::new(), 0)
     };
-    let marked: HashSet<&str> = markers.keys().map(String::as_str).collect();
-    let embedded = live
+    let marked_live = live
         .iter()
-        .filter(|id| marked.contains(id.as_str()))
+        .filter(|id| markers.contains_key(id.as_str()))
         .count();
     Ok(IndexSnapshot {
         documents,
         shapes,
-        embedded,
+        marked_live,
+        marked,
         chunks: live.len(),
     })
 }
@@ -2005,14 +2029,14 @@ mod tests {
             "the derived store is never asked"
         );
     }
-    /// A store that answers no candidate at all while the markers say chunks are embedded (the
-    /// store was emptied: a Qdrant volume wiped, a collection deleted) says so beside the empty
-    /// page, names the scope and both counts, and names the `reembed=true` reindex: a plain one
-    /// trusts the markers and embeds nothing. A store that holds the vectors gives no such hint,
-    /// and neither does a checkout with no markers (the coverage hint speaks there).
-    // mutation: drop the hint; fire it on every empty page; fire it when `embedded` is 0.
+    /// A store that holds no vector while the markers say chunks are embedded (the store was
+    /// emptied: a Qdrant volume wiped, a checkout moved to another machine) covers 0 chunks, says so
+    /// beside the empty page, names the scope and the counts, and names the plain reindex, which
+    /// repairs it. A store that holds the vectors gives no such hint, and neither does a checkout
+    /// with no markers (the coverage hint speaks there).
+    // mutation: drop the hint; fire it on every empty page; take the coverage from the markers.
     #[tokio::test]
-    async fn an_emptied_store_with_surviving_markers_names_the_reembed_reindex() {
+    async fn an_emptied_store_with_surviving_markers_covers_nothing_and_names_the_reindex() {
         let b = md("spec", "active", "B", "");
         let fx = fx(&[("docs/a.md", LEDGER), ("docs/b.md", &b)]);
         let total = embeddable(&fx.root);
@@ -2035,7 +2059,7 @@ mod tests {
         assert!(items(&v).is_empty(), "{v}");
         assert_eq!(
             v["semantic_coverage"],
-            json!({"embedded": total, "chunks": total}),
+            json!({"embedded": 0, "chunks": total}),
             "{v}"
         );
         let hint = v["hints"]["semantic_store_empty_hint"]
@@ -2043,12 +2067,17 @@ mod tests {
             .unwrap_or_else(|| panic!("no store-empty hint: {v}"));
         assert!(hint.contains("scope `project`"), "names the scope: {hint}");
         assert!(
-            hint.contains(&format!("{total} of the {total} chunks")),
-            "both counts: {hint}"
+            hint.contains(&format!("lost at least {total} vector(s)"))
+                && hint.contains(&format!("only 0 of the {total} chunks")),
+            "the counts: {hint}"
         );
         assert!(
-            hint.contains("librarian(action=\"reindex\", scope=\"project\", reembed=true)"),
-            "names the reembed reindex: {hint}"
+            hint.contains("librarian(action=\"reindex\", scope=\"project\")"),
+            "names the plain reindex: {hint}"
+        );
+        assert!(
+            v["hints"].get("semantic_coverage_hint").is_none(),
+            "one hint for one repair: {v}"
         );
 
         // The same markers with the vectors in the store: no hint.
@@ -2062,6 +2091,124 @@ mod tests {
         let v = semantic(&fx.ctx, json!({"scope": "project"})).await;
         assert!(!items(&v).is_empty(), "{v}");
         assert!(v["hints"].get("semantic_store_empty_hint").is_none(), "{v}");
+    }
+
+    /// The store of a checkout that moved to another machine and then took one write: every chunk is
+    /// marked, one has a vector. The page has that one item, the coverage counts one chunk and not
+    /// all, and the hint names the loss and its repair. The store is asked for a count, never for a
+    /// listing.
+    // mutation: take the coverage from the markers; fire the hint only when the KNN is empty; give
+    // `lost_vectors` 0 on a page that has items.
+    #[tokio::test]
+    async fn a_store_that_lost_most_vectors_does_not_claim_full_coverage() {
+        let b = md("spec", "active", "B", "");
+        let fx = fx(&[("docs/a.md", LEDGER), ("docs/b.md", &b)]);
+        let total = embeddable(&fx.root);
+        assert!(total >= 3, "precondition: several chunks: {total}");
+        let chunks = chunks_of(&fx.root);
+        let staged: Vec<(&ChunkRow, Vec<f32>)> = chunks
+            .iter()
+            .filter(|c| !c.content.trim().is_empty())
+            .map(|c| (c, near(0.2)))
+            .collect();
+        fx.stage(&staged, true).await;
+        let lost: Vec<String> = staged[1..].iter().map(|(c, _)| c.id.clone()).collect();
+        fx.store.remove(&lost).await.unwrap();
+
+        let v = semantic(&fx.ctx, json!({"scope": "project"})).await;
+
+        assert_eq!(items(&v).len(), 1, "{v}");
+        assert_eq!(
+            v["semantic_coverage"],
+            json!({"embedded": 1, "chunks": total}),
+            "{v}"
+        );
+        let hint = v["hints"]["semantic_store_empty_hint"]
+            .as_str()
+            .unwrap_or_else(|| panic!("no hint of the loss: {v}"));
+        assert!(
+            hint.contains(&format!("lost at least {} vector(s)", total - 1))
+                && hint.contains(&format!("only 1 of the {total} chunks")),
+            "{hint}"
+        );
+        assert_eq!(fx.store.listings(), 0, "a read never lists the store");
+    }
+
+    /// The markers of dead chunks and of another model count as markers that the store must back,
+    /// and a vector with no marker (an upsert whose marker write failed) is no loss.
+    // mutation: count the markers of the current model only; answer a loss when the counts differ
+    // in either direction.
+    #[tokio::test]
+    async fn the_loss_is_counted_over_every_marker_and_an_unmarked_vector_is_none() {
+        let fx = fx(&[("docs/a.md", LEDGER)]);
+        let total = embeddable(&fx.root);
+        let chunks = chunks_of(&fx.root);
+        let staged: Vec<(&ChunkRow, Vec<f32>)> = chunks
+            .iter()
+            .filter(|c| !c.content.trim().is_empty())
+            .map(|c| (c, near(0.2)))
+            .collect();
+        fx.stage(&staged, true).await;
+        fx.store
+            .upsert(&[DerivedVector {
+                chunk_id: "unmarked",
+                rel_path: "docs/gone.md",
+                vector: &far(),
+            }])
+            .await
+            .unwrap();
+        let v = semantic(&fx.ctx, json!({"scope": "project"})).await;
+        assert_eq!(v["semantic_coverage"]["embedded"], total, "{v}");
+        assert!(v["hints"].get("semantic_store_empty_hint").is_none(), "{v}");
+
+        // Three dead markers of an older model against one unmarked vector: two vectors are lost.
+        let dead = ["d1", "d2", "d3"].map(|id| (id.to_string(), "hash".to_string()));
+        let mut conn = vectors::open_in(&fx.root).unwrap();
+        vectors::record(&mut conn, IN_MEMORY, "older-model", &dead).unwrap();
+        drop(conn);
+        let v = semantic(&fx.ctx, json!({"scope": "project"})).await;
+        assert_eq!(v["semantic_coverage"]["embedded"], total - 2, "{v}");
+        let hint = v["hints"]["semantic_store_empty_hint"].as_str().unwrap();
+        assert!(hint.contains("lost at least 2 vector(s)"), "{hint}");
+    }
+
+    /// At scope `umbrella` the loss of one member shows in that member's coverage, in the sum and
+    /// in the hint, which names the umbrella reindex; the other member keeps its coverage.
+    // mutation: take `lost_vectors` of the merged page from one member, or as 0.
+    #[tokio::test]
+    async fn an_umbrella_page_names_the_loss_of_one_member() {
+        let (_tmp, roots) = umbrella(&["alpha", "beta"], 1);
+        let (a, b) = (Double::l2(), Double::l2());
+        stage_at(&a, &roots[0], "docs/alpha1.md", 0.2).await;
+        stage_at(&b, &roots[1], "docs/beta1.md", 0.1).await;
+        let lost = b.inner.chunk_ids();
+        b.remove(&lost).await.unwrap();
+        let ctx = umbrella_ctx_over(&roots, Some(as_stores(&[&a, &b])), None);
+        let (ea, eb) = (embeddable(&roots[0]), embeddable(&roots[1]));
+
+        let v = semantic(&ctx, json!({"scope": "umbrella"})).await;
+
+        assert_eq!(
+            v["semantic_coverage_members"],
+            json!([
+                {"checkout": "alpha", "embedded": ea, "chunks": ea},
+                {"checkout": "beta", "embedded": 0, "chunks": eb},
+            ]),
+            "{v}"
+        );
+        assert_eq!(
+            v["semantic_coverage"],
+            json!({"embedded": ea, "chunks": ea + eb}),
+            "{v}"
+        );
+        let hint = v["hints"]["semantic_store_empty_hint"]
+            .as_str()
+            .unwrap_or_else(|| panic!("no hint of the loss: {v}"));
+        assert!(
+            hint.contains(&format!("lost at least {} vector(s)", lost.len()))
+                && hint.contains("scope=\"umbrella\")"),
+            "{hint}"
+        );
     }
 
     /// A filter that matches no document of the checkout answers at once: an empty page after one

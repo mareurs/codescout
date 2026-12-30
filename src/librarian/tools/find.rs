@@ -591,9 +591,9 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     let semantic_coverage = derived_semantic_page
         .as_ref()
         .map(|page| (page.embedded, page.chunks));
-    let derived_store_empty = derived_semantic_page
+    let lost_vectors = derived_semantic_page
         .as_ref()
-        .is_some_and(|page| page.store_empty);
+        .map_or(0, |page| page.lost_vectors);
     // How many documents of the checkouts read are augmented, whatever the scope and the filter.
     let augmented_total = derived_page
         .as_ref()
@@ -903,7 +903,25 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
         } else {
             ("this checkout's", "project")
         };
-        if embedded < chunks {
+        // A store with fewer vectors than markers has lost some (a checkout moved to another
+        // machine, a reset volume): the page ranks what is left, which says nothing about the
+        // corpus. One hint: the reindex it names embeds the chunks that were never embedded too.
+        if lost_vectors > 0 {
+            let scope = match effective_scope {
+                Scope::Repo => "repo",
+                Scope::Umbrella | Scope::All => "umbrella",
+                _ => "project",
+            };
+            response["hints"]["semantic_store_empty_hint"] = json!(format!(
+                "{whose} derived vector store lost at least {lost_vectors} vector(s) that its \
+                 markers record as embedded (the checkout moved to another machine, or the store \
+                 was reset): this semantic search (scope `{scope}`) can count on vectors for only \
+                 {embedded} of the {chunks} chunks, so an empty page or an unrelated item says \
+                 nothing about what matches. Run librarian(action=\"reindex\", \
+                 scope=\"{remedy_scope}\"): it embeds the missing chunks and keeps the vectors \
+                 the store holds."
+            ));
+        } else if embedded < chunks {
             response["hints"]["semantic_coverage_hint"] = json!(format!(
                 "{embedded} of the {chunks} chunks of {whose} derived index have a \
                  vector made by the current embedding model in its vector store; the other {} \
@@ -911,25 +929,6 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
                  earlier embedding model made. Run librarian(action=\"reindex\", \
                  scope=\"{remedy_scope}\") to embed them under the current model.",
                 chunks - embedded
-            ));
-        }
-        // A store that answers no candidate while the markers record embedded chunks has lost
-        // its vectors (a wiped volume, a deleted collection): the empty page is the store's, not
-        // the corpus's, and a plain reindex trusts the markers and embeds nothing. Silent when
-        // the store answered or when no chunk is marked (the coverage hint speaks there).
-        if derived_store_empty && embedded > 0 {
-            let scope = match effective_scope {
-                Scope::Repo => "repo",
-                Scope::Umbrella | Scope::All => "umbrella",
-                _ => "project",
-            };
-            response["hints"]["semantic_store_empty_hint"] = json!(format!(
-                "{whose} derived vector store returned no vector for this semantic \
-                 search (scope `{scope}`), though its markers record {embedded} of the {chunks} \
-                 chunks as embedded under the current embedding model: the page is empty because \
-                 the store holds no vectors, not because no document matches. A plain reindex \
-                 trusts the markers and embeds nothing; run librarian(action=\"reindex\", \
-                 scope=\"{remedy_scope}\", reembed=true) to re-embed every chunk into the store."
             ));
         }
         if mixed_metrics {
