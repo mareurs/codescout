@@ -17,6 +17,7 @@ use std::sync::Arc;
 use super::{derived_page, ArchivedCount};
 use crate::error::RecoverableError;
 use crate::librarian::current_project::CurrentProject;
+use crate::librarian::derived::fanout::held::{open_unless_held, Held};
 use crate::librarian::derived::query;
 use crate::librarian::derived::reader::open_fresh;
 use crate::librarian::derived::testkit::{git, linked_worktree, opted_in};
@@ -1778,41 +1779,14 @@ async fn a_member_with_no_git_is_named_as_not_a_git_repository() {
     );
 }
 
-/// Released by [`find_with_a_pending_member_is_partial_and_names_it`] once it has its answer.
-static SLOW_RELEASED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-/// Releases [`SLOW_RELEASED`] when dropped, so a failing test does not leave a thread waiting.
-struct ReleaseSlow;
-
-impl Drop for ReleaseSlow {
-    fn drop(&mut self) {
-        SLOW_RELEASED.store(true, std::sync::atomic::Ordering::SeqCst);
-    }
-}
-
-/// `open_fresh`, held for the member at a directory named `slow` until [`SLOW_RELEASED`] (at
-/// most 20 s, so a test that fails early still ends).
-fn open_slow_member(root: &Path) -> anyhow::Result<crate::librarian::derived::reader::Fresh> {
-    if root.file_name() == Some(std::ffi::OsStr::new("slow")) {
-        let started = std::time::Instant::now();
-        while !SLOW_RELEASED.load(std::sync::atomic::Ordering::SeqCst)
-            && started.elapsed() < std::time::Duration::from_secs(20)
-        {
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
-    }
-    open_fresh(root)
-}
-
 /// E4b2-R10: a member not finished by the deadline (half of `tool_timeout_secs`) is left out of
 /// the page and named in `checkouts_pending`; the answer is `partial`, its count covers the
 /// answering members only and says so. The REAL `read_members` runs, with an opener that holds
 /// that member's open; once it is released, a retry lists every member.
 // mutation: include the pending member's rows; drop `partial: true`; wait for the pending member
 // without the deadline; count the pending member in `total`.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn find_with_a_pending_member_is_partial_and_names_it() {
-    let _release = ReleaseSlow;
+#[test]
+fn find_with_a_pending_member_is_partial_and_names_it() {
     let tmp = tempfile::tempdir().unwrap();
     let base = base_of(&tmp);
     let alpha = member(&base, "alpha", "alpha", &[]);
@@ -1821,19 +1795,16 @@ async fn find_with_a_pending_member_is_partial_and_names_it() {
     commit_at(&alpha, &[("docs/plan.md", PLAN)], LATE);
     commit_at(&slow, &[("docs/s.md", PLAN)], LATE - 10);
     open_fresh(&alpha).unwrap();
-    // 4 s: a budget of 2 s, ample for the current index of `alpha`.
     let ctx = umbrella_ctx_with(in_umbrella(&alpha), &[&alpha, &slow], Some(4));
+    let mut held = Held::new(&[&slow]);
 
-    let started = std::time::Instant::now();
-    let v = super::MEMBER_OPENER
-        .scope(open_slow_member, find(&ctx, json!({"scope": "umbrella"})))
-        .await
+    // The budget is half of the 4 s of `ctx`.
+    let v = held
+        .answer_at_deadline(
+            std::time::Duration::from_secs(2),
+            super::MEMBER_OPENER.scope(open_unless_held, find(&ctx, json!({"scope": "umbrella"}))),
+        )
         .unwrap();
-    assert!(
-        started.elapsed() < std::time::Duration::from_secs(10),
-        "the deadline was not kept: {:?}",
-        started.elapsed()
-    );
     assert_eq!(repo_paths(&v), [at("alpha", "docs/plan.md")], "{v}");
     assert_eq!(v["count"], 1, "{v}");
     assert_eq!(v["partial"], true, "{v}");
@@ -1846,24 +1817,14 @@ async fn find_with_a_pending_member_is_partial_and_names_it() {
     );
     assert!(v["hints"].get("more_in_scope").is_none(), "{v}");
 
-    SLOW_RELEASED.store(true, std::sync::atomic::Ordering::SeqCst);
-    let retried = std::time::Instant::now();
-    loop {
-        let v = found(&ctx, json!({"scope": "umbrella"})).await;
-        if v.get("partial").is_none() {
-            assert_eq!(
-                repo_paths(&v),
-                [at("alpha", "docs/plan.md"), at("slow", "docs/s.md")],
-                "{v}"
-            );
-            break;
-        }
-        assert!(
-            retried.elapsed() < std::time::Duration::from_secs(20),
-            "the retry never answered fully: {v}"
-        );
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-    }
+    held.finish();
+    let v = held.block_on(found(&ctx, json!({"scope": "umbrella"})));
+    assert!(v.get("partial").is_none(), "{v}");
+    assert_eq!(
+        repo_paths(&v),
+        [at("alpha", "docs/plan.md"), at("slow", "docs/s.md")],
+        "{v}"
+    );
 }
 
 /// E4b2-R10: a member whose open fails is named in `checkouts_failed` with its message (no
