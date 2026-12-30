@@ -1,15 +1,17 @@
 ---
 kind: entry
-status: inbox
+status: fixed-verified
 title: box new in a fresh repository is refused until the derived-index line is committed by hand, then leaves the lock files untracked
+closed: 2026-12-30
 created: 2026-11-29
 entry_kind: friction
 friction_kind: other
 log:
 - '2026-11-29 inbox created codescout:d81e4594-6bf9-4133-a41a-9db16f08af9f'
+- '2026-12-30 inbox -> fixed-verified codescout:e6292c59-ac37-453e-a513-740893e6257f'
 session: d81e4594-6bf9-4133-a41a-9db16f08af9f
 severity: low
-status_since: 2026-11-29
+status_since: 2026-12-30
 tool: box
 ---
 
@@ -36,3 +38,7 @@ Activation owns the lock-file excludes under [[2026-11-21-a-make-in-a-fresh-repo
 ## Now
 
 Re-measured 2026-12-18, part fixed. Fixed: box new names untracked local lock files (f3c643d8d, src/cli/boxes/new.rs:1230), and frictions note takes --text body SOURCE (0166195f0; 14 'unrecognized arguments' errors before, 0 after). Still open, the main ask: in a fresh git repository with one empty commit, the installed binary bb40a5ffc answers 'codescout box new --project <dir> adr consumer/design --title T' with 'NOT DONE — this checkout has not opted in to the derived index ... commit the line /.codescout/derived.db* in its root .gitignore, then repeat the call' (exit 2). The first box write does not add the line itself.
+
+## Closed
+
+Fixed on branch bare-box-no-writes by 6ceabef79 (patch-id 07c7ee9bfdb4b87be20bc7b1415963f8d770b9d9), 4ddf7fb6b (patch-id 628d405945854dc68a8328510fa0acff900284b0), d1a2766d4 (patch-id e8276d51253a53377fb94bd865963cb2737ec5bf) and the tests of 6d041c16c (patch-id 60ff5e0d4345c058a2a80174945009442914a4ef). In a fresh git repository where no server ran, the first `box add` or `box new` succeeds in one call: it adds `/.codescout/derived.db*` to the root `.gitignore`, says so in one line, and its commit lines take the file. The CLI writes the lock files and the derived index into `info/exclude`, so `git status` lists none of them. A refused call leaves nothing. Verified with a live run of the debug binary in fresh repositories, 16002 of 16002 tests, clippy in both configurations and two independent reviews. A write to a box that exists already in a repository without the line is still refused with the line to add: that is the rule of the skeleton spec, Amendment 2026-12-30.
