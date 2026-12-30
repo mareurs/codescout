@@ -18,3 +18,7 @@ status_since: 2026-12-30
 **Look at again:** when `earlyoom` kills something on the laptop, or a gate ends without a cause. Then limit the number of language servers at once, or remove the link.
 
 **Undo:** `rm ~/.cargo/bin/rust-analyzer`.
+
+**Update 16:30, the "look at again" condition was met on the same day:** `earlyoom` sent SIGTERM to a `rustc` three times after the link was made: 14:50:06 (10.7 GB resident), 15:08:02 (10.0 GB) and 15:13:47 (8.5 GB). The journal of that day shows none before 14:50. No `rust-analyzer` was killed. Free swap fell from 16.3 GB at 14:25 to 0.1 GB at 14:35 and stayed under 0.2 GB in the samples until 15:12. The language servers and large builds of other sessions ran in that time, so the share of each is not known; which gates lost their `rustc` was not checked.
+
+**The servers do end:** at 16:25 two ran, both started at 16:16. One had no client left, and its worktree was already deleted. At 16:28 both had ended, with no command from anyone. How the first five ended was not seen (the codescout servers changed to a new binary at 15:24).
