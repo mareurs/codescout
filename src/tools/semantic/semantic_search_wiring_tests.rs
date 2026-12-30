@@ -1003,14 +1003,38 @@ async fn a_member_with_two_names_is_told_the_edit_and_never_to_choose_a_name() {
         let out = ws.search(&ctx_for(&a).await, json!({})).await;
         assert_eq!(files(&out), ["theirs.py"], "{out}");
 
-        // With an index under the id, the answer names the id that reads it now.
-        claim(&ws.owners(), "b-app", &b).unwrap();
+        // The index under the id is another project's: the id is not offered, and asking for it
+        // gives no file.
+        let namesake = ws.root.with_file_name("namesake");
+        std::fs::create_dir_all(&namesake).unwrap();
+        claim(&ws.owners(), "b-app", &namesake).unwrap();
         seed_project(&ws.store, "b-app", "mine.py", "python", at_query()).await;
         let ctx = ctx_for(&b).await;
         let hint = hint_in(&ws.search(&ctx, json!({})).await);
+        assert!(!hint.contains("as project_id"), "{hint}");
+        let by_id = json!({ "project_id": "b-app" });
+        let hint = hint_in(&ws.search(&ctx, by_id.clone()).await);
+        assert!(hint.contains(&namesake.display().to_string()), "{hint}");
+        assert!(hint.contains("root of the workspace above"), "{hint}");
+        // The same when nobody holds the member's own name.
+        let record = crate::retrieval::index_owner::record_path(&ws.owners(), "app");
+        std::fs::remove_file(&record).unwrap();
+        let ids = ["app:theirs.py:h1".to_string()];
+        let gone = ws.store.delete_chunks("code_chunks", "app", &ids).await;
+        gone.unwrap();
+        let hint = hint_in(&ws.search(&ctx, json!({})).await);
+        assert!(hint.contains(edit), "{hint}");
+        assert!(!hint.contains("as project_id"), "{hint}");
+        std::fs::remove_dir_all(&namesake).unwrap();
+        claim(&ws.owners(), "app", &a).unwrap();
+        seed_project(&ws.store, "app", "theirs.py", "python", at_query()).await;
+
+        // With an index under the id, the answer names the id that reads it now.
+        claim(&ws.owners(), "b-app", &b).unwrap();
+        let hint = hint_in(&ws.search(&ctx, json!({})).await);
         assert!(hint.contains(edit), "{hint}");
         assert!(hint.contains("pass `b-app` as project_id"), "{hint}");
-        let out = ws.search(&ctx, json!({ "project_id": "b-app" })).await;
+        let out = ws.search(&ctx, by_id).await;
         assert_eq!(files(&out), ["mine.py"], "{out}");
     }
 }
@@ -1845,6 +1869,23 @@ async fn a_submodule_workspace_never_adopts_its_superprojects_index() {
     .unwrap();
 
     let ctx = ctx_for(&sub_root).await;
+
+    // A search without an id reads the keys of the superproject and of the submodule. The first is
+    // the superproject's own, not another repository's.
+    // mutation: ask `other_index_owner` for `dir` in `other_repository_hint`.
+    for lite in [false, true] {
+        let mut client =
+            client_with_store_and_embedder(store.clone(), Arc::new(ConstEmbedder), Some(3));
+        client.index_owner_dir = Some(owners.clone());
+        client.lite = lite;
+        let input = json!({ "query": "anything" });
+        let prepared = prepare(&input, &ctx).await.unwrap();
+        let out = execute(&input, &ctx, &client, prepared).await.unwrap();
+        assert!(
+            files(&out).contains(&"worker/app.py".to_string()),
+            "lite={lite}: {out}"
+        );
+    }
 
     // `search_by_description(project_id="worker")` still finds the submodule's `super@modules%2Fsub` chunk
     // even with index ownership enabled and `"super"` recorded as owned by `super_root`.

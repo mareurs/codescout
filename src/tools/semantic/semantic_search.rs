@@ -1030,8 +1030,8 @@ async fn workspace_root(ctx: &ToolContext) -> Option<std::path::PathBuf> {
 }
 
 /// The directory of the project of this workspace that `project_id` names, by the name in the
-/// root's `project.toml` or by its listed id. `None` for an id from elsewhere: the caller asks for
-/// that index, whoever owns it.
+/// root's `project.toml`, by its listed id, or by the id that a workspace above gives the root.
+/// `None` for an id from elsewhere: the caller asks for that index, whoever owns it.
 async fn project_dir(
     ctx: &ToolContext,
     workspace_root: &std::path::Path,
@@ -1046,8 +1046,11 @@ async fn project_dir(
         .agent
         .discovered_projects_at(ctx.workspace_override.as_deref())
         .await;
-    let project = listed.into_iter().find(|p| p.id == project_id)?;
-    Some(canonical(&workspace_root.join(project.relative_root)))
+    if let Some(project) = listed.into_iter().find(|p| p.id == project_id) {
+        return Some(canonical(&workspace_root.join(project.relative_root)));
+    }
+    let id_above = crate::agent::workspace_member_id(workspace_root).await;
+    (id_above.as_deref() == Some(project_id)).then(|| workspace_root.to_path_buf())
 }
 
 /// Why this project's search has nothing to read, when the index under its name is another
@@ -1064,20 +1067,23 @@ async fn other_repository_hint(
         return None;
     }
     let workspace_root = workspace_root(ctx).await?;
-    let (key, dir) = if has_explicit_project_id(input) {
+    // `holder` is the directory whose index has the key `key`.
+    let (key, dir, holder) = if has_explicit_project_id(input) {
         let dir = project_dir(ctx, &workspace_root, &prepared.project_id).await?;
-        (prepared.project_id.clone(), dir)
+        (prepared.project_id.clone(), dir.clone(), dir)
     } else {
         let dir = canonical(prepared.root.as_deref()?);
-        // As in `search_index`: a linked worktree reads the index of its main checkout.
-        let main = crate::prompts::detect_worktree_info(&dir).and_then(|info| info.main_repo);
-        let key = match main {
-            Some(main) => crate::retrieval::sync::worktree_ids(&main, &dir).0,
-            None => prepared.project_id.clone(),
-        };
-        (key, dir)
+        // As in `search_index`: a linked worktree reads the index of its main checkout, and a
+        // submodule that of its superproject.
+        match crate::prompts::detect_worktree_info(&dir).and_then(|info| info.main_repo) {
+            Some(main) => {
+                let key = crate::retrieval::sync::worktree_ids(&main, &dir).0;
+                (key, dir, main)
+            }
+            None => (prepared.project_id.clone(), dir.clone(), dir),
+        }
     };
-    let owner = client.other_index_owner(&key, &dir)?;
+    let owner = client.other_index_owner(&key, &holder)?;
     let whose = crate::retrieval::index_owner::owned_elsewhere(&key, &owner);
     // What the workspace calls this project, when a workspace lists it.
     let member_id = if dir == workspace_root {
@@ -1110,7 +1116,7 @@ async fn other_repository_hint(
         return Some(hint);
     }
     let remedy = if let Some(remedy) = client.index_owner_dir.as_deref().and_then(|owners| {
-        crate::retrieval::index_owner::other_checkout_remedy(owners, &key, &dir, &owner)
+        crate::retrieval::index_owner::other_checkout_remedy(owners, &key, &holder, &owner)
     }) {
         remedy
     } else if dir != workspace_root {
@@ -1126,7 +1132,7 @@ async fn other_repository_hint(
         format!(
             "Give this project its own name: set `name` under [project] in \
              {}/.codescout/project.toml, then run codescout index.",
-            crate::retrieval::index_owner::identity_of(&dir).display()
+            crate::retrieval::index_owner::identity_of(&holder).display()
         )
     };
     let also = two_names

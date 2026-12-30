@@ -32,7 +32,8 @@ An index is stored under the project's `id` (the root's: `name` under `[project]
 `project.toml`). On a Qdrant or a `CODESCOUT_SQLITE_DIR` shared by several repositories, codescout
 records which repository built each one, and a project never reads the index of another repository
 with the same name: a member falls back to the index of its workspace root, and a root is told which
-repository owns the name and to choose another.
+repository owns the name and to choose another. A member opened as a root keeps its name: it is sent
+to the index of its workspace, or told the edit below when it has two names.
 
 ### One name for a member
 

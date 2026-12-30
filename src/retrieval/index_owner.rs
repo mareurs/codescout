@@ -7,7 +7,8 @@
 //!
 //! The owner is the **main checkout**: a linked worktree of the same repository has the same identity, so a
 //! worktree keeps reading and extending its main checkout's index (the main + delta overlay in
-//! `retrieval::sync`). Only another repository is a conflict.
+//! `retrieval::sync`). Another repository is a conflict, and so is a directory below the root of a
+//! linked worktree, which has no index of its own under the name ([`other_checkout_remedy`]).
 //!
 //! A reader asks [`other_owner`] first: a search, a status or a probe that finds chunks under its name
 //! has found another repository's when the record says so.
@@ -42,8 +43,9 @@ pub fn memory_dir() -> Option<PathBuf> {
 }
 
 /// Where the records of the sqlite-vec code store in `store` live, for a client opened at `root`.
-/// `None` when the store lies in the `.codescout` of that checkout, or of its main checkout: no other
-/// project uses it, and a record there would go with a copy of the checkout and name the original.
+/// `None` when the store lies in the `.codescout` of that checkout, or of its main checkout: a record
+/// there would go with a copy of the checkout and name the original. So another project that is
+/// pointed at that store by `CODESCOUT_SQLITE_DIR` is not seen from the checkout that holds it.
 pub(crate) fn dir_of_sqlite(store: &Path, root: Option<&Path>) -> Option<PathBuf> {
     let main = root
         .and_then(crate::prompts::detect_worktree_info)
@@ -177,9 +179,10 @@ pub fn claim(dir: &Path, project_id: &str, root: &Path) -> Result<()> {
             me.display()
         ),
         format!(
-            "Give this checkout its own name: set `name` under [project] in {}/.codescout/project.toml, \
-             then index again. If a workspace lists it as a member, keep the name and run `codescout \
-             index` in the workspace root. If {} no longer needs the index, delete {} and index again.",
+            "If a workspace lists this checkout as a member, run `codescout index` in the workspace \
+             root: a new name does not change the key of a member. Else give this checkout its own \
+             name: set `name` under [project] in {}/.codescout/project.toml, then index again. If {} \
+             no longer needs the index, delete {} and index again.",
             root.display(),
             owner.display(),
             path.display()
@@ -234,11 +237,13 @@ pub(crate) fn other_checkout_remedy(
             owner.display()
         )
     } else {
+        // A directory that only the branches of worktrees have is not in the main checkout.
+        let here = if main.is_dir() { main.as_path() } else { root };
         format!(
             "That checkout is a linked worktree. If it no longer needs the index, delete {} and run \
              `codescout index` in {}.",
             record_path(dir, project_id).display(),
-            main.display()
+            here.display()
         )
     })
 }
@@ -451,6 +456,15 @@ mod tests {
                 "{hint}"
             );
         }
+
+        // A directory that the main checkout does not have.
+        claim(&owners, "new", &dir(&wt, "crates/new")).unwrap();
+        let in_wt2 = dir(&wt2, "crates/new");
+        let err = claim(&owners, "new", &in_wt2).unwrap_err();
+        let rec = err.downcast_ref::<crate::error::RecoverableError>();
+        let hint = rec.unwrap().hint().unwrap().to_string();
+        let there = format!("`codescout index` in {}.", in_wt2.display());
+        assert!(hint.contains(&there), "{hint}");
 
         // Another directory of the same worktree is another project.
         let other = claim(&owners, "worker", &dir(&wt2, "crates/other")).unwrap_err();
