@@ -196,7 +196,16 @@ fn opted_in_repo(extra_files: &[(&str, &str)]) -> (tempfile::TempDir, std::path:
 
 fn isolated_codescout(sandbox: &Path, embed_url: &str) -> Command {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_codescout"));
-    cmd.env("HOME", sandbox.join("home"))
+    // The shell of a developer names a real embedder, and its URL would win over the mock's.
+    for name in codescout::config::embedding_env::all_names() {
+        cmd.env_remove(name);
+    }
+    cmd.env("CODESCOUT_EMBEDDING_MODEL", "fixture-model")
+        .env("CODESCOUT_EMBEDDING_URL", embed_url)
+        // The length of the vectors of `embeddings_mock`.
+        .env("CODESCOUT_EMBEDDING_DIM", "3")
+        .env_remove("CODESCOUT_SPARSE_EMBEDDER_URL")
+        .env("HOME", sandbox.join("home"))
         // The lock of an index run lies here, under the project's name: two tests share that name.
         .env("XDG_RUNTIME_DIR", sandbox.join("home"))
         .env("CODESCOUT_ENV_FILE", sandbox.join("empty.env"))
@@ -388,8 +397,6 @@ fn an_index_run_beside_a_running_sync_queues_the_next_one() {
     running.lock().unwrap();
 
     let out = isolated_codescout(sandbox.path(), &url)
-        .env("CODESCOUT_EMBED_URL", &url)
-        .env("CODESCOUT_EMBEDDING_MODEL", "fixture-model")
         .args(["index", "--yes", "--project"])
         .arg(&root)
         .output()
@@ -429,9 +436,7 @@ fn an_index_run_makes_the_vectors_and_an_mcp_write_only_refreshes_them() {
     let (sandbox, root) = opted_in_repo(&[SEED, ("src/a.rs", "fn a() {}\n")]);
     let codescout = || {
         let mut cmd = isolated_codescout(sandbox.path(), &url);
-        cmd.env("CODESCOUT_EMBED_URL", &url)
-            .env("CODESCOUT_EMBEDDING_MODEL", "fixture-model")
-            .env("XDG_STATE_HOME", sandbox.path().join("state"));
+        cmd.env("XDG_STATE_HOME", sandbox.path().join("state"));
         cmd
     };
 
