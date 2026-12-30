@@ -16139,6 +16139,20 @@ fn a_box_new_with_file_writes_off_writes_nothing() {
     }
 }
 
+/// A checkout that loses the opt-in line after the first write (a switch to a branch without it): the
+/// derived index that is there is still no untracked file.
+// mutation: drop `.codescout/derived.db*` from `IGNORED_AT_ACTIVATION`.
+#[test]
+fn an_index_whose_opt_in_line_is_gone_is_no_untracked_file() {
+    let fx = fresh_repository(false);
+    let out = boxed(&fx, &FIRST_ADD);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stdout));
+    assert!(fx.root.join(".codescout/derived.db").exists());
+    git(&fx.root, &["checkout", "-q", "--", ".gitignore"]);
+    let status = git(&fx.root, &["status", "--porcelain", "-uall"]);
+    assert!(!status.contains("derived.db"), "{status}");
+}
+
 /// A `.gitignore` that takes no write: the refusal names the line, and no lock file is left.
 // mutation: drop the `open` from `can_opt_in`.
 #[cfg(unix)]
@@ -16219,16 +16233,21 @@ fn a_first_write_that_gets_no_lock_leaves_nothing() {
         git(&fx.root, &["add", "-A"]);
         git(&fx.root, &["commit", "-q", "-m", "project"]);
         let _held = hold_lock(&fx, lock);
-        let out = boxed(&fx, args);
+        let read = || std::fs::read_to_string(fx.root.join(".gitignore")).ok();
+        let out = std::thread::scope(|s| {
+            let run = s.spawn(|| boxed(&fx, args));
+            while !run.is_finished() {
+                // Another make may hold the lock, and rest on the line that this one would take out.
+                if lock == "write.lock" {
+                    assert_eq!(read().as_deref(), ignore, "{case}: changed while it waits");
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            run.join().unwrap()
+        });
         let shown = text(&out.stdout);
         assert_eq!(out.status.code(), Some(2), "{case}: {shown}");
-        assert_eq!(
-            std::fs::read_to_string(fx.root.join(".gitignore"))
-                .ok()
-                .as_deref(),
-            ignore,
-            "{case}: {shown}"
-        );
+        assert_eq!(read().as_deref(), ignore, "{case}: {shown}");
         let status = git(&fx.root, &["status", "--porcelain", "-uall"]);
         let mine: Vec<&str> = status
             .lines()
@@ -16240,8 +16259,8 @@ fn a_first_write_that_gets_no_lock_leaves_nothing() {
 }
 
 /// First writes at the same time: one wins, and the others do not take away the opt-in line that its
-/// box rests on. The line is there once, and git lists no local file.
-// mutation: call `add_opt_in` before `lock_the_make`.
+/// box rests on. The line is there once, and git lists no local file. The order of the runs is chance:
+/// [`a_first_write_that_gets_no_lock_leaves_nothing`] pins that a make that waits adds no line.
 #[test]
 fn first_writes_at_once_leave_the_opt_in_line_once() {
     let new = ["new", "adr", "knowledge/adr", "--title", "ADR"];
