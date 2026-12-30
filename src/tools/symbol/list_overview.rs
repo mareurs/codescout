@@ -108,8 +108,9 @@ impl<'a> Walks<'a> {
     }
 }
 
-/// Make the overview `result` say that `unread` entries could not be read, and record the cause. Nothing when they read everything. Call it on the task of the tool call, not in a
-/// blocking closure: the cause goes to a task-local.
+/// Make the overview `result` say that `unread` entries could not be read, and record the cause.
+/// Nothing when `unread` is 0. Call it on the task of the tool call, not in a blocking closure: the
+/// cause goes to a task-local.
 fn warn_of_unread(result: &mut Value, unread: usize) {
     if unread == 0 {
         return;
@@ -781,7 +782,7 @@ pub(super) async fn list_overview(input: Value, ctx: &ToolContext) -> anyhow::Re
                     .await?;
             // The listing walks again, so what the count could not read is no part of this answer:
             // `scope` may even leave the project out.
-            let (dir_files, unread) = {
+            let (dir_files, mut unread) = {
                 let root = root.clone();
                 let dir = scope.includes_project().then_some(full_path);
                 run_blocking_until_dropped(move |stop| {
@@ -800,7 +801,6 @@ pub(super) async fn list_overview(input: Value, ctx: &ToolContext) -> anyhow::Re
             let include_body = include_body_explicit.unwrap_or_else(|| guard.should_include_body());
 
             let mut result = vec![];
-            let mut unread = unread.len();
             // Read once: the loop below asks for a server per file.
             let worktrees = crate::util::path_security::list_git_worktrees(&root);
             for (display_path, abs_path) in &dir_files {
@@ -808,7 +808,7 @@ pub(super) async fn list_overview(input: Value, ctx: &ToolContext) -> anyhow::Re
                     continue;
                 };
                 if !can_read(abs_path) {
-                    unread += 1;
+                    unread.insert(abs_path.clone());
                     continue;
                 }
                 let language_id = crate::lsp::servers::lsp_language_id(lang);
@@ -874,7 +874,7 @@ pub(super) async fn list_overview(input: Value, ctx: &ToolContext) -> anyhow::Re
             if let Some(ov) = file_overflow {
                 result_json["overflow"] = OutputGuard::overflow_json(&ov);
             }
-            warn_of_unread(&mut result_json, unread);
+            warn_of_unread(&mut result_json, unread.len());
             return Ok(result_json);
         }
 

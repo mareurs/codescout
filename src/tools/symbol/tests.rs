@@ -10677,10 +10677,11 @@ async fn overview_with_cause(
 }
 
 /// Each form of the overview says below its header how many entries it could not read, a source file
-/// that it opens included, and records the cause. It is quiet while the walk read everything, and then a malformed pattern in
-/// an ignore file above the project is no unread entry.
+/// that it opens included, and records the cause. It is quiet while everything was read, and then a
+/// malformed pattern in an ignore file above the project is no unread entry.
 // mutation: drop one call of `warn_of_unread`, or its `record`; in `warn_of_unread`, drop the early
-// return; drop one use of `can_read`; in `format_overview_symbols`, put `overflow_head` in place of `overview_head`.
+// return; drop one use of `can_read`; in the listing, count the unread files in a number; in
+// `format_overview_symbols`, put `overflow_head` in place of `overview_head`.
 #[cfg(unix)]
 #[tokio::test]
 async fn each_form_of_the_overview_says_what_its_walk_could_not_read() {
@@ -10760,6 +10761,23 @@ async fn each_form_of_the_overview_says_what_its_walk_could_not_read() {
     assert_eq!(got["files"], json!([]), "{got}");
     assert!(got.get("completeness_warning").is_none(), "{got}");
     assert_eq!(cause, None);
+
+    // A library inside the project lists its files a second time, and each still counts once.
+    {
+        let mut inner = ctx.agent.inner.write().await;
+        let project = inner.active_project_mut().unwrap();
+        project.library_registry.register(
+            "inner".to_string(),
+            root.join("small"),
+            "rust".to_string(),
+            crate::library::registry::DiscoveryMethod::Manual,
+            true,
+        );
+    }
+    let input = json!({ "path": "small", "scope": "all" });
+    let (got, text, _) = overview_with_cause(&ctx, input).await;
+    assert_eq!(got["files"].as_array().unwrap().len(), 4, "{got}");
+    assert!(text.contains("could not read 2 entries, so"), "{text}");
 }
 
 /// A directory that several steps of one overview could not read counts once, and the listing of a
