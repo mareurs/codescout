@@ -15,4 +15,4 @@ A reader can tell by NEVER full-read source, with the symbols calls named in its
 
 ## Closed
 
-Audit A-68 removed law 1 from the served `server_instructions` slice. No prompt holds this feature now; the symbols calls for source stay in the navigation guide.
+Audit A-68 removed law 1 from the served `server_instructions` slice. No prompt held this feature during the trial; the symbols calls for source stayed in the navigation guide. Law 1 is served again since 2026-12-30: [[2026-12-30-the-served-prompt-forbids-a-full-read-of-source-and-names]].
