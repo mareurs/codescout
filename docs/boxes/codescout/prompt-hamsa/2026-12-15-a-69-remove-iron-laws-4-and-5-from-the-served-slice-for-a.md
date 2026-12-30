@@ -34,3 +34,38 @@ status_since: 2026-12-15
 
 **Note 2026-12-15 (marker, A-70 and A-71).** The operator ran `rb.sh` by hand at 07:26 local (05:26 UTC): `~/.cargo/bin/codescout` is `a42b425bf` and serves the prompt without laws 4 and 5. A local build, not a public release; a session opened before 07:26 keeps the old prompt. Start the probe at `--since 2026-12-16`; rule unchanged (14 days, 100 markdown reads): first verdict 2026-12-30 or later.
 A-70 and A-71 (real MCP, sonnet, native tools disallowed) found no measurable cost: on the whole-file stimulus (s4, `guide.md`, 50 KB) both arms read 12.7 to 13.8 KB on average, none 20 KB or more (B = 0 of 10 each, not informative); on the edit stimulus (s3) 20 of 20 edits used `old_string`, 0 of 20 used the heading, with law 5 present or absent. The cost of removing law 4 on a larger file or one with no headings is still not measured.
+
+## Field reading 2026-12-31: not enough reads for the rule, no verdict yet
+
+Run: `python3 -I scripts/probe_law45_field_use.py --since 2026-12-16`, probe of `53a31a0a2` and its follow-up, calls from 2026-12-16 to 2026-12-30 UTC (15 days).
+
+**Verdict: neither HOLDS nor RESTORE yet.** The pre-registered window needs at least 14 days and at least 100 markdown `read_file` calls. It has the days but not the calls: 82 in the main checkout, 93 with the linked worktrees. Both shares are below their lines today, but the rule does not speak before the count.
+
+| | main checkout | linked worktrees | both |
+|---|---|---|---|
+| sessions with a tool call | 39 | 65 | 104 |
+| markdown `read_file` calls | 82 | 11 | 93 |
+| `read heading` | 6 (7.3%) | 0 | 6 (6.5%) |
+| `read bare` | 21 (25.6%) | 0 | 21 (22.6%) |
+| `read range` | 29 (35.4%) | 3 (27.3%) | 32 (34.4%) |
+| `read force` (RESTORE at 55%) | 26 (31.7%) | 8 (72.7%) | 34 (36.6%) |
+| native `Read` / (native `Read` + `read_file`) (RESTORE at 45%) | 43: 34.4% | 1: 8.3% | 44: 32.1% |
+| native `Edit` | 0 | 0 | 0 |
+| markdown `edit_file` calls | 92 | 10 | 102 |
+| `edit heading` | 12 (13.0%) | 3 (30.0%) | 15 (14.7%) |
+| `edit old_string` | 46 (50.0%) | 2 (20.0%) | 48 (47.1%) |
+| `edit edits[]` | 34 (37.0%) | 5 (50.0%) | 39 (38.2%) |
+| `edit insert` (outside the edit shares) | 38 | 0 | 38 |
+
+**The instrument.** The same script gives the baseline as registered for 2026-11-27 to 2026-12-14 (472 sessions, 547 reads, 656 edits, every `read_file` and `edit_file` share, `native` 247 = 31.1%). On the new window its main-checkout numbers equal those of the script before `53a31a0a2`. The script now also prints `edit insert` (176 calls in the baseline), outside the three edit shares, which therefore stay as registered. In the baseline, `native` is 231 `Read` and 16 `Edit`, so the exact `native Read` share there is 29.7%. The baseline window has no linked-worktree session in the transcripts, so the other two columns have nothing to compare with.
+
+**Which column the rule reads.** The main checkout: the baseline and the instrument of the registration read only that folder. The other columns are reported beside it.
+
+**Markdown is mostly read through the shell (measured after the fact, no part of the rule).** With the reader logic of `scripts/probe_law1_field_use.py` on `.md` files, counted per command segment: 1,317 shell reads in the baseline window (main checkout), and 806 main plus 393 worktree in the new one. So `read_file` is a thin tail of markdown reading, and a RESTORE or HOLDS from it says little about how agents read markdown.
+
+**Confounds.**
+- A-68 shipped in the same release window, and both changed the prompt in the same direction (stated here as `Risks` asks). A-68 measured a fall in `symbols` and law 1 was restored on 2026-12-30 (`ec7a0dc9f`).
+- The rule names a model change as a confound, and one happened: A-68 records 5.5 and 5.6 sessions in the window, the worktree sessions all on 5.6. It also records that in auto mode the harness tells agents to read with `cat`, `head` or `sed -n`.
+- A-70 and A-71 (controlled, real MCP) found no measurable cost on their two stimuli.
+
+**Next step.** Run the same command again and apply the rule when the main-checkout column has at least 100 markdown `read_file` calls (about 4 days at the present rate of 5 to 6 a day).
