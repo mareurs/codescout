@@ -267,6 +267,7 @@ impl Tool for Grep {
             project_root.as_deref(),
             &security,
         )?;
+        refuse_missing_path(raw_path, &search_path, ctx).await?;
         let max = requested_limit(&input);
         let context_lines = optional_u64_param(&input, "context_lines")
             .unwrap_or(0)
@@ -829,6 +830,58 @@ impl Tool for Grep {
 /// argument it claims to be.
 pub(crate) fn path_candidate(file: &str, tally: &str) -> String {
     format!("path={} ({tally})", crate::util::text::json_quote(file))
+}
+
+/// Whether the OS says that nothing is at `path`: it is not found, a parent is a file, or the name
+/// is one that no file can have (too long, or a `*` on Windows). Not `!path.exists()`, which is
+/// also true for a path that cannot be examined (a parent without search permission): there the
+/// walk runs and its warning names the unreadable entry.
+fn is_missing(path: &std::path::Path) -> bool {
+    use std::io::ErrorKind;
+    std::fs::metadata(path).is_err_and(|e| {
+        matches!(
+            e.kind(),
+            ErrorKind::NotFound | ErrorKind::NotADirectory | ErrorKind::InvalidFilename
+        )
+    })
+}
+
+/// Refuse a search root that does not exist, with the error and the neighbour hint of `symbols`
+/// ([`crate::fs::resolve_read_path_for`]). The walk reported it as one unreadable entry, so a
+/// misspelled `path` read as an absent pattern.
+///
+/// `search_path` is `raw_path` resolved. `path` takes no glob, so a missing one that looks like a
+/// glob is also told where a glob goes.
+async fn refuse_missing_path(
+    raw_path: &str,
+    search_path: &std::path::Path,
+    ctx: &ToolContext,
+) -> Result<()> {
+    if !is_missing(search_path) {
+        return Ok(());
+    }
+    let Err(err) = crate::fs::resolve_read_path_for(
+        &ctx.agent,
+        ctx.workspace_override.as_deref(),
+        &search_path.to_string_lossy(),
+    )
+    .await
+    else {
+        return Ok(());
+    };
+    match err.downcast::<RecoverableError>() {
+        Ok(rec) if crate::fs::is_glob(raw_path) => Err(RecoverableError::with_hint(
+            rec.message.clone(),
+            format!(
+                "`path` takes no glob. If this is one, pass its directory as `path` and the \
+                 pattern as `glob`. {}",
+                rec.hint().unwrap_or_default()
+            ),
+        )
+        .into()),
+        Ok(rec) => Err(rec.into()),
+        Err(other) => Err(other),
+    }
 }
 
 /// How many matching lines this call returns.
@@ -4502,6 +4555,223 @@ mod tests {
             w.contains("and 2 more"),
             "10 entries with a cap of 8 must report the remainder: {w}"
         );
+    }
+
+    /// The refusal `grep` gives for `path`, in both output modes, with its hint.
+    async fn missing_path_refusal(ctx: &ToolContext, path: &str) -> (String, String) {
+        let mut said = None;
+        for mode in ["lines", "files"] {
+            let err = Grep
+                .call(
+                    json!({ "pattern": "zzzq", "path": path, "mode": mode }),
+                    ctx,
+                )
+                .await
+                .expect_err("a missing path must be refused, not answered as 0 matches");
+            let rec = err
+                .downcast_ref::<RecoverableError>()
+                .unwrap_or_else(|| panic!("the caller can correct a path: {err:#}"));
+            let this = (rec.message.clone(), rec.hint().unwrap_or("").to_string());
+            if let Some(before) = said.replace(this.clone()) {
+                assert_eq!(before, this, "both modes give one refusal");
+            }
+        }
+        said.unwrap()
+    }
+
+    /// `grep(path="src/ledger.ts")` with no such file answered `0 matches` and advised a check
+    /// for unreadable directories. It now gives the refusal of `symbols`, neighbour included.
+    /// docs/boxes/quality/frictions/2026-12-30-grep-on-a-path-that-does-not-exist-answers-0-matches-and.md
+    // mutation: skip `refuse_missing_path`.
+    #[tokio::test]
+    async fn a_missing_file_is_refused_and_names_its_neighbour() {
+        let dir = tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("src/ledger")).unwrap();
+        let ctx = rooted_ctx(dir.path()).await;
+
+        let (message, hint) = missing_path_refusal(&ctx, "src/ledger.ts").await;
+
+        assert!(message.contains("path not found"), "{message}");
+        assert!(
+            message.replace('\\', "/").contains("src/ledger.ts"),
+            "{message}"
+        );
+        assert!(hint.contains("Nearest existing directory"), "{hint}");
+        assert!(hint.contains("ledger/"), "{hint}");
+        assert!(!hint.contains("file-descriptor"), "{hint}");
+        assert!(!hint.contains("`glob`"), "no glob was passed: {hint}");
+    }
+
+    #[tokio::test]
+    async fn a_missing_nested_path_names_the_nearest_existing_ancestor() {
+        let dir = tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("src")).unwrap();
+        let ctx = rooted_ctx(dir.path()).await;
+        let src = std::fs::canonicalize(dir.path()).unwrap().join("src");
+
+        let (message, hint) = missing_path_refusal(&ctx, "src/no_such_dir/sub/file.rs").await;
+
+        assert!(message.contains("path not found"), "{message}");
+        assert!(
+            hint.contains(&format!("Nearest existing directory: {}.", src.display())),
+            "{hint}"
+        );
+    }
+
+    /// The OS answers "not a directory", not "not found", for a path below a file.
+    // mutation: drop `ErrorKind::NotADirectory` from `is_missing`.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_path_below_a_file_is_missing_too() {
+        let dir = tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("src")).unwrap();
+        std::fs::write(dir.path().join("src/a.rs"), "fn a() {}\n").unwrap();
+        let ctx = rooted_ctx(dir.path()).await;
+
+        let (message, hint) = missing_path_refusal(&ctx, "src/a.rs/inner").await;
+
+        assert!(message.contains("path not found"), "{message}");
+        assert!(hint.contains("Nearest existing directory"), "{hint}");
+    }
+
+    /// No file can have this name, and the OS says so with its own error kind. On Windows a glob in
+    /// `path` gets the same kind.
+    // mutation: drop `ErrorKind::InvalidFilename` from `is_missing`.
+    #[tokio::test]
+    async fn a_path_that_no_file_can_have_is_missing_too() {
+        let dir = tempdir().unwrap();
+        let ctx = rooted_ctx(dir.path()).await;
+
+        let (message, hint) = missing_path_refusal(&ctx, &"a".repeat(300)).await;
+
+        assert!(message.contains("path not found"), "{message}");
+        assert!(hint.contains("Nearest existing directory"), "{hint}");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_dangling_symlink_is_refused_and_a_live_one_is_searched() {
+        let dir = tempdir().unwrap();
+        std::fs::write(dir.path().join("real.txt"), "zzzq\n").unwrap();
+        std::os::unix::fs::symlink(dir.path().join("gone.txt"), dir.path().join("dangling"))
+            .unwrap();
+        std::os::unix::fs::symlink(dir.path().join("real.txt"), dir.path().join("live")).unwrap();
+        let ctx = rooted_ctx(dir.path()).await;
+
+        let (message, _) = missing_path_refusal(&ctx, "dangling").await;
+        assert!(message.contains("path not found"), "{message}");
+
+        let live = Grep
+            .call(json!({ "pattern": "zzzq", "path": "live" }), &ctx)
+            .await
+            .unwrap();
+        assert_eq!(live["total"].as_u64(), Some(1), "{live}");
+    }
+
+    /// `path` takes no glob, so a glob there names nothing. The refusal says where a glob goes.
+    // mutation: drop the glob sentence of `refuse_missing_path`.
+    #[tokio::test]
+    async fn a_glob_in_path_is_refused_and_sent_to_the_glob_parameter() {
+        let dir = tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("src/[id]")).unwrap();
+        std::fs::write(dir.path().join("src/a.rs"), "zzzq\n").unwrap();
+        std::fs::write(dir.path().join("src/[id]/page.ts"), "zzzq\n").unwrap();
+        let ctx = rooted_ctx(dir.path()).await;
+
+        let (message, hint) = missing_path_refusal(&ctx, "src/*.rs").await;
+        assert!(message.contains("path not found"), "{message}");
+        assert!(hint.contains("`glob`"), "{hint}");
+
+        // A directory whose real name holds glob characters is still a path.
+        let literal = Grep
+            .call(json!({ "pattern": "zzzq", "path": "src/[id]" }), &ctx)
+            .await
+            .unwrap();
+        assert_eq!(literal["total"].as_u64(), Some(1), "{literal}");
+    }
+
+    /// The path is resolved against the `workspace` pin, and the refusal names the pinned tree.
+    // mutation: resolve the refusal against the active project.
+    #[tokio::test]
+    async fn a_missing_path_under_a_workspace_pin_names_the_pinned_tree() {
+        let active = tempdir().unwrap();
+        let pinned = tempdir().unwrap();
+        std::fs::create_dir_all(active.path().join("src")).unwrap();
+        std::fs::write(active.path().join("src/only_active.rs"), "zzzq\n").unwrap();
+        std::fs::create_dir_all(pinned.path().join(".codescout")).unwrap();
+        std::fs::create_dir_all(pinned.path().join("src")).unwrap();
+        let mut ctx = rooted_ctx(active.path()).await;
+        let pin = std::fs::canonicalize(pinned.path()).unwrap();
+        ctx.workspace_override = Some(pin.clone());
+
+        let (_, hint) = missing_path_refusal(&ctx, "src/only_active.rs").await;
+
+        assert!(
+            hint.contains(&pin.join("src").display().to_string()),
+            "{hint}"
+        );
+    }
+
+    /// The over-match guard: a file that exists and holds no match is a trustworthy zero.
+    #[tokio::test]
+    async fn an_existing_file_with_no_match_is_a_bare_zero() {
+        let dir = tempdir().unwrap();
+        std::fs::write(dir.path().join("a.rs"), "fn a() {}\n").unwrap();
+        let ctx = rooted_ctx(dir.path()).await;
+
+        let r = Grep
+            .call(json!({ "pattern": "zzzq", "path": "a.rs" }), &ctx)
+            .await
+            .unwrap();
+
+        assert_eq!(r["total"].as_u64(), Some(0), "{r}");
+        assert!(r.get("completeness_warning").is_none(), "{r}");
+    }
+
+    /// A path that cannot be examined is not known to be missing, so the walk still runs and its
+    /// warning still says that something was unreadable.
+    // mutation: decide with `Path::exists`, which answers false for a permission error.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_path_below_an_unreadable_directory_is_not_called_missing() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempdir().unwrap();
+        let locked = dir.path().join("locked");
+        std::fs::create_dir_all(&locked).unwrap();
+        std::fs::write(locked.join("a.rs"), "zzzq\n").unwrap();
+        let ctx = rooted_ctx(dir.path()).await;
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+        if std::fs::read_dir(&locked).is_ok() {
+            // Root reads every directory, so the premise cannot hold.
+            std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+            return;
+        }
+
+        let r = Grep
+            .call(json!({ "pattern": "zzzq", "path": "locked/a.rs" }), &ctx)
+            .await;
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let r = r.expect("not proven missing, so not refused");
+        let w = r["completeness_warning"].as_str().unwrap_or_default();
+        assert!(w.contains("could not read 1 entry"), "{r}");
+    }
+
+    /// A buffer handle is not a filesystem path: an unknown one keeps the error of the buffer.
+    #[tokio::test]
+    async fn an_unknown_buffer_handle_keeps_the_error_of_the_buffer() {
+        let dir = tempdir().unwrap();
+        let ctx = rooted_ctx(dir.path()).await;
+
+        let err = Grep
+            .call(json!({ "pattern": "zzzq", "path": "@cmd_missing" }), &ctx)
+            .await
+            .expect_err("an unknown handle is refused");
+
+        let said = format!("{err:#}");
+        assert!(said.contains("@cmd_missing"), "{said}");
+        assert!(!said.contains("path not found"), "{said}");
+        assert!(!said.contains("Nearest existing directory"), "{said}");
     }
 
     /// A walk that outlives its wall-clock budget must stop and SAY so, in both modes: a
