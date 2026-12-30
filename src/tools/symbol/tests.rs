@@ -10676,11 +10676,11 @@ async fn overview_with_cause(
         .await
 }
 
-/// Each form of the overview says below its header how many entries its walk could not read, and
-/// records the cause. It is quiet while the walk read everything, and then a malformed pattern in
+/// Each form of the overview says below its header how many entries it could not read, a source file
+/// that it opens included, and records the cause. It is quiet while the walk read everything, and then a malformed pattern in
 /// an ignore file above the project is no unread entry.
 // mutation: drop one call of `warn_of_unread`, or its `record`; in `warn_of_unread`, drop the early
-// return; in `format_overview_symbols`, put `overflow_head` in place of `overview_head`.
+// return; drop one use of `can_read`; in `format_overview_symbols`, put `overflow_head` in place of `overview_head`.
 #[cfg(unix)]
 #[tokio::test]
 async fn each_form_of_the_overview_says_what_its_walk_could_not_read() {
@@ -10703,6 +10703,7 @@ async fn each_form_of_the_overview_says_what_its_walk_could_not_read() {
             }
         }
         std::fs::create_dir(root.join(top).join("locked")).unwrap();
+        std::fs::write(root.join(top).join("a/closed.rs"), "pub struct S;").unwrap();
     }
     std::fs::create_dir(root.join("map/locked_too")).unwrap();
     std::fs::create_dir_all(root.join("none/locked")).unwrap();
@@ -10712,9 +10713,10 @@ async fn each_form_of_the_overview_says_what_its_walk_could_not_read() {
     let ctx = path_scoped_ctx(&root, MockLspProvider::with_client(MockLspClient::new())).await;
 
     let forms = [
-        ("small", None, "1 entry"),
-        ("small/**/*.rs", None, "1 entry"),
-        ("classes", Some("class_overview"), "1 entry"),
+        ("small", None, "2 entries"),
+        ("small/**/*.rs", None, "2 entries"),
+        ("classes", Some("class_overview"), "2 entries"),
+        // It opens no file.
         ("map", Some("directory_map"), "2 entries"),
         ("none", None, "1 entry"),
     ];
@@ -10733,6 +10735,9 @@ async fn each_form_of_the_overview_says_what_its_walk_could_not_read() {
         "map/locked",
         "map/locked_too",
         "none/locked",
+        "small/a/closed.rs",
+        "classes/a/closed.rs",
+        "map/a/closed.rs",
     ];
     let test = "each_form_of_the_overview_says_what_its_walk_could_not_read";
     let locks: Option<Vec<_>> = closed.iter().map(|d| lock(&root.join(d), test)).collect();
@@ -10743,8 +10748,9 @@ async fn each_form_of_the_overview_says_what_its_walk_could_not_read() {
         let (got, text, cause) = overview_with_cause(&ctx, json!({ "path": path })).await;
         assert_eq!(got["mode"].as_str(), mode, "{got}");
         let below_header = text.lines().nth(1).unwrap_or_default();
-        let said = format!("warning: the walk could not read {unread}, ");
+        let said = format!("warning: could not read {unread}, ");
         assert!(below_header.starts_with(&said), "{path}: {text}");
+        assert!(!text.contains("closed.rs"), "{path}: {text}");
         assert_eq!(cause, Some(Cause::WalkIncomplete), "{path}");
     }
 

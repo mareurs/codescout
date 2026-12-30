@@ -53,6 +53,16 @@ pub(super) fn flat_symbol_count(symbols: &[Value]) -> usize {
         .sum()
 }
 
+/// Whether the source file `path` can be opened. An overview counts one that cannot be with the
+/// entries that its walk could not read: a language server or a parser gives no reason for it.
+fn can_read(path: &Path) -> bool {
+    std::fs::File::open(path)
+        .inspect_err(|e| {
+            tracing::warn!(file = %path.display(), error = %e, "symbols overview: file unreadable");
+        })
+        .is_ok()
+}
+
 /// The walks behind one overview: the token that stops them, and the entries they could not read.
 pub(super) struct Walks<'a> {
     stop: &'a CancellationToken,
@@ -98,8 +108,7 @@ impl<'a> Walks<'a> {
     }
 }
 
-/// Make the overview `result` say that its walks could not read `unread` entries, and record the
-/// cause. Nothing when they read everything. Call it on the task of the tool call, not in a
+/// Make the overview `result` say that `unread` entries could not be read, and record the cause. Nothing when they read everything. Call it on the task of the tool call, not in a
 /// blocking closure: the cause goes to a task-local.
 fn warn_of_unread(result: &mut Value, unread: usize) {
     if unread == 0 {
@@ -107,8 +116,8 @@ fn warn_of_unread(result: &mut Value, unread: usize) {
     }
     crate::usage::completeness_cause::record(Cause::WalkIncomplete);
     result["completeness_warning"] = json!(format!(
-        "the walk could not read {unread} entr{}, so this overview may miss files: check for \
-         unreadable directories.",
+        "could not read {unread} entr{}, so this overview may miss files: check for unreadable \
+         directories and files.",
         if unread == 1 { "y" } else { "ies" },
     ));
 }
@@ -237,6 +246,10 @@ pub(super) fn ast_class_names_for_dir(dir: &Path, walks: &Walks) -> Vec<String> 
         if ast::detect_language(entry.path()).is_none() {
             continue;
         }
+        if !can_read(entry.path()) {
+            walks.unread.borrow_mut().insert(entry.into_path());
+            continue;
+        }
         if let Ok(symbols) = ast::extract_symbols(entry.path()) {
             for sym in &symbols {
                 match sym.kind {
@@ -362,8 +375,9 @@ pub(super) async fn list_overview(input: Value, ctx: &ToolContext) -> anyhow::Re
 
     // If the path contains glob metacharacters, expand and aggregate
     if is_glob(rel_path) {
-        let crate::fs::GlobFiles { files, unread, .. } =
-            resolve_glob_for(&ctx.agent, ctx.workspace_override.as_deref(), rel_path).await?;
+        let crate::fs::GlobFiles {
+            files, mut unread, ..
+        } = resolve_glob_for(&ctx.agent, ctx.workspace_override.as_deref(), rel_path).await?;
         let mut guard = guard;
         guard.max_files = guard.max_files.min(LIST_SYMBOLS_MAX_FILES);
         let (files, file_overflow) =
@@ -380,6 +394,10 @@ pub(super) async fn list_overview(input: Value, ctx: &ToolContext) -> anyhow::Re
             let Some(lang) = ast::detect_language(file_path) else {
                 continue;
             };
+            if !can_read(file_path) {
+                unread += 1;
+                continue;
+            }
             let language_id = crate::lsp::servers::lsp_language_id(lang);
             let mux_override = ctx
                 .agent
@@ -782,12 +800,17 @@ pub(super) async fn list_overview(input: Value, ctx: &ToolContext) -> anyhow::Re
             let include_body = include_body_explicit.unwrap_or_else(|| guard.should_include_body());
 
             let mut result = vec![];
+            let mut unread = unread.len();
             // Read once: the loop below asks for a server per file.
             let worktrees = crate::util::path_security::list_git_worktrees(&root);
             for (display_path, abs_path) in &dir_files {
                 let Some(lang) = ast::detect_language(abs_path) else {
                     continue;
                 };
+                if !can_read(abs_path) {
+                    unread += 1;
+                    continue;
+                }
                 let language_id = crate::lsp::servers::lsp_language_id(lang);
 
                 let mux_override = ctx
@@ -851,7 +874,7 @@ pub(super) async fn list_overview(input: Value, ctx: &ToolContext) -> anyhow::Re
             if let Some(ov) = file_overflow {
                 result_json["overflow"] = OutputGuard::overflow_json(&ov);
             }
-            warn_of_unread(&mut result_json, unread.len());
+            warn_of_unread(&mut result_json, unread);
             return Ok(result_json);
         }
 
@@ -866,8 +889,7 @@ pub(super) async fn list_overview(input: Value, ctx: &ToolContext) -> anyhow::Re
         if total_files <= LIST_SYMBOLS_RECURSE_MEDIUM {
             let directories = subdir_counts.len();
             let (subdirs_json, unread_by_rows) = class_overview_rows(root, subdir_counts).await?;
-            // The count read each of these directories: this keeps one that failed since then, as
-            // when the process ran out of file descriptors.
+            // The rows open the files, which the count does not.
             unread.extend(unread_by_rows);
             let scan = full_tree
                 .map(|call| format!(", or {call} to scan the full tree"))
