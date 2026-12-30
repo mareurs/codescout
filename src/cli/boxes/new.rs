@@ -1251,8 +1251,14 @@ pub(super) async fn make_box(args: &BoxArgs, cwd: &Path) -> Result<Made, Refusal
     let mut notes: Vec<String> = read_note.into_iter().chain(parse_notes).collect();
     let (address, input) = door_input(&template, &new_args)?;
     // The check that `codescout call doc` makes of its input: a title with an ESC would reach the
-    // terminal of every reader of the box.
-    if let Some(hit) = crate::cli::text_fields::find_control_escape(&input) {
+    // terminal of every reader of the box. Only of what the caller typed: the text of a template is a
+    // file, where a tab or a CRLF is no slip.
+    let typed = json!({
+        "title": new_args.title,
+        "owner": new_args.owner,
+        "exit_when": new_args.exit_when,
+    });
+    if let Some(hit) = crate::cli::text_fields::find_control_escape(&typed) {
         return Err(crate::cli::text_fields::guard_refusal("doc", &hit).0.into());
     }
     // `door_input` has read the same key, and cannot return a note: the one of a default is here.

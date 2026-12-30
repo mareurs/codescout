@@ -16159,6 +16159,10 @@ fn an_index_whose_opt_in_line_is_gone_is_no_untracked_file() {
 #[test]
 fn a_read_only_gitignore_refuses_the_first_make_and_leaves_no_lock_file() {
     use std::os::unix::fs::PermissionsExt;
+    // Root ignores file modes, so the write would succeed.
+    if unsafe { libc::geteuid() } == 0 {
+        return;
+    }
     let fx = fresh_repository(false);
     let ignore = fx.root.join(".gitignore");
     std::fs::set_permissions(&ignore, std::fs::Permissions::from_mode(0o444)).unwrap();
@@ -16181,6 +16185,22 @@ fn a_box_new_with_a_control_character_in_its_title_writes_nothing() {
     assert!(shown.contains("`/title` holds"), "{shown}");
     assert!(!shown.contains('\u{1b}'), "{shown:?}");
     assert_eq!(git(&fx.root, &["status", "--porcelain", "-uall"]), "");
+}
+
+/// A tab in the text of a template is the template's own, and is no typing slip of the caller.
+// mutation: check the whole door input in `make_box`, the body of the template with it.
+#[test]
+fn a_template_whose_text_holds_a_tab_makes_its_box() {
+    let fx = fresh_repository(false);
+    let (_tmp, bundle) = recon_bundle();
+    let readme = bundle.join("readme.md");
+    let mut held = std::fs::read_to_string(&readme).unwrap();
+    held.push_str("\n\tmake all\n");
+    std::fs::write(&readme, held).unwrap();
+    let out = new_recon(&fx, &bundle);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stdout));
+    let made = std::fs::read_to_string(fx.root.join("docs/boxes/recon/recon/readme.md")).unwrap();
+    assert!(made.contains("\tmake all"), "{made}");
 }
 
 /// Hold the lock file `name` of the repository, as another process that writes there does.
@@ -16325,6 +16345,10 @@ fn an_uncommitted_opt_in_line_goes_into_the_commit_of_the_first_box() {
 #[test]
 fn a_make_that_fails_after_the_box_readme_keeps_the_opt_in_line_and_says_so() {
     use std::os::unix::fs::PermissionsExt;
+    // Root ignores file modes, so the write would succeed.
+    if unsafe { libc::geteuid() } == 0 {
+        return;
+    }
     let fx = fresh_repository(false);
     let folder = fx.root.join("docs/boxes/knowledge/adr");
     std::fs::create_dir_all(&folder).unwrap();
