@@ -1249,6 +1249,7 @@ out="$(env -u GIT_INDEX_FILE -u CLAUDE_CODE_SESSION_ID -u CODEX_SESSION_ID -u CO
 has "classify_missing_identity_names_context_file" "$out" "CODESCOUT_CONTEXT_FILE"
 has "classify_missing_identity_names_both_variables: claude" "$out" "CLAUDE_CODE_SESSION_ID"
 has "classify_missing_identity_names_both_variables: codex" "$out" "CODEX_SESSION_ID"
+has "classify_missing_identity_names_the_agy_variable" "$out" "ANTIGRAVITY_CONVERSATION_ID"
 rm -rf "$T"
 
 # A Codex owner cannot be looked up: resolve_session reads only the Claude registry, so the refusal must

@@ -143,18 +143,18 @@ if [ -z "$_identity_dir" ] || ! . "$_identity_dir/publish-identity.sh" 2>/dev/nu
     echo "  the marker's author cannot be resolved." >&2
     exit 2
 fi
-# SID is the principal: the bare id for Claude, codex:<id> for Codex. Conflicting or invalid
+# SID is the principal: the bare id for Claude, codex:<id> for Codex, agy:<id> for agy. Conflicting or invalid
 # identity exits 2 with the resolver's own reason on stderr.
 SID="$(publish_identity)" || exit 2
 if [ -z "$SID" ]; then
-    echo "mutation-probe: no session identity was found (neither CLAUDE_CODE_SESSION_ID nor" >&2
-    echo "  CODEX_SESSION_ID resolves to one); run this from inside a Claude Code or Codex session," >&2
-    echo "  so the marker names an author. Without one, mutate a scratch clone by hand instead." >&2
+    echo "mutation-probe: no session identity was found (none of CLAUDE_CODE_SESSION_ID, CODEX_SESSION_ID" >&2
+    echo "  or ANTIGRAVITY_CONVERSATION_ID resolves to one); run this from inside a Claude Code, Codex" >&2
+    echo "  or agy (Antigravity CLI) session, so the marker names an author. Without one, mutate a scratch clone by hand instead." >&2
     exit 2
 fi
 
 MARKER_DIR="$ROOT/.codescout/mutations"
-# The FILE NAME is the principal's bare root, never `codex:<id>`: no colon in a file name.
+# The FILE NAME is the principal's bare root, never `codex:<id>` or `agy:<id>`: no colon in a file name.
 MARKER="$MARKER_DIR/$(publish_principal_root "$SID").json"
 mkdir -p "$MARKER_DIR"
 

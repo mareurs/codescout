@@ -228,7 +228,9 @@ out=$(env -u CLAUDE_CODE_SESSION_ID -u CODEX_SESSION_ID -u CODEX_THREAD_ID -u CO
 eq "F5 no identity at all -> exit 2" "$rc" "2"
 has "F5 message names CLAUDE_CODE_SESSION_ID" "$out" "CLAUDE_CODE_SESSION_ID"
 has "F5 message names CODEX_SESSION_ID" "$out" "CODEX_SESSION_ID"
-has "F5 message says to run inside a session" "$out" "run this from inside a Claude Code or Codex session"
+has "F5 message says to run inside a session" "$out" "run this from inside a Claude Code, Codex"
+has "F5 message names an agy session" "$out" "or agy (Antigravity CLI) session"
+has "F5 message names the agy variable" "$out" "ANTIGRAVITY_CONVERSATION_ID"
 hasnt "F5 message does not invite setting an identity by hand" "$out" "Set CLAUDE_CODE_SESSION_ID"
 hasnt "F5 message does not send the caller to plain git commit" "$out" "plain \`git commit\`"
 

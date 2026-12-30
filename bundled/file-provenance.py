@@ -25,7 +25,8 @@ Claude Code's own transcripts have none of those limits: one file per session, a
 only, full tool inputs, and they capture native `Edit`/`Write` and `Bash` writes that
 never reach an MCP log at all. They live per PROFILE, so all three are read
 (~/.claude, ~/.claude-sdd, ~/.claude-kat) — a single profile's directory is a subset
-and reports as if it were complete, which is BL-58's shape one layer down.
+and reports as if it were complete, which is BL-58's shape one layer down. Codex rollouts
+(`codex_history.py`) and agy transcripts (`read_agy_history`) are read beside them.
 
 WHAT IT REFUSES TO DO
 ---------------------
@@ -92,15 +93,18 @@ import functools
 import json
 import os
 import re
+import sqlite3
 import subprocess
 import sys
 from datetime import datetime, timedelta
 from pathlib import Path
+from urllib.parse import urlsplit
+from urllib.request import url2pathname
 
 # Standalone script also supports the established import-by-filename scan API.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from claude_history import discover_claude_histories, read_claude_history
-from provenance_records import CoverageGap, HistoryBatch, Operation, ProvenanceScan
+from provenance_records import CoverageGap, HistoryBatch, Operation, ProvenanceScan, result_refused
 from codex_history import discover_codex_histories, read_codex_history
 from native_provenance_history import apply_checkpoint
 from observation_store import read_observations
@@ -944,14 +948,216 @@ def _modified_since(paths: list[Path], floor: float | None) -> list[Path]:
     return kept
 
 
+# agy (Antigravity CLI) histories. The reader lives here and not in its own module because the
+# binary embeds these scripts by name (`EMBEDDED_SCRIPTS` in src/tools/run_command/attribution.rs).
+# It is not cached: this file is outside the cache key of `history_cache`, and a full read is
+# short (about 1.2 s for 617 conversations, 232 MB, on 2026-12-30).
+_AGY_HEADER = re.compile(r"\s*Created At: [^\n]*\n(?:Completed At: [^\n]*\n)?\s*")
+
+
+def _agy_index(data: Path) -> dict[str, tuple[str, Path | None]]:
+    """conversation id -> (parent id or "", workspace), from agy's own index, read-only.
+
+    A transcript names neither its parent nor its workspace. Empty on any failure: a conversation
+    without a row has no known root, which the scan reports as a gap on the paths it wrote."""
+    try:
+        con = sqlite3.connect((data / "conversation_summaries.db").as_uri() + "?mode=ro", uri=True)
+        try:
+            rows = con.execute("SELECT conversation_id, parent_conversation_id, workspace_uris"
+                               " FROM conversation_summaries").fetchall()
+        finally:
+            con.close()
+    except sqlite3.Error:
+        return {}
+    index = {}
+    for conversation, parent, uris in rows:
+        try:
+            # Read as: the first folder is the directory of the conversation. 2 of 616 rows had two.
+            uri = urlsplit(json.loads(uris)[0])
+            workspace = Path(url2pathname(uri.path)) if uri.scheme == "file" else None
+        except (ValueError, TypeError, IndexError, KeyError, AttributeError):
+            workspace = None
+        index[conversation] = (parent or "", workspace)
+    return index
+
+
+def _agy_root_of(conversation: str, index: dict[str, tuple[str, Path | None]]) -> str | None:
+    """The conversation at the top of the parent chain; None when a link is missing or loops."""
+    seen = set()
+    while conversation in index and conversation not in seen:
+        seen.add(conversation)
+        parent = index[conversation][0]
+        if not parent:
+            return conversation
+        conversation = parent
+    return None
+
+
+def discover_agy_histories(root: Path, environ) -> tuple[
+        dict[Path, tuple[str, str | None, Path | None]], list[CoverageGap]]:
+    """transcript -> (conversation, root conversation, workspace), for every agy conversation.
+
+    `FILE_PROVENANCE_AGY_ROOTS_JSON` replaces `~/.gemini/antigravity-cli` with a list of absolute
+    directories. A caller that sets the Claude or the Codex override and not this one has isolated
+    its run, so it gets no agy history: the real profile must not leak into it."""
+    override = environ.get("FILE_PROVENANCE_AGY_ROOTS_JSON")
+    if override is not None:
+        try:
+            values = json.loads(override)
+            if not isinstance(values, list) or any(not isinstance(p, str) or not Path(p).is_absolute() for p in values):
+                raise ValueError("expected absolute agy data directories")
+        except ValueError:
+            return {}, [CoverageGap("FILE_PROVENANCE_AGY_ROOTS_JSON", "malformed agy history-root override", root)]
+        directories = [Path(p) for p in values]
+    elif environ.get("FILE_PROVENANCE_ROOTS") or "FILE_PROVENANCE_CODEX_ROOTS_JSON" in environ:
+        return {}, []
+    else:
+        directories = [Path(environ.get("HOME", str(Path.home()))) / ".gemini" / "antigravity-cli"]
+    found, gaps = {}, []
+    for data in directories:
+        try:
+            conversations = sorted((data / "brain").iterdir())
+        except FileNotFoundError:
+            continue
+        except OSError:
+            gaps.append(CoverageGap(str(data), "unreadable agy history directory", root))
+            continue
+        index = _agy_index(data)
+        for entry in conversations:
+            _, workspace = index.get(entry.name, ("", None))
+            logs = entry / ".system_generated" / "logs"
+            # `transcript.jsonl` beside it cuts long arguments and results short.
+            path = logs / "transcript_full.jsonl"
+            try:
+                names = os.listdir(logs)
+            except (FileNotFoundError, NotADirectoryError):
+                continue
+            except OSError:
+                gaps.append(CoverageGap(str(logs), "unreadable agy history directory", workspace))
+                continue
+            if path.name in names:
+                found[path.resolve()] = (entry.name, _agy_root_of(entry.name, index), workspace)
+            elif "transcript.jsonl" in names:
+                gaps.append(CoverageGap(str(logs), "agy conversation has no full transcript", workspace))
+    return found, gaps
+
+
+def _agy_call(name: object, args: object) -> tuple[str, dict] | None:
+    """One agy call as the (tool name, input) the policy knows. None: a write that cannot be read.
+
+    A tool of another MCP server keeps its own name, which the policy does not read as a writer."""
+    # The agy binary holds these writers too. No recorded call shows their arguments.
+    if not isinstance(name, str) or name in (
+            "write_to_file", "replace_file_content", "multi_replace_file_content"):
+        return None
+    if not isinstance(args, dict):
+        writes = name in ("run_command", "write_file", "edit_file", "call_mcp_tool") or name.startswith("mcp_codescout_")
+        return None if writes else (name, {})
+    if name == "run_command":
+        command = args.get("CommandLine")
+        return ("Bash", {"command": command}) if isinstance(command, str) else None
+    if name in ("write_file", "edit_file"):
+        if not isinstance(args.get("Path"), str):
+            return None
+        inp = {"file_path": args["Path"]}
+        if name == "write_file":
+            return "Write", inp | ({"content": args["Content"]} if "Content" in args else {})
+        if "Replacement" in args:
+            inp["new_string"] = args["Replacement"]
+        if isinstance(args.get("Edits"), list):
+            inp["edits"] = [{"new_string": e.get("Replacement")} for e in args["Edits"] if isinstance(e, dict)]
+        return "Edit", inp
+    if name.startswith("mcp_codescout_"):
+        return "mcp__codescout__" + name.removeprefix("mcp_codescout_"), args
+    if name == "call_mcp_tool" and args.get("ServerName") == "codescout":
+        tool, inp = args.get("ToolName"), args.get("Arguments")
+        if isinstance(inp, str):
+            try:
+                inp = json.loads(inp)
+            except ValueError:
+                return None
+        return ("mcp__codescout__" + tool, inp) if isinstance(tool, str) and isinstance(inp, dict) else None
+    return name, args
+
+
+def _agy_refused(name: str, result: dict) -> bool:
+    """Does this result say that the call wrote nothing?
+
+    agy marks a failed native edit ERROR and a call it never ran INVALID. An ERROR of an MCP call
+    can be a client timeout, after which the server may still write, so only the answer of the
+    server counts there. It is a JSON object that guide text can follow, hence `raw_decode`."""
+    status = result.get("status")
+    if status == "INVALID" or (status == "ERROR" and not name.startswith("mcp__")):
+        return True
+    content = result.get("content")
+    if not isinstance(content, str):
+        return False
+    body = _AGY_HEADER.sub("", content, count=1)
+    try:
+        _, end = json.JSONDecoder().raw_decode(body)
+    except ValueError:
+        return False
+    return result_refused({"content": body[:end]})
+
+
+def read_agy_history(path: Path, conversation: str, root_conversation: str | None,
+                     workspace: Path | None) -> HistoryBatch:
+    """Decode one `transcript_full.jsonl`.
+
+    A call has no id. The result of call `j` of step `n` is the record of type GENERIC at step
+    `n + 1 + j`, directly after it; any other record there means that the call has no result."""
+    operations, gaps, records = [], [], []
+    principal = None if root_conversation is None else principal_key("agy", root_conversation)
+    is_child = conversation != root_conversation
+    try:
+        with path.open(encoding="utf-8") as stream:
+            for line_number, line in enumerate(stream, 1):
+                try:
+                    record = json.loads(line)
+                except ValueError:
+                    record = None
+                if not isinstance(record, dict):
+                    gaps.append(CoverageGap(f"{path}:{line_number}", "malformed agy history record", None))
+                    record = {}
+                records.append(record)
+    except (OSError, UnicodeError):
+        gaps.append(CoverageGap(str(path), "unreadable agy history source", None))
+    for at, record in enumerate(records):
+        calls = record.get("tool_calls")
+        step = record.get("step_index")
+        for j, call in enumerate(calls if isinstance(calls, list) else []):
+            source = f"agy:{conversation}/{at + 1}/{j}"
+            decoded = _agy_call(call.get("name"), call.get("args")) if isinstance(call, dict) else None
+            if decoded is None:
+                gaps.append(CoverageGap(source, "unsupported agy tool call", workspace))
+                continue
+            name, inp = decoded
+            result = records[at + 1 + j] if at + 1 + j < len(records) else {}
+            if result.get("type") != "GENERIC" or not isinstance(step, int) or result.get("step_index") != step + 1 + j:
+                result = {}
+            # An INVALID shell call never ran, so it cannot have written before it failed.
+            atomic = name not in _NON_ATOMIC_NAMES or result.get("status") == "INVALID"
+            refused = _agy_refused(name, result)
+            outcome = ("no-write-refused" if atomic else "partial-error") if refused else (
+                "possible-write" if result else "missing-result")
+            # The result is dated when the tool started. The step is dated when the model began to
+            # write it, minutes earlier for a long edit, and a commit can fall between the two.
+            when = result.get("created_at") or record.get("created_at")
+            operations.append(Operation(
+                source, None, principal, conversation if is_child else None,
+                when if isinstance(when, str) else None, workspace, name, inp, outcome, atomic, is_child, None))
+    return HistoryBatch(operations, gaps)
+
+
 def scan_provenance(root: Path, environ: dict[str, str], modified_since: float | None = None) -> ProvenanceScan:
-    """One policy consumes both hosts' normalized history and explicit coverage gaps.
+    """One policy consumes every host's normalized history and explicit coverage gaps.
 
     `modified_since` (epoch seconds) skips history files last written before it: see
     `_modified_since`. Leave it unset for a lifetime answer.
     """
     claude_files, claude_gaps = discover_claude_histories(root, environ)
     codex_files, codex_gaps = discover_codex_histories(root, environ)
+    agy_files, agy_gaps = discover_agy_histories(root, environ)
     claude_files = _modified_since(claude_files, modified_since)
     codex_files = _modified_since(codex_files, modified_since)
     # Each file's decoded history is stored once and reused while the file is unchanged: see
@@ -963,9 +1169,10 @@ def scan_provenance(root: Path, environ: dict[str, str], modified_since: float |
     read_claude = caching_reader(lambda p: with_targets(read_claude_history(p)), cache)
     read_codex = caching_reader(lambda p: with_targets(read_codex_history(p)), cache)
     batch = merge_history_batches([
-        HistoryBatch([], claude_gaps + codex_gaps),
+        HistoryBatch([], claude_gaps + codex_gaps + agy_gaps),
         *(read_claude(path) for path in claude_files),
         *(apply_checkpoint(path, read_codex(path), environ, root) for path in codex_files),
+        *(read_agy_history(path, *agy_files[path]) for path in _modified_since(list(agy_files), modified_since)),
     ])
     owners, evidence, gaps = {}, {}, list(batch.gaps)
     # `normalize` answers for THIS call only. It resolves symlinks, which is the filesystem as it
@@ -1280,8 +1487,8 @@ def session_grain_note(scan: ProvenanceScan, rel: str, principal: str, indent: s
     its token, and a parent rightly owns what it dispatched): what changes is that the answer stops
     reading as precise. A path only the root wrote gets no note.
     The asker's own agent id is not available here for Claude Code, whose native environment carries
-    none (only Codex's `CODEX_THREAD_ID` and an explicit context file do), so the note names the
-    writers and leaves "was that me?" to the reader.
+    none (Codex's `CODEX_THREAD_ID`, agy's `ANTIGRAVITY_CONVERSATION_ID` and an explicit context
+    file do), so the note names the writers and leaves "was that me?" to the reader.
     docs/boxes/quality/bugs/2026-12-01-file-provenance-answers-at-session-grain-so-n-parallel.md
     """
     agents = scan.streams.get(rel, {}).get(principal, set())

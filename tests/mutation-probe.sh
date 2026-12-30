@@ -92,10 +92,12 @@ R=$(newrepo)
 run "$R" "" --file src/lib.rs --find 'guard();' --replace '' -- true
 eq   "1 no sid exits 2" "$RC" "2"
 has  "1 says why 'mine' has no referent" "$OUT" "no session identity"
-has  "1 says to run inside a session" "$OUT" "run this from inside a Claude Code or Codex session"
+has  "1 says to run inside a session" "$OUT" "run this from inside a Claude Code, Codex"
+has  "1 names an agy session" "$OUT" "or agy (Antigravity CLI) session"
 hasnt "1 does not invite setting an identity by hand" "$OUT" "Set CLAUDE_CODE_SESSION_ID"
 has  "1 names the Claude variable" "$OUT" "CLAUDE_CODE_SESSION_ID"
 has  "1 names the Codex variable" "$OUT" "CODEX_SESSION_ID"
+has  "1 names the agy variable" "$OUT" "ANTIGRAVITY_CONVERSATION_ID"
 
 # --- 1b. codex_only_marker_names_codex_principal -----------------------------
 # A Codex-only run arms, and the marker's JSON names `codex:<id>` while its FILE NAME is the
