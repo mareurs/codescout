@@ -30,13 +30,9 @@ pub(crate) const DEFAULT_READ_TIMEOUT_SECS: u64 = 120;
 /// read**, so a slow-but-progressing server is never affected while a server
 /// producing no bytes at all fails promptly.
 pub(crate) fn client(read_timeout: Duration) -> reqwest::Client {
-    reqwest::Client::builder()
-        .read_timeout(read_timeout)
-        // The only documented failure is TLS backend initialisation, which
-        // `crate::install_default_crypto_provider` has already performed at every
-        // construction site. No caller input reaches this builder, so there is no
-        // runtime-dependent way for it to fail.
-        .build()
+    // `build_http_client` handles the one failure that depends on the machine, a system without
+    // CA certificates. No caller input reaches the builder.
+    codescout_embed::remote::build_http_client(|builder| builder.read_timeout(read_timeout))
         .expect("static reqwest client configuration is always valid")
 }
 

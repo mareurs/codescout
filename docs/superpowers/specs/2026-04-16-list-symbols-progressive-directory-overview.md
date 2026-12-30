@@ -1,7 +1,7 @@
 ---
 anchors:
-- src/tools/symbol/list_overview.rs#find_split_point sha256:047ee6a0c0c5791cebd6008c94b7c55bf16b2926e34102601c80c661107cc618
-- src/tools/symbol/list_overview.rs#count_files_by_subdir sha256:77a2db62ffeec05e7827210ff441ab72168b166490ca342657acce9f753a1a0b
+- src/tools/symbol/list_overview.rs#find_split_point sha256:e0995a7c02ada8e7b0f1e7c61a4722ef8af776a09274f9a5dfa5ff2056b800da
+- src/tools/symbol/list_overview.rs#count_files_by_subdir sha256:72f8de5e6e11e4431cca89af7edfc44a7308a2abb0471299d1e53a515eaa41cd
 - src/tools/symbol/list_overview.rs#LIST_SYMBOLS_RECURSE_SMALL sha256:384d0f7fcc269bb352f2931765b66a4dc236db277b913612a14f5e6ee0d573a3
 - src/tools/symbol/list_overview.rs#LIST_SYMBOLS_RECURSE_MEDIUM sha256:33a938213ddce4593a8c540ab2c64e7b7101d979a70df447b54773894ff7f4b4
 - src/tools/symbol/list_overview.rs#LIST_SYMBOLS_MAX_SUBDIRS sha256:17706ea9ec5fca9f7501fe0a279a488bb359faf62818e88db17777c1590dd0a1
@@ -176,10 +176,12 @@ const LIST_SYMBOLS_MAX_SUBDIRS:    usize = 15;
 ### 2. New helper: `count_files_by_subdir`
 
 ```rust
-fn count_files_by_subdir(root: &Path, dir: &Path) -> (usize, Vec<(String, usize)>)
+fn count_files_by_subdir(root: &Path, dir: &Path, stop: &CancellationToken) -> (usize, Vec<(String, usize)>)
 ```
 
-- Calls `find_split_point(dir)` to resolve the meaningful branch directory (collapse
+- This helper and the two below run off the async worker (`tools::blocking`), and a cancelled
+  `stop` ends their walks: that happens when the call is dropped
+- Calls `find_split_point(dir, stop)` to resolve the meaningful branch directory (collapse
   pass-through single-child dirs with no direct source files)
 - Walks recursively from the split point (no depth limit, respects `.gitignore`, skips hidden)
 - Counts only files where `ast::detect_language` returns `Some(_)`
@@ -187,14 +189,14 @@ fn count_files_by_subdir(root: &Path, dir: &Path) -> (usize, Vec<(String, usize)
 - Returns `(total, Vec<(display_path, count)>)` sorted descending by count
 - Files directly in the split point are counted in total but not in the subdir vec
 
-Helper `find_split_point(dir: &Path) -> PathBuf`:
+Helper `find_split_point(dir: &Path, stop: &CancellationToken) -> PathBuf`:
 - If `dir` has zero direct source files and exactly one immediate subdir → recurse into that subdir
 - Otherwise → return `dir`
 - Max recursion depth: 10 (guard against degenerate trees)
 ### 3. New helper: `ast_class_names_for_dir`
 
 ```rust
-fn ast_class_names_for_dir(dir: &Path) -> Vec<String>
+fn ast_class_names_for_dir(dir: &Path, stop: &CancellationToken) -> Vec<String>
 ```
 
 - Walks only `dir` (depth 1 — immediate files only, since this is called per subdir)

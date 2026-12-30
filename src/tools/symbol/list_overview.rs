@@ -6,9 +6,11 @@
 use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
+use tokio_util::sync::CancellationToken;
 
 use crate::ast;
 use crate::error::RecoverableError;
+use crate::tools::blocking::{next_entry, run_blocking_until_dropped};
 use crate::tools::output::{OutputGuard, OverflowInfo};
 use crate::tools::{optional_bool_param, optional_u64_param, parse_bool_param, ToolContext};
 use crate::util::fs::{display_path, relative_display_path};
@@ -48,11 +50,31 @@ pub(super) fn flat_symbol_count(symbols: &[Value]) -> usize {
         .sum()
 }
 
+/// The entries of `walker` that can be read, until its end or until `stop` is cancelled. A walk
+/// that begins after that reads nothing. An entry that cannot be read is logged, and the overview
+/// does not mention it.
+fn entries(
+    mut walker: ignore::Walk,
+    stop: &CancellationToken,
+) -> impl Iterator<Item = ignore::DirEntry> + '_ {
+    std::iter::from_fn(move || {
+        if stop.is_cancelled() {
+            return None;
+        }
+        next_entry(&mut walker, stop)
+    })
+    .filter_map(|entry| {
+        entry
+            .inspect_err(|e| tracing::warn!(error = %e, "symbols overview: walk entry unreadable"))
+            .ok()
+    })
+}
+
 /// Collapse single-child pass-through directories to find the first meaningful
 /// branch point. A pass-through dir has zero direct source files and exactly one
 /// immediate subdirectory. Stops when multiple children, direct files present,
-/// or max depth (10) reached.
-pub(super) fn find_split_point(dir: &Path) -> PathBuf {
+/// or max depth (10) reached, and where it is when `stop` is cancelled.
+pub(super) fn find_split_point(dir: &Path, stop: &CancellationToken) -> PathBuf {
     fn is_code_file(path: &Path) -> bool {
         matches!(
             ast::detect_language(path),
@@ -60,16 +82,19 @@ pub(super) fn find_split_point(dir: &Path) -> PathBuf {
         )
     }
 
-    fn inner(dir: &Path, depth: usize) -> PathBuf {
+    fn inner(dir: &Path, depth: usize, stop: &CancellationToken) -> PathBuf {
         if depth > 10 {
             return dir.to_path_buf();
         }
-        let direct_files = ignore::WalkBuilder::new(dir)
-            .max_depth(Some(1))
-            .hidden(true)
-            .git_ignore(true)
-            .build()
-            .flatten()
+        let walk = || {
+            let walker = ignore::WalkBuilder::new(dir)
+                .max_depth(Some(1))
+                .hidden(true)
+                .git_ignore(true)
+                .build();
+            entries(walker, stop)
+        };
+        let direct_files = walk()
             .filter(|e| {
                 e.file_type().map(|t| t.is_file()).unwrap_or(false) && is_code_file(e.path())
             })
@@ -79,34 +104,31 @@ pub(super) fn find_split_point(dir: &Path) -> PathBuf {
             return dir.to_path_buf();
         }
 
-        let subdirs: Vec<PathBuf> = ignore::WalkBuilder::new(dir)
-            .max_depth(Some(1))
-            .hidden(true)
-            .git_ignore(true)
-            .build()
-            .flatten()
+        let subdirs: Vec<PathBuf> = walk()
             .filter(|e| e.depth() == 1 && e.file_type().map(|t| t.is_dir()).unwrap_or(false))
             .map(|e| e.path().to_path_buf())
             .collect();
 
         if subdirs.len() == 1 {
-            inner(&subdirs[0], depth + 1)
+            inner(&subdirs[0], depth + 1, stop)
         } else {
             dir.to_path_buf()
         }
     }
-    inner(dir, 0)
+    inner(dir, 0, stop)
 }
 
 /// Count source files in `dir` recursively, grouped by immediate subdirectory
 /// of the meaningful split point (see `find_split_point`).
 /// Returns `(total, Vec<(display_path, count)>)` sorted descending by count.
 /// Files directly in the split point contribute to total but not to subdirs.
+/// Counts no further once `stop` is cancelled.
 pub(super) fn count_files_by_subdir(
     project_root: &Path,
     dir: &Path,
+    stop: &CancellationToken,
 ) -> (usize, Vec<(String, usize)>) {
-    let split = find_split_point(dir);
+    let split = find_split_point(dir, stop);
 
     let walker = ignore::WalkBuilder::new(&split)
         .max_depth(None)
@@ -118,7 +140,7 @@ pub(super) fn count_files_by_subdir(
     let mut subdir_counts: std::collections::HashMap<PathBuf, usize> =
         std::collections::HashMap::new();
 
-    for entry in walker.flatten() {
+    for entry in entries(walker, stop) {
         if !entry.file_type().map(|t| t.is_file()).unwrap_or(false) {
             continue;
         }
@@ -152,8 +174,9 @@ pub(super) fn count_files_by_subdir(
 /// Extract top-level class-like symbol names from source files directly in `dir`
 /// (depth 1, no recursion). Uses tree-sitter AST only — no LSP.
 /// Kinds included: Class, Struct, Interface, Enum, Object.
-/// Returns sorted, deduplicated names.
-pub(super) fn ast_class_names_for_dir(dir: &Path) -> Vec<String> {
+/// Returns sorted, deduplicated names. Takes no other file once `stop` is cancelled; the parse of
+/// one file is not interrupted.
+pub(super) fn ast_class_names_for_dir(dir: &Path, stop: &CancellationToken) -> Vec<String> {
     use crate::symbol_model::SymbolKind;
 
     let walker = ignore::WalkBuilder::new(dir)
@@ -164,7 +187,7 @@ pub(super) fn ast_class_names_for_dir(dir: &Path) -> Vec<String> {
 
     let mut names: std::collections::HashSet<String> = std::collections::HashSet::new();
 
-    for entry in walker.flatten() {
+    for entry in entries(walker, stop) {
         if !entry.file_type().map(|t| t.is_file()).unwrap_or(false) {
             continue;
         }
@@ -190,6 +213,59 @@ pub(super) fn ast_class_names_for_dir(dir: &Path) -> Vec<String> {
     let mut result: Vec<String> = names.into_iter().collect();
     result.sort();
     result
+}
+
+/// The rows of a class overview: each subdirectory with its file count and the class names of the
+/// files directly in it. The files are read and parsed off the async worker.
+pub(super) async fn class_overview_rows(
+    root: PathBuf,
+    subdir_counts: Vec<(String, usize)>,
+) -> anyhow::Result<Vec<Value>> {
+    run_blocking_until_dropped(move |stop| {
+        subdir_counts
+            .iter()
+            .map(|(path, count)| {
+                json!({
+                    "path": path,
+                    "file_count": count,
+                    "classes": ast_class_names_for_dir(&root.join(path), stop),
+                })
+            })
+            .collect()
+    })
+    .await
+}
+
+/// The source files below `dir` (none without a `dir`) and below each library root, with the path
+/// that the overview shows for each.
+pub(super) fn overview_files(
+    root: &Path,
+    dir: Option<&Path>,
+    lib_roots: &[(String, PathBuf)],
+    stop: &CancellationToken,
+) -> Vec<(String, PathBuf)> {
+    let source_files = |top: &Path, git_ignore: bool| {
+        let walker = ignore::WalkBuilder::new(top)
+            .max_depth(None)
+            .hidden(true)
+            .git_ignore(git_ignore)
+            .build();
+        entries(walker, stop)
+            .filter(|e| e.file_type().map(|t| t.is_file()).unwrap_or(false))
+            .map(ignore::DirEntry::into_path)
+            .filter(|path| ast::detect_language(path).is_some())
+    };
+    let mut files = vec![];
+    if let Some(dir) = dir {
+        files.extend(source_files(dir, true).map(|abs| (relative_display_path(&abs, root), abs)));
+    }
+    for (lib_name, lib_root) in lib_roots {
+        files.extend(
+            source_files(lib_root, false)
+                .map(|abs| (format_library_path(lib_name, lib_root, &abs), abs)),
+        );
+    }
+    files
 }
 
 /// The start of an overflow hint's last sentence: it points at `depth=0` first, unless the
@@ -239,8 +315,9 @@ pub(super) async fn list_overview(input: Value, ctx: &ToolContext) -> anyhow::Re
 
     // If the path contains glob metacharacters, expand and aggregate
     if is_glob(rel_path) {
-        let files =
-            resolve_glob_for(&ctx.agent, ctx.workspace_override.as_deref(), rel_path).await?;
+        let files = resolve_glob_for(&ctx.agent, ctx.workspace_override.as_deref(), rel_path)
+            .await?
+            .files;
         let mut guard = guard;
         guard.max_files = guard.max_files.min(LIST_SYMBOLS_MAX_FILES);
         let (files, file_overflow) =
@@ -618,7 +695,10 @@ pub(super) async fn list_overview(input: Value, ctx: &ToolContext) -> anyhow::Re
             .require_project_root_for(ctx.workspace_override.as_deref())
             .await?;
         let force_symbols = input["force_mode"].as_str() == Some("symbols");
-        let (total_files, subdir_counts) = count_files_by_subdir(&root, &full_path);
+        let (total_files, subdir_counts) = {
+            let (root, dir) = (root.clone(), full_path.clone());
+            run_blocking_until_dropped(move |stop| count_files_by_subdir(&root, &dir, stop)).await?
+        };
 
         let use_symbol_mode = force_symbols
             || total_files == 0
@@ -626,48 +706,17 @@ pub(super) async fn list_overview(input: Value, ctx: &ToolContext) -> anyhow::Re
             || subdir_counts.is_empty();
 
         if use_symbol_mode {
-            let mut dir_files: Vec<(String, PathBuf)> = vec![];
-
-            if scope.includes_project() {
-                let walker = ignore::WalkBuilder::new(&full_path)
-                    .max_depth(None)
-                    .hidden(true)
-                    .git_ignore(true)
-                    .build();
-                for entry in walker.flatten() {
-                    if !entry.file_type().map(|t| t.is_file()).unwrap_or(false) {
-                        continue;
-                    }
-                    if ast::detect_language(entry.path()).is_none() {
-                        continue;
-                    }
-                    let abs = entry.path().to_path_buf();
-                    let display = relative_display_path(&abs, &root);
-                    dir_files.push((display, abs));
-                }
-            }
-
             let lib_roots =
                 resolve_library_roots(&scope, &ctx.agent, ctx.workspace_override.as_deref())
                     .await?;
-            for (lib_name, lib_root) in &lib_roots {
-                let walker = ignore::WalkBuilder::new(lib_root)
-                    .max_depth(None)
-                    .hidden(true)
-                    .git_ignore(false)
-                    .build();
-                for entry in walker.flatten() {
-                    if !entry.file_type().map(|t| t.is_file()).unwrap_or(false) {
-                        continue;
-                    }
-                    if ast::detect_language(entry.path()).is_none() {
-                        continue;
-                    }
-                    let abs = entry.path().to_path_buf();
-                    let display = format_library_path(lib_name, lib_root, &abs);
-                    dir_files.push((display, abs));
-                }
-            }
+            let dir_files = {
+                let root = root.clone();
+                let dir = scope.includes_project().then_some(full_path);
+                run_blocking_until_dropped(move |stop| {
+                    overview_files(&root, dir.as_deref(), &lib_roots, stop)
+                })
+                .await?
+            };
 
             let mut guard = guard;
             guard.max_files = guard.max_files.min(LIST_SYMBOLS_MAX_FILES);
@@ -751,23 +800,13 @@ pub(super) async fn list_overview(input: Value, ctx: &ToolContext) -> anyhow::Re
 
         // class_overview mode: 31–80 files, has subdirs
         if total_files <= LIST_SYMBOLS_RECURSE_MEDIUM {
-            let subdirs_json: Vec<Value> = subdir_counts
-                .iter()
-                .map(|(path, count)| {
-                    let subdir_abs = root.join(path);
-                    let classes = ast_class_names_for_dir(&subdir_abs);
-                    json!({
-                        "path": path,
-                        "file_count": count,
-                        "classes": classes,
-                    })
-                })
-                .collect();
+            let directories = subdir_counts.len();
+            let subdirs_json = class_overview_rows(root, subdir_counts).await?;
             let hint = format!(
                 "Found {total_files} files across {} directories — showing top-level classes (AST). \
                  Drill down with symbols(path=\"<subdir>\") for full symbols, or \
                  {} to scan the full tree.",
-                subdir_counts.len(),
+                directories,
                 full_tree_call(rel_path)
             );
             return Ok(json!({

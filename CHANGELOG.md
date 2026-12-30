@@ -11,6 +11,12 @@ All notable changes to codescout are documented here.
 - **The setting.** `CODESCOUT_LSP_MAX_RUST_SERVERS=<n>` replaces the cap, and `0` turns it off.
 - **Known limits.** Linux only without the setting. The count passes the cap while more servers are in use. A server that an older codescout started counts, but does not end itself for the cap.
 
+### Fixed — `codescout start` runs on a system without CA certificates
+
+- **The defect.** With `[embeddings].url` set, the server aborted before its first answer when the system had no CA certificates (a minimal container, a sandbox without `/etc/ssl`), also for an `http://` url.
+- **The fix.** The server starts and reaches an `http://` embedder. An `https://` request fails when it is sent, and one warning in the log says why. Certificates are still always verified.
+- **Also.** `start -p <dir>` now writes `crash.log` and the debug logs under that project, as `--project <dir>` did; before, they went to the current directory.
+
 ### Fixed — `search_by_description` misses no chunk on Qdrant
 
 - **The defect.** The approximate vector search could not reach some chunks that pass the filter. One project of 11 got no document at all, with no sign of it; in the others about one query in four missed one of its true first ten.

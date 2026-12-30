@@ -441,8 +441,9 @@ mod tests {
     /// docs/boxes/quality/bugs/2026-11-23-two-codescout-cli-processes-that-start-together-can-fail.md
     #[test]
     fn simultaneous_first_opens_of_a_fresh_cache_all_work() {
-        crate::sqlite_wal::test_support::assert_simultaneous_fresh_opens("vector cache", |p| {
-            let cache = VectorCache::open_with_busy_timeout(p, Duration::from_secs(5));
+        use crate::sqlite_wal::test_support::{assert_simultaneous_fresh_opens, PATIENT};
+        assert_simultaneous_fresh_opens("vector cache", |p| {
+            let cache = VectorCache::open_with_busy_timeout(p, PATIENT);
             match cache.get(&key(), 3, "h") {
                 CacheLookup::Miss => Ok(()),
                 other => Err(format!("{other:?}")),

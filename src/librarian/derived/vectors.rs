@@ -38,9 +38,8 @@ pub fn open(path: &Path) -> anyhow::Result<Connection> {
     use anyhow::{bail, Context};
     crate::sqlite_vec_ext::register();
     let mut conn = Connection::open(path).context("the vectors sidecar cannot be opened")?;
-    conn.busy_timeout(std::time::Duration::from_millis(
-        super::schema::BUSY_TIMEOUT_MS as u64,
-    ))?;
+    let busy = std::time::Duration::from_millis(super::schema::busy_timeout_ms().max(0) as u64);
+    conn.busy_timeout(busy)?;
     let refuse = |version: i64| -> anyhow::Result<()> {
         if version > FORMAT_VERSION {
             bail!("{VECTORS_REL} was made by a newer codescout than this one");
@@ -71,10 +70,7 @@ pub fn open(path: &Path) -> anyhow::Result<Connection> {
             }
         }
     }
-    crate::sqlite_wal::switch_to_wal(
-        &conn,
-        std::time::Duration::from_millis(super::schema::BUSY_TIMEOUT_MS as u64),
-    )?;
+    crate::sqlite_wal::switch_to_wal(&conn, busy)?;
     let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let version = read_version(&tx)?;
     refuse(version)?;
@@ -236,8 +232,10 @@ mod tests {
     /// docs/boxes/quality/bugs/2026-11-23-two-codescout-cli-processes-that-start-together-can-fail.md
     #[test]
     fn simultaneous_opens_of_a_fresh_vectors_sidecar_all_succeed() {
-        crate::sqlite_wal::test_support::assert_simultaneous_fresh_opens("vectors sidecar", |p| {
-            open(p).map(drop)
+        use crate::librarian::derived::schema::with_busy_timeout;
+        use crate::sqlite_wal::test_support::{assert_simultaneous_fresh_opens, PATIENT};
+        assert_simultaneous_fresh_opens("vectors sidecar", |p| {
+            with_busy_timeout(PATIENT.as_millis() as i64, || open(p)).map(drop)
         });
     }
     #[cfg(unix)]

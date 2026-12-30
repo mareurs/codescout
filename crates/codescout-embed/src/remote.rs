@@ -13,6 +13,34 @@ use serde::{Deserialize, Serialize};
 
 use crate::{Embedder, Embedding};
 
+/// Build an HTTP client that `configure` sets up, also on a system with no CA certificates.
+///
+/// reqwest loads the system certificates while it builds a client, whatever scheme the client is
+/// used for, and refuses when there are none: a container without `ca-certificates`, a sandbox
+/// without `/etc/ssl`. The client is then built again with an empty list of trusted certificates.
+/// `http://` works, and an `https://` request fails when it is sent, because no certificate can be
+/// verified. Verification is never turned off.
+///
+/// `configure` may run twice, because reqwest's builder cannot be cloned.
+pub fn build_http_client(
+    configure: impl Fn(reqwest::ClientBuilder) -> reqwest::ClientBuilder,
+) -> reqwest::Result<Client> {
+    RemoteEmbedder::install_default_crypto_provider();
+    configure(Client::builder()).build().or_else(|error| {
+        let client = configure(Client::builder())
+            .tls_certs_only(std::iter::empty())
+            .build()?;
+        static WARNED: std::sync::Once = std::sync::Once::new();
+        WARNED.call_once(|| {
+            tracing::warn!(
+                "no CA certificates could be loaded, so every https:// request will fail; \
+                 http:// works. Install the CA bundle or set SSL_CERT_FILE. ({error:?})"
+            );
+        });
+        Ok(client)
+    })
+}
+
 pub struct RemoteEmbedder {
     client: Client,
     endpoint: String,
@@ -201,12 +229,12 @@ impl RemoteEmbedder {
     /// and roughly 4x that on CPU, so a total bound tight enough to catch a wedge
     /// promptly would cut off real work.
     fn build_client(read_timeout: std::time::Duration) -> Client {
-        Self::install_default_crypto_provider();
-        Client::builder()
-            .read_timeout(read_timeout)
-            .timeout(std::time::Duration::from_secs(300))
-            .build()
-            .expect("failed to build HTTP client")
+        build_http_client(|builder| {
+            builder
+                .read_timeout(read_timeout)
+                .timeout(std::time::Duration::from_secs(300))
+        })
+        .expect("failed to build HTTP client")
     }
 
     /// Production entry point — [`Self::build_client`] with the operator's
@@ -681,14 +709,10 @@ pub async fn probe_ollama(host: &str) -> anyhow::Result<()> {
     // on plain `http://localhost:11434`, the zero-configuration default, so the
     // "Ollama is not reachable" branch in `create_embedder_with_config` never runs.
     //
-    // Every other client in this crate is built by `build_client`, which installs it.
-    // This fn deliberately does not use `build_client` — a reachability probe wants a
-    // tight 2s TOTAL bound, not that path's `read_timeout` + 300s pair — so it has to
-    // install for itself.
-    RemoteEmbedder::install_default_crypto_provider();
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(2))
-        .build()?;
+    // `build_http_client` installs it. This fn deliberately does not use `build_client` — a
+    // reachability probe wants a tight 2s TOTAL bound, not that path's `read_timeout` + 300s
+    // pair.
+    let client = build_http_client(|builder| builder.timeout(std::time::Duration::from_secs(2)))?;
     client
         .get(host.trim_end_matches('/'))
         .send()
@@ -742,14 +766,11 @@ pub async fn probe_embed_ceiling_with_timeout(
     embedder_url: &str,
     timeout: std::time::Duration,
 ) -> crate::ceiling::EmbedCeiling {
-    // Same reason as `probe_ollama`: `ClientBuilder::build()` panics without a default
-    // rustls provider, whatever the URL scheme.
-    RemoteEmbedder::install_default_crypto_provider();
-    let Ok(client) = reqwest::Client::builder()
-        .timeout(timeout)
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-    else {
+    let Ok(client) = build_http_client(|builder| {
+        builder
+            .timeout(timeout)
+            .redirect(reqwest::redirect::Policy::none())
+    }) else {
         return crate::ceiling::EmbedCeiling::default();
     };
     let root = crate::normalize_embeddings_base(embedder_url);
@@ -987,6 +1008,64 @@ mod tests {
             "error message should mention 'not reachable'"
         );
     }
+    /// Set in the child process that the test below starts.
+    #[cfg(target_os = "linux")]
+    const WITHOUT_ROOTS: &str = "CODESCOUT_EMBED_TEST_WITHOUT_ROOTS";
+
+    /// A container or a sandbox may hold no CA certificates, and reqwest then refuses to build a
+    /// client whatever the URL scheme. A local `http://` server needs no certificate, so every
+    /// client of this crate must still reach one.
+    ///
+    /// The certificate paths are process environment, so the body runs in a child process: this
+    /// test starts its own binary again with both paths pointing at nothing.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn every_client_speaks_plain_http_without_system_ca_certificates() {
+        if std::env::var_os(WITHOUT_ROOTS).is_none() {
+            let out = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "remote::tests::every_client_speaks_plain_http_without_system_ca_certificates",
+                    "--nocapture",
+                ])
+                .env(WITHOUT_ROOTS, "1")
+                .env("SSL_CERT_FILE", "/nonexistent")
+                .env("SSL_CERT_DIR", "/nonexistent")
+                .output()
+                .unwrap();
+            let text = format!(
+                "{}{}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            );
+            assert!(out.status.success(), "{text}");
+            assert!(text.contains("1 passed"), "the child ran no test: {text}");
+            return;
+        }
+
+        // The control: without it a machine that still finds certificates passes for no reason.
+        RemoteEmbedder::install_default_crypto_provider();
+        assert!(
+            reqwest::Client::builder().build().is_err(),
+            "this process still finds CA certificates, so it proves nothing"
+        );
+
+        let (url, _) = spawn_arity_echoing_server().await;
+        let embedder = RemoteEmbedder::from_url(&url, MODEL, None).unwrap();
+        assert_eq!(embedder.embed(&["fn main() {}"]).await.unwrap().len(), 1);
+
+        let (url, _) = spawn_route_server(vec![
+            ("/slots", 200, LIVE_SLOTS),
+            ("/v1/models", 200, LIVE_MODELS),
+        ])
+        .await;
+        super::probe_ollama(&url).await.unwrap();
+        assert_ne!(
+            super::probe_embed_ceiling(&url).await,
+            crate::ceiling::EmbedCeiling::default()
+        );
+    }
+
     /// Loopback server answering GETs from a fixed route table (`path -> (status, body)`;
     /// any other path is a 404) and recording `(method, path, had_authorization_header)` for
     /// every request. Never contacts anything off-host, so the ceiling probe is tested
