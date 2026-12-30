@@ -569,6 +569,37 @@ async fn pages_of_two_groups_repeat_no_hit_and_lose_none() {
     assert_eq!(all, want);
 }
 
+fn more_files(out: &Value) -> Vec<&str> {
+    let list = out["more_files"].as_array();
+    list.into_iter()
+        .flatten()
+        .map(|f| f.as_str().unwrap())
+        .collect()
+}
+
+/// After the page, the answer names the files of the next places, without their text.
+#[tokio::test]
+async fn the_answer_names_the_files_that_rank_after_the_page() {
+    let fx = linked_worktree_with_main_index();
+    seed_documents_above_code(&fx, PROJECT, 12, 12).await;
+    let out = main_search(&fx, json!({})).await;
+    let next =
+        |prefix: &str, suffix: &str| -> Vec<String> { numbered(prefix, suffix, 10)[5..].to_vec() };
+    let want = [next("src/c", ".rs:1-2"), next("docs/d", ".md:1-2")].concat();
+    assert_eq!(more_files(&out), want, "{out}");
+    assert_eq!(out["total"], 10, "the list is not part of the page: {out}");
+
+    // A list after the second page starts where that page ends.
+    let out = main_search(&fx, json!({ "limit": 2, "offset": 2 })).await;
+    assert_eq!(files(&out), ["src/c01.rs", "docs/d01.md"], "{out}");
+    assert_eq!(more_files(&out)[0], "src/c02.rs:1-2", "{out}");
+
+    // Nothing is left after the page: no empty list.
+    let out = main_search(&fx, json!({ "limit": 30 })).await;
+    assert_eq!(files(&out).len(), 24, "{out}");
+    assert!(out.get("more_files").is_none(), "{out}");
+}
+
 /// The tool asks for the spread order, and pages cut from it neither repeat a file nor lose one.
 #[tokio::test]
 async fn tests_come_after_the_code_on_every_page() {
@@ -747,6 +778,18 @@ impl Members {
     async fn search_at_the_root(&self, extra: Value) -> Value {
         self.search(&ctx_for(&self.root).await, extra).await
     }
+}
+
+/// A path of the list opens from the same root as a path of the page.
+#[tokio::test]
+async fn the_paths_of_the_list_are_relative_to_the_focused_member() {
+    let ws = members(true).await;
+    let ctx = ctx_for(&ws.root).await;
+    ctx.agent.activate_within_workspace("worker").await.unwrap();
+    let out = ws.search(&ctx, json!({ "limit": 1 })).await;
+    assert!(out["scope_note"].is_string(), "{out}");
+    assert_eq!(files(&out), ["jobs/app.py"], "{out}");
+    assert_eq!(more_files(&out), ["util.py:1-2"], "{out}");
 }
 
 fn sorted_files(out: &Value) -> Vec<String> {

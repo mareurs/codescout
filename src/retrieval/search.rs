@@ -122,6 +122,9 @@ pub enum RerankOutcome {
 #[derive(Debug, Clone)]
 pub struct SearchPage {
     pub hits: Vec<Hit>,
+    /// The ranked hits after `hits` that the same fetch returned: up to `overfetch` in all, none
+    /// when the fetch was not larger than the page.
+    pub further: Vec<Hit>,
     /// Archived hits that would have affected the page in `Exclude` mode.
     pub hidden_archived: usize,
     /// The page is short and the bounded refetch did not reach all eligible hits.
@@ -435,9 +438,10 @@ impl RetrievalClient {
         } else {
             timer.finish();
         }
-        hits.truncate(opts.limit);
+        let further = hits.split_off(hits.len().min(opts.limit));
         Ok(SearchPage {
             hits,
+            further,
             hidden_archived,
             more_unseen,
             rerank_outcome,
@@ -1611,6 +1615,22 @@ mod archived_filter_tests {
             ["long1", "doc1", "answer", "doc3", "test", "doc2", "long2"],
             "no hit is dropped"
         );
+    }
+
+    /// The places after the page come from the same fetch, so they cost no query and do not move
+    /// the page.
+    #[tokio::test]
+    async fn the_places_after_the_page_come_from_the_same_fetch() {
+        let store = CannedStore::new(crowded());
+        let c = client(store.clone());
+        let page = c
+            .search_code("p", "where is the answer", spread(4))
+            .await
+            .unwrap();
+        assert_eq!(ids(&page), ["long1", "doc1", "answer", "doc3"]);
+        let further: Vec<&str> = page.further.iter().map(|h| h.chunk_id.as_str()).collect();
+        assert_eq!(further, ["test", "doc2", "long2"]);
+        assert_eq!(store.requests().len(), 2, "one fetch for each group");
     }
 
     #[tokio::test]

@@ -4,6 +4,20 @@ All notable changes to codescout are documented here.
 
 ## [Unreleased]
 
+### Fixed — `search_by_description` misses no chunk on Qdrant
+
+- **The defect.** The approximate vector search could not reach some chunks that pass the filter. One project of 11 got no document at all, with no sign of it; in the others about one query in four missed one of its true first ten.
+- **The fix.** The dense search is exact, and the collection gets a payload index on `language`, which keeps the exact search about as fast as the approximate one was.
+- **After the update.** The next `codescout index` that writes adds the index to an existing collection. Until then a search in a large project takes longer (about 70 ms more for each of the two groups at 153k chunks).
+- **Known limits.** Measured on a dense-only stack. The sparse leg does not change.
+
+### Added — `search_by_description` names the files that rank after the page
+
+- **`more_files`.** After the results, the answer lists up to 10 files of the next places as `path:start-end`, code first, with no text. The search had already fetched them, so the page and the time of a call do not change.
+- **When it is absent.** No further file matched, or the list would push the answer past the inline limit, where the agent gets a summary in place of the text of the results.
+- **Measured.** On 131 queries that agents typed (dense-only stack), the answer names an expected file for 103 instead of 95, and no query lost one. The list adds about 630 bytes where it is present, 953 at most.
+- **Known limits.** Whether an agent opens a file that it sees only as a path is not measured. The hybrid stack is not measured.
+
 ### Changed — `search_by_description` shows each file once first, and tests after the code
 
 - **The order.** Inside the code group and the document group, a second chunk of a file comes after the first chunk of each file, and a test file comes after the other files. A query that holds the word `test`, `tests` or `testing` keeps tests at their rank. No result is dropped.

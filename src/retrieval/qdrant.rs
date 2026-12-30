@@ -3,8 +3,8 @@ use crate::retrieval::code_store::{ChunkKind, DOCUMENT_LANGUAGE};
 use anyhow::{Context, Result};
 use qdrant_client::qdrant::{
     Condition, DeletePointsBuilder, Distance, Filter, Fusion, Modifier, PointStruct, PointsIdsList,
-    PrefetchQueryBuilder, Query, QueryPointsBuilder, ScrollPointsBuilder, SparseVectorBuilder,
-    UpsertPointsBuilder, Vector, VectorInput,
+    PrefetchQueryBuilder, Query, QueryPointsBuilder, ScrollPointsBuilder, SearchParamsBuilder,
+    SparseVectorBuilder, UpsertPointsBuilder, Vector, VectorInput,
 };
 use qdrant_client::qdrant::{
     CountPointsBuilder, CreateFieldIndexCollectionBuilder, FacetCountsBuilder, FieldType,
@@ -55,13 +55,21 @@ struct CodePayloadIndex {
 /// `code_chunks`, an exact filtered count took 5.7 s and one 1000-point scroll page
 /// 0.58 s, where the `project_id`-indexed artifact collection answered in milliseconds.
 /// docs/issues/2026-10-30-code-chunks-collection-has-no-payload-index-so-every-project-filter-scans-every-point.md
-const CODE_PAYLOAD_INDEXES: [CodePayloadIndex; 2] = [
+///
+/// `language` splits a search into code and documents. The payload is on disk, so without the
+/// index the exact scan of [`build_query_points`] reads it once for each chunk of the project:
+/// 81 ms instead of 9 for a project of 153k chunks (2026-12-30).
+const CODE_PAYLOAD_INDEXES: [CodePayloadIndex; 3] = [
     CodePayloadIndex {
         field: "project_id",
         is_tenant: true,
     },
     CodePayloadIndex {
         field: "file_path",
+        is_tenant: false,
+    },
+    CodePayloadIndex {
+        field: "language",
         is_tenant: false,
     },
 ];
@@ -152,7 +160,8 @@ fn build_query_filter(
     if let Some(wanted) = kind.wants_document() {
         let is_document = Condition::matches("language", DOCUMENT_LANGUAGE.to_string());
         must_not.push(if wanted {
-            // "Not a non-document", because `language` has no payload index: as a `must`, the same
+            // "Not a non-document", because a collection has no index on `language` until the next
+            // `codescout index`: as a `must` without it, the same
             // condition took a sparse leg of 60 hits from 70 ms to 107 (2026-12-29, 152k chunks).
             Condition::from(Filter {
                 must_not: vec![is_document],
@@ -198,6 +207,11 @@ fn build_query_filter(
 /// - **Dense-only (`disable_sparse == true`)**: adds a small tie-margin
 ///   (`min(limit, 16)`) so small cosine tie groups at the `limit` cut are seen
 ///   before [`decode_query_hits`] sorts and truncates to `limit`.
+///
+/// The dense leg is exact in both arms. The approximate search walks a graph over all projects, and
+/// chunks that pass the filter can be out of its reach: one project of 11 got 0 of its 961 document
+/// chunks for each query, and about one query in four missed one of its true first 10 (2026-12-30).
+/// docs/boxes/quality/bugs/2026-12-30-search-by-description-shows-no-document-of-one-project-the.md
 fn build_query_points(
     collection: &str,
     filter: Filter,
@@ -208,13 +222,15 @@ fn build_query_points(
     disable_sparse: bool,
 ) -> qdrant_client::qdrant::QueryPoints {
     let dense_limit = limit as u64;
+    let exact = SearchParamsBuilder::default().exact(true);
     if disable_sparse {
-        // Pure dense ANN — no fusion, no sparse leg. Add a small tie-margin so
+        // Pure dense — no fusion, no sparse leg. Add a small tie-margin so
         // equal cosine scores at the `limit` cut can be tie-broken in Rust.
         let tie_margin = dense_limit.min(16);
         QueryPointsBuilder::new(collection)
             .query(Query::new_nearest(VectorInput::new_dense(dense.to_vec())))
             .using("dense")
+            .params(exact)
             .filter(filter)
             .limit(dense_limit.saturating_add(tie_margin))
             .with_payload(true)
@@ -228,6 +244,7 @@ fn build_query_points(
         let dense_prefetch = PrefetchQueryBuilder::default()
             .query(Query::new_nearest(VectorInput::new_dense(dense.to_vec())))
             .using("dense")
+            .params(exact)
             .filter(filter.clone())
             .limit(dense_limit)
             .build();
@@ -655,7 +672,7 @@ impl QdrantWrap {
     ///
     /// `bm25_boost` multiplies the sparse candidate pool relative to dense.
     /// 1.0 = equal weight; 2.0 = sparse fetches 2× more candidates before RRF.
-    /// `disable_sparse` skips the sparse leg entirely → pure dense ANN ranking.
+    /// `disable_sparse` skips the sparse leg entirely → pure dense ranking.
     /// `kind` filters on the payload `language` field, or on the file names when `path` is
     /// given. `exclude_paths` adds a
     /// `must_not` clause on the payload `file_path` field (empty = no filter), used
@@ -689,8 +706,8 @@ impl QdrantWrap {
                     .matching_indexed_paths(collection, project_id, overlay_project_id, path)
                     .await?;
                 // The names of the files say their kind, so the query needs no condition on
-                // `language`. That field has no payload index: with it, a query for the few
-                // documents of a directory took 137 ms instead of 6 (2026-12-29, 152k chunks).
+                // `language`. In a collection with no index on that field, a query for the few
+                // documents of a directory took 137 ms with it instead of 6 (2026-12-29, 152k chunks).
                 paths.retain(|file| {
                     kind.wants_document()
                         .is_none_or(|wanted| wanted == is_document_path(file))
@@ -847,21 +864,26 @@ mod tests {
                     field: "file_path",
                     is_tenant: false
                 },
+                CodePayloadIndex {
+                    field: "language",
+                    is_tenant: false
+                },
             ],
             "a collection with no payload schema needs every code index"
         );
 
-        let partial = vec!["project_id".to_string(), "language".to_string()];
+        // Every collection made before 2026-12-30.
+        let partial = ["project_id", "file_path", "chunk_id"].map(String::from);
         assert_eq!(
             missing_code_payload_indexes(&partial),
             vec![CodePayloadIndex {
-                field: "file_path",
+                field: "language",
                 is_tenant: false
             }],
             "an existing index must not be re-requested, and an unrelated one is ignored"
         );
 
-        let complete = vec!["file_path".to_string(), "project_id".to_string()];
+        let complete = ["language", "file_path", "project_id"].map(String::from);
         assert!(
             missing_code_payload_indexes(&complete).is_empty(),
             "a complete schema needs no write against the shared collection"
@@ -1306,7 +1328,8 @@ mod tests {
 
         wrap.ensure_collection(coll, 2).await.expect("ensure");
 
-        let schema = payload_schema_with(&wrap, coll, &["project_id", "file_path"]).await;
+        let fields = ["project_id", "file_path", "language"];
+        let schema = payload_schema_with(&wrap, coll, &fields).await;
         let tenant = |field: &str| match schema[field]
             .params
             .as_ref()
@@ -2019,7 +2042,18 @@ mod tests {
             2.0,
             false,
         );
+        let exact = |p: &Option<qdrant_client::qdrant::SearchParams>| p.and_then(|p| p.exact);
         assert_eq!(hybrid.prefetch.len(), 2);
+        assert_eq!(
+            exact(&hybrid.prefetch[0].params),
+            Some(true),
+            "the dense leg"
+        );
+        assert_eq!(
+            exact(&hybrid.prefetch[1].params),
+            None,
+            "a sparse search is exact by itself"
+        );
         assert_eq!(hybrid.prefetch[0].limit, Some(10));
         assert_eq!(hybrid.prefetch[1].limit, Some(20));
         assert_eq!(
@@ -2032,6 +2066,7 @@ mod tests {
         let dense_only =
             build_query_points("code_chunks", filter, &[1.0, 0.0], &sparse, 10, 2.0, true);
         assert!(dense_only.prefetch.is_empty());
+        assert_eq!(exact(&dense_only.params), Some(true));
         assert_eq!(dense_only.limit, Some(20));
     }
 }

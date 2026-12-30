@@ -1,11 +1,13 @@
 ---
 kind: entry
-status: open
+status: fixed
 title: 'search_by_description shows no document of one project: the approximate Qdrant search with the document filter returns 0 of 961 chunks'
+closed: 2026-12-30
 created: 2026-12-30
 entry_kind: bug
 log:
 - '2026-12-30 open created codescout:9d32b747-bd08-499d-bcae-e26b0c74690c'
+- '2026-12-30 open -> fixed codescout:9d32b747-bd08-499d-bcae-e26b0c74690c'
 severity: high
 status_since: 2026-12-30
 ---
@@ -36,3 +38,13 @@ The exact answers are the same on both in 393 of 393 comparisons. The index took
 ## Relations
 
 **Relates to:** [[2026-12-30-markdown-chunks-with-title-headings-or-path-and-exact-vector]]
+
+## Closed
+
+Fixed in 4f0e06f5d on `experiments`, installed on the laptop as 0258a2f00 (2026-12-30). The dense leg is exact, and `language` is in `CODE_PAYLOAD_INDEXES`. One `codescout index` added the index to the live collection: 391,854 of 391,854 points.
+
+Checked with the installed build on the live collection: 3 of 3 questions of the affected project now show 5 documents on the page, against 0 before.
+
+Compared on a copy with the index, the build before the fix against the fix, 155 real questions: 40 pages changed. An expected file is seen in 104 of 131 rows (102 before) and in 13 of 24 rows of a second set (14 before): 3 rows won, 2 lost, both from places 12 and 14. Time of a whole call, p50: 76 ms against 69 in the largest project, 51 against 50 in the others. Before the index exists the largest project takes 167 ms against 70.
+
+Not measured: the hybrid stack.
