@@ -1172,17 +1172,30 @@ async fn page_path_for_a_beta_hit(input: serde_json::Value, is_library: bool) ->
     agent.activate_within_workspace("alpha").await.unwrap();
     let ctx = ctx_for(agent, None);
     let focused = ctx.agent.project_root_for(None).await.unwrap();
-    let mut hits = vec![member_hit("src/lib.rs")];
+    let mut found = crate::retrieval::search::SearchPage {
+        hits: vec![member_hit("src/lib.rs")],
+        further: vec![member_hit("src/more.rs")],
+        hidden_archived: 0,
+        more_unseen: false,
+        rerank_outcome: crate::retrieval::search::RerankOutcome::Disabled,
+    };
     let page = super::semantic_search::rooted_search_response(
         &ctx,
         &input,
         is_library,
         "beta",
         Some(&focused),
-        &mut hits,
+        &mut found,
         10,
     )
     .await;
+    assert_eq!(
+        page["more_files"][0]["file_path"]
+            .as_str()
+            .map(|p| p.replace("more.rs", "lib.rs")),
+        page["results"][0]["file_path"].as_str().map(str::to_string),
+        "both lists are rooted alike"
+    );
     page["results"][0]["file_path"]
         .as_str()
         .unwrap()

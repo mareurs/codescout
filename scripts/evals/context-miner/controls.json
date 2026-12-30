@@ -97,7 +97,7 @@
  {
   "name": "quote runs over two source lines and drops the bold marks",
   "expect": "OK",
-  "bullet": "- caveat - src/tools/grep.rs:1308-1309 - \"an absolute pattern outside that root is unsatisfiable by construction\""
+  "bullet": "- caveat - src/tools/grep.rs:1361-1362 - \"an absolute pattern outside that root is unsatisfiable by construction\""
  },
  {
   "name": "paraphrase of a real entry",

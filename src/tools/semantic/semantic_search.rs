@@ -1,7 +1,9 @@
 //! SemanticSearch tool — vector + BM25 hybrid search.
 
 use super::super::format::overflow_head;
-use super::super::{parse_bool_param, Tool, ToolContext, COMPACT_SUMMARY_HARD_MAX_BYTES};
+use super::super::{
+    parse_bool_param, response_fits, Tool, ToolContext, COMPACT_SUMMARY_HARD_MAX_BYTES,
+};
 use crate::retrieval::archived::{is_document_path, ArchiveMode};
 use crate::retrieval::code_store::ChunkKind;
 use crate::retrieval::search::Chunks;
@@ -692,6 +694,8 @@ impl Tool for SemanticSearch {
                  `score_note` says why. Use `symbols` or\n\
                  `read_file(start_line=N, end_line=M)` for more context\n\
                  around the chunk.\n\
+                 `more_files` names the files that rank next, code first, with no text. It is left out\n\
+                 when it would push the answer into a buffer.\n\
                  \n\
                  ## Worktree response fields (linked git worktree only)\n\
                  \n\
@@ -943,14 +947,16 @@ pub(super) async fn execute(
 ) -> anyhow::Result<Value> {
     let Some(scope) = root_index_scope(input, ctx, client, &prepared).await else {
         if let Some(hint) = other_repository_hint(input, ctx, client, &prepared).await {
-            let mut out = search_response(&[], prepared.limit);
+            let mut out = search_response(&[], &[], prepared.limit);
             out["hint"] = json!(hint);
             if let Some(note) = &prepared.limit_note {
                 out["limit_note"] = json!(note);
             }
             return Ok(out);
         }
-        return search_index(input, ctx, client, prepared).await;
+        let mut out = search_index(input, ctx, client, prepared).await?;
+        finish_more_files(&mut out);
+        return Ok(out);
     };
     let focused_root = prepared.root.replace(scope.workspace_root.clone());
     prepared.project_id = scope.root_id;
@@ -962,7 +968,13 @@ pub(super) async fn execute(
     let mut out = search_index(&as_the_root, ctx, client, prepared).await?;
 
     let focused_root = focused_root.map(|root| canonical(&root));
-    for result in out["results"].as_array_mut().into_iter().flatten() {
+    let rows = out.as_object_mut().into_iter().flat_map(|o| {
+        o.iter_mut()
+            .filter(|(key, _)| matches!(key.as_str(), "results" | "more_files"))
+            .filter_map(|(_, rows)| rows.as_array_mut())
+            .flatten()
+    });
+    for result in rows {
         let Some(file) = result["file_path"].as_str() else {
             continue;
         };
@@ -978,6 +990,7 @@ pub(super) async fn execute(
         "`{}` has no index of its own: searched the index of the workspace root under `{}/`.",
         scope.member, scope.member_dir
     ));
+    finish_more_files(&mut out);
     Ok(out)
 }
 
@@ -1414,7 +1427,7 @@ async fn search_index(
                     let rerank_outcome = page.rerank_outcome;
                     let mut hits = page.hits;
                     super::offset::turn_to_page(&mut hits, offset);
-                    let mut out = search_response(&hits, limit);
+                    let mut out = search_response(&hits, &page.further, limit);
                     super::score::stamp_scores(
                         &mut out,
                         &hits,
@@ -1442,7 +1455,7 @@ async fn search_index(
                 &delta_id,
                 no_index_cause,
             ) {
-                let mut out = search_response(&[], limit);
+                let mut out = search_response(&[], &[], limit);
                 apply_archived_note(&mut out, archived, 0, false);
                 out["hint"] = serde_json::json!(hint);
                 if let Some(note) = &limit_note {
@@ -1521,7 +1534,7 @@ async fn search_index(
             let mut hits = page.hits;
 
             super::offset::turn_to_page(&mut hits, offset);
-            let mut out = search_response(&hits, limit);
+            let mut out = search_response(&hits, &page.further, limit);
             super::score::stamp_scores(
                 &mut out,
                 &hits,
@@ -1541,7 +1554,7 @@ async fn search_index(
         }
     }
 
-    let page = client
+    let mut page = client
         .search_code(&project_id, query, opts)
         .await
         .map_err(|e| {
@@ -1551,28 +1564,24 @@ async fn search_index(
                 hint,
             )
         })?;
-    let hidden_archived = page.hidden_archived;
-    let more_unseen = page.more_unseen;
-    let rerank_outcome = page.rerank_outcome;
-    let mut hits = page.hits;
-    super::offset::turn_to_page(&mut hits, offset);
+    super::offset::turn_to_page(&mut page.hits, offset);
     let mut out = rooted_search_response(
         ctx,
         input,
         library_id.is_some(),
         &project_id,
         root.as_deref(),
-        &mut hits,
+        &mut page,
         limit,
     )
     .await;
     super::score::stamp_scores(
         &mut out,
-        &hits,
+        &page.hits,
         crate::retrieval::client::RetrievalClient::dense_only(&client.config, client.lite),
-        &rerank_outcome,
+        &page.rerank_outcome,
     );
-    if hits.is_empty() && library_id.is_none() {
+    if page.hits.is_empty() && library_id.is_none() {
         // Fail-soft: a failed lookup leaves the empty page as it was, never an error.
         let collection = client.config.collection("code_chunks");
         if let Ok(searched_has_chunks) = client.project_has_chunks(&collection, &project_id).await {
@@ -1644,7 +1653,7 @@ async fn search_index(
     if let Some(note) = &limit_note {
         out["limit_note"] = serde_json::json!(note);
     }
-    apply_archived_note(&mut out, archived, hidden_archived, more_unseen);
+    apply_archived_note(&mut out, archived, page.hidden_archived, page.more_unseen);
     apply_empty_path_hint(&mut out, path.as_deref(), offset);
     Ok(out)
 }
@@ -1668,12 +1677,72 @@ pub(crate) fn format_search_result_item(
     Value::Object(map)
 }
 
-/// Shape the final `{results, total, truncated, truncated_hint?}` envelope
+/// The most files that `more_files` names.
+// cap-class: NOT_A_CAP — a pointer to the next places of the ranking, not a result; `truncated` says that the page is cut, and `offset` reads on
+const MORE_FILES: usize = 10;
+
+/// The files of the places after the page that the page does not show, code first.
+fn more_files(
+    hits: &[crate::retrieval::search::Hit],
+    further: &[crate::retrieval::search::Hit],
+) -> Vec<Value> {
+    let mut seen: std::collections::HashSet<&str> =
+        hits.iter().map(|h| h.file_path.as_str()).collect();
+    let mut files: Vec<_> = further
+        .iter()
+        .filter(|h| seen.insert(&h.file_path))
+        .take(MORE_FILES)
+        .collect();
+    files.sort_by_key(|h| is_document_path(&h.file_path));
+    files
+        .iter()
+        .map(|h| {
+            json!({ "file_path": h.file_path, "start_line": h.start_line, "end_line": h.end_line })
+        })
+        .collect()
+}
+
+/// Write `more_files` as `path:start-end`, and leave it out when the answer would then pass the
+/// inline limit: past it, the agent gets a summary in place of the text of the results.
+///
+/// The last step of a search: the answer must hold its other fields, and its paths must be final.
+fn finish_more_files(out: &mut Value) {
+    let Some(files) = out["more_files"].as_array() else {
+        return;
+    };
+    let files: Vec<String> = files.iter().map(location).collect();
+    out["more_files"] = json!(files);
+    if !response_fits(out) {
+        if let Some(fields) = out.as_object_mut() {
+            fields.remove("more_files");
+        }
+    }
+}
+
+/// `path:start-end` of a result, `path:line` for one line.
+fn location(result: &Value) -> String {
+    let file = result["file_path"].as_str().unwrap_or("?");
+    let start = result["start_line"].as_u64().unwrap_or(0);
+    let end = result["end_line"].as_u64().unwrap_or(0);
+    if start > 0 && end > 0 && start != end {
+        format!("{file}:{start}-{end}")
+    } else if start > 0 {
+        format!("{file}:{start}")
+    } else {
+        file.to_string()
+    }
+}
+
+/// Shape the final `{results, total, truncated, truncated_hint?, more_files?}` envelope
 /// from the hits of one page, in page order. Used by both the worktree branch (on the
 /// merged hits) and the plain path (on `search_code`'s hits directly) so a
 /// field added to one response shape can't land in only one -- the exact bug
 /// class that hit `format_semantic_search` one function over.
-fn search_response(hits: &[crate::retrieval::search::Hit], limit: usize) -> Value {
+fn search_response(
+    hits: &[crate::retrieval::search::Hit],
+    further: &[crate::retrieval::search::Hit],
+    limit: usize,
+) -> Value {
     let result_items: Vec<Value> = hits
         .iter()
         .map(|h| {
@@ -1696,6 +1765,10 @@ fn search_response(hits: &[crate::retrieval::search::Hit], limit: usize) -> Valu
         out["truncated_hint"] = serde_json::json!(
             "results capped at `limit`; raise `limit` or pass `offset` for more (ranked by relevance, so later pages matter less)"
         );
+    }
+    let more = more_files(hits, further);
+    if !more.is_empty() {
+        out["more_files"] = json!(more);
     }
     out
 }
@@ -1745,13 +1818,15 @@ pub(crate) async fn rooted_search_response(
     is_library: bool,
     project_id: &str,
     root: Option<&std::path::Path>,
-    hits: &mut [crate::retrieval::search::Hit],
+    page: &mut crate::retrieval::search::SearchPage,
     limit: usize,
 ) -> Value {
     if has_explicit_project_id(input) && !is_library {
-        lift_explicit_member_hits(ctx, project_id, root, hits).await;
+        for hits in [&mut page.hits, &mut page.further] {
+            lift_explicit_member_hits(ctx, project_id, root, hits).await;
+        }
     }
-    search_response(hits, limit)
+    search_response(&page.hits, &page.further, limit)
 }
 
 /// Re-root the hits of an explicit `project_id` that names a workspace member, so their
@@ -1964,16 +2039,7 @@ pub(crate) fn format_semantic_search(val: &Value) -> String {
     let rows: Vec<(String, String)> = results
         .iter()
         .map(|r| {
-            let file = r["file_path"].as_str().unwrap_or("?");
-            let start = r["start_line"].as_u64().unwrap_or(0);
-            let end = r["end_line"].as_u64().unwrap_or(0);
-            let location = if start > 0 && end > 0 && start != end {
-                format!("{file}:{start}-{end}")
-            } else if start > 0 {
-                format!("{file}:{start}")
-            } else {
-                file.to_string()
-            };
+            let location = location(r);
 
             // Content preview: first line, truncated to ~50 chars
             let content = r["content"].as_str().unwrap_or("");
@@ -3437,14 +3503,75 @@ mod worktree_search_tests {
             }
         }
         let short = vec![hit("a")];
-        let resp = search_response(&short, 5);
+        let resp = search_response(&short, &[], 5);
         assert_eq!(resp["truncated"], false);
         assert!(resp.get("truncated_hint").is_none());
 
         let full = vec![hit("a"), hit("b")];
-        let resp = search_response(&full, 2);
+        let resp = search_response(&full, &[], 2);
         assert_eq!(resp["truncated"], true);
         assert!(resp["truncated_hint"].as_str().is_some());
+    }
+
+    fn hit_in(file: &str, content: &str) -> crate::retrieval::search::Hit {
+        crate::retrieval::search::Hit {
+            chunk_id: file.to_string(),
+            file_path: file.to_string(),
+            start_line: 3,
+            end_line: 9,
+            content: content.to_string(),
+            score: 1.0,
+            rerank_score: None,
+        }
+    }
+
+    #[test]
+    fn more_files_names_each_new_file_once_with_code_first() {
+        let page = [hit_in("src/a.rs", "x"), hit_in("docs/a.md", "x")];
+        let further = [
+            hit_in("docs/b.md", "x"),
+            hit_in("src/a.rs", "x"),
+            hit_in("src/b.rs", "x"),
+            hit_in("docs/b.md", "x"),
+        ];
+        let mut resp = search_response(&page, &further, 2);
+        finish_more_files(&mut resp);
+        assert_eq!(
+            resp["more_files"],
+            serde_json::json!(["src/b.rs:3-9", "docs/b.md:3-9"])
+        );
+
+        let many: Vec<_> = (0..MORE_FILES + 3)
+            .map(|i| hit_in(&format!("src/m{i}.rs"), "x"))
+            .collect();
+        let resp = search_response(&page, &many, 2);
+        assert_eq!(resp["more_files"].as_array().unwrap().len(), MORE_FILES);
+
+        // Further chunks of the files on the page name nothing new.
+        let resp = search_response(&page, &page, 2);
+        assert!(resp.get("more_files").is_none(), "{resp}");
+    }
+
+    /// Past the inline limit the agent gets a summary in place of the text of the results, so the
+    /// list must never be what pushes a page over it.
+    #[test]
+    fn more_files_is_left_out_when_it_would_push_the_page_into_a_buffer() {
+        let further = [hit_in("src/b.rs", "x")];
+        let answer = |bytes: usize| {
+            let page = [hit_in("src/a.rs", &"x".repeat(bytes))];
+            let mut resp = search_response(&page, &further, 10);
+            finish_more_files(&mut resp);
+            resp
+        };
+        let fixed = serde_json::to_string(&search_response(&[hit_in("src/a.rs", "")], &[], 10))
+            .unwrap()
+            .len();
+        let list = r#","more_files":["src/b.rs:3-9"]"#.len();
+        let last = crate::tools::core::types::INLINE_MAX_RESPONSE_LEN - fixed - list;
+        assert!(answer(last).get("more_files").is_some());
+        let over = answer(last + 1);
+        assert!(over.get("more_files").is_none(), "one byte too many");
+        assert_eq!(over["total"], 1, "the page itself stays");
     }
 
     #[test]
