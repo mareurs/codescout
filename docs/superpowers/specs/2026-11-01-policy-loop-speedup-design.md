@@ -1,7 +1,7 @@
 ---
 anchors:
 - bundled/file-provenance.py#normalize sha256:287371bafd6c1ff3f7192e0e8f9c8a5903873d79514fd5a3d284d90c3dabc2a5
-- bundled/file-provenance.py#scan_provenance sha256:5fe3b38d16a5feafc98ffd0177142abc697a124071fcdcc74f521685ddda617b
+- bundled/file-provenance.py#scan_provenance sha256:b3d9208d10fd54775f5ba6e0dcd4450917fb84fa647df2d1a89e1aae926ae7da
 - bundled/file-provenance.py#write_targets sha256:3ec3dbc5b91ace4089653a49e8399808495e9bb604724554a1cc42d80896c77c
 ---
 
