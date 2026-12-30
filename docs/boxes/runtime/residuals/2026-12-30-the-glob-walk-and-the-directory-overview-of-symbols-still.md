@@ -14,6 +14,7 @@ status_since: 2026-12-30
 Three synchronous walks of `symbols` still run on the async tokio worker and do not stop when the call is dropped. They were read in the code, not timed one by one:
 
 - `resolve_glob_for` in `src/fs/mod.rs`: walks the whole project for a glob `path`.
+  It also drops the entries that it could not read, so `path="src/**/*.rs"` gives a bare zero where `path="src"` warns since b34a28d41.
 - `count_files_by_subdir` in `src/tools/symbol/list_overview.rs`: walks the directory of an overview.
 - `ast_class_names_for_dir` in the same file: depth 1, but it parses each file.
 
