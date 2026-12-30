@@ -21523,11 +21523,16 @@ fn box_verbs_that_file_an_entry_note_the_bytes_they_leave_on_stdin() {
 
 // A call that read its text, one that is refused, one for help, one with nothing on stdin, and
 // `promote --to-file`, which writes no entry and takes no text, get no note. Neither does a call
-// whose text came from a file or from a JSON argument.
+// whose text came from a file, a JSON argument or an `@file`.
 // mutation: the note is given on one of these.
 #[test]
 fn box_verbs_that_file_an_entry_give_no_note_when_no_text_was_lost() {
     let (fx, [first, second, third]) = filing_boxes();
+    put(
+        &fx,
+        "entry.json",
+        "{\"kind\": \"f\", \"title\": \"K\", \"body\": \"text\"}",
+    );
     for (args, stdin, code) in [
         (
             &[
@@ -21548,6 +21553,7 @@ fn box_verbs_that_file_an_entry_give_no_note_when_no_text_was_lost() {
             2,
         ),
         (&["l", "add", "--help"], "STDINTEXT", 0),
+        (&["l", "add", "@entry.json"], "STDINTEXT", 0),
         (
             &[
                 "l", "add", "--kind", "f", "--title", "H", "--text", "body", "NOTES.md",
