@@ -150,7 +150,7 @@ fn unread_line(file: &Unread) -> String {
 /// The unread file that `wanted` names: the file name without `.md` (the entry's key) equal to it
 /// in lowercase when `whole` is set, holding it otherwise. The first in path order.
 fn unread_named<'a>(unread: &'a [Unread], wanted: &str, whole: bool) -> Option<&'a Unread> {
-    let fragment = wanted.trim().to_lowercase();
+    let fragment = unbracketed(wanted).trim().to_lowercase();
     if fragment.is_empty() {
         return None;
     }
@@ -189,14 +189,17 @@ struct HeldElsewhere {
     held: Vec<String>,
     /// How many collections were read.
     read: usize,
-    /// The addresses of the collections that cannot be loaded: they may hold it too.
+    /// The collections that cannot be loaded, and those with entry files that cannot be read, with
+    /// their number: the entry may be there.
     not_read: Vec<String>,
 }
 
 /// The live collections other than the root ledger that hold the entry `wanted` names.
 /// Collections are ranked as `resolve` ranks entries (the deciding rule first, a live pool over a
 /// terminal one), and only those at the best rank are returned, so an exact key is not tied with a
-/// longer key that holds it.
+/// longer key that holds it. An entry file that cannot be read ranks as `show` treats it: the first
+/// when `wanted` is its whole key, the last when `wanted` is a part of it. The `show` of its
+/// collection then says that it cannot be read.
 fn other_collections_holding(root: &Path, wanted: &str) -> HeldElsewhere {
     let wanted = unbracketed(wanted);
     let (mut read, mut not_read) = (0, Vec::new());
@@ -211,9 +214,19 @@ fn other_collections_holding(root: &Path, wanted: &str) -> HeldElsewhere {
             continue;
         };
         read += 1;
+        let unread = |whole| unread_named(&loaded.unread, wanted, whole);
         let all = rows(&loaded);
-        if let Some((rank, _)) = ranked_pool(&all, wanted) {
-            held.push((rank, address));
+        let rank = match unread(true) {
+            Some(_) => Some((0, false)),
+            None => ranked_pool(&all, wanted)
+                .map(|(rank, _)| rank)
+                .or_else(|| unread(false).map(|_| (usize::MAX, true))),
+        };
+        match (rank, loaded.unread.len()) {
+            (Some(rank), _) => held.push((rank, address)),
+            (None, 0) => {}
+            (None, 1) => not_read.push(format!("1 entry file of {address}")),
+            (None, n) => not_read.push(format!("{n} entry files of {address}")),
         }
     }
     let best = held.iter().map(|(rank, _)| *rank).min();
@@ -1649,9 +1662,13 @@ fn show_elsewhere(
 }
 
 /// The keyless `show` of a repository that has no root ledger: the other collections are all there
-/// is to look in, and a miss names them.
+/// is to look in. A miss says how many were searched and names what could not be read. With no
+/// collection at all the remedy is to make the ledger.
 fn show_with_no_ledger(root: &Path, wanted: &str, args: &[String], json: bool) -> Result<Outcome> {
-    const NO_LEDGER: &str = "this repository has no root ledger";
+    use super::root::{no_root_ledger, NO_LEDGER};
+    if collection_targets(root).is_empty() {
+        return Ok(not_done(json, &no_root_ledger()));
+    }
     const FIND: &str = "use `codescout box find \"<title or body fragment>\"`, then `codescout box <box>/<collection> show <entry>`";
     if unbracketed(wanted).trim().is_empty() {
         return Ok(not_done(
@@ -6850,11 +6867,22 @@ mod tests {
     /// A keyless `show` looks in the other collections of a repository that has no root ledger. A
     /// root ledger that is there and cannot be loaded is still an error.
     // mutation: in `show_in`, drop the arm of a missing ledger, its `widen` or its `is_missing`; in
-    // `root::refusal`, ask `show` for the root ledger; in `show_with_no_ledger`, drop `not_read`.
+    // `root::refusal`, ask `show` for the root ledger; in `show_with_no_ledger`, drop `not_read`
+    // or the arm of a repository with no collection; in `other_collections_holding`, drop a rank of
+    // an unread file.
     #[test]
     fn a_keyless_show_needs_no_root_ledger() {
         const BROKEN: &str = "---\ntitle: [\n---\n";
         let r = Repo::new();
+        // With no collection at all there is nothing to search.
+        for rest in [&["show", "beta"][..], &["show", ""]] {
+            let out = call(&r, Some(rest[0]), Some(rest[1]), &[], false, false);
+            assert_eq!(out.code, 2, "{out:?}");
+            assert!(
+                out.stdout.contains("make it with: codescout box new"),
+                "{out:?}"
+            );
+        }
         r.ledger("q");
         r.entry_with("q", "2026-11-10-alpha", "a", "open", "2026-11-10", false);
         let copied = |from: &str, to: &str| {
@@ -6902,12 +6930,9 @@ mod tests {
         assert_eq!(got, parse(&scoped));
 
         // Only the keyless form looks further: a collection that the call names is the one meant.
-        let named = call(&r, Some("q/none"), Some("show"), &["beta"], false, false);
+        let named = call(&r, Some("none"), Some("show"), &["beta"], false, false);
         assert_eq!(named.code, 2, "{named:?}");
-        assert!(
-            named.stdout.contains("no collection \"q/none\""),
-            "{named:?}"
-        );
+        assert!(!named.stdout.contains("q/two"), "{named:?}");
 
         // A miss names what was searched, and a collection that could not be.
         refused(
@@ -6923,6 +6948,29 @@ mod tests {
         assert_eq!(show(&["beta"], false).code, 0);
         refused(&[], "name an entry to show");
         refused(&[""], "this repository has no root ledger; name an entry");
+
+        // An entry file that cannot be read is no miss: its whole key wins over a longer key that
+        // holds it, and a part of its name over nothing.
+        r.entry_with("q", "2026-11-10-gamma-2", "g", "open", "2026-11-10", false);
+        let gamma = r.path().join("docs/boxes/q/two/2026-11-10-gamma.md");
+        std::fs::write(&gamma, b"\xff\xfe").unwrap();
+        for wanted in ["2026-11-10-gamma", "[[2026-11-10-gamma]]"] {
+            let out = show(&[wanted], false);
+            assert_eq!(out.code, 2, "{out:?}");
+            assert!(out.stdout.starts_with("understood: q/two\n"), "{out:?}");
+            assert!(out.stdout.contains("which cannot be read"), "{out:?}");
+        }
+        assert!(show(&["gamma"], false).stdout.contains("understood: q/q\n"));
+        std::fs::remove_file(r.path().join("docs/boxes/q/q/2026-11-10-gamma-2.md")).unwrap();
+        assert!(show(&["gamma"], false)
+            .stdout
+            .contains("which cannot be read"));
+        // The title of that file is not known, so a miss names the file as not read.
+        refused(
+            &["nope"],
+            "in the 2 collections searched; not read: 1 entry file of q/two, z/z; use ",
+        );
+        std::fs::remove_file(gamma).unwrap();
 
         copied(beta, "docs/boxes/q/q/2026-11-10-beta.md");
         refused(

@@ -138,6 +138,14 @@ pub fn root_form(args: BoxArgs) -> BoxArgs {
     }
 }
 
+/// Why a call that needs the root ledger does not run, without the remedy.
+pub(super) const NO_LEDGER: &str = "this repository has no root ledger";
+
+/// [`NO_LEDGER`] with the command that makes the ledger.
+pub(super) fn no_root_ledger() -> String {
+    format!("{NO_LEDGER}; make it with: codescout box new {ROOT_LEDGER_NAME} --title Runtime")
+}
+
 /// The refusal of a moved call ([`root_form`]), or `None` when it may run. A core verb that is also
 /// the key of a live box is refused whatever the call asks: the reserved name wins, as `help` does,
 /// but the line says so instead of acting on the root ledger. Otherwise a call that is not a help
@@ -179,9 +187,7 @@ pub fn refusal(args: &BoxArgs, root: &Path, asks_for_help: bool) -> Option<Strin
         || args.verb.as_deref() == Some("show");
     let needs_ledger = !asks_for_help && !needs_no_root_ledger;
     (needs_ledger && !is_live_collection(root, ROOT_LEDGER)).then(|| {
-        let mut reason = format!(
-            "this repository has no root ledger; make it with: codescout box new {ROOT_LEDGER_NAME} --title Runtime"
-        );
+        let mut reason = no_root_ledger();
         if args.verb.as_deref() == Some("check") {
             for sentence in legacy_folder_problems(root) {
                 reason.push('\n');
