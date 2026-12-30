@@ -1,7 +1,7 @@
 ---
 kind: entry
 status: current
-title: 'iron-law-full-read: the Iron Laws heading, with no law 1 under it'
+title: 'iron-law-full-read: the Iron Laws heading and law 1, no full read of source'
 anchors:
 - docs/boxes/context-engineering/composition/files/2026-12-13-iron-law-full-read-the-iron-laws-heading-and-law-1-no-full/iron-law-full-read.md sha256:1784785dbb31330e9ff9ba452f9a1a46175f89ec0cecf891bb06626053a5a128
 created: 2026-12-13
@@ -12,12 +12,15 @@ log:
 - '2026-12-14 current confirmed codescout:83f69e80-d732-4bda-b086-0ade997e270e'
 - '2026-12-14 edited:title codescout:5096a360-12a5-4ffd-b225-3ed00704000f'
 - '2026-12-14 current confirmed codescout:5096a360-12a5-4ffd-b225-3ed00704000f'
+- '2026-12-30 edited:title codescout:891cf4ff-63ff-4a84-a63b-ab3c2fe013f2'
 status_since: 2026-12-14
 ---
 
-**Holds:** The Iron Laws heading. Law 1 is not served; the list under the heading begins at law 2, because the IL-n labels in code and refusals keep their numbers (audit A-68).
+**Holds:** The Iron Laws heading and law 1: never full-read source; use symbols overviews and bodies, and a line-range read_file for glue.
 
 **Part of:** [[2026-12-13-every-mcp-client-reads-server-instructions-in-the-system]]
+
+**Provides:** [[2026-12-30-the-served-prompt-forbids-a-full-read-of-source-and-names]]
 
 ## Reaffirmed
 

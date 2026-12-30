@@ -3506,7 +3506,7 @@ mod tests {
         // Not just the heading: the numbered body has to be there too, or a surviving
         // header would satisfy the assertion above while the laws themselves were gone.
         assert!(
-            rendered.contains("2. NEVER") && rendered.contains("6."),
+            rendered.contains("1. NEVER") && rendered.contains("6."),
             "the Iron Laws heading is present but its numbered body is not; the denylist \
              gate is scanning a stub"
         );
