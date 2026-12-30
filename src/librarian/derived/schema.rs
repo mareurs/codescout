@@ -30,7 +30,7 @@ thread_local! {
 
 /// The busy timeout a new connection gets: [`BUSY_TIMEOUT_MS`], or in a test the timeout
 /// [`with_busy_timeout`] set on this thread.
-fn busy_timeout_ms() -> i64 {
+pub(super) fn busy_timeout_ms() -> i64 {
     #[cfg(test)]
     if let Some(ms) = BUSY_TIMEOUT_OVERRIDE_MS.with(std::cell::Cell::get) {
         return ms;
@@ -679,8 +679,9 @@ mod tests {
     /// docs/boxes/quality/bugs/2026-11-23-two-codescout-cli-processes-that-start-together-can-fail.md
     #[test]
     fn simultaneous_opens_of_a_fresh_derived_index_all_succeed() {
-        crate::sqlite_wal::test_support::assert_simultaneous_fresh_opens("derived index", |p| {
-            open(p).map(drop)
+        use crate::sqlite_wal::test_support::{assert_simultaneous_fresh_opens, PATIENT};
+        assert_simultaneous_fresh_opens("derived index", |p| {
+            with_busy_timeout(PATIENT.as_millis() as i64, || open(p)).map(drop)
         });
     }
 

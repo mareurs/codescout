@@ -1191,6 +1191,8 @@ mod tests {
     // look with `is_current` after the lock.
     #[test]
     fn concurrent_cold_opens_build_the_index_once() {
+        use crate::librarian::derived::schema::with_busy_timeout;
+        use crate::sqlite_wal::test_support::PATIENT;
         const OPENS: usize = 6;
         let fx = checkout_of(&two_commits());
         assert!(!exists(&derived_catalog_in(&fx.root)));
@@ -1201,11 +1203,13 @@ mod tests {
                 let root = fx.root.clone();
                 std::thread::spawn(move || {
                     barrier.wait();
-                    open_fresh(&root).map(|fresh| {
-                        // An open that waited for the lock holds its state as the others do.
-                        assert!(!fresh.conn.is_autocommit(), "{:?}", fresh.refresh);
-                        fresh.refresh
-                    })
+                    with_busy_timeout(PATIENT.as_millis() as i64, || open_fresh(&root)).map(
+                        |fresh| {
+                            // An open that waited for the lock holds its state as the others do.
+                            assert!(!fresh.conn.is_autocommit(), "{:?}", fresh.refresh);
+                            fresh.refresh
+                        },
+                    )
                 })
             })
             .collect();

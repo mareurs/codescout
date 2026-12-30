@@ -38,11 +38,20 @@ pub(crate) fn switch_to_wal(conn: &Connection, budget: Duration) -> rusqlite::Re
 pub(crate) mod test_support {
     use std::path::Path;
     use std::sync::Barrier;
+    use std::time::Duration;
+
+    /// The busy timeout for a test that many openers of one file must all succeed. An open that
+    /// fails to wait fails at once, whatever the timeout, so a long one loses nothing. With the 5 s
+    /// of production, one holder of the lock that a loaded machine stalls for 5 s fails all the
+    /// others.
+    /// docs/boxes/quality/bugs/2026-12-30-three-simultaneous-open-tests-of-the-derived-index-fail-with.md
+    pub(crate) const PATIENT: Duration = Duration::from_secs(60);
 
     /// Release 8 threads at once onto each of 60 files that do not exist yet, every thread calling
-    /// `open(path)`, and fail if any open fails. The `journal_mode = WAL` switch of a fresh file
-    /// takes a lock the busy handler does not wait on, so an opener that switches unguarded fails
-    /// with "database is locked" in a few of the 480 opens.
+    /// `open(path)`, and fail if any open fails. `open` waits for [`PATIENT`]. The
+    /// `journal_mode = WAL` switch of a fresh file takes a lock the busy handler does not wait on,
+    /// so an opener that switches unguarded fails with "database is locked" in a few of the 480
+    /// opens.
     /// docs/boxes/quality/bugs/2026-11-23-two-codescout-cli-processes-that-start-together-can-fail.md
     pub(crate) fn assert_simultaneous_fresh_opens<E: std::fmt::Display + Send>(
         what: &str,
@@ -85,6 +94,7 @@ pub(crate) mod test_support {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sqlite_wal::test_support::PATIENT;
     use std::sync::{Arc, Barrier};
 
     /// The WAL switch of a fresh file waits for a peer that holds the file, instead of failing at
@@ -105,8 +115,8 @@ mod tests {
                     std::thread::spawn(move || {
                         barrier.wait();
                         let conn = Connection::open(&path).unwrap();
-                        conn.execute_batch("PRAGMA busy_timeout = 5000;").unwrap();
-                        switch_to_wal(&conn, Duration::from_secs(5)).map(|()| conn)
+                        conn.busy_timeout(PATIENT).unwrap();
+                        switch_to_wal(&conn, PATIENT).map(|()| conn)
                     })
                 })
                 .collect();
