@@ -10684,16 +10684,20 @@ async fn symbols_overview_nested_dir_returns_overview_mode() {
     );
 
     // The call that the hint offers must list the files: it is `./**/*` for the root.
-    let hint = result["hint"].as_str().unwrap();
-    let offered = hint.split("symbols(path=").last().unwrap();
-    let glob: String = serde_json::Deserializer::from_str(offered)
-        .into_iter()
-        .next()
-        .unwrap()
-        .unwrap();
-    assert!(glob.contains('*'), "{hint}");
-    let all = Symbols.call(json!({ "path": glob }), &ctx).await.unwrap();
-    assert_eq!(all["files"].as_array().unwrap().len(), 40, "{hint}");
+    // An empty path is the root too.
+    for path in [".", ""] {
+        let result = Symbols.call(json!({ "path": path }), &ctx).await.unwrap();
+        let hint = result["hint"].as_str().unwrap();
+        let offered = hint.split("symbols(path=").last().unwrap();
+        let glob: String = serde_json::Deserializer::from_str(offered)
+            .into_iter()
+            .next()
+            .unwrap()
+            .unwrap();
+        assert!(glob.contains('*'), "{hint}");
+        let all = Symbols.call(json!({ "path": glob }), &ctx).await.unwrap();
+        assert_eq!(all["files"].as_array().unwrap().len(), 40, "{hint}");
+    }
 }
 
 #[tokio::test]

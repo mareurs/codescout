@@ -3,7 +3,7 @@
 //! Moved from `src/tools/symbol/path_helpers.rs` (Phase 6.2). All helpers
 //! take `&Agent` or `(&Agent, &dyn LspProvider)` instead of `&ToolContext`.
 
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use serde_json::Value;
 
@@ -400,14 +400,24 @@ fn hidden_directory_in_glob_prefix(pattern: &str) -> Option<&str> {
     None
 }
 
-/// `glob` without a leading `./` or `root`: the matcher sees paths relative to the root, so
-/// neither can match there.
-fn glob_below_root<'a>(glob: &'a str, root: &Path) -> &'a str {
-    [root, &strip_verbatim(root), Path::new(".")]
+/// `glob` relative to `root`, in the form of the paths that the matcher sees: no root in front, no
+/// `.` between two `/`, no doubled or trailing `/`. `None` for an absolute glob that does not start
+/// with `root`.
+fn glob_below_root(glob: &str, root: &Path) -> Option<String> {
+    let glob = Path::new(glob);
+    let below = [root, &strip_verbatim(root)]
         .iter()
-        .find_map(|prefix| Path::new(glob).strip_prefix(prefix).ok())
-        .and_then(Path::to_str)
-        .unwrap_or(glob)
+        .find_map(|root| glob.strip_prefix(root).ok())
+        .unwrap_or(glob);
+    if below.is_absolute() {
+        return None;
+    }
+    let parts: Vec<_> = below
+        .components()
+        .filter(|part| *part != Component::CurDir)
+        .map(|part| part.as_os_str().to_string_lossy())
+        .collect();
+    Some(parts.join("/"))
 }
 
 /// The directory that each match of `pattern` lies in: what comes before the first glob character,
@@ -480,8 +490,7 @@ pub(crate) async fn resolve_glob_for(
         });
     }
 
-    let below_root = glob_below_root(path_or_glob, &root);
-    if Path::new(below_root).is_absolute() {
+    let Some(below_root) = glob_below_root(path_or_glob, &root) else {
         return Err(RecoverableError::with_hint(
             format!("no files matched glob pattern: {}", path_or_glob),
             format!(
@@ -490,7 +499,8 @@ pub(crate) async fn resolve_glob_for(
             ),
         )
         .into());
-    }
+    };
+    let below_root = below_root.as_str();
 
     // Glob expansion
     let glob = globset::GlobBuilder::new(below_root)
@@ -992,11 +1002,13 @@ mod tests {
 
     /// The matcher sees paths relative to the root, so `./src/*.rs` and the absolute spelling
     /// matched nothing, and `symbols(path=".")` itself offers `./**/*`. The temp dir has a dot
-    /// name on Linux: a hidden directory above the root is not one that the walk skips.
-    // mutation: in `glob_below_root`, drop either prefix; in `resolve_glob_for`, drop the refusal of
-    // an absolute glob, or look for the hidden directory in `path_or_glob`.
+    /// name on Linux: a hidden directory above the root is not one that the walk skips. An overview
+    /// of `src/` offers `src//**/*`.
+    // mutation: in `glob_below_root`, keep the root, keep `.`, return the glob as it is written, or
+    // drop the refusal of an absolute glob; in `resolve_glob_for`, look for the hidden directory in
+    // `path_or_glob`. Only Windows tells the two spellings of the root apart.
     #[tokio::test]
-    async fn a_glob_may_start_with_the_root_or_with_a_dot() {
+    async fn a_glob_matches_in_each_spelling_of_its_directory() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(dir.path().join(".codescout")).unwrap();
         std::fs::create_dir_all(dir.path().join("src")).unwrap();
@@ -1014,6 +1026,9 @@ mod tests {
             format!("{shown}/src/*.rs"),
             format!("{shown}/./src/*.rs"),
             format!("{shown}/**/*.rs"),
+            "src//**/*.rs".to_string(),
+            "src/./*.rs".to_string(),
+            "src/**/".to_string(),
         ] {
             let got = resolve_glob_for(&agent, None, &glob).await;
             let got = got.unwrap_or_else(|e| panic!("{glob}: {e:?}"));
