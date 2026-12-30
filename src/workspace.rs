@@ -729,7 +729,8 @@ impl TwoNames {
 
     /// Whether `codescout index` files the code of this root under neither of the two names: a root
     /// whose `.git` is a pointer file (a submodule, a worktree of a bare repository) gets the key
-    /// `<parent>@<git name>`, so one name for the member does not change its code index.
+    /// `<parent>@<git name>` ([`crate::prompts::WorktreeInfo::name`]), so one name for the member
+    /// does not change its code index.
     fn indexes_under_the_parent(&self) -> bool {
         crate::prompts::detect_worktree_info(&self.root)
             .and_then(|info| info.main_repo)

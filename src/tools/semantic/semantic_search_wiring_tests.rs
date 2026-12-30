@@ -1618,7 +1618,7 @@ async fn a_focused_member_reads_the_workspace_roots_sqlite_vec_store_per_root() 
 /// - `find_semantic_anchors` uses strict `worktree_main_root`, so a memory write in the
 ///   submodule's member never adopts the superproject's index name or leaks its chunks;
 /// - `search_by_description` matches `project_sync` / `search_index` (`detect_worktree_info`),
-///   so an existing submodule index under `<super>@sub` remains searchable with no regression.
+///   so an existing submodule index under `<super>@modules%2Fsub` remains searchable with no regression.
 #[tokio::test]
 async fn a_submodule_workspace_never_adopts_its_superprojects_index() {
     let dir = tempfile::tempdir().unwrap();
@@ -1658,7 +1658,7 @@ async fn a_submodule_workspace_never_adopts_its_superprojects_index() {
     std::fs::write(sub_root.join("worker/app.py"), "def f(): pass\n").unwrap();
 
     // Superproject is indexed under `"super"` (owned by `super_root`, as Qdrant records), and
-    // `project_sync` wrote the submodule's own chunks under `"super@sub"` with
+    // `project_sync` wrote the submodule's own chunks under `"super@modules%2Fsub"` with
     // `.codescout/index-state.json`; `"sub"` and `"worker"` have no separate index.
     let owners = dir.path().join("owners");
     crate::retrieval::index_owner::claim(&owners, "super", &super_root).unwrap();
@@ -1673,7 +1673,7 @@ async fn a_submodule_workspace_never_adopts_its_superprojects_index() {
     .await;
     seed_project(
         &store,
-        "super@sub",
+        "super@modules%2Fsub",
         "worker/app.py",
         "python",
         vec![1.0, 0.0, 0.0],
@@ -1689,7 +1689,7 @@ async fn a_submodule_workspace_never_adopts_its_superprojects_index() {
 
     let ctx = ctx_for(&sub_root).await;
 
-    // `search_by_description(project_id="worker")` still finds the submodule's `super@sub` chunk
+    // `search_by_description(project_id="worker")` still finds the submodule's `super@modules%2Fsub` chunk
     // even with index ownership enabled and `"super"` recorded as owned by `super_root`.
     let mut client =
         client_with_store_and_embedder(store.clone(), Arc::new(ConstEmbedder), Some(3));
@@ -1699,7 +1699,7 @@ async fn a_submodule_workspace_never_adopts_its_superprojects_index() {
     let out = execute(&input, &ctx, &client, prepared).await.unwrap();
     assert!(
         files(&out).contains(&"worker/app.py".to_string()),
-        "submodule search must still find its own super@sub chunks: {out}"
+        "submodule search must still find its own super@modules%2Fsub chunks: {out}"
     );
     assert!(out["scope_note"].is_string(), "{out}");
 

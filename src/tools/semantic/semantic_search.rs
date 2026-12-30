@@ -1171,7 +1171,7 @@ pub(crate) async fn root_index_scope_for(
     let is_root = dir_parts.clone().next().is_none();
     // `search_by_description` (`allow_unindexed_worktree_root == true`) matches `project_sync`
     // and `search_index` by using `detect_worktree_info` (which includes git submodules whose
-    // index lives under `<super>@<sub>`), preserving existing submodule member search behavior.
+    // index lives under `<super>@modules%2F<sub>`), preserving existing submodule member search behavior.
     // `find_semantic_anchors` (`allow_unindexed_worktree_root == false`) queries `root_id`
     // directly with no delta overlay, so it uses strict `worktree_main_root` (which rejects git
     // submodules) and never adopts a superproject's index identity.
