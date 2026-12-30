@@ -111,3 +111,5 @@ The entry stays `open`: the operator decides, and nothing is reverted here.
 ## Closed
 
 The prediction (no regression) failed in the field: `symbols` fell to 4.6% of the source reads (5.5 alone: 10.0%), under the line of 15%. `whole` held. The cause is not shown to be the removal. By the rule and the word of the operator, law 1 is restored.
+
+**Correction 2026-12-30 (the probe counts some writes as shell reads).** `cat > file.py <<E` writes a file, but the regex of `scripts/probe_law1_field_use.py` counts it as a shell read. In the reading of 2026-12-30 that is at least 284 of 2,580 trial calls (225 of them on 5.6) and 150 of 4,357 baseline calls. Without them `symbols` is 26.8% in the baseline and 5.2% in the trial; on interactive 5.5 it is 23.3% and 10.6%; on 5.6 it is 1.3%, and shell is 91.8%. The verdict is the same.

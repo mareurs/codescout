@@ -23,6 +23,9 @@ run_command("cargo test")
   }
 ```
 
+A long shell read of source, such as `sed -n 1,600p src/main.rs`, gets its first page in
+place of a summary, and its `hint` is the `read_file` call for the rest.
+
 The full output is held in memory, keyed by the `@id`. The AI can then query it
 with targeted follow-up `run_command` calls using standard Unix tools:
 
