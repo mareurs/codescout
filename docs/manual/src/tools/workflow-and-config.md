@@ -128,6 +128,8 @@ When output exceeds the inline threshold, the full content is stored in a sessio
 }
 ```
 
+A long read of source (`sed -n`, `cat`, `head` or `tail` on source files, with nothing beside it but searches and `echo`) shows its first page in place of a summary. `stdout_shown` and `stdout_total` count the lines, and `hint` holds the `read_file` call for the rest.
+
 Query the buffer in a follow-up call:
 
 ```json

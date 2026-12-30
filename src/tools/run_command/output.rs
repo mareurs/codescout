@@ -28,7 +28,17 @@ pub(crate) fn rebuild_buffered_summary(raw: Value, output_id: &str) -> Value {
 
     // 2. Buffer reference and recovery before the previews.
     map.insert("output_id".into(), json!(output_id));
-    if raw["type"] == "generic" && raw.get("stdout").is_some() {
+    if let (Some(shown), Some(total)) = (raw["stdout_shown"].as_u64(), raw["stdout_total"].as_u64())
+    {
+        // A page of a read: the call that gives the next one.
+        map.insert(
+            "hint".into(),
+            json!(format!(
+                "Next: read_file(\"{output_id}\", start_line={}, end_line={total})",
+                shown + 1
+            )),
+        );
+    } else if raw["type"] == "generic" && raw.get("stdout").is_some() {
         map.insert(
             "hint".into(),
             json!(format!(
@@ -1584,8 +1594,9 @@ pub(crate) async fn handle_successful_output_with(
 ) -> anyhow::Result<Value> {
     use super::super::command_summary::{
         count_lines, detect_command_type, inline_response_exceeds_limit, strip_ansi_codes,
-        summarize_build_output_within, summarize_generic_within, summarize_test_output_within,
-        truncate_lines_and_bytes, CommandType, BUFFER_QUERY_INLINE_CAP,
+        summarize_build_output_within, summarize_generic_within, summarize_read_within,
+        summarize_test_output_within, truncate_lines_and_bytes, CommandType, SummaryBudget,
+        BUFFER_QUERY_INLINE_CAP,
     };
 
     // Buffer-only queries strip ANSI codes — they are opaque to LLMs and bloat byte counts.
@@ -1929,6 +1940,9 @@ pub(crate) async fn handle_successful_output_with(
             let output_cut = ctx.output_buffer.truncation_notices_in(&output_id);
 
             let cmd_type = detect_command_type(original_command);
+            // A read of source gets a page: see `summarize_read_within`.
+            let prints_source =
+                crate::util::path_security::prints_source(original_command, work_dir);
             let tee_present = unfiltered_ref.is_some();
             // A producer that failed behind a filter that did not (`cargo test | tail`): the reply's
             // `exit_code` is the filter's, so a summary typed `test` with `passed: 0` would read as a
@@ -1961,6 +1975,16 @@ pub(crate) async fn handle_successful_output_with(
                     CommandType::Build => {
                         summarize_build_output_within(&raw_stdout, &raw_stderr, exit_code, budget)
                     }
+                    CommandType::Generic if prints_source => summarize_read_within(
+                        &raw_stdout,
+                        &raw_stderr,
+                        exit_code,
+                        // The refresh lines go into the same field, in front of the page.
+                        &SummaryBudget {
+                            stdout: budget.stdout.map(|room| room.saturating_sub(prefix_cost)),
+                            ..*budget
+                        },
+                    ),
                     CommandType::Generic => {
                         summarize_generic_within(&raw_stdout, &raw_stderr, exit_code, budget)
                     }
