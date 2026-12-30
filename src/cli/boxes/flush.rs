@@ -1241,6 +1241,26 @@ mod tests {
                 }),
             ),
             (
+                "a recorded edit, then the file is deleted",
+                OLD,
+                true,
+                "\ndeleted file mode",
+                Box::new(|t| {
+                    edit(t, OLD, Some("recorded\n"), 1);
+                    std::fs::remove_file(t.repo.path().join(OLD)).unwrap();
+                }),
+            ),
+            (
+                "a recorded edit, then the deletion is staged",
+                OLD,
+                true,
+                "\ndeleted file mode",
+                Box::new(|t| {
+                    edit(t, OLD, Some("recorded\n"), 1);
+                    t.g(&["rm", "-q", "-f", "--", OLD]);
+                }),
+            ),
+            (
                 "a gap, then the file is deleted",
                 OLD,
                 true,

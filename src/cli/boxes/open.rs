@@ -3359,7 +3359,7 @@ mod tests {
             stuck[0]
         );
         assert!(
-            stuck[0].contains("deleted") && stuck[0].contains("commit the deletion by hand"),
+            stuck[0].contains("deleted") && stuck[0].ends_with(&format!(" -- {OLD}")),
             "{}",
             stuck[0]
         );
