@@ -1,14 +1,16 @@
 ---
 kind: entry
-status: open
+status: fixed
 title: A whole background-pipe capture is marked truncated when tee has ended but its parent shell has not reaped it
 claimed_by: 9bb52739
+closed: 2026-12-30
 created: 2026-12-30
 entry_kind: bug
 log:
 - '2026-12-30 open created codescout:e6292c59-ac37-453e-a513-740893e6257f'
 - '2026-12-30 edited:title codescout:e6292c59-ac37-453e-a513-740893e6257f'
 - '2026-12-30 edited:claimed_by codescout:9bb52739-139c-415c-b94d-93334dcc2d2c'
+- '2026-12-30 open -> fixed codescout:9bb52739-139c-415c-b94d-93334dcc2d2c'
 severity: low
 status_since: 2026-12-30
 ---
@@ -22,3 +24,7 @@ status_since: 2026-12-30
 **Direction (not tried):** let the `tee` side itself record that it reached the end of the stream, and let `cut` mean that this record is missing. It must still stop a `tee` behind a quiet endless producer (`tail -f log | grep -m1 ready`).
 
 **Close when** the run with the stopped parent shell writes no `cut`, and a test pins it.
+
+## Closed
+
+Fixed in 1bf0a8b81, e29bed22b, and 3cbbb2a19: the tee stage appends end to its record when tee exits 0, and a capture without end is marked as cut; the filter side stops tee via an EXIT trap and a total-ordered append record (12/12 mutants killed, verified in bash and dash).
