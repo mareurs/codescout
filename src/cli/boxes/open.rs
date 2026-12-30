@@ -1790,7 +1790,7 @@ fn root_head(f: &RootFacts, root: &Path) -> String {
         Runtime::Missing => {
             let _ = writeln!(
                 head_text,
-                "{ROOT_LEDGER_NAME}: none; the first write makes the root ledger: {}",
+                "{ROOT_LEDGER_NAME}: none; {}",
                 super::skeleton::first_write(root)
             );
         }

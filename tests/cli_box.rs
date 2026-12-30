@@ -13518,15 +13518,26 @@ fn a_refused_first_write_leaves_nothing_behind() {
     let anchored = [
         "add", "--title", "T", "--kind", "decision", "--anchor", "nope.rs",
     ];
+    // A file outside the repository, whose name a rule of the machine ignores there.
+    let ignored = [
+        "add", "--title", "T", "--kind", "note", "--attach", "../x.log",
+    ];
     for (opted, args, why) in [
         (false, &FIRST_ADD[..], "has not opted in"),
         (false, &new, "has not opted in"),
         (true, &no_kind, "no entry kind was given"),
         (true, &["add"], "no entry was given"),
         (true, &anchored, "the file does not exist"),
+        (
+            true,
+            &ignored,
+            "git ignores docs/boxes/runtime/runtime/files/",
+        ),
         (true, &no_template, "no template named"),
     ] {
         let fx = fresh_repository(opted);
+        std::fs::write(fx.root.parent().unwrap().join("x.log"), "log\n").unwrap();
+        std::fs::write(fx.root.join(".git/info/exclude"), "*.log\n").unwrap();
         for json in [false, true] {
             let flag: &[&str] = if json { &["--json"] } else { &[] };
             let out = boxed(&fx, &[flag, args].concat());
@@ -13606,6 +13617,29 @@ fn a_first_write_in_a_linked_worktree_makes_no_skeleton_and_names_the_main_check
     assert_no_skeleton(&wt, &shown);
     assert_no_skeleton(&fx.root, "the main checkout stays as it was");
     assert_eq!(git(&fx.root, &["status", "--porcelain", "-uall"]), "");
+}
+
+// A bare repository has no main checkout to send the call to.
+// mutation: give `first_write` or `checkout_refusal` the `add` for a worktree with no main checkout.
+#[test]
+fn a_worktree_of_a_bare_repository_is_told_to_make_its_own_ledger() {
+    let fx = fresh_repository(true);
+    let bare = fx.state.path().join("bare.git");
+    let wt = fx.state.path().join("wt");
+    let (from, to) = (fx.root.to_str().unwrap(), bare.to_str().unwrap());
+    git(&fx.root, &["clone", "-q", "--bare", from, to]);
+    git(&bare, &["worktree", "add", "-q", wt.to_str().unwrap()]);
+    let make = "make it with: codescout box new runtime --title Runtime";
+    let view = text(&boxed_at(&fx, &wt, None, &[]).stdout);
+    assert!(view.contains(&format!("runtime: none; {make}\n")), "{view}");
+    let out = boxed_at(&fx, &wt, None, &FIRST_ADD);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{shown}");
+    assert!(shown.contains(make), "{shown}");
+    let out = boxed_at(&fx, &wt, None, &["new", "runtime", "--title", "Runtime"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stdout));
+    let out = boxed_at(&fx, &wt, None, &FIRST_ADD);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stdout));
 }
 
 // mutation: drop the main-checkout check of the linked-worktree branch of `ensure_waiting`; the

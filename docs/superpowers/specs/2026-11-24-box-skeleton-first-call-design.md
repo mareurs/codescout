@@ -2,7 +2,9 @@
 anchors:
 - src/cli/boxes/skeleton.rs#is_bare_view sha256:9bc1f194c8c8dbd44f3622fac66ad6610143ba5e13274c048dcea2c0bb706742
 - src/cli/boxes/skeleton.rs#make_index sha256:a97244a1cddf8e678ebc752d94d0eb21fa1b8f99e0214c9c85d54be82ad2ed53
-- src/cli/boxes/skeleton.rs#ensure_with sha256:ebe9bf0517e95f7f285bef64143eb5ca351fa6bedde2967c3910c8960e010fd5
+- src/cli/boxes/skeleton.rs#ensure_with sha256:5954681486b78b602d0d3485c12729b2fdaadb41fe571561b2caa511dcd64db3
+- src/cli/boxes/skeleton.rs#before_first_add sha256:b2d1e82b855bd37103d192ad8e258b2c5324402884e9adc805f040c12232f20a
+- src/cli/boxes/skeleton.rs#after_a_write sha256:f0efa243421077c3ff9bcab98680b82f07c0b5d8fdfafc52f46b38c51414bf4b
 ---
 
 # The box skeleton is made by the first box write
@@ -27,11 +29,11 @@ Decided by the operator on 2026-12-30 (Option B). Reason: `docs/boxes/quality/fr
 2. A checkout that has not opted in to the derived index is refused, with the line to commit.
 3. The entry is read and rendered against the schema that the ledger will have (`first_add_refusal`). The root ledger has no default kind, so an `add` with no `--kind` is refused here.
 
-What only a live ledger can judge (`--rel`, `distinct_from`) is refused after the make. That call exits 1 ("failed after write"), and its answer holds the refusal and the `skeleton:` lines with their commit commands.
+The check is never stricter than the ledger. What needs the files of the repository or of the box is refused after the make: a `--rel` target, a key that another document holds, a file contract or a missing entry template of a repository template. That call exits 1 ("failed after write"), and its answer holds the refusal and the `skeleton:` lines with their commit commands.
 
 The ledger is made before the index, and the index only beside a ledger that is there. A make that fails gives `NOT DONE — the root ledger was not made: <reason>` and leaves no index. When it wrote the box readme first, the exit code is 1 and the lines name that file.
 
-**A linked worktree.** `box new` works there, for a box of the branch. It makes no skeleton. One line names `codescout box --project <main> new runtime --title Runtime` when neither checkout has the ledger; there is no line for a missing index, which the next write in the main checkout makes. The root view there names only commands that work there.
+**A linked worktree.** `box new` works there, for a box of the branch. It makes no skeleton. One line names `codescout box --project <main> new runtime --title Runtime` when neither checkout has the ledger; there is no line for a missing index, which the next write in the main checkout makes. The root view there names only commands that work there. A worktree of a bare repository has no main checkout, so it is told to make its own ledger with `codescout box new runtime --title Runtime`.
 
 **`.gitignore`.** The step adds one line, `.hidden/`, when git does not ignore that folder: `make_box` adds it with every first collection, and the lines say so. It never adds a line that un-ignores a made path; it prints that line, or `git add -f`.
 

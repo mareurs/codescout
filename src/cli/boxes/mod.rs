@@ -1697,7 +1697,7 @@ pub async fn run(args: BoxArgs) -> Result<()> {
             let out = not_shown(
                 true,
                 &format!(
-                    "no boxes in this repository; the first write makes the root ledger: {}",
+                    "no boxes in this repository; {}",
                     skeleton::first_write(root)
                 ),
             );

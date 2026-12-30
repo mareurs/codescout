@@ -1141,7 +1141,8 @@ fn parse(
 /// Why an `add` of `args` and `stdin` would be refused by a root ledger with the schema `schema`, asked
 /// before the ledger exists ([`super::skeleton::before_first_add`]): the input is read as [`add`] reads
 /// it, and the entry is rendered as the lifecycle writer renders it, with no file written. It is never
-/// stricter than the add. What only a live box can judge (`--rel`, `distinct_from`) is left to the add.
+/// stricter than the add. What needs the files of the repository or of the box (a `--rel` target, a key
+/// that is taken, a file contract or an entry template of the readme) is left to the add.
 pub(super) fn first_add_refusal(
     root: &Path,
     args: &[String],
@@ -1171,58 +1172,59 @@ pub(super) fn first_add_refusal(
             "`{kind}` is no entry kind of the root ledger; it takes: {kinds}"
         )));
     }
-    let mut fields: BTreeMap<String, Value> = entry
-        .fields
-        .and_then(|v| v.as_object().cloned())
-        .unwrap_or_default()
-        .into_iter()
-        .collect();
-    // Keys of the entry itself, which the door takes out of `fields` before it renders.
+    let mut fields = match entry.fields.take() {
+        Some(Value::Object(m)) => m,
+        _ => Map::new(),
+    };
+    // As the add does it: a proposal with no date and no event waits for its ruling.
+    if entry.status.as_deref() == Some("proposed")
+        && schema.statuses.get("proposed")
+            == Some(&crate::librarian::lifecycle::schema::StatusClass::Deferred)
+        && !(fields.contains_key("revisit_by") || fields.contains_key("revisit_when"))
+    {
+        fields.insert("revisit_when".to_string(), json!("ruling on proposal"));
+    }
+    // The door's own check of the call: the shape of a date and of the keys of the entry itself, which
+    // the door takes out of `fields` before it renders.
+    let call = json!({
+        "action": "create", "collection": super::new::ROOT_LEDGER, "kind": kind, "title": entry.title,
+        "extra": fields,
+    });
+    if let Err(e) = crate::librarian::tools::artifact::preflight(&call) {
+        return Some(refusal_of(e));
+    }
     let mut own = |name: &str| {
         fields
             .remove(name)
             .and_then(|v| v.as_str().map(str::to_string))
     };
     let (valid, revisit_when, stem) = (own("valid"), own("revisit_when"), own("fixed_stem"));
-    let revisit_by = match fields.remove("revisit_by") {
-        None | Some(Value::Null) => None,
-        Some(v) => match v.as_str().and_then(|d| d.parse().ok()) {
-            Some(date) => Some(date),
-            None => {
-                return Some(Refusal::new(
-                    "revisit_by is not a YYYY-MM-DD date; pass a date such as 2026-12-01",
-                ))
-            }
-        },
-    };
-    // As the add does it: a proposal with no date waits for its ruling.
-    let proposal = entry.status.as_deref() == Some("proposed")
-        && schema.statuses.get("proposed")
-            == Some(&crate::librarian::lifecycle::schema::StatusClass::Deferred);
-    let revisit_when = revisit_when
-        .or_else(|| (proposal && revisit_by.is_none()).then(|| "ruling on proposal".to_string()));
+    let revisit_by = own("revisit_by").and_then(|d| d.parse().ok());
     let input = NewEntry {
         entry_kind: kind,
         title: &entry.title,
-        status: entry
-            .status
-            .as_deref()
-            .map(|raw| schema.status_named(raw).map_or(raw, |(target, _)| target)),
+        status: entry.status.as_deref(),
         tags: entry.tags,
         valid: valid.as_deref(),
         revisit_by,
         revisit_when: revisit_when.as_deref(),
-        fields,
+        fields: fields.into_iter().collect(),
         body: Some(&entry.body),
     };
     let today = chrono::Utc::now().date_naive();
-    let dir = super::new::ROOT_LEDGER;
+    let dir = &format!("docs/boxes/{}", super::new::ROOT_LEDGER);
     if let Err(problems) = new_entry_with_stem(schema, dir, None, &input, today, "-", stem) {
         let problems: Vec<String> = problems.iter().map(ToString::to_string).collect();
         return Some(Refusal::new(format!(
             "the entry cannot be created: {}",
             problems.join("; ")
         )));
+    }
+    if !entry.hidden {
+        let any = super::files::ANY_KEY;
+        if let Err(r) = super::files::refuse_ignored_attach(root, dir, any, &entry.attach) {
+            return Some(r);
+        }
     }
     if entry.anchors.is_empty() {
         return None;

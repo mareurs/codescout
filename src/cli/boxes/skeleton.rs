@@ -144,14 +144,20 @@ fn add_command(root: &Path) -> String {
     format!("codescout box{project} add --kind note --title \"<title>\" --text body -")
 }
 
-/// The writes that make the root ledger, as the views name them: in a linked worktree a `box new`
-/// makes no ledger, so only the `add` for the main checkout is one.
+/// The command that makes the root ledger in the checkout it runs in, a linked worktree too.
+const MAKE_THE_LEDGER: &str = "codescout box new runtime --title Runtime";
+
+/// What a view says after "no root ledger": the write that ends it. A linked worktree is sent to its
+/// main checkout, or makes its own ledger when the repository is bare and has none.
 pub(super) fn first_write(root: &Path) -> String {
     let add = add_command(root);
-    if is_linked_worktree(root) {
-        return add;
+    if !is_linked_worktree(root) {
+        return format!("the first write makes the root ledger: {add}, or codescout box new <template> <box>/<collection> --title \"<title>\"");
     }
-    format!("{add}, or codescout box new <template> <box>/<collection> --title \"<title>\"")
+    match worktree_main_root(root) {
+        Some(_) => format!("add in the main checkout: {add}"),
+        None => format!("make it with: {MAKE_THE_LEDGER}"),
+    }
 }
 
 /// The refusal of a first `add` in a checkout where the step may not write, before anything is read
@@ -164,8 +170,9 @@ fn checkout_refusal(root: &Path) -> Option<String> {
                 "this linked worktree has no root ledger, and an add makes none here; add in the main checkout: {}",
                 add_command(root)
             ),
-            None => "this linked worktree has no root ledger, and an add makes none here; run it in the main checkout"
-                .to_string(),
+            None => format!(
+                "this linked worktree has no root ledger, and an add makes none here; make it with: {MAKE_THE_LEDGER}"
+            ),
         });
     }
     match crate::librarian::derived::guard::opted_in(root) {
@@ -329,7 +336,7 @@ where
                     quoted_root(&main)
                 ),
                 None => format!(
-                    "skeleton: this is a linked worktree, where the skeleton step makes nothing; in the main checkout, codescout box new {ROOT_LEDGER_NAME} --title Runtime makes the missing parts"
+                    "skeleton: this is a linked worktree, where the skeleton step makes nothing; make the root ledger with: {MAKE_THE_LEDGER}"
                 ),
             });
         }
@@ -439,6 +446,7 @@ where
 mod tests {
     use super::super::commit::tests::{repo_with_readme, T};
     use super::*;
+    use crate::librarian::lifecycle::schema::StatusClass;
 
     fn args(key: Option<&str>, verb: Option<&str>, help: bool) -> BoxArgs {
         BoxArgs {
@@ -967,6 +975,8 @@ mod tests {
                 "needs a revisit_by date",
             ),
             (&["-"], "{\"title\":", "stdin"),
+            (&["-"], "{\"title\":\"T\",\"kind\":\"note\",\"fields\":{\"valid\":3}}", "extra.valid is not a string"),
+            (&["-"], "{\"title\":\"T\",\"kind\":\"note\",\"status\":\"blocked\",\"revisit_by\":\"2099-1-1\"}", "not a YYYY-MM-DD date"),
             (
                 &["--title", "T", "--kind", "note", "--status", "proposed"],
                 "",
@@ -1058,6 +1068,23 @@ mod tests {
                 &mut std::io::empty(),
             );
             assert_eq!(refused, None, "{json}");
+        }
+        // A ledger of a repository template that defers a proposal: the add gives it its event.
+        let mut schema = schema;
+        schema
+            .statuses
+            .insert("proposed".to_string(), StatusClass::Deferred);
+        for (fields, taken) in [("{}", true), (r#"{"revisit_by":null}"#, false)] {
+            let words = [format!(
+                r#"{{"title":"T","kind":"note","body":"b","status":"proposed","fields":{fields}}}"#
+            )];
+            let refused = super::super::write::first_add_refusal(
+                d.path(),
+                &words,
+                &schema,
+                &mut std::io::empty(),
+            );
+            assert_eq!(refused.is_none(), taken, "{fields}: {refused:?}");
         }
     }
 
