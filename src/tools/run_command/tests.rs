@@ -15000,6 +15000,11 @@ async fn a_subagents_background_start_names_a_foreground_wait_that_works() {
         hint.contains("Next time") && hint.contains("without run_in_background"),
         "the hint must say how to run the next long command: {hint}"
     );
+    // Claude Code names its subagent this way, and aborts a call at 1800 s.
+    assert!(
+        hint.contains("timeout_secs=1700)") && hint.contains("at most 1700 s"),
+        "{hint}"
+    );
     for main_agent_text in [
         "a wake message arrives",
         "120 minutes",
@@ -15081,11 +15086,12 @@ async fn a_native_subagents_wait_stays_within_its_clients_cut() {
 /// With no process id to wait on, the hint offers a timed snapshot and does not call it a wait.
 #[test]
 fn a_subagent_start_hint_without_a_pid_promises_only_a_snapshot() {
-    let hint = super::inner::subagent_start_hint("@bg_12345678", None, None);
+    let hint = super::inner::subagent_start_hint("@bg_12345678", None, 1700);
     assert!(
         hint.contains("No command here can wait for its end")
             && hint.contains("run_command(\"sleep 45; tail -50 @bg_12345678\")")
             && hint.contains("the output so far")
+            && hint.contains("at most 1700 s")
             && hint.contains("do not start it again"),
         "{hint}"
     );
