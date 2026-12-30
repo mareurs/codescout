@@ -106,8 +106,8 @@ pub(crate) mod blocking {
         (!stop.is_cancelled()).then_some(entry)
     }
 
-    /// Holds a walk at its first entry, so a test can drop the call while the walk runs. No test
-    /// that uses it waits on a clock.
+    /// Holds a walk at its first entry, so a test can drop the call while the walk runs. A test
+    /// that passes waits on no clock.
     #[cfg(test)]
     pub(crate) mod held_walk {
         use std::collections::BTreeMap;
@@ -154,10 +154,10 @@ pub(crate) mod blocking {
         /// Run `call` and drop it while its walk under `root` is held at the first entry. Release
         /// the walk and return how many entries it took: 1 when the drop stopped it.
         ///
-        /// The runtime has one async thread, so that the call can be dropped at all shows that the
-        /// held walk is not on it: there the call would end first, and this panics. It has one
-        /// blocking thread, which takes tasks in order, so the task after the walk runs when the
-        /// walk has ended and the count is final.
+        /// The runtime has one async thread. A walk on that thread keeps the drop away until `HANG`
+        /// has passed and the walk has ended: then the call ends first, and this panics, or the
+        /// count is that of the whole walk. The runtime has one blocking thread, which takes tasks
+        /// in order, so the task after the walk runs when the walk has ended and the count is final.
         pub(crate) fn entries_after_a_drop<T>(root: &Path, call: impl Future<Output = T>) -> usize {
             let entered = Arc::new(tokio::sync::Notify::new());
             let (release, released) = mpsc::channel();

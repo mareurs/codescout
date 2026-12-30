@@ -608,12 +608,11 @@ async fn search_files_restricted(
             crate::fs::resolve_read_path_for(&ctx.agent, ctx.workspace_override.as_deref(), rel)
                 .await?;
         if full.is_dir() {
-            let walk =
-                run_blocking_until_dropped(move |stop| walk_source_files(&full, stop)).await?;
             // Sorted, so a search cut by its budget covers the same files each time.
-            let mut files: Vec<PathBuf> = walk.files.into_iter().collect();
-            files.sort();
-            files
+            run_blocking_until_dropped(move |stop| {
+                files_needing_fallback(&walk_source_files(&full, stop).files)
+            })
+            .await?
         } else {
             vec![full]
         }
@@ -1164,6 +1163,7 @@ fn in_tests_fixtures(rel: &std::path::Path) -> bool {
     })
 }
 
+// Here and not at the top: `tests/result_caps.rs` pins a line number above this one.
 use crate::tools::blocking::{next_entry, run_blocking_until_dropped};
 
 /// The name predicate of a search, shared so a blocking phase can own it.
@@ -1181,8 +1181,7 @@ struct SourceWalk {
     errors: usize,
 }
 
-/// Walk `root` for source files. Once `stop` is cancelled it ends at the next entry that the walk
-/// yields; the walker passes over hidden and ignored entries without a look at `stop`.
+/// Walk `root` for source files, until its end or until `stop` is cancelled ([`next_entry`]).
 fn walk_source_files(root: &std::path::Path, stop: &CancellationToken) -> SourceWalk {
     let mut walk = SourceWalk::default();
     let mut walker = ignore::WalkBuilder::new(root)
@@ -1190,7 +1189,7 @@ fn walk_source_files(root: &std::path::Path, stop: &CancellationToken) -> Source
         .git_ignore(true)
         .build();
     while let Some(entry) = next_entry(&mut walker, stop) {
-        // Counted, never dropped. `.flatten()` here made a partial walk look
+        // Counted, not dropped. For the project search, `.flatten()` here made a partial walk look
         // identical to a complete one, and every LSP match is gated on
         // the accepted files, so a truncated walk zeroes the whole search.
         let entry = match entry {
@@ -2914,10 +2913,7 @@ mod blocking_phase_tests {
         for i in 0..FILES {
             let css = lib_root.join(format!("s{i}.css"));
             std::fs::write(&css, "alpha {}\n").unwrap();
-            let mut syms =
-                crate::ast::extract_symbols_from_text("fn alpha() {}", "x.rs".as_ref()).unwrap();
-            syms[0].file = css.clone();
-            mock = mock.with_symbols(css, syms);
+            mock = mock.with_symbols(css.clone(), alpha_in(&css));
         }
         let ctx = path_scoped_ctx(&root, MockLspProvider::with_client(mock)).await;
         register_library(&ctx, &lib_root).await;
@@ -2938,9 +2934,70 @@ mod blocking_phase_tests {
         let want: BTreeSet<(&str, &str)> = want.iter().map(|(f, b)| (f.as_str(), *b)).collect();
         assert_eq!(got, want);
         assert_eq!(found.len(), 2 * FILES, "no file is searched twice");
+    }
 
-        // The pool is full with more than twice the cap: the scan ends there.
-        assert_eq!(library_search(&ctx, &root, 1).await.len(), 3);
+    /// The scan ends once the pool holds more than twice the cap. The two kinds of file are counted
+    /// at two places, so each has a library of its own.
+    // mutation: drop either look at `pool_is_full`.
+    #[tokio::test]
+    async fn a_library_search_ends_when_the_pool_is_full() {
+        let (_dir, root) = project();
+        for ext in ["rs", "css"] {
+            let lib_dir = tempfile::tempdir().unwrap();
+            let lib_root = std::fs::canonicalize(lib_dir.path()).unwrap();
+            let mut mock = MockLspClient::new();
+            for i in 0..FILES {
+                let file = lib_root.join(format!("f{i}.{ext}"));
+                std::fs::write(&file, "fn alpha() {}\n").unwrap();
+                mock = mock.with_symbols(file.clone(), alpha_in(&file));
+            }
+            let ctx = path_scoped_ctx(&root, MockLspProvider::with_client(mock)).await;
+            register_library(&ctx, &lib_root).await;
+            assert_eq!(library_search(&ctx, &root, 1).await.len(), 3, "{ext}");
+        }
+    }
+
+    /// The files come out of a hash set, so without a sort the one file that a spent budget still
+    /// searches is a chance pick, a new one each time: 1 in 5 per round.
+    // mutation: collect the files of the walk without a sort in `search_files_restricted`.
+    #[tokio::test]
+    async fn a_directory_search_takes_its_files_in_sorted_order() {
+        let (_dir, root) = project();
+        let mut mock = MockLspClient::new();
+        for i in 0..FILES {
+            let file = root.join(format!("f{i}.rs"));
+            mock = mock.with_symbols(file.clone(), alpha_in(&file));
+        }
+        let ctx = path_scoped_ctx(&root, MockLspProvider::with_client(mock)).await;
+        for _ in 0..20 {
+            let mut matches = Vec::new();
+            let outcome = search_files_restricted(
+                root.to_str().unwrap(),
+                &ctx,
+                &root,
+                &|_: &SymbolInfo| true,
+                None,
+                false,
+                0,
+                None,
+                Duration::ZERO,
+                &mut matches,
+            )
+            .await
+            .unwrap();
+            assert!(outcome.cut.is_some());
+            assert_eq!(matches.len(), 1);
+            let file = matches[0]["file"].as_str().unwrap();
+            assert!(file.ends_with("f0.rs"), "{file}");
+        }
+    }
+
+    /// What a language server answers for a `file` that holds one function `alpha`.
+    fn alpha_in(file: &std::path::Path) -> Vec<SymbolInfo> {
+        let mut syms =
+            crate::ast::extract_symbols_from_text("fn alpha() {}", "x.rs".as_ref()).unwrap();
+        syms[0].file = file.to_path_buf();
+        syms
     }
 
     // mutation: turn a panic of `work` into an `Err`, which `found_elsewhere` would swallow.

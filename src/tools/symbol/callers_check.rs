@@ -148,8 +148,8 @@ async fn scan_for_outside_call(
 }
 
 /// The `Grep` input that lists files mentioning `symbol_name` among `*.<extension>`.
-/// `time_budget_ms` is Grep's own walk clock: its files-mode walk is synchronous, so
-/// only this can stop it (a tokio timeout cannot), and an overrun sets `walk_cut`.
+/// `time_budget_ms` bounds Grep's own walk clock, and an overrun sets `walk_cut`. The timeout
+/// of `within_budget` stops the walk too: Grep's walk ends when its call is dropped.
 fn grep_input(symbol_name: &str, extension: &str) -> Value {
     json!({
         "pattern": format!(r"\b{}\b", regex::escape(symbol_name)),
@@ -246,7 +246,7 @@ mod tests {
         assert_eq!(
             input["time_budget_ms"],
             json!(CALLERS_CHECK_BUDGET.as_millis() as u64),
-            "Grep's own walk clock must carry the budget, a tokio timeout cannot cut its sync walk"
+            "Grep's own walk clock must carry the budget"
         );
     }
 
