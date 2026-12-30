@@ -1,13 +1,16 @@
 ---
 kind: entry
-status: open
+status: fixed
 title: A declared workspace member whose id differs from its project.toml name gets two memory keys
+closed: 2026-12-30
 created: 2026-12-29
 entry_kind: bug
 log:
 - '2026-12-29 open created codescout:9bb52739-139c-415c-b94d-93334dcc2d2c'
+- '2026-12-30 open -> landed codescout:01f58610-aac5-477d-b2ef-36a7ca1a0366'
+- '2026-12-30 landed -> fixed codescout:01f58610-aac5-477d-b2ef-36a7ca1a0366'
 severity: med
-status_since: 2026-12-29
+status_since: 2026-12-30
 ---
 
 When `workspace.toml` declares a member with an `id` that differs from the member's `project.toml` `name`, two different memory keys are used for the same directory:
@@ -32,3 +35,22 @@ Consequences (pinned as `KNOWN GAP` tests in `src/tools/memory/tests.rs::declare
 5. File the decision in `knowledge/adr` alongside the code.
 
 **Limits:** user acts once per member; a member without `project.toml` needs the file created; two parents declaring one directory under two ids remain unsolved.
+
+## Fix provenance
+
+- **SHA:** `9cb990f63e12363a9e4dd0e6bdc92896134095a1` (`declared-member-one-name`)
+- **patch-id:** `4faf191a7ae75b0f753b462423358eb723dae064`
+- **SHA:** `daed1bb4997e036fd09216ee6c78a9c7ebcea376` (`declared-member-one-name`)
+- **patch-id:** `b64bf867391f0acb10ad383bedd99234cc91e72d`
+- **SHA:** `daea768af733615a851df5ed722f5124199d9c18` (`declared-member-one-name`)
+- **patch-id:** `abeb525190d97d1694ba2bde034c5dae1298a293`
+
+## Closed
+
+Fixed as decided, in [[2026-12-30-a-workspace-member-keeps-the-name-in-its-own-project-toml]]: both names stay valid, and codescout says so. `codescout index --verify` and `migrate-memories` answer with `two_names` (the line to set, its file, what stays behind). A memory delete by id looks where a server in the member's directory files the topic, its own sqlite-vec store included, and warns with the call that removes the point.
+
+Step 1 changed: no name is kept beside `member_id`; `TwoNames::of` reads it when asked.
+
+Verified: 763 lib tests (`tools::memory`, `tools::semantic`, `workspace`, `agent`) and the 4 tests of `tests/memory_name_owners.rs` with the real binary, in a clean environment; clippy on default, `--no-default-features` and `dashboard,server-stack`; an Opus review, approved. Not run: the full suite, `gate.sh`, a live Qdrant, `migrate-memories` without `--dry-run`.
+
+Limits: until the user makes the edit, a search through the workspace's server can still return the older text. A delete by a server in the member's directory does not look under the id. A member inside a linked worktree gets no note.
