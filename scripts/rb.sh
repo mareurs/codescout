@@ -202,6 +202,8 @@ build_and_exit() {
     # sccache server that cargo starts would keep it.
     . "$_rb_here/slot-pool.sh" || exit 2
     gate_turn_take rb.sh || exit 2
+    export CODESCOUT_RUSTC_THREADS=0 # a release is built by the compiler as it ships, also inside a with-slot.sh lease
+    [ -z "${CARGO_TARGET_DIR:-}" ] || rustc_units_settle rb.sh "$CARGO_TARGET_DIR"
     # shellcheck disable=SC2086  # deliberate word-splitting: the override is a command line
     ( [ -z "${GATE_TURN_FD:-}" ] || exec {GATE_TURN_FD}>&-; exec $CODESCOUT_RB_BUILD_CMD "$@" )
     local rc=$?

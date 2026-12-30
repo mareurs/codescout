@@ -3648,6 +3648,17 @@ else
     no "the AS1 holder of the first permit took it" "it never did"
 fi
 rm -f "$WORK/hold-as1a" "$WORK/hold-as1b"
+# The count decides, not the number of the permit: the extra one is held and a plain one is free.
+POOL="$WORK/pool-as1x"; mkdir -p "$POOL"
+if hold_lock as1x "$POOL/turn-1.lock" && hold_lock as1y "$POOL/turn-2.lock"; then
+    ai_run as1x "$MID" $NOWAIT; eq "AS1 the extra build still runs: a free plain permit needs the memory too" "$?" "2"
+    ai_run as1y "$ROOMY" $NOWAIT; eq "AS1 and is taken with 40 GiB free" "$?" "0"
+    rm -f "$WORK/hold-as1y"; for _ in $(seq 1 50); do flock -n "$POOL/turn-2.lock" true && break; sleep 0.1; done
+    ai_run as1z "$MID" $NOWAIT; eq "AS1 once the extra build ended it is a second build" "$?" "0"
+else
+    no "the AS1 holders of permits 1 and 2 took them" "one never did"
+fi
+rm -f "$WORK/hold-as1x" "$WORK/hold-as1y"
 ai_run as1i CODESCOUT_GATE_BUILDS=two; eq "AS1 a bad count exits 2" "$?" "2"
 eq "AS1 and the message names the setting" "$(grep -c 'CODESCOUT_GATE_BUILDS must be' "$WORK/out-as1i")" "1"
 # AS2: which tree a run takes.
@@ -3659,12 +3670,28 @@ eq "AS2 another checkout takes the next tree" "$(as_cwd "$WORK/as-b" as2b "$MID"
 eq "AS2 the first checkout comes back to its own" "$(an_run as2c "$MID" -- cargo test --test x)" "$AN_INC"
 eq "AS2 and so does the second" "$(as_cwd "$WORK/as-b" as2d "$MID" -- cargo test --lib)" "slot-2 <unset> line-tables-only"
 eq "AS2 the free tree 2 is not reclaimed as a leftover" "$([ -d "$POOL/slot-2" ] && echo kept)" "kept"
+touch -d '-1 hour' "$POOL/slot-1/.codescout-lessee"; cp "$POOL/slot-1/.codescout-lessee" "$WORK/as-own"
+mkdir -p "$POOL/slot-3"; cat "$WORK/as-own" > "$POOL/slot-3/.codescout-lessee"
+eq "AS2 a checkout with two trees takes the newer one" "$(an_run as2h "$MID" -- cargo test --lib)" "slot-3 <unset> line-tables-only"
+eq "AS2 and stays on it" "$(an_run as2i "$MID" -- cargo test --lib)" "slot-3 <unset> line-tables-only"
+rm -rf "$POOL/slot-3"
 run_gate as2e sid-as2e "$MID"; eq "AS2 gate.sh takes tree 0" "$(first_seen as2e)" "$POOL/slot-0"
 eq "AS2 with every tree used, a new checkout takes the one leased longest ago" "$(
     for n in 3 4 5 6 7; do mkdir -p "$POOL/slot-$n"; echo /elsewhere > "$POOL/slot-$n/.codescout-lessee"; done
-    touch -d '-1 hour' "$POOL/slot-5/.codescout-lessee"
+    touch -d '-2 hours' "$POOL/slot-5/.codescout-lessee"
     as_cwd "$WORK/as-c" as2f "$MID" -- cargo test --lib)" "slot-5 <unset> line-tables-only"
 eq "AS2 INCR_SLOT=off: plain slots from 0" "$(an_run as2g "$MID" CODESCOUT_GATE_INCR_SLOT=off -- cargo test --lib)" "$AN_PLAIN"
+# Two checkouts wait for the turn together: each reads the trees when its turn comes.
+POOL="$WORK/pool-as3"; mkdir -p "$POOL"
+as_wait() { ( as_cwd "$1" "$2" "$MID" CODESCOUT_GATE_BUILDS=1 CODESCOUT_GATE_POOL_WAIT_S=60 CODESCOUT_GATE_POOL_POLL_S=1 -- cargo test --lib > "$WORK/tree-$2"; : > "$WORK/done-$2" ) & PIDS+=("$!"); }
+if hold_lock as3 "$POOL/turn.lock"; then
+    as_wait "$WORK/as-b" as3b; as_wait "$WORK/as-c" as3c
+    ao_wait_tickets 2 || no "AS3 both runs enqueued" "a ticket never appeared"
+    rm -f "$WORK/hold-as3"; wait_for "$WORK/done-as3b"; wait_for "$WORK/done-as3c"
+    eq "AS3 runs that waited together take different trees" "$(cut -d' ' -f1 "$WORK/tree-as3b" "$WORK/tree-as3c" | sort | tr '\n' ' ')" "slot-1 slot-2 "
+else
+    no "the AS3 holder took the turn" "it never did"
+fi
 
 echo "AT. a leased build runs rustc through scripts/slot-bin/rustc-wrapper"
 WRAP="$POOLDIR/slot-bin/rustc-wrapper"; mkdir -p "$WORK/bin-at"
@@ -3688,6 +3715,8 @@ eq "AT2 one that names it gets ours" "$(at_run at2b "$MID" -- cargo test)" "$WRA
 eq "AT2 a RUSTC_WRAPPER of the caller wins" "$(at_run at2c "$MID" RUSTC_WRAPPER=mine -- cargo test)" "mine 8"
 eq "AT2 CODESCOUT_RUSTC_THREADS of the caller wins" "$(at_run at2d "$MID" CODESCOUT_RUSTC_THREADS=0 -- cargo test)" "$WRAP 0"
 eq "AT2 a machine of unknown or small memory keeps the threads off" "$(at_run at2e -- cargo test)" "$WRAP 0"
+printf 'MemTotal: %s kB\nMemAvailable: %s kB\n' "$((125 * 1048576))" "$((60 * 1048576))" > "$WORK/meminfo-at125"
+eq "AT2 and so does one of 96 GiB and more" "$(at_run at2h CODESCOUT_GATE_RAM_MEMINFO="$WORK/meminfo-at125" -- cargo test)" "$WRAP 0"
 eq "AT2 a preset CARGO_TARGET_DIR gets the wrapper too" "$(at_run at2f "$MID" CARGO_TARGET_DIR="$WORK/at-t" -- cargo test)" "$WRAP 8"
 eq "AT2 a bad number runs nothing" "$(at_run at2g CODESCOUT_RUSTC_THREADS=x -- cargo test)" "none"
 rm -rf "$WORK/repo/.cargo"
@@ -3697,6 +3726,18 @@ run_gate at3 sid-at3
 eq "AT3 gate.sh drops the workspace units built with it" "$(grep -c 'evicted .* workspace crates' "$WORK/out-at3")" "1"
 eq "AT3 and the mark" "$(state "$POOL/slot-0/.codescout-rustc-threads")" "gone"
 eq "AT3 and keeps the dependencies" "$(state "$POOL/slot-0/debug/deps/serde-cccc111122223333.d")" "kept"
+# The mark is written by a real lease, by a preset tree and again after a clean; gate.sh drops the units in each.
+at_mark() { state "$1/.codescout-rustc-threads"; }
+POOL="$WORK/pool-at4"; at_run at4a "$MID" -- cargo test > /dev/null
+eq "AT4 a with-slot.sh lease marks its tree" "$(at_mark "$POOL/slot-1")" "kept"
+at_run at4b "$MID" CODESCOUT_RUSTC_THREADS=0 -- cargo test > /dev/null
+eq "AT4 a run without the threads takes the mark off" "$(at_mark "$POOL/slot-1")" "gone"
+T4="$WORK/at4-t"; fixture_p "$T4"; at_run at4c "$MID" CARGO_TARGET_DIR="$T4" -- cargo test > /dev/null
+eq "AT4 a preset tree is marked too" "$(at_mark "$T4")" "kept"
+run_gate at4d sid-at4d "$MID" CARGO_TARGET_DIR="$T4" CODESCOUT_RUSTC_THREADS=8
+eq "AT4 gate.sh in a preset tree drops the units, also with the threads exported" "$(grep -c 'evicted .* workspace crates' "$WORK/out-at4d")$(at_mark "$T4")" "1gone"
+eq "AT4 and records no lessee in a tree that had none" "$(state "$T4/.codescout-lessee")" "gone"
+eq "AT4 a cargo run in a lease marks the tree again" "$( export CODESCOUT_RUSTC_THREADS=8 SLOT_DIR="$POOL/slot-1"; cd "$WORK/repo" && . "$POOLDIR/slot-pool.sh" && slot_cargo_enter t build 2>/dev/null; at_mark "$SLOT_DIR" )" "kept"
 
 echo
 echo "  $PASS passed, $FAIL failed"

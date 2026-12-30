@@ -777,7 +777,7 @@ ram_slot_is_incr() {
 }
 
 # slots_by_checkout <pool> <n>... — print the slots <n> in the order a `--lib` or by-checkout lease tries them: those last
-# leased by this checkout, then the ones leased longest ago (no stamp counts as the oldest). It only orders: slot_lease
+# leased by this checkout, the newest first (its state is one edit old), then the ones leased longest ago (no stamp counts as the oldest). It only orders: slot_lease
 # takes the locks.
 slots_by_checkout() {
     local pool="$1" n checkout owner other m; shift
@@ -787,6 +787,7 @@ slots_by_checkout() {
         { IFS= read -r owner < "$pool/slot-$n/.codescout-lessee"; } 2>/dev/null
         [ -z "$checkout" ] || [ "$owner" != "$checkout" ] || other=0
         m="$(stat -c %Y -- "$pool/slot-$n/.codescout-lessee" 2>/dev/null)" || m=0
+        [ "$other" -eq 1 ] || m="-${m:-0}"
         echo "$other ${m:-0} $n"
     done | sort -k1,1n -k2,2n -k3,3n | cut -d' ' -f3 | tr '\n' ' '
 }
@@ -1235,6 +1236,16 @@ _gate_turn_holders() {
     printf '%s' "$out"
 }
 
+# _gate_turn_extra_held <pool> — true while a run holds an extra permit.
+_gate_turn_extra_held() {
+    local n file
+    for ((n = GATE_BUILDS; n < GATE_BUILDS + GATE_BUILDS_EXTRA; n++)); do
+        file="$(_gate_turn_file "$1" "$n")"
+        [ ! -e "$file" ] || flock -n "$file" true || return 0
+    done
+    return 1
+}
+
 # _gate_turn_grab <who> <pool> — take a free permit: GATE_TURN_FD holds its lock and GATE_TURN_FILE names it. Returns 1,
 # holding nothing, when all are held (or the extra one lacks its memory), 2 when flock fails.
 _gate_turn_grab() {
@@ -1248,7 +1259,13 @@ _gate_turn_grab() {
         # Opened for append: a plain > would empty the holder's line.
         exec {GATE_TURN_FD}>>"$GATE_TURN_FILE" || { unset GATE_TURN_FD; return 2; }
         rc=0; flock -n "$GATE_TURN_FD" || rc=$?
-        [ "$rc" -ne 0 ] || return 0
+        if [ "$rc" -eq 0 ]; then
+            [ "$n" -lt "$GATE_BUILDS" ] && _gate_turn_extra_held "$pool" || return 0
+            # The run with the extra permit still builds, so this one would be one more than GATE_BUILDS.
+            avail="$(ram_mem_available_mb)"
+            [[ "$avail" =~ ^[0-9]+$ ]] && [ "$avail" -ge "$EXTRA_BUILD_MB" ] && return 0
+            rc=1
+        fi
         exec {GATE_TURN_FD}>&-; unset GATE_TURN_FD
         [ "$rc" -eq 1 ] || { echo "$who: flock failed with exit $rc; nothing was run" >&2; return 2; }
     done
@@ -1500,7 +1517,7 @@ ram_lease_wait() {
 
 lease_gate_target() {
     local who="$1" slot="${2:-}" n disk_pool rc cargo_env=0 max waited refused first_refused
-    local incr="$SLOT_INCR_N" first="" trees=2
+    local incr="$SLOT_INCR_N" first="" trees=2 by_checkout="${SLOT_PREFER_INCR:-0}"
     case "${CODESCOUT_GATE_INCR_SLOT:-on}" in on) ;; off) incr="" ;; *)
         echo "$who: CODESCOUT_GATE_INCR_SLOT must be on or off, got '$CODESCOUT_GATE_INCR_SLOT'; nothing was run" >&2
         return 2 ;;
@@ -1510,12 +1527,10 @@ lease_gate_target() {
     if machine_is_mid; then
         trees="$MID_POOL_TREES"
         [ -z "$incr" ] || incr="$(seq -s ' ' 1 $((trees - 1)))"
-        [ "${SLOT_BY_CHECKOUT:-0}" != 1 ] || SLOT_PREFER_INCR=1
+        [ "${SLOT_BY_CHECKOUT:-0}" != 1 ] || by_checkout=1 # the disk pool only: the RAM tier has few incremental slots
     fi
     GATE_POOL="${CODESCOUT_GATE_POOL:-$HOME/.cache/codescout-gate}"
     disk_pool="$GATE_POOL"
-    # shellcheck disable=SC2086 # $incr is a list of numbers
-    [ "${SLOT_PREFER_INCR:-0}" != 1 ] || first="$(slots_by_checkout "$disk_pool" $incr)"
     GATE_TIER=disk
     RAM_SKIP=""
     # The turn comes first: memory is measured when this run may start, not while another build still fills it.
@@ -1577,6 +1592,9 @@ lease_gate_target() {
         waited=0
         while :; do
             refused=""
+            # Read here, after the wait for the turn: runs that wait together would else all name the same oldest tree.
+            # shellcheck disable=SC2086 # $incr is a list of numbers
+            [ "$by_checkout" != 1 ] || first="$(slots_by_checkout "$disk_pool" $incr)"
             rc=0; slot_lease "$GATE_POOL" slot- "$who" "$slot" "$max" "$first" || rc=$?
             if [ "$rc" -eq 1 ]; then
                 refused="all $max disk slots are held (CODESCOUT_GATE_POOL_MAX)"
@@ -1648,13 +1666,12 @@ lease_gate_target() {
 # `codescout` (scripts/slot-bin/rustc-wrapper; 0 = off), unless the caller set it. with-slot.sh calls it; gate.sh and
 # rb.sh do not, so the release evidence comes from the compiler as it ships. 2026-12-30, 24 threads, peers building:
 # the `--lib` test binary took 95 and 99 s with 8 threads against 161 and 181 s, and an incremental rebuild 45 and 46 s
-# against 57 and 60 s. It takes about 3 GB more memory, so a machine under SMALL_MACHINE_MB keeps it off.
+# against 57 and 60 s. It takes about 3 GB more memory, so a small machine keeps it off. So does a large one: there
+# gate.sh shares its slots with with-slot.sh and would rebuild the workspace units after each of its runs.
 rustc_threads_default() {
-    local ram
     if [ -z "${CODESCOUT_RUSTC_THREADS:-}" ]; then
-        ram="$(machine_ram_mb)"
-        [[ "$ram" =~ ^[0-9]+$ ]] && [ "$ram" -ge "$SMALL_MACHINE_MB" ] && ram=8 || ram=0
-        export CODESCOUT_RUSTC_THREADS="$ram"
+        if machine_is_mid; then CODESCOUT_RUSTC_THREADS=8; else CODESCOUT_RUSTC_THREADS=0; fi
+        export CODESCOUT_RUSTC_THREADS
     fi
     [[ "$CODESCOUT_RUSTC_THREADS" =~ ^[0-9]{1,2}$ ]] || {
         echo "$1: CODESCOUT_RUSTC_THREADS must be a whole number of threads (0 = off), got '$CODESCOUT_RUSTC_THREADS'; nothing was run" >&2
@@ -1748,6 +1765,28 @@ slot_drop_failed_rustc() {
     echo "$who: removed $info: it held a failed rustc call, which cargo would replay in every run" >&2
 }
 
+# rustc_threads_mark <tree> — say in the tree that a run with the parallel frontend builds in it.
+rustc_threads_mark() {
+    [ "${CODESCOUT_RUSTC_THREADS:-0}" = 0 ] || { mkdir -p "$1" 2>/dev/null && : > "$1/.codescout-rustc-threads"; }
+}
+
+# rustc_units_settle <who> <tree> — cargo does not see the parallel frontend (the wrapper adds it), so a unit built with it
+# looks fresh to a run without it. A run with it marks the tree; one without it (gate.sh, rb.sh) drops the workspace
+# units of a marked tree. Every path that builds in a slot or in a preset CARGO_TARGET_DIR calls it.
+rustc_units_settle() {
+    local stamp="$2/.codescout-lessee" owner="" here
+    if [ "${CODESCOUT_RUSTC_THREADS:-0}" != 0 ]; then rustc_threads_mark "$2"; return 0; fi
+    [ -e "$2/.codescout-rustc-threads" ] || return 0
+    here="$(checkout_of .)"; [ -n "$here" ] || return 0
+    { IFS= read -r owner < "$stamp"; } 2>/dev/null
+    echo "$1: $2 holds units of the parallel rustc frontend; this run builds the workspace crates without it" >&2
+    rm -f -- "$stamp"
+    slot_evict_foreign_members "$1" "$2" "$here" "${CARGO_HOME:-$HOME/.cargo}"
+    # The tree keeps its lessee: a nested run sees another path (scripts/in-canon-ns.sh), and a preset tree has none.
+    if [ -n "$owner" ]; then printf '%s\n' "$owner" > "$stamp"; else rm -f -- "$stamp"; fi
+    rm -f -- "$2/.codescout-rustc-threads"
+}
+
 # checkout_of <dir> — print the git toplevel that <dir> lies in, or nothing outside git. An exported GIT_DIR or
 # GIT_WORK_TREE (a git hook, a script) would name one tree for every directory, and cargo does not read them.
 checkout_of() { env -u GIT_DIR -u GIT_WORK_TREE git -C "$1" rev-parse --show-toplevel 2>/dev/null; }
@@ -1755,13 +1794,8 @@ checkout_of() { env -u GIT_DIR -u GIT_WORK_TREE git -C "$1" rev-parse --show-top
 # lease_evict_lessee <who> — call it holding a lease. The lessee is whichever checkout the command
 # will build, which is the cwd's, not the one this script lives in. Outside a git tree there is
 # none, and nothing is evicted.
-#
-# Cargo does not see the parallel frontend (the wrapper adds it), so a unit built with it looks fresh to a run without it.
-# A run without it (gate.sh) therefore drops the workspace units of such a slot, as for a change of lessee.
 lease_evict_lessee() {
-    local mark="$SLOT_DIR/.codescout-rustc-threads"
-    if [ "${CODESCOUT_RUSTC_THREADS:-0}" != 0 ]; then mkdir -p "$SLOT_DIR" 2>/dev/null && : > "$mark"
-    elif [ -e "$mark" ]; then rm -f -- "$mark" "$SLOT_DIR/.codescout-lessee"; fi
+    rustc_units_settle "$1" "$SLOT_DIR"
     slot_evict_foreign_build_scripts "$1" "$SLOT_DIR" "$(checkout_of .)" "${CARGO_HOME:-$HOME/.cargo}"
     slot_evict_foreign_members "$1" "$SLOT_DIR" "$(checkout_of .)" "${CARGO_HOME:-$HOME/.cargo}"
     slot_drop_pins "$1" "$SLOT_DIR"
@@ -1849,6 +1883,7 @@ slot_cargo_enter() {
         # A clean during that run took the stamp. The units are this checkout's, so nothing is evicted.
         mkdir -p "$SLOT_DIR" && printf '%s\n' "$here" > "$SLOT_DIR/.codescout-lessee"
     fi
+    rustc_threads_mark "$SLOT_DIR" # a `cargo clean`, or a gate.sh of this lease, may have taken the mark
     printf '%s\n%s\n%s\n' "$(proc_started "$$")" "$here" "$ns" > "$runs/$$" || {
         echo "$who: cannot record this cargo run in $runs; it was not started" >&2
         return 2

@@ -477,6 +477,15 @@ eq  "a free turn: the build ran"                "$EC" 0
 has "a free turn: held during the build"        "$(cat "$BUILDMARK")" "HELD:1"
 hasnt "a free turn: the build does not inherit the lock" "$(cat "$BUILDMARK")" "INHERITED"
 
+# A release is built by the compiler as it ships, also with the parallel frontend of a with-slot.sh lease exported.
+cat > "$WORK/threadbuild" <<EOF
+#!/usr/bin/env bash
+echo "THREADS:\${CODESCOUT_RUSTC_THREADS-unset}" >> "$BUILDMARK"
+EOF
+chmod +x "$WORK/threadbuild"
+run "$WORK/clone" "${TURN[@]}" CODESCOUT_RUSTC_THREADS=8 CODESCOUT_RB_BUILD_CMD="$WORK/threadbuild"
+has "the parallel frontend of the caller is off in the build" "$(cat "$BUILDMARK")" "THREADS:0"
+
 # The turn is for the build alone: the release step and the fleet report run with it free. Each of
 # them looks at the lock, and `flock -n` exits 0 when nothing holds it.
 mkdir -p "$WORK/clone/target/release" "$HOME/.cargo/bin"

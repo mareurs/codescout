@@ -131,7 +131,7 @@ fi
 
 . "$(dirname "${BASH_SOURCE[0]}")/slot-pool.sh" || exit 2
 rustc_threads_default with-slot.sh || exit 2
-[ -n "${CARGO_TARGET_DIR:-}" ] && { gate_turn_take with-slot.sh || exit 2; rustc_wrapper_apply; relocate_tmp; sccache_server_fix "$1"; exec "$@"; }
+[ -n "${CARGO_TARGET_DIR:-}" ] && { gate_turn_take with-slot.sh || exit 2; rustc_wrapper_apply; rustc_units_settle with-slot.sh "$CARGO_TARGET_DIR"; relocate_tmp; sccache_server_fix "$1"; exec "$@"; }
 
 # manifest_outside_checkout <args...> — the lease is recorded for the checkout of the working directory
 # (scripts/slot-pool.sh, lease_evict_lessee). A cargo command whose --manifest-path (before any `--`) lies in
@@ -168,7 +168,7 @@ SLOT_BY_CHECKOUT=1 # a machine with a tree per checkout sends every command ther
 [ -n "$slot" ] || ! prefers_incr_slot "$@" || SLOT_PREFER_INCR=1
 
 lease_gate_target with-slot.sh "$slot"; rc=$?
-[ "$rc" -ne 3 ] || { rustc_wrapper_apply; relocate_tmp; sccache_server_fix "$1"; exec "$@"; }
+[ "$rc" -ne 3 ] || { rustc_wrapper_apply; rustc_units_settle with-slot.sh "$(checkout_of .)/target"; relocate_tmp; sccache_server_fix "$1"; exec "$@"; }
 [ "$rc" -eq 0 ] || exit 2
 echo "with-slot.sh: CARGO_TARGET_DIR=$CARGO_TARGET_DIR (leased until this command exits)" >&2
 relocate_tmp
