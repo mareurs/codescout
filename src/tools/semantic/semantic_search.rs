@@ -1577,6 +1577,7 @@ async fn search_index(
         let collection = client.config.collection("code_chunks");
         if let Ok(searched_has_chunks) = client.project_has_chunks(&collection, &project_id).await {
             let mut holding: Vec<String> = Vec::new();
+            let mut two_names = None;
             if !searched_has_chunks {
                 let mut candidates: Vec<String> = ctx
                     .agent
@@ -1592,6 +1593,9 @@ async fn search_index(
                     })
                     .await
                 {
+                    if active == project_id {
+                        two_names = two_names_hint(root.as_deref(), &project_id).await;
+                    }
                     candidates.push(active);
                 }
                 candidates.sort();
@@ -1614,7 +1618,8 @@ async fn search_index(
                     }
                 }
             }
-            if let Some(hint) = empty_result_scope_hint(&project_id, searched_has_chunks, &holding)
+            if let Some(hint) = two_names
+                .or_else(|| empty_result_scope_hint(&project_id, searched_has_chunks, &holding))
             {
                 out["hint"] = serde_json::json!(hint);
             }
@@ -1836,6 +1841,19 @@ fn index_skip_note(root: Option<&std::path::Path>) -> Option<String> {
          incomplete index — an absent match here does not mean the code lacks it. \
          `codescout index --status` lists them; `codescout index` retries.",
         st.last_sync_skipped_count
+    ))
+}
+
+/// The note for an empty search of the focused project at `root` under `searched`, the name it has
+/// for itself, when its workspace gives it another id: `codescout index` stores it under that id,
+/// so the advice to run it again would not help. `None` for a project with one name.
+async fn two_names_hint(root: Option<&std::path::Path>, searched: &str) -> Option<String> {
+    let root = root?;
+    let id = crate::agent::workspace_member_id(root).await?;
+    let two = crate::workspace::TwoNames::of(root, &id).filter(|two| two.name == searched)?;
+    Some(format!(
+        "No chunks are indexed under project id `{searched}`, so nothing could match: {}",
+        two.note()
     ))
 }
 

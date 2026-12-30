@@ -53,7 +53,7 @@ where
     // The same sync the server runs: a linked worktree builds its delta index.
     let (report, suffix) = crate::agent::project_sync::sync_once_on(
         root.to_path_buf(),
-        project_id,
+        project_id.clone(),
         force,
         ignore_patterns,
         backend,
@@ -68,6 +68,10 @@ where
     if let Some(line) = derived_line(derived.as_ref(), queued) {
         out.push('\n');
         out.push_str(&line);
+    }
+    // A server started here asks for the other name, and does not find what this run stored.
+    if let Some(two) = crate::workspace::TwoNames::of(root, &project_id) {
+        out.push_str(&format!("\nNote: {}", two.note()));
     }
     Ok(out)
 }

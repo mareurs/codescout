@@ -634,3 +634,71 @@ fn cli_box_write_spawns_detached_sync_that_persists_markers_and_handles_relative
     );
     embeddings.assert();
 }
+
+/// Two members of one workspace have the directory name `app`, so the workspace calls the second
+/// `b-app` and `codescout index` stores it under that id, while a search from its directory asks
+/// for `app`. Both answers name the edit that joins the two, and after it the search finds the
+/// index that is there.
+// mutation: drop the note from `index_project_on_with`, or `two_names_hint` from the empty search.
+#[cfg(feature = "remote-embed")]
+#[test]
+fn an_index_and_an_empty_search_of_a_member_with_two_names_name_the_edit() {
+    let mut server = mockito::Server::new();
+    let _embeddings = embeddings_mock(&mut server).create();
+    let url = format!("{}/v1", server.url());
+    let sandbox = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(sandbox.path().join("home")).unwrap();
+    std::fs::write(sandbox.path().join("empty.env"), "").unwrap();
+    std::fs::write(sandbox.path().join("workspace.toml"), "").unwrap();
+    let workspace = std::fs::canonicalize(sandbox.path()).unwrap().join("ws");
+    std::fs::create_dir_all(workspace.join(".codescout")).unwrap();
+    std::fs::write(
+        workspace.join(".codescout/workspace.toml"),
+        "[workspace]\nname = \"ws\"\n",
+    )
+    .unwrap();
+    for member in ["a/app", "b/app"] {
+        let root = workspace.join(member);
+        std::fs::create_dir_all(root.join(".git")).unwrap();
+        std::fs::write(root.join("go.mod"), "module m\n").unwrap();
+        std::fs::write(root.join("hello.go"), "package m\n\nfunc Hello() {}\n").unwrap();
+    }
+    let run = |member: &str, args: &[&str]| {
+        isolated_codescout(sandbox.path(), &url)
+            .args(args)
+            .arg("--project")
+            .arg(workspace.join(member))
+            .output()
+            .unwrap()
+    };
+    let index = |member: &str| {
+        let out = run(member, &["index", "--yes"]);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "{stderr}");
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let search = |member: &str| {
+        let query = r#"{"query":"hello"}"#;
+        stdout_json(&run(member, &["call", "search_by_description", query]))
+    };
+    let edit = "name = \"b-app\"";
+
+    let one_name = index("a/app");
+    assert!(!one_name.contains("two names"), "{one_name}");
+    assert!(search("a/app")["total"].as_u64() > Some(0));
+
+    let before = search("b/app");
+    assert!(before["hint"].as_str().unwrap().contains(edit), "{before}");
+    let indexed = index("b/app");
+    assert!(indexed.contains(edit), "{indexed}");
+    let missed = search("b/app");
+    assert_eq!(missed["total"], 0, "{missed}");
+    assert!(missed["hint"].as_str().unwrap().contains(edit), "{missed}");
+
+    let toml = workspace.join("b/app/.codescout/project.toml");
+    std::fs::write(toml, format!("[project]\n{edit}\nlanguages = [\"go\"]\n")).unwrap();
+    let found = search("b/app");
+    assert!(found["total"].as_u64() > Some(0), "{found}");
+    let indexed = index("b/app");
+    assert!(!indexed.contains("two names"), "{indexed}");
+}

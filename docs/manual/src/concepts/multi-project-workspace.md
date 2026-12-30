@@ -39,7 +39,8 @@ name and to choose another.
 A server started in a member's directory does not use the `id`: it takes the name from the
 member's own `project.toml`, or the name of the directory. When the two differ, the member has
 two sets of memory points and two indexes, and each side misses what the other one filed.
-`codescout index --verify` and `codescout migrate-memories` then answer with `two_names`, which
+`codescout index --verify` and `codescout migrate-memories` then answer with `two_names`, and
+`codescout index` and a search that finds nothing under the name say the same. The note
 names the fix: set `name` under `[project]` in the member's `.codescout/project.toml` to the
 `id`, then run `codescout migrate-memories --in-place` and `codescout index` in the member. What
 was filed under the old name stays in the store and is not read there again: topics come back
