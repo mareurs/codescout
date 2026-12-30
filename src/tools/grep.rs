@@ -1,11 +1,16 @@
 //! `grep` tool and related format helpers.
 
+use std::collections::BTreeMap;
+use std::ops::ControlFlow;
+
 use anyhow::Result;
 use serde_json::{json, Value};
+use tokio_util::sync::CancellationToken;
 
 use super::format::{insert_below_header, overflow_head};
 use super::{optional_bool_param, optional_u64_param, OutputForm, Tool, ToolContext};
 use crate::error::RecoverableError;
+use crate::tools::blocking::{next_entry, run_blocking_until_dropped};
 use crate::usage::completeness_cause::Cause;
 use crate::util::fs::display_path;
 
@@ -305,17 +310,6 @@ impl Tool for Grep {
             .into());
         }
         let (re, is_literal_fallback) = build_grep_regex(pattern, ignore_case, whole_word)?;
-        let mut matches: Vec<Value> = vec![];
-        let mut total_match_count = 0usize;
-        let mut hit_cap = false;
-        // Output size is bounded independently of `max`, which counts matches, not
-        // bytes. See MAX_MATCH_BYTES for why the two diverge catastrophically on
-        // generated single-line files.
-        let mut emitted_bytes = 0usize;
-        let mut byte_capped = false;
-        let mut skipped_binary = 0usize;
-        let mut skipped_large = 0usize;
-
         let mut wb = ignore::WalkBuilder::new(&search_path);
         wb.hidden(!include_hidden).git_ignore(true);
         if !globs.is_empty() {
@@ -335,57 +329,22 @@ impl Tool for Grep {
                 )
             })?);
         }
-        let walker = wb.build();
-        let mut audit = WalkAudit::default();
-        let mut clock = WalkClock::new(
-            optional_u64_param(&input, "time_budget_ms").unwrap_or(DEFAULT_WALK_BUDGET_MS),
-        );
+        let walk = FileWalk {
+            builder: wb,
+            search_path: search_path.clone(),
+            budget_ms: optional_u64_param(&input, "time_budget_ms")
+                .unwrap_or(DEFAULT_WALK_BUDGET_MS),
+        };
         if files_mode {
-            use std::collections::BTreeMap;
-            let mut counts: BTreeMap<String, usize> = BTreeMap::new();
-            let mut total = 0usize;
-            let mut skipped_binary = 0usize;
-            let mut skipped_large = 0usize;
-            for entry in walker {
-                let entry = match entry {
-                    Ok(e) => e,
-                    Err(e) => {
-                        audit.errors += 1;
-                        tracing::warn!(error = %e, "grep: walk entry unreadable (files mode)");
-                        continue;
-                    }
-                };
-                if clock.expired(entry.path(), audit.accepted, &search_path) {
-                    break;
-                }
-                if !entry.file_type().map(|t| t.is_file()).unwrap_or(false) {
-                    continue;
-                }
-                // Counted here, before the read: this is the point the override has
-                // admitted the file, which is what a starved glob is the absence of.
-                audit.accepted += 1;
-                let bytes = match read_path_unless_binary(entry.path()) {
-                    Ok(FileRead::Text(b)) => b,
-                    Ok(FileRead::Binary) => {
-                        skipped_binary += 1;
-                        continue;
-                    }
-                    Ok(FileRead::TooLarge) => {
-                        skipped_large += 1;
-                        continue;
-                    }
-                    Err(_) => {
-                        audit.errors += 1;
-                        continue;
-                    }
-                };
-                let text = String::from_utf8_lossy(&bytes);
-                let n = text.lines().filter(|l| re.is_match(l)).count();
-                if n > 0 {
-                    total += n;
-                    *counts.entry(display_path(entry.path())).or_default() += n;
-                }
-            }
+            let (counts, report) =
+                run_blocking_until_dropped(move |stop| count_matches(&walk, &re, stop)).await?;
+            let WalkReport {
+                audit,
+                skipped_binary,
+                skipped_large,
+                cut_notice,
+            } = report;
+            let total: usize = counts.values().sum();
             let mut ranked: Vec<(String, usize)> = counts.into_iter().collect();
             ranked.sort_by_key(|(_, c)| std::cmp::Reverse(*c));
             let files: Vec<Value> = ranked
@@ -399,7 +358,7 @@ impl Tool for Grep {
             if skipped_large > 0 {
                 r["skipped_large"] = json!(skipped_large);
             }
-            if let Some(cut) = &clock.cut_notice {
+            if let Some(cut) = &cut_notice {
                 r["walk_cut"] = json!(cut);
             }
             if total == 0 {
@@ -419,132 +378,28 @@ impl Tool for Grep {
             }
             return Ok(r);
         }
-        'outer: for entry in walker {
-            let entry = match entry {
-                Ok(e) => e,
-                Err(e) => {
-                    audit.errors += 1;
-                    tracing::warn!(error = %e, "grep: walk entry unreadable");
-                    continue;
-                }
-            };
-            if clock.expired(entry.path(), audit.accepted, &search_path) {
-                break 'outer;
+        let Collected {
+            matches,
+            total_match_count,
+            hit_cap,
+            byte_capped,
+            report,
+        } = run_blocking_until_dropped(move |stop| {
+            let mut found = collect_matches(&walk, &re, context_lines, max, collect_limit, stop);
+            // Index-aware hits: attach enclosing symbol when the result set is
+            // small (no overflow) and the file is a known source language.
+            if context_lines == 0 && !found.hit_cap {
+                attach_symbols(&mut found.matches, stop);
             }
-            if !entry.file_type().map(|t| t.is_file()).unwrap_or(false) {
-                continue;
-            }
-            // Counted here, before the read: this is the point the override has
-            // admitted the file, which is what a starved glob is the absence of.
-            audit.accepted += 1;
-            let bytes = match read_path_unless_binary(entry.path()) {
-                Ok(FileRead::Text(b)) => b,
-                Ok(FileRead::Binary) => {
-                    skipped_binary += 1; // looks binary (NUL byte) — skip
-                    continue;
-                }
-                Ok(FileRead::TooLarge) => {
-                    skipped_large += 1; // over MAX_FILE_BYTES — skip, and say so
-                    continue;
-                }
-                Err(_) => {
-                    audit.errors += 1;
-                    continue;
-                }
-            };
-            let text = String::from_utf8_lossy(&bytes);
-
-            if context_lines == 0 {
-                // Original behaviour: one entry per matching line
-                for (i, line) in text.lines().enumerate() {
-                    if re.is_match(line) {
-                        total_match_count += 1;
-                        let content = clamp_match(line);
-                        emitted_bytes += content.len();
-                        matches.push(json!({
-                            "file": display_path(entry.path()),
-                            "line": i + 1,
-                            "content": content
-                        }));
-                        if matches.len() >= collect_limit || emitted_bytes >= MAX_TOTAL_MATCH_BYTES
-                        {
-                            hit_cap = true;
-                            byte_capped |= emitted_bytes >= MAX_TOTAL_MATCH_BYTES;
-                            break 'outer;
-                        }
-                    }
-                }
-            } else {
-                // Context mode: merge overlapping windows into blocks
-                let file_lines: Vec<&str> = text.lines().collect();
-                let n = file_lines.len();
-                // (block_start_idx, match_indices, block_end_idx) — all 0-indexed
-                let mut current: Option<(usize, Vec<usize>, usize)> = None;
-
-                for (i, line) in file_lines.iter().enumerate() {
-                    if !re.is_match(line) {
-                        continue;
-                    }
-                    total_match_count += 1;
-                    let ctx_start = i.saturating_sub(context_lines);
-                    let ctx_end = (i + context_lines).min(n.saturating_sub(1));
-
-                    match current.take() {
-                        None => {
-                            current = Some((ctx_start, vec![i], ctx_end));
-                        }
-                        Some((blk_start, mut blk_matches, blk_end)) => {
-                            if ctx_start <= blk_end + 1 {
-                                // Overlapping or adjacent: extend block, append match
-                                blk_matches.push(i);
-                                current = Some((blk_start, blk_matches, ctx_end.max(blk_end)));
-                            } else {
-                                // Non-overlapping: emit finished block, start new one
-                                let content = file_lines[blk_start..=blk_end].join("\n");
-                                let match_lines: Vec<u64> =
-                                    blk_matches.iter().map(|&m| (m + 1) as u64).collect();
-                                let content = clamp_match(&content);
-                                emitted_bytes += content.len();
-                                matches.push(json!({
-                                    "file": display_path(entry.path()),
-                                    "match_lines": match_lines,
-                                    "start_line": blk_start + 1,
-                                    "content": content,
-                                }));
-                                current = Some((ctx_start, vec![i], ctx_end));
-                            }
-                        }
-                    }
-
-                    if total_match_count >= max || emitted_bytes >= MAX_TOTAL_MATCH_BYTES {
-                        hit_cap = true;
-                        byte_capped |= emitted_bytes >= MAX_TOTAL_MATCH_BYTES;
-                        break;
-                    }
-                }
-
-                // Emit the last in-flight block
-                if let Some((blk_start, blk_matches, blk_end)) = current {
-                    let content = file_lines[blk_start..=blk_end].join("\n");
-                    let match_lines: Vec<u64> =
-                        blk_matches.iter().map(|&m| (m + 1) as u64).collect();
-                    let content = clamp_match(&content);
-                    emitted_bytes += content.len();
-                    matches.push(json!({
-                        "file": display_path(entry.path()),
-                        "match_lines": match_lines,
-                        "start_line": blk_start + 1,
-                        "content": content,
-                    }));
-                }
-
-                if total_match_count >= max || emitted_bytes >= MAX_TOTAL_MATCH_BYTES {
-                    hit_cap = true;
-                    byte_capped |= emitted_bytes >= MAX_TOTAL_MATCH_BYTES;
-                    break 'outer;
-                }
-            }
-        }
+            found
+        })
+        .await?;
+        let WalkReport {
+            audit,
+            skipped_binary,
+            skipped_large,
+            cut_notice,
+        } = report;
 
         // In context mode, matches contains merged blocks — fewer than total_match_count
         // (which counts individual matching lines). Report blocks so `total` == `matches.len()`.
@@ -553,38 +408,6 @@ impl Tool for Grep {
         } else {
             total_match_count
         };
-
-        // Index-aware hits: attach enclosing symbol when the result set is
-        // small (no overflow) and the file is a known source language.
-        if context_lines == 0 && !hit_cap {
-            use std::collections::HashMap;
-            use std::path::PathBuf;
-            let mut cache: HashMap<PathBuf, Vec<crate::symbol_model::SymbolInfo>> = HashMap::new();
-            for m in matches.iter_mut() {
-                let (Some(file), Some(line)) = (
-                    m.get("file").and_then(|v| v.as_str()).map(PathBuf::from),
-                    m.get("line").and_then(|v| v.as_u64()),
-                ) else {
-                    continue;
-                };
-                let Some(lang) = crate::ast::detect_language(&file) else {
-                    continue;
-                };
-                let syms = cache.entry(file.clone()).or_insert_with(|| {
-                    std::fs::read_to_string(&file)
-                        .ok()
-                        .and_then(|src| {
-                            crate::ast::parser::extract_symbols_from_source(&src, Some(lang), &file)
-                                .ok()
-                        })
-                        .unwrap_or_default()
-                });
-                // grep lines are 1-indexed; SymbolInfo lines are 0-indexed.
-                if let Some(sym) = enclosing_symbol(syms, (line as u32).saturating_sub(1)) {
-                    m["symbol"] = json!(sym);
-                }
-            }
-        }
 
         // Build grouped output (simple mode) or keep flat (context mode).
         let mut result = if context_lines == 0 {
@@ -728,7 +551,6 @@ impl Tool for Grep {
                 json!({ "matches": matches, "total": shown_count, "context_lines": context_lines });
             if hit_cap {
                 // Derive top files from the flat matches we collected.
-                use std::collections::BTreeMap;
                 let mut counts: BTreeMap<String, usize> = BTreeMap::new();
                 for m in &matches {
                     if let Some(f) = m.get("file").and_then(|v| v.as_str()) {
@@ -790,7 +612,7 @@ impl Tool for Grep {
         if skipped_large > 0 {
             result["skipped_large"] = json!(skipped_large);
         }
-        if let Some(cut) = &clock.cut_notice {
+        if let Some(cut) = &cut_notice {
             result["walk_cut"] = json!(cut);
         }
         if total_match_count == 0 {
@@ -1399,6 +1221,264 @@ fn unsatisfiable_absolute_glob(globs: &[String], search_path: &std::path::Path) 
                 .starts_with(crate::util::long_path::comparable(search_path))
         })
         .cloned()
+}
+
+/// The file walk of one `grep` call. It owns all it needs, so it can run on a blocking thread.
+struct FileWalk {
+    builder: ignore::WalkBuilder,
+    search_path: std::path::PathBuf,
+    budget_ms: u64,
+}
+
+/// What a walk covered: the counts and the notice that the answer states beside its matches.
+struct WalkReport {
+    audit: WalkAudit,
+    skipped_binary: usize,
+    skipped_large: usize,
+    cut_notice: Option<String>,
+}
+
+impl FileWalk {
+    /// Read each admitted file and give its text to `visit`, until `visit` breaks, the budget is
+    /// spent or `stop` is cancelled. The read and the visit of one file are not interrupted.
+    fn run(
+        &self,
+        stop: &CancellationToken,
+        mut visit: impl FnMut(&std::path::Path, &str) -> ControlFlow<()>,
+    ) -> WalkReport {
+        let mut audit = WalkAudit::default();
+        let mut skipped_binary = 0usize;
+        let mut skipped_large = 0usize;
+        // Made here, not by the caller, so a wait for a free thread is not charged to the walk.
+        let mut clock = WalkClock::new(self.budget_ms);
+        let mut walker = self.builder.build();
+        while let Some(entry) = next_entry(&mut walker, stop) {
+            let entry = match entry {
+                Ok(e) => e,
+                Err(e) => {
+                    audit.errors += 1;
+                    tracing::warn!(error = %e, "grep: walk entry unreadable");
+                    continue;
+                }
+            };
+            if clock.expired(entry.path(), audit.accepted, &self.search_path) {
+                break;
+            }
+            if !entry.file_type().map(|t| t.is_file()).unwrap_or(false) {
+                continue;
+            }
+            // Counted here, before the read: this is the point the override has
+            // admitted the file, which is what a starved glob is the absence of.
+            audit.accepted += 1;
+            let bytes = match read_path_unless_binary(entry.path()) {
+                Ok(FileRead::Text(b)) => b,
+                Ok(FileRead::Binary) => {
+                    skipped_binary += 1; // looks binary (NUL byte) — skip
+                    continue;
+                }
+                Ok(FileRead::TooLarge) => {
+                    skipped_large += 1; // over MAX_FILE_BYTES — skip, and say so
+                    continue;
+                }
+                Err(_) => {
+                    audit.errors += 1;
+                    continue;
+                }
+            };
+            if visit(entry.path(), &String::from_utf8_lossy(&bytes)).is_break() {
+                break;
+            }
+        }
+        WalkReport {
+            audit,
+            skipped_binary,
+            skipped_large,
+            cut_notice: clock.cut_notice,
+        }
+    }
+}
+
+/// `mode="files"`: the number of matching lines per file that has one.
+fn count_matches(
+    walk: &FileWalk,
+    re: &regex::Regex,
+    stop: &CancellationToken,
+) -> (BTreeMap<String, usize>, WalkReport) {
+    let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+    let report = walk.run(stop, |path, text| {
+        let n = text.lines().filter(|l| re.is_match(l)).count();
+        if n > 0 {
+            *counts.entry(display_path(path)).or_default() += n;
+        }
+        ControlFlow::Continue(())
+    });
+    (counts, report)
+}
+
+/// The matches of `mode="lines"`, before the display cap.
+struct Collected {
+    /// One entry per matching line, or per merged block in context mode.
+    matches: Vec<Value>,
+    /// Matching lines, in context mode too.
+    total_match_count: usize,
+    /// Collection stopped early, so the counts are a floor.
+    hit_cap: bool,
+    /// The cap that stopped it was `MAX_TOTAL_MATCH_BYTES`.
+    byte_capped: bool,
+    report: WalkReport,
+}
+
+/// `mode="lines"`: collect up to `collect_limit` matching lines, or, with `context_lines`, the
+/// merged blocks around up to `max` of them.
+fn collect_matches(
+    walk: &FileWalk,
+    re: &regex::Regex,
+    context_lines: usize,
+    max: usize,
+    collect_limit: usize,
+    stop: &CancellationToken,
+) -> Collected {
+    let mut matches: Vec<Value> = vec![];
+    let mut total_match_count = 0usize;
+    let mut hit_cap = false;
+    // Output size is bounded independently of `max`, which counts matches, not
+    // bytes. See MAX_MATCH_BYTES for why the two diverge catastrophically on
+    // generated single-line files.
+    let mut emitted_bytes = 0usize;
+    let mut byte_capped = false;
+
+    let report = walk.run(stop, |path, text| {
+        if context_lines == 0 {
+            // Original behaviour: one entry per matching line
+            for (i, line) in text.lines().enumerate() {
+                if re.is_match(line) {
+                    total_match_count += 1;
+                    let content = clamp_match(line);
+                    emitted_bytes += content.len();
+                    matches.push(json!({
+                        "file": display_path(path),
+                        "line": i + 1,
+                        "content": content
+                    }));
+                    if matches.len() >= collect_limit || emitted_bytes >= MAX_TOTAL_MATCH_BYTES {
+                        hit_cap = true;
+                        byte_capped |= emitted_bytes >= MAX_TOTAL_MATCH_BYTES;
+                        return ControlFlow::Break(());
+                    }
+                }
+            }
+            return ControlFlow::Continue(());
+        }
+        // Context mode: merge overlapping windows into blocks
+        let file_lines: Vec<&str> = text.lines().collect();
+        let n = file_lines.len();
+        // (block_start_idx, match_indices, block_end_idx) — all 0-indexed
+        let mut current: Option<(usize, Vec<usize>, usize)> = None;
+
+        for (i, line) in file_lines.iter().enumerate() {
+            if !re.is_match(line) {
+                continue;
+            }
+            total_match_count += 1;
+            let ctx_start = i.saturating_sub(context_lines);
+            let ctx_end = (i + context_lines).min(n.saturating_sub(1));
+
+            match current.take() {
+                None => {
+                    current = Some((ctx_start, vec![i], ctx_end));
+                }
+                Some((blk_start, mut blk_matches, blk_end)) => {
+                    if ctx_start <= blk_end + 1 {
+                        // Overlapping or adjacent: extend block, append match
+                        blk_matches.push(i);
+                        current = Some((blk_start, blk_matches, ctx_end.max(blk_end)));
+                    } else {
+                        // Non-overlapping: emit finished block, start new one
+                        let content = file_lines[blk_start..=blk_end].join("\n");
+                        let match_lines: Vec<u64> =
+                            blk_matches.iter().map(|&m| (m + 1) as u64).collect();
+                        let content = clamp_match(&content);
+                        emitted_bytes += content.len();
+                        matches.push(json!({
+                            "file": display_path(path),
+                            "match_lines": match_lines,
+                            "start_line": blk_start + 1,
+                            "content": content,
+                        }));
+                        current = Some((ctx_start, vec![i], ctx_end));
+                    }
+                }
+            }
+
+            if total_match_count >= max || emitted_bytes >= MAX_TOTAL_MATCH_BYTES {
+                hit_cap = true;
+                byte_capped |= emitted_bytes >= MAX_TOTAL_MATCH_BYTES;
+                break;
+            }
+        }
+
+        // Emit the last in-flight block
+        if let Some((blk_start, blk_matches, blk_end)) = current {
+            let content = file_lines[blk_start..=blk_end].join("\n");
+            let match_lines: Vec<u64> = blk_matches.iter().map(|&m| (m + 1) as u64).collect();
+            let content = clamp_match(&content);
+            emitted_bytes += content.len();
+            matches.push(json!({
+                "file": display_path(path),
+                "match_lines": match_lines,
+                "start_line": blk_start + 1,
+                "content": content,
+            }));
+        }
+
+        if total_match_count >= max || emitted_bytes >= MAX_TOTAL_MATCH_BYTES {
+            hit_cap = true;
+            byte_capped |= emitted_bytes >= MAX_TOTAL_MATCH_BYTES;
+            return ControlFlow::Break(());
+        }
+        ControlFlow::Continue(())
+    });
+    Collected {
+        matches,
+        total_match_count,
+        hit_cap,
+        byte_capped,
+        report,
+    }
+}
+
+/// Add the enclosing symbol to each line match in a source file. It parses each such file once,
+/// and stops at the next match once `stop` is cancelled.
+fn attach_symbols(matches: &mut [Value], stop: &CancellationToken) {
+    use std::collections::HashMap;
+    use std::path::PathBuf;
+    let mut cache: HashMap<PathBuf, Vec<crate::symbol_model::SymbolInfo>> = HashMap::new();
+    for m in matches.iter_mut() {
+        if stop.is_cancelled() {
+            break;
+        }
+        let (Some(file), Some(line)) = (
+            m.get("file").and_then(|v| v.as_str()).map(PathBuf::from),
+            m.get("line").and_then(|v| v.as_u64()),
+        ) else {
+            continue;
+        };
+        let Some(lang) = crate::ast::detect_language(&file) else {
+            continue;
+        };
+        let syms = cache.entry(file.clone()).or_insert_with(|| {
+            std::fs::read_to_string(&file)
+                .ok()
+                .and_then(|src| {
+                    crate::ast::parser::extract_symbols_from_source(&src, Some(lang), &file).ok()
+                })
+                .unwrap_or_default()
+        });
+        // grep lines are 1-indexed; SymbolInfo lines are 0-indexed.
+        if let Some(sym) = enclosing_symbol(syms, (line as u32).saturating_sub(1)) {
+            m["symbol"] = json!(sym);
+        }
+    }
 }
 
 /// Grep against a buffer ref (`@tool_*`, `@cmd_*`, `@file_*`).
@@ -4894,6 +4974,45 @@ mod tests {
             assert!(res.get("walk_cut").is_none(), "{mode}: {res}");
             assert_eq!(res["total"].as_u64().unwrap(), 1, "{mode}: {res}");
         }
+    }
+
+    /// A timeout or a cancelled call drops the future. The walk must not hold the async worker
+    /// until then, and must end soon after.
+    // mutation: walk with a token of its own, or without `run_blocking_until_dropped`, in either
+    // mode of `Grep::call`.
+    #[test]
+    fn a_dropped_grep_stops_its_walk_in_both_modes() {
+        for mode in ["lines", "files"] {
+            let dir = tempdir().unwrap();
+            let src = std::fs::canonicalize(dir.path()).unwrap().join("src");
+            std::fs::create_dir(&src).unwrap();
+            for i in 0..5 {
+                std::fs::write(src.join(format!("f{i}.txt")), "NEEDLE\n").unwrap();
+            }
+            let entries = crate::tools::blocking::held_walk::entries_after_a_drop(&src, async {
+                let ctx = rooted_ctx(dir.path()).await;
+                let input = json!({ "pattern": "NEEDLE", "path": src, "mode": mode });
+                Grep.call(input, &ctx).await
+            });
+            assert_eq!(entries, 1, "{mode}: the walk went on after the drop");
+        }
+    }
+
+    // mutation: drop the `is_cancelled` look of `attach_symbols`.
+    #[test]
+    fn the_symbols_of_the_matches_are_not_looked_up_once_the_call_is_dropped() {
+        let dir = tempdir().unwrap();
+        let file = dir.path().join("a.rs");
+        std::fs::write(&file, "fn alpha() {}\n").unwrap();
+        let stop = CancellationToken::new();
+        let symbol_of = |stop: &CancellationToken| {
+            let mut matches = [json!({ "file": file, "line": 1 })];
+            attach_symbols(&mut matches, stop);
+            matches[0].get("symbol").cloned()
+        };
+        assert_eq!(symbol_of(&stop), Some(json!("alpha")));
+        stop.cancel();
+        assert_eq!(symbol_of(&stop), None);
     }
 }
 
