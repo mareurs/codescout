@@ -634,8 +634,9 @@ pub(crate) fn plan_tee_splice(cmd: &str) -> Option<SplicePlan> {
 }
 
 /// The first line of an [`AfterFilter::StopTee`] record, which the server writes before the command
-/// runs. The file then holds disk space, so the short lines after it still fit when the temp disk
-/// fills up; where even this line does not fit, no capture is taken.
+/// runs. The file then holds disk space for the short lines after it, so they fit when the temp disk
+/// fills up (measured on a tmpfs; a copy-on-write file system can need a new block for them). Where
+/// even this line does not fit, no capture is taken.
 pub(crate) const TEE_RECORD_HEAD: &str = "tee\n";
 
 /// What the filter side of a [`splice_tee`] does once the filter exits.
@@ -719,7 +720,7 @@ pub(crate) fn splice_tee(
                  && echo end >> '{record}'"
             ),
             // `|| :`: nothing to stop is no failure, also under the caller's `set -e`. KILL: `tee`
-            // inherits a caller's `trap '' TERM`, and it holds nothing that it could still write.
+            // inherits a caller's `trap '' TERM`, and KILL loses no more of the capture than TERM.
             format!(
                 "trap '{{ [ -f \"{record}\" ] && echo stop >> \"{record}\"; grep -q end \"{record}\" || \
                  kill -KILL $(sed -n 2p \"{record}\"); }} >/dev/null 2>&1 || :' EXIT; "
