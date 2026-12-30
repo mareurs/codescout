@@ -3301,10 +3301,14 @@ mod tests {
             "{}",
             stuck[0]
         );
-        let commit = format!("git add -- {A} && git commit -m 'docs: {A}' -- {A}");
+        // The test runs in the folder of the crate, away from the root.
+        let git = format!("git -C {}", super::super::new::quoted_root(t.repo.path()));
+        let commit = format!("{git} add -- {A} && {git} commit -m 'docs: {A}' -- {A}");
+        // A long temporary directory leaves no room for the command: the line then says where it is.
+        let command = format!("read its `{git} diff {}`, then: {commit}", &post[..12]);
+        let pointer = "read its diff, then commit: commands in codescout box --json";
         assert!(
-            stuck[0].contains(&format!("read its `git diff {}`, then: ", &post[..12]))
-                && stuck[0].ends_with(&commit),
+            stuck[0].ends_with(&command) || stuck[0].ends_with(pointer),
             "{}",
             stuck[0]
         );
@@ -3319,7 +3323,7 @@ mod tests {
         assert_eq!(s[0]["path"], A);
         let reason = s[0]["reason"].as_str().unwrap();
         assert!(
-            reason.contains(&format!("read `git diff {post} -- {A}`, then commit"))
+            reason.contains(&format!("read `{git} diff {post} -- {A}`, then commit"))
                 && reason.ends_with(&commit),
             "{v}"
         );
@@ -3369,7 +3373,12 @@ mod tests {
             stuck[0]
         );
         assert!(
-            stuck[0].contains("deleted") && stuck[0].ends_with(&format!(" -- {OLD}")),
+            // The pointer stands in for the commit when the temporary directory is long.
+            stuck[0].contains("deleted")
+                && (stuck[0].ends_with(&format!(" -- {OLD}"))
+                    || stuck[0].ends_with(
+                        "; read its diff, then commit: commands in codescout box --json"
+                    )),
             "{}",
             stuck[0]
         );

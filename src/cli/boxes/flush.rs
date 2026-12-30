@@ -339,7 +339,7 @@ fn collection_dir_of(
 /// What a flush would do with `chain` against the commit `base` and the working file: the one
 /// judgment of the flush and of the views. A path that cannot be read is stuck, with a reason that
 /// says so. When HEAD is no point of the chain, a stuck reason that sends the caller to the diff also
-/// names the path's last commit ([`batch::naming_last_commit`]), because [`batch::judge`] is pure and cannot ask git. A new
+/// names the path's last commit ([`batch::naming_last_commit`]), because [`batch::judge_away`] is pure and cannot ask git. A new
 /// entry (`head == Blob::Absent`) whose collection or box readme is not yet in `base` is stuck
 /// with the same refusal line as `commit: new-entries` ([`uncommitted_readme_refusal`]). Edits to
 /// entries already in `base` are not blocked by an untracked readme. `work_blob` reads the
@@ -356,8 +356,9 @@ pub(super) fn verdict_of(
     work_blob: fn(&Path, &str) -> Result<batch::Blob>,
 ) -> Verdict {
     let path = &chain.path;
+    let away = batch::away_from(root);
     match (batch::head_blob(root, base, path), work_blob(root, path)) {
-        (Ok(head), Ok(work)) => match batch::judge(chain, &head, &work, held) {
+        (Ok(head), Ok(work)) => match batch::judge_away(chain, &head, &work, held, away) {
             Verdict::Eligible if head == Blob::Absent => match missing_readme(path) {
                 Ok(missing) if !missing.is_empty() => {
                     Verdict::Stuck(uncommitted_readme_refusal(root, &missing, &[path]))
@@ -1178,12 +1179,13 @@ mod tests {
         (why.clone(), diff.to_string(), commit.to_string())
     }
 
-    /// What the printed `line` prints. `git diff --no-index` ends with 1 when the files differ.
+    /// What the printed `line` prints, run in a subdirectory of the repository, where a path relative
+    /// to the root names nothing. `git diff --no-index` ends with 1 when the files differ.
     #[cfg(unix)]
     fn sh(t: &T, line: &str) -> String {
         let out = std::process::Command::new("sh")
             .args(["-c", line])
-            .current_dir(t.repo.path())
+            .current_dir(t.repo.path().join("docs"))
             .output()
             .unwrap();
         assert!(
@@ -1403,6 +1405,31 @@ mod tests {
         }
     }
 
+    // mutation: print the restore with a path relative to the root, or without the root for `git`.
+    #[cfg(unix)]
+    #[test]
+    fn the_restore_a_stuck_reason_prints_runs_from_a_subdirectory() {
+        let t = repo();
+        write_as(
+            &t,
+            "s1",
+            Some(8),
+            "bugs",
+            "edit",
+            OLD,
+            Some("recorded\n"),
+            1,
+        );
+        let file = t.repo.path().join(OLD);
+        std::fs::remove_file(&file).unwrap();
+        let (why, _, _) = printed(&t);
+        let (_, rest) = why.split_once("last record (`").expect(&why);
+        let (restore, _) = rest.split_once("` restores it)").expect(&why);
+        sh(&t, restore);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "recorded\n");
+        assert_eq!(run_session(&t, "s1").committed, vec![OLD.to_string()]);
+    }
+
     // mutation: a stuck path is told to be committed by hand on the branch whose commits are refused.
     #[test]
     fn a_stuck_path_on_a_spent_branch_has_no_commit_line() {
@@ -1411,7 +1438,7 @@ mod tests {
         t.write(A, "changed by hand\n");
         let report = run_session(&t, "s1");
         assert!(
-            report.stuck[0].1.contains("git commit"),
+            report.stuck[0].1.contains(" commit -m "),
             "control: {report:?}"
         );
         assert!(
@@ -1423,12 +1450,15 @@ mod tests {
         assert_eq!(report.stuck.len(), 1, "{report:?}");
         let why = &report.stuck[0].1;
         assert!(
-            why.starts_with("the working file changed after its last record; read `git diff "),
+            why.starts_with(&format!(
+                "the working file changed after its last record; read `git -C {} diff ",
+                super::super::new::quoted_root(t.repo.path())
+            )),
             "{why}"
         );
         assert!(why.contains("work is spent: "), "{why}");
         assert!(
-            !why.contains("git commit") && !why.contains("commit the path"),
+            !why.contains(" commit -m ") && !why.contains("commit the path"),
             "{why}"
         );
     }
@@ -1446,7 +1476,7 @@ mod tests {
         t.write(A, "a\n");
         let report = run_session(&t, "s1");
         assert!(
-            report.stuck[0].1.contains("git commit"),
+            report.stuck[0].1.contains(" commit -m "),
             "control: {report:?}"
         );
         super::super::guard::tests::spend(t.repo.path());
@@ -1454,10 +1484,14 @@ mod tests {
         assert_eq!(report.stuck.len(), 1, "{report:?}");
         let why = &report.stuck[0].1;
         assert!(why.starts_with("HEAD holds a version of "), "{why}");
-        assert!(why.contains("read `git diff "), "{why}");
+        let diff = format!(
+            "read `git -C {} diff ",
+            super::super::new::quoted_root(t.repo.path())
+        );
+        assert!(why.contains(&diff), "{why}");
         assert!(why.contains("work is spent: "), "{why}");
         assert!(
-            !why.contains("git commit") && !why.contains("commit the path"),
+            !why.contains(" commit -m ") && !why.contains("commit the path"),
             "{why}"
         );
     }
@@ -2413,7 +2447,7 @@ mod tests {
         let at = why
             .find(&format!("the last commit of {OLD} is "))
             .unwrap_or_else(|| panic!("{why}"));
-        assert!(why[at..].contains(" peer; read `git diff "), "{why}");
+        assert!(why[at..].contains(" peer; read `git -C "), "{why}");
         assert_eq!(show(&t, OLD), "peer");
         assert_eq!(file_text(&t, "s1").as_deref(), Some(records.as_str()));
     }

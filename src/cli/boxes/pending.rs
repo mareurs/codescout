@@ -478,6 +478,11 @@ mod tests {
     /// The three reasons that end in the hand commit, for `path`, as [`batch::judge`] and
     /// [`batch::naming_last_commit`] write them.
     fn reasons_with_commit(path: &str) -> Vec<String> {
+        reasons_from(path, None)
+    }
+
+    /// [`reasons_with_commit`] for a reader who is `away` from the root.
+    fn reasons_from(path: &str, away: Option<&Path>) -> Vec<String> {
         use crate::cli::boxes::batch::{BatchRecord, Blob, Chain};
         let id = |s: &str| Blob::Id(s.repeat(40));
         let chain = |links: &[(&str, &str)]| Chain {
@@ -502,8 +507,8 @@ mod tests {
             (chain(&[("h", "a"), ("x", "b")]), "h", "b"),
         ]
         .into_iter()
-        .map(
-            |(c, head, work)| match batch::judge(&c, &id(head), &id(work), &|_| false) {
+        .map(|(c, head, work)| {
+            match batch::judge_away(&c, &id(head), &id(work), &|_| false, away) {
                 Verdict::Stuck(why) if c.since(&id(head)).is_none() => {
                     batch::naming_last_commit(why, path, || {
                         Some("abc1234 2026-12-10 docs: a subject of some length".to_string())
@@ -511,8 +516,8 @@ mod tests {
                 }
                 Verdict::Stuck(why) => why,
                 other => panic!("{other:?}"),
-            },
-        )
+            }
+        })
         .collect()
     }
 
@@ -579,6 +584,42 @@ mod tests {
         assert!(whole > 100 && pointed > 100, "{whole} {pointed}");
     }
 
+    // mutation: cut the command of a long root, or print one command of the line without the root.
+    #[test]
+    fn a_root_stuck_line_away_from_the_root_keeps_the_whole_command_or_says_where_it_is() {
+        let (path, mut whole, mut pointed) = ("d/a.md", 0, 0);
+        for len in 1..=300 {
+            for unit in ["r", "a b", " diff "] {
+                let root = format!("/{}", unit.repeat(len / unit.len() + 1));
+                let git = format!(
+                    "git -C {}",
+                    super::super::new::quoted_root(Path::new(&root))
+                );
+                let commit =
+                    format!("{git} add -- {path} && {git} commit -m 'docs: {path}' -- {path}");
+                for why in reasons_from(path, Some(Path::new(&root))) {
+                    assert!(why.ends_with(&commit), "control: {why}");
+                    let line = root_stuck_line(path, &why);
+                    if line.contains("git -C") {
+                        assert!(line.contains(&format!("read its `{git} diff ")), "{line}");
+                        assert!(line.ends_with(&format!("`, then: {commit}")), "{line}");
+                        whole += 1;
+                    } else {
+                        assert!(
+                            line.ends_with(
+                                "; read its diff, then commit: commands in codescout box --json"
+                            ),
+                            "{line}"
+                        );
+                        assert!(!line.contains("git diff"), "a plain one: {line}");
+                        pointed += 1;
+                    }
+                }
+            }
+        }
+        assert!(whole > 100 && pointed > 100, "{whole} {pointed}");
+    }
+
     // The path of a usual entry is about 100 bytes long: its line has no room for the command, and
     // still says what is wrong, that the diff comes first, and where the command is.
     #[test]
@@ -619,7 +660,7 @@ mod tests {
         t.write(A, "edited\n");
         crate::cli::boxes::guard::tests::spend(t.repo.path());
         let spent = read(t.repo.path()).stuck[0].1.replace(A, path);
-        assert!(!spent.contains("git commit"), "control: {spent}");
+        assert!(!spent.contains(" commit -m "), "control: {spent}");
         let line = root_stuck_line(path, &spent);
         assert!(
             line.contains("read its `git diff ") && line.contains("`; work is spent: "),
