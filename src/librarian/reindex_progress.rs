@@ -16,7 +16,7 @@
 //! The loop's iteration counter is the only monotone quantity in the system,
 //! and until this module it lived in a local `u32` published solely through
 //! `ctx.progress` — which is `None` whenever the client sent no
-//! `_meta.progressToken`, as Claude Code does.
+//! `_meta.progressToken`, and which reaches only the client of that one call.
 //!
 //! Measured 2026-09-04: a 28,379-vector run was diagnosed **"wedged"** from six
 //! separate proxies, every one of them consistent with a healthy run. Second

@@ -280,13 +280,31 @@ pub(super) fn check_half_made_worktree(
 
 /// The hint of a command that ran past `timeout_secs`. It names a higher limit only when the next
 /// call may ask for it: `foreground_cut_refusal` refuses more than a client's limit, and the parser
-/// takes more than `MAX_TIMEOUT_SECS` for milliseconds. At the limit it also serves the wait that `subagent_start_hint` names, which
-/// must stay in the foreground.
-pub(super) fn timeout_hint(command: &str, timeout_secs: u64, client: Option<&str>) -> String {
+/// takes more than `MAX_TIMEOUT_SECS` for milliseconds. It also serves the wait that
+/// `subagent_start_hint` names, which must stay in the foreground. So must a buffer query, which
+/// `run_in_background` refuses.
+pub(super) fn timeout_hint(
+    command: &str,
+    timeout_secs: u64,
+    client: Option<&str>,
+    buffer_only: bool,
+) -> String {
     let limit_secs =
         super::client_cut(client).map_or(super::MAX_TIMEOUT_SECS, |cut| cut.limit_secs);
     let next = (timeout_secs < limit_secs)
         .then(|| timeout_secs.saturating_mul(3).max(300).min(limit_secs));
+    // The wait of `subagent_start_hint` is not `buffer_only`: its `2>/dev/null` is a path.
+    if buffer_only || command.starts_with("while kill -0 ") {
+        let raise = next.map_or_else(String::new, |next| {
+            format!(", or pass a higher timeout_secs (try {next}s)")
+        });
+        return format!(
+            "Command exceeded {timeout_secs}s. It reads a buffer or a job, so keep it in the \
+             foreground: narrow the query, run a slow part without the @ref, bound a follow \
+             (`timeout 10 tail -f ...`){raise}. If this was a wait for a running job, send the same \
+             wait again."
+        );
+    }
     match (classify_slow_command(command), next) {
         (Some(label), Some(next)) => format!(
             "Looks like a {label} command (long-running by nature). \
@@ -1444,7 +1462,12 @@ pub(crate) async fn run_command_inner(
             // completed, before this arm runs; the guard sent `SIGTERM` (then `SIGKILL` after
             // `kill_grace`) to the whole group. On Windows the job object ends the tree. Nothing
             // is sent from here.
-            let hint = timeout_hint(original_command, timeout_secs, ctx.client_name().as_deref());
+            let hint = timeout_hint(
+                original_command,
+                timeout_secs,
+                ctx.client_name().as_deref(),
+                buffer_only,
+            );
             let hint = if adds_a_worktree(original_command) {
                 format!(
                     "{hint} A `git worktree add` that was cut can leave a half-made folder, and the \

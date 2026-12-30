@@ -670,6 +670,56 @@ async fn execute_shell_command_timeout_is_enforced() {
     assert!(hint.contains("higher timeout_secs"), "{hint}");
 }
 
+/// `run_in_background` refuses a buffer query, so the hint after its timeout must not offer it.
+#[cfg(unix)]
+#[tokio::test]
+async fn the_timeout_hint_of_a_buffer_query_does_not_offer_the_background() {
+    let (_dir, ctx) = project_ctx().await;
+    let id = ctx
+        .output_buffer
+        .store("cmd".into(), "text\n".into(), "".into(), 0);
+    let command = format!("sleep 10; cat {id}");
+    let refused = RunCommand
+        .call(
+            json!({ "command": command, "run_in_background": true }),
+            &ctx,
+        )
+        .await
+        .unwrap_err();
+    assert!(refused.to_string().contains("buffer queries"), "{refused}");
+    let result = RunCommand
+        .call(json!({ "command": command, "timeout_secs": 1 }), &ctx)
+        .await
+        .unwrap();
+    assert_eq!(result["timed_out"], true, "{result}");
+    let hint = result["hint"].as_str().unwrap();
+    assert!(!hint.contains("run_in_background"), "{hint}");
+    assert!(
+        hint.contains("narrow the query") && hint.contains("try 300s)"),
+        "{hint}"
+    );
+}
+
+/// No wake reaches a subagent, so the wait that its start hint names must not go to the background
+/// when it times out. A command that only holds the text of a handle still may.
+#[test]
+fn the_timeout_hint_of_a_subagents_wait_keeps_it_in_the_foreground() {
+    let start = super::inner::subagent_start_hint("@bg_12345678", Some(1), None);
+    let (_, rest) = start.split_once("run_command(\"").unwrap();
+    let (wait, _) = rest.split_once("\", timeout_secs=").unwrap();
+    assert!(wait.contains("kill -0 1"), "{wait}");
+    for (timeout, client) in [(60, "claude-code"), (170, "antigravity"), (250, "codex")] {
+        let hint = super::inner::timeout_hint(wait, timeout, Some(client), false);
+        assert!(
+            hint.contains("send the same wait again") && !hint.contains("run_in_background"),
+            "{hint}"
+        );
+    }
+    let search =
+        super::inner::timeout_hint("grep -rn '@bg_' /big", 170, Some("antigravity"), false);
+    assert!(search.contains("run_in_background: true"), "{search}");
+}
+
 /// The limit that the hint names must be one that the next call may ask for: codescout refuses more
 /// from agy and Codex, and reads more than a day as milliseconds from any client.
 #[test]
@@ -687,7 +737,15 @@ fn a_timeout_hint_names_no_limit_that_the_client_cuts() {
             (60, Some("codex-mcp-client"), Some(250)),
             (250, Some("codex-mcp-client"), None),
         ] {
-            let hint = timeout_hint(command, timeout, client);
+            let query = timeout_hint(command, timeout, client, true);
+            assert!(!query.contains("run_in_background"), "{query}");
+            assert!(query.contains("send the same wait again"), "{query}");
+            assert_eq!(
+                query.contains("higher timeout_secs"),
+                next.is_some(),
+                "{query}"
+            );
+            let hint = timeout_hint(command, timeout, client, false);
             assert!(hint.contains("run_in_background: true"), "{hint}");
             match next {
                 Some(next) => assert!(hint.contains(&format!("try {next}s)")), "{hint}"),
