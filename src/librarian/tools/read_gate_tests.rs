@@ -201,7 +201,8 @@ async fn an_unborn_head_refuses() {
     }
 }
 
-/// A committed `.gitignore` that is not UTF-8 is no opt-in: refusal, not a panic.
+/// A committed `.gitignore` that is not UTF-8 is read as bytes, as git reads it: without the line it is
+/// no opt-in (a refusal, not a panic), and with the line it is one.
 #[tokio::test]
 async fn a_gitignore_that_is_not_utf8_refuses() {
     let tmp = tempfile::tempdir().unwrap();
@@ -228,6 +229,10 @@ async fn a_gitignore_that_is_not_utf8_refuses() {
     for (key, msg) in refusals(&ctx, &id).await {
         assert!(msg.contains(IGNORE_LINE), "{key}: {msg}");
     }
+
+    let line = [&[0xffu8, 0xfe, b'\n'], IGNORE_LINE.as_bytes(), b"\n"].concat();
+    std::fs::write(root.join(".gitignore"), line).unwrap();
+    assert!(crate::librarian::derived::guard::opted_in(&root).unwrap());
 }
 
 /// An opt-in that git cannot read is the refusal of `derived_checkout` itself for a structured and

@@ -699,7 +699,7 @@ pub const SECTION_WAIVERS: &[(&str, &str, &str)] = &[
         "Opted-in checkout",
         "Orientation prose on the opted-in checkout that no single call shape owns: it \
          spans `update`, `delete`, `augment`, `append_entry` and box writes from a linked \
-         worktree. Opt-in refusals explain what to commit, and the librarian MCP resource \
+         worktree. Opt-in refusals name the line to add, and the librarian MCP resource \
          carries the full reference.",
     ),
     (
@@ -5225,7 +5225,7 @@ mod redesign_invariants {
         .collect();
         assert!(
             steps.is_sorted(),
-            "the box needs the committed `.gitignore` line first: {finish}"
+            "the `.gitignore` commit comes before the box: {finish}"
         );
         assert_eq!(
             prompt.matches("memory(action=\"write\"").count(),

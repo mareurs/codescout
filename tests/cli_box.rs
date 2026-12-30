@@ -13803,12 +13803,12 @@ fn an_add_to_a_ledger_that_is_there_makes_a_missing_index() {
     assert_eq!(root_entries(&fx.root).len(), 1);
 }
 
-// mutation: drop `checkout_refusal` from `before_first_add`: without the opt-in the door refuses the
-// make later, with the lock files left; in a linked worktree the skeleton is written there. Or drop
-// `first_add_refusal`: the refused add then leaves the ledger.
+// The refusal is the same with and without the opt-in line, and without it the call leaves no
+// `.gitignore` either.
+// mutation: drop `first_add_refusal`: the refused add then leaves the ledger and the opt-in line. Or
+// call `add_opt_in` before the checks of `make_box`.
 #[test]
 fn a_refused_first_write_leaves_nothing_behind() {
-    let new = ["new", "adr", "knowledge/adr", "--title", "ADR"];
     let no_kind = ["add", "--title", "T"];
     let no_template = ["new", "nope", "knowledge/adr", "--title", "ADR"];
     let anchored = [
@@ -13818,19 +13818,17 @@ fn a_refused_first_write_leaves_nothing_behind() {
     let ignored = [
         "add", "--title", "T", "--kind", "note", "--attach", "../x.log",
     ];
-    for (opted, args, why) in [
-        (false, &FIRST_ADD[..], "has not opted in"),
-        (false, &new, "has not opted in"),
-        (true, &no_kind, "no entry kind was given"),
-        (true, &["add"], "no entry was given"),
-        (true, &anchored, "the file does not exist"),
-        (
-            true,
-            &ignored,
-            "git ignores docs/boxes/runtime/runtime/files/",
-        ),
-        (true, &no_template, "no template named"),
-    ] {
+    let cases = [
+        (&no_kind[..], "no entry kind was given"),
+        (&["add"], "no entry was given"),
+        (&anchored, "the file does not exist"),
+        (&ignored, "git ignores docs/boxes/runtime/runtime/files/"),
+        (&no_template, "no template named"),
+    ];
+    for (opted, (args, why)) in [false, true]
+        .into_iter()
+        .flat_map(|opted| cases.map(|case| (opted, case)))
+    {
         let fx = fresh_repository(opted);
         std::fs::write(fx.root.parent().unwrap().join("x.log"), "log\n").unwrap();
         std::fs::write(fx.root.join(".git/info/exclude"), "*.log\n").unwrap();
@@ -16034,21 +16032,93 @@ fn nothing_to_migrate_still_prints_the_by_hand_items() {
     );
 }
 
-/// R1 (E7c-1) on the box route: `box new` in a checkout that has not opted in is refused with the
-/// guard's text, and the end state is unchanged (the copy of a template's scripts, made first, is
-/// removed). One leg commits a `.gitignore` without the opt-in line; the other ignores the index
-/// only through `.git/info/exclude`, which is no opt-in either.
+/// The first write of a repository that has not opted in, a key-less `add` and a `box new`: one call
+/// succeeds, adds the opt-in line and puts `.gitignore` in its commit lines, and git lists no lock
+/// file, with no server ever started there. The commits it prints leave a clean checkout. A repository
+/// that ignores the index only through `.git/info/exclude` gets the line too: that is no opt-in.
+// mutation: drop `ignore_local_files` from `write_lock::take_at`, `add_opt_in` from `make_box`, or the
+// checkout's `.gitignore` from `guard::opted_in`.
 #[test]
-fn box_new_in_a_checkout_that_has_not_opted_in_is_refused_and_leaves_nothing() {
-    for through_exclude in [false, true] {
-        let fx = bare_repo_fixture();
-        put(&fx, ".gitignore", ".hidden/\n");
-        if through_exclude {
-            let exclude = fx.root.join(".git/info/exclude");
-            std::fs::create_dir_all(exclude.parent().unwrap()).unwrap();
-            std::fs::write(&exclude, "/.codescout/derived.db*\n").unwrap();
+fn the_first_write_of_a_repository_opts_it_in_and_leaves_no_lock_file_untracked() {
+    let new = ["new", "adr", "knowledge/adr", "--title", "ADR"];
+    for (args, through_exclude) in [
+        (&FIRST_ADD[..], false),
+        (&FIRST_ADD[..], true),
+        (&new, false),
+        (&new, true),
+    ] {
+        let fx = fresh_repository(false);
+        git(&fx.root, &["config", "user.name", "t"]);
+        git(&fx.root, &["config", "user.email", "t@example.com"]);
+        let exclude = fx.root.join(".git/info/exclude");
+        std::fs::create_dir_all(exclude.parent().unwrap()).unwrap();
+        let line = "/.codescout/derived.db*\n";
+        std::fs::write(&exclude, if through_exclude { line } else { "" }).unwrap();
+
+        let out = boxed(&fx, args);
+        let shown = text(&out.stdout);
+        assert_eq!(out.status.code(), Some(0), "{shown}{}", text(&out.stderr));
+        assert!(
+            shown.contains("added the line /.codescout/derived.db* to .gitignore"),
+            "{shown}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(fx.root.join(".gitignore")).unwrap(),
+            "target/\n/.codescout/derived.db*\n.hidden/\n",
+            "{shown}"
+        );
+        let status = git(&fx.root, &["status", "--porcelain", "-uall"]);
+        assert!(status.contains("M .gitignore"), "{status}");
+        assert!(!status.contains(".lock"), "{status}");
+
+        // What the call wrote is read back before any commit.
+        let read = boxed(&fx, &["runtime/runtime", "list"]);
+        assert_eq!(read.status.code(), Some(0), "{}", text(&read.stdout));
+
+        let commits: Vec<&str> = shown
+            .lines()
+            .filter_map(|l| {
+                let l = l
+                    .trim_start_matches("skeleton: ")
+                    .trim_start_matches("commit it:")
+                    .trim();
+                l.starts_with("git ").then_some(l)
+            })
+            .collect();
+        assert!(commits.iter().any(|l| l.contains(" .gitignore")), "{shown}");
+        for line in &commits {
+            let ran = Command::new("sh")
+                .args(["-c", line])
+                .current_dir(&fx.root)
+                .output()
+                .unwrap();
+            assert!(ran.status.success(), "{line}: {}", text(&ran.stderr));
         }
-        git(&fx.root, &["add", ".gitignore"]);
+        let left = git(&fx.root, &["status", "--porcelain", "-uall"]);
+        assert!(
+            left.lines()
+                .all(|l| l.starts_with("?? docs/boxes/runtime/runtime/2")),
+            "only the entry is left to commit: {left}"
+        );
+    }
+}
+
+/// A project that turns file writes off refuses the first `box new` before it takes the lock: no opt-in
+/// line, no copy of the template's scripts and no lock file.
+// mutation: drop `refuse_when_writes_are_off` from `lock_the_make`.
+#[test]
+fn a_box_new_with_file_writes_off_writes_nothing() {
+    for with_gitignore in [false, true] {
+        let fx = bare_repo_fixture();
+        put(
+            &fx,
+            ".codescout/project.toml",
+            "[project]\nname = \"t\"\n[security]\nfile_write_enabled = false\n",
+        );
+        if with_gitignore {
+            put(&fx, ".gitignore", "target/");
+        }
+        git(&fx.root, &["add", "-A", "-f"]);
         git(&fx.root, &["commit", "-q", "-m", "init"]);
         let (_tmp, bundle) = recon_bundle();
         let before = porcelain_without_the_lock(&fx);
@@ -16057,21 +16127,246 @@ fn box_new_in_a_checkout_that_has_not_opted_in_is_refused_and_leaves_nothing() {
 
         let shown = text(&out.stdout);
         assert_eq!(out.status.code(), Some(2), "{shown}");
-        assert!(
-            shown.starts_with("NOT DONE — ")
-                && shown.contains("has not opted in")
-                && shown.contains("/.codescout/derived.db*"),
-            "through_exclude={through_exclude}: {shown}"
-        );
+        assert!(shown.starts_with("NOT DONE — "), "{shown}");
         assert!(!fx.root.join("docs/boxes").exists(), "{shown}");
         assert!(scripts_folders(&fx).is_empty(), "{shown}");
         assert_eq!(porcelain_without_the_lock(&fx), before, "nothing changed");
-        // `git status` hides what git ignores, so a leftover index is looked for on disk.
-        assert!(
-            !fx.root.join(".codescout/derived.db").exists(),
-            "through_exclude={through_exclude}: no derived index is left"
+        assert!(!fx.root.join(".codescout/write.lock").exists(), "{shown}");
+        assert_eq!(
+            std::fs::read_to_string(fx.root.join(".gitignore")).ok(),
+            with_gitignore.then(|| "target/".to_string())
         );
     }
+}
+
+/// A checkout that loses the opt-in line after the first write (a switch to a branch without it): the
+/// derived index that is there is still no untracked file.
+// mutation: drop `.codescout/derived.db*` from `IGNORED_AT_ACTIVATION`.
+#[test]
+fn an_index_whose_opt_in_line_is_gone_is_no_untracked_file() {
+    let fx = fresh_repository(false);
+    let out = boxed(&fx, &FIRST_ADD);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stdout));
+    assert!(fx.root.join(".codescout/derived.db").exists());
+    git(&fx.root, &["checkout", "-q", "--", ".gitignore"]);
+    let status = git(&fx.root, &["status", "--porcelain", "-uall"]);
+    assert!(!status.contains("derived.db"), "{status}");
+}
+
+/// A `.gitignore` that takes no write: the refusal names the line, and no lock file is left.
+// mutation: drop the `open` from `can_opt_in`.
+#[cfg(unix)]
+#[test]
+fn a_read_only_gitignore_refuses_the_first_make_and_leaves_no_lock_file() {
+    use std::os::unix::fs::PermissionsExt;
+    // Root ignores file modes, so the write would succeed.
+    if unsafe { libc::geteuid() } == 0 {
+        return;
+    }
+    let fx = fresh_repository(false);
+    let ignore = fx.root.join(".gitignore");
+    std::fs::set_permissions(&ignore, std::fs::Permissions::from_mode(0o444)).unwrap();
+    let out = boxed(&fx, &["new", "adr", "knowledge/adr", "--title", "ADR"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{shown}");
+    assert!(shown.contains("/.codescout/derived.db*"), "{shown}");
+    assert!(!fx.root.join(".codescout/write.lock").exists(), "{shown}");
+}
+
+/// A title with a control character is refused before anything is written, as `codescout call doc` does.
+// mutation: drop the `find_control_escape` check from `make_box`.
+#[test]
+fn a_box_new_with_a_control_character_in_its_title_writes_nothing() {
+    let fx = fresh_repository(false);
+    let title = "a\u{1b}[31mb";
+    let out = boxed(&fx, &["new", "adr", "knowledge/adr", "--title", title]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{shown}");
+    assert!(shown.contains("`/title` holds"), "{shown}");
+    assert!(!shown.contains('\u{1b}'), "{shown:?}");
+    assert_eq!(git(&fx.root, &["status", "--porcelain", "-uall"]), "");
+}
+
+/// A tab in the text of a template is the template's own, and is no typing slip of the caller.
+// mutation: check the whole door input in `make_box`, the body of the template with it.
+#[test]
+fn a_template_whose_text_holds_a_tab_makes_its_box() {
+    let fx = fresh_repository(false);
+    let (_tmp, bundle) = recon_bundle();
+    let readme = bundle.join("readme.md");
+    let mut held = std::fs::read_to_string(&readme).unwrap();
+    held.push_str("\n\tmake all\n");
+    std::fs::write(&readme, held).unwrap();
+    let out = new_recon(&fx, &bundle);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stdout));
+    let made = std::fs::read_to_string(fx.root.join("docs/boxes/recon/recon/readme.md")).unwrap();
+    assert!(made.contains("\tmake all"), "{made}");
+}
+
+/// Hold the lock file `name` of the repository, as another process that writes there does.
+fn hold_lock(fx: &Fixture, name: &str) -> std::fs::File {
+    use fs4::fs_std::FileExt;
+    let dir = fx.root.join(".codescout");
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(dir.join(name))
+        .unwrap();
+    file.lock_exclusive().unwrap();
+    file
+}
+
+/// A first write that waits in vain for a lock is refused and leaves nothing: no opt-in line, no box
+/// and no derived index in `git status`. The project lock refuses the make before the line, the
+/// checkout lock after it: at the box readme, or at the collection when the box has a readme.
+// mutation: drop an `undo` of the opt-in line from `make_box`; or add the line before the lock.
+#[test]
+fn a_first_write_that_gets_no_lock_leaves_nothing() {
+    let new = ["new", "adr", "knowledge/adr", "--title", "ADR"];
+    for (lock, args, box_there, ignore) in [
+        ("write.lock", &new[..], false, Some("target/\n")),
+        ("write.lock", &FIRST_ADD[..], false, Some("target/\n")),
+        ("checkout.lock", &new, false, Some("target/\n")),
+        ("checkout.lock", &new, false, None),
+        ("checkout.lock", &new, true, Some("target/\n")),
+        ("checkout.lock", &FIRST_ADD, false, Some("target/\n")),
+    ] {
+        let case = format!("{lock} {args:?} box_there={box_there} ignore={ignore:?}");
+        let fx = fresh_repository(false);
+        if ignore.is_none() {
+            std::fs::remove_file(fx.root.join(".gitignore")).unwrap();
+        }
+        put(
+            &fx,
+            ".codescout/project.toml",
+            "[project]\nname = \"t\"\n[security]\nwrite_lock_timeout_secs = 1\n",
+        );
+        if box_there {
+            put(
+                &fx,
+                "docs/boxes/knowledge/readme.md",
+                "---\nkind: box\ntitle: Knowledge\n---\n# Knowledge\n",
+            );
+        }
+        git(&fx.root, &["add", "-A"]);
+        git(&fx.root, &["commit", "-q", "-m", "project"]);
+        let _held = hold_lock(&fx, lock);
+        let read = || std::fs::read_to_string(fx.root.join(".gitignore")).ok();
+        let out = std::thread::scope(|s| {
+            let run = s.spawn(|| boxed(&fx, args));
+            while !run.is_finished() {
+                // Another make may hold the lock, and rest on the line that this one would take out.
+                if lock == "write.lock" {
+                    assert_eq!(read().as_deref(), ignore, "{case}: changed while it waits");
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            run.join().unwrap()
+        });
+        let shown = text(&out.stdout);
+        assert_eq!(out.status.code(), Some(2), "{case}: {shown}");
+        assert_eq!(read().as_deref(), ignore, "{case}: {shown}");
+        let status = git(&fx.root, &["status", "--porcelain", "-uall"]);
+        let mine: Vec<&str> = status
+            .lines()
+            // The holder is no codescout here, so nobody put its lock file in `info/exclude`.
+            .filter(|l| !l.ends_with(&format!(".codescout/{lock}")))
+            .collect();
+        assert!(mine.is_empty(), "{case}: {mine:?}");
+    }
+}
+
+/// First writes at the same time: one wins, and the others do not take away the opt-in line that its
+/// box rests on. The line is there once, and git lists no local file. The order of the runs is chance:
+/// [`a_first_write_that_gets_no_lock_leaves_nothing`] pins that a make that waits adds no line.
+#[test]
+fn first_writes_at_once_leave_the_opt_in_line_once() {
+    let new = ["new", "adr", "knowledge/adr", "--title", "ADR"];
+    for args in [&new[..], &FIRST_ADD[..]] {
+        for round in 0..4 {
+            let fx = fresh_repository(false);
+            std::fs::write(fx.root.join(".gitignore"), ".hidden/\n").unwrap();
+            git(&fx.root, &["commit", "-q", "-am", "hidden"]);
+            let outs: Vec<_> = std::thread::scope(|s| {
+                let runs: Vec<_> = (0..3).map(|_| s.spawn(|| boxed(&fx, args))).collect();
+                runs.into_iter().map(|r| r.join().unwrap()).collect()
+            });
+            let shown: Vec<String> = outs.iter().map(|o| text(&o.stdout)).collect();
+            assert!(
+                outs.iter().any(|o| o.status.code() == Some(0)),
+                "round {round}: {shown:?}"
+            );
+            assert_eq!(
+                std::fs::read_to_string(fx.root.join(".gitignore")).unwrap(),
+                ".hidden/\n/.codescout/derived.db*\n",
+                "round {round}: {shown:?}"
+            );
+            let status = git(&fx.root, &["status", "--porcelain", "-uall"]);
+            assert!(
+                !status.contains(".lock") && !status.contains("derived.db"),
+                "round {round}: {status}"
+            );
+        }
+    }
+}
+
+/// An opt-in line that stands in the checkout and has no commit (the user added it as a refusal said,
+/// or onboarding did): the commit lines of the first box take `.gitignore`, and a note says why.
+// mutation: drop the `opt_in_is_uncommitted` arm of `gitignore_lines`.
+#[test]
+fn an_uncommitted_opt_in_line_goes_into_the_commit_of_the_first_box() {
+    let fx = fresh_repository(false);
+    std::fs::write(fx.root.join(".gitignore"), ".hidden/\n").unwrap();
+    git(&fx.root, &["commit", "-q", "-am", "hidden"]);
+    let ignore = ".hidden/\n/.codescout/derived.db*\n";
+    std::fs::write(fx.root.join(".gitignore"), ignore).unwrap();
+    let out = boxed(&fx, &["new", "adr", "knowledge/adr", "--title", "ADR"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{shown}{}", text(&out.stderr));
+    assert!(
+        shown.contains("no commit has the line /.codescout/derived.db*")
+            && !shown.contains("warning:"),
+        "{shown}"
+    );
+    let add = shown.lines().find(|l| l.starts_with("commit it:"));
+    assert!(add.is_some_and(|l| l.ends_with(" .gitignore")), "{shown}");
+    assert_eq!(
+        std::fs::read_to_string(fx.root.join(".gitignore")).unwrap(),
+        ignore
+    );
+}
+
+/// A make that fails after it wrote the box readme (here the folder of the collection takes no file)
+/// keeps the opt-in line, which the readme needs. The answer says so in the reason, and never lists
+/// `.gitignore` among the files to remove.
+#[cfg(unix)]
+#[test]
+fn a_make_that_fails_after_the_box_readme_keeps_the_opt_in_line_and_says_so() {
+    use std::os::unix::fs::PermissionsExt;
+    // Root ignores file modes, so the write would succeed.
+    if unsafe { libc::geteuid() } == 0 {
+        return;
+    }
+    let fx = fresh_repository(false);
+    let folder = fx.root.join("docs/boxes/knowledge/adr");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o555)).unwrap();
+    let out = boxed(&fx, &["new", "adr", "knowledge/adr", "--title", "ADR"]);
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(1), "{shown}{}", text(&out.stderr));
+    assert!(
+        shown.contains("added the line /.codescout/derived.db* to .gitignore"),
+        "{shown}"
+    );
+    assert!(!shown.contains("nothing was written"), "{shown}");
+    let wrote = shown.lines().find(|l| l.starts_with("wrote: ")).unwrap();
+    assert!(!wrote.contains(".gitignore"), "{shown}");
+    assert!(std::fs::read_to_string(fx.root.join(".gitignore"))
+        .unwrap()
+        .contains("/.codescout/derived.db*"));
 }
 
 // ---- the `ref` field -------------------------------------------------------------------------

@@ -14,15 +14,16 @@ use super::schema::DERIVED_CATALOG_REL;
 pub(crate) const IGNORE_LINE: &str = "/.codescout/derived.db*";
 
 /// Whether the repository at `git_root` has opted in to the derived read (E4a-R4, E4a-R17,
-/// E4b2-R9): the root `.gitignore` committed at `HEAD` has a line equal to [`IGNORE_LINE`] once
-/// its trailing whitespace is trimmed. `false` for a repository that has not committed the line,
-/// one with an unborn `HEAD`, no `.gitignore` blob at `HEAD`, or one that is not UTF-8, and for a
-/// `git_root` with no repository at it (git2's `NotFound`; the repository is opened at `git_root`
-/// itself, never searched for upward).
+/// E4b2-R9): the root `.gitignore`, committed at `HEAD` or as it is in the checkout, has a line equal
+/// to [`IGNORE_LINE`] once its trailing whitespace is trimmed. The line in the checkout counts before
+/// its commit, so the first box write of a repository adds it and goes on
+/// (`cli::boxes::files::add_opt_in`). `false` when neither has the line, and for a `git_root` with no
+/// repository at it (git2's `NotFound`; the repository is opened at `git_root` itself, never searched
+/// for upward).
 ///
-/// The opt-in is the committed line, not what git ignores: libgit2's ignore rules also read the
-/// repository's `info/exclude` and the machine's global excludes, so two clones at one commit
-/// could disagree on which store answers.
+/// The opt-in is that line, not what git ignores: libgit2's ignore rules also read the repository's
+/// `info/exclude` and the machine's global excludes, and a server start or a broad `.codescout/*` is no
+/// choice to keep an index in this repository.
 ///
 /// A repository that git cannot open, or whose `HEAD` or committed `.gitignore` git cannot read,
 /// for any other reason is a recoverable refusal: a fixed text with git2's class and code, never
@@ -43,7 +44,46 @@ pub(crate) fn member_opted_in(git_root: &Path, name: impl Fn() -> String) -> Res
     )
 }
 
+/// Whether `.gitignore`, whose bytes are `text`, has the line [`IGNORE_LINE`]. Compared as bytes, as git
+/// reads the file: another line of it may be in any encoding.
+fn has_ignore_line(text: &[u8]) -> bool {
+    text.split(|&b| b == b'\n')
+        .any(|line| line.trim_ascii_end() == IGNORE_LINE.as_bytes())
+}
+
+/// Whether the root `.gitignore` in the checkout at `git_root` has the line. Git reads no `.gitignore`
+/// that is a link, so a link has not.
+fn checkout_has_ignore_line(git_root: &Path) -> bool {
+    let path = git_root.join(".gitignore");
+    std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_file())
+        && crate::librarian::read_door::ReadDoor::new(vec![git_root.to_path_buf()])
+            .bytes(&path)
+            .is_ok_and(|bytes| has_ignore_line(&bytes))
+}
+
+/// Whether the opt-in of the repository at `git_root` stands only in the checkout: a commit of
+/// `.gitignore` is still to carry it to every clone.
+pub(crate) fn opt_in_is_uncommitted(git_root: &Path) -> bool {
+    matches!(
+        committed_opt_in(git_root, String::new, "this checkout"),
+        Ok(Some(false))
+    ) && checkout_has_ignore_line(git_root)
+}
+
 fn opted_in_as(git_root: &Path, lead: impl Fn() -> String, whose: &str) -> Result<bool> {
+    Ok(match committed_opt_in(git_root, lead, whose)? {
+        None => false,
+        Some(committed) => committed || checkout_has_ignore_line(git_root),
+    })
+}
+
+/// Whether the root `.gitignore` at `HEAD` has the line (an unborn `HEAD` has none); `None` when no
+/// repository is at `git_root`.
+fn committed_opt_in(
+    git_root: &Path,
+    lead: impl Fn() -> String,
+    whose: &str,
+) -> Result<Option<bool>> {
     use crate::librarian::tools::LibrarianRecoverableError;
 
     let refusal = |what: &str, e: &git2::Error| {
@@ -58,7 +98,7 @@ fn opted_in_as(git_root: &Path, lead: impl Fn() -> String, whose: &str) -> Resul
     };
     let repo = match git2::Repository::open(git_root) {
         Ok(repo) => repo,
-        Err(e) if e.code() == git2::ErrorCode::NotFound => return Ok(false),
+        Err(e) if e.code() == git2::ErrorCode::NotFound => return Ok(None),
         Err(e) => return Err(refusal("open the repository", &e)),
     };
     let head = match repo.head() {
@@ -69,26 +109,24 @@ fn opted_in_as(git_root: &Path, lead: impl Fn() -> String, whose: &str) -> Resul
                 git2::ErrorCode::UnbornBranch | git2::ErrorCode::NotFound
             ) =>
         {
-            return Ok(false)
+            return Ok(Some(false))
         }
         Err(e) => return Err(refusal("read HEAD", &e)),
     };
     let tree = head
         .peel_to_tree()
         .map_err(|e| refusal("read the tree of HEAD", &e))?;
-    let Some(entry) = tree.get_name(".gitignore") else {
-        return Ok(false);
+    // A committed `.gitignore` that is no file (a link, a folder) has no line that git reads.
+    let committed = match tree.get_name(".gitignore") {
+        Some(entry) if entry.kind() == Some(git2::ObjectType::Blob) => {
+            let blob = repo
+                .find_blob(entry.id())
+                .map_err(|e| refusal("read the committed .gitignore", &e))?;
+            has_ignore_line(blob.content())
+        }
+        _ => false,
     };
-    if entry.kind() != Some(git2::ObjectType::Blob) {
-        return Ok(false);
-    }
-    let blob = repo
-        .find_blob(entry.id())
-        .map_err(|e| refusal("read the committed .gitignore", &e))?;
-    let Ok(text) = std::str::from_utf8(blob.content()) else {
-        return Ok(false);
-    };
-    Ok(text.lines().any(|line| line.trim_end() == IGNORE_LINE))
+    Ok(Some(committed))
 }
 
 /// The derived catalog and its three side files, relative to the git root. SQLite opens a side file by

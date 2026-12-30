@@ -886,7 +886,7 @@ Onboarding required — this is a workspace with {} projects.
 
 Step 1: Ask the user, in one message, whether you may commit what onboarding writes:
   `.gitignore` when it changed, `.codescout/`, and the memories box.
-  With the yes, run the `gitignore_commit` of this response when present: the box needs it.
+  With the yes, run the `gitignore_commit` of this response when present.
 
 Step 2: {index_first}{} {} subagents IN PARALLEL — one per project:",
             project_prompts.len(),
@@ -921,7 +921,7 @@ Onboarding required — this is a workspace with {} projects.
 
 Step 1: Ask the user, in one message, whether you may commit what onboarding writes:
   `.gitignore` when it changed, `.codescout/`, and the memories box.
-  With the yes, run the `gitignore_commit` of this response when present: the box needs it.
+  With the yes, run the `gitignore_commit` of this response when present.
 
 Step 2: {index_first}{} each project one at a time:",
             project_prompts.len(),

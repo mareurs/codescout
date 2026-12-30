@@ -161,7 +161,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
     };
 
     // E7e-1: a reindex fills the derived index of a checkout that has opted in. When no target
-    // has (a checkout without the committed line, or no git repository), it is refused here; a
+    // has (a checkout without the opt-in line, or no git repository), it is refused here; a
     // target that has not, among others that have, is named by the derived phase of an umbrella in
     // `not_opted_in`.
     let unopted = unopted_targets(&targets);

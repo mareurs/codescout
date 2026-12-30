@@ -65,8 +65,9 @@ fn make_index(root: &Path) -> std::io::Result<bool> {
 /// One line for each of `paths` (relative to `root`) that git ignores: the path and the way out.
 /// A path in a folder that is ignored itself cannot be un-ignored by a `!/<path>` line, so its line
 /// gives `git add -f`; any other gives the line to add to `.gitignore`. The step adds no such line: what
-/// the repository ignores of its own is the user's choice. The one line it does add is `.hidden/`, with
-/// the first collection ([`make_box`], through [`super::files::ignore_hidden`]).
+/// the repository ignores of its own is the user's choice. The lines it does add are `.hidden/` and the
+/// opt-in to the derived index, with the first collection ([`make_box`], through
+/// [`super::files::gitignore_lines`]).
 fn ignored_lines(root: &Path, paths: &[String]) -> Vec<String> {
     paths
         .iter()
@@ -164,7 +165,8 @@ pub(super) fn first_write(root: &Path) -> String {
 
 /// The refusal of a first `add` in a checkout where the step may not write, before anything is read
 /// or written: a linked worktree, whose main checkout holds the skeleton of the repository, or a
-/// checkout that has not opted in to the derived index, where the `doc` door refuses every write.
+/// repository git cannot read. One that has not opted in to the derived index is not refused: the make
+/// of the ledger adds the line ([`super::files::add_opt_in`]).
 fn checkout_refusal(root: &Path) -> Option<String> {
     if is_linked_worktree(root) {
         return Some(match worktree_main_root(root) {
@@ -177,14 +179,9 @@ fn checkout_refusal(root: &Path) -> Option<String> {
             ),
         });
     }
-    match crate::librarian::derived::guard::opted_in(root) {
-        Ok(true) => None,
-        Ok(false) => Some(format!(
-            "this checkout has not opted in to the derived index, and the root ledger goes through it; {}, then repeat the call",
-            crate::librarian::tools::opt_in_remedy()
-        )),
-        Err(e) => Some(on_one_line(&format!("{e:#}"))),
-    }
+    crate::librarian::derived::guard::opted_in(root)
+        .err()
+        .map(|e| on_one_line(&format!("{e:#}")))
 }
 
 /// The schema of the root ledger that the make will write: the template `runtime` of the repository,
@@ -354,7 +351,7 @@ where
     guard.before_write();
     let mut made: Vec<String> = Vec::new();
     let mut also_commit: Vec<String> = Vec::new();
-    let mut hidden_notes: Vec<String> = Vec::new();
+    let mut gitignore_notes: Vec<String> = Vec::new();
     if ledger_missing {
         let ledger = BoxArgs {
             key: Some("new".to_string()),
@@ -373,9 +370,9 @@ where
                 made.extend(m.written);
                 // Committed with the rest, but not written by this step: not said as made.
                 also_commit = m.also_commit;
-                // The `.hidden/` line of `.gitignore` is in the commit: say why. The other notes of
+                // The lines added to `.gitignore` are in the commit: say why. The other notes of
                 // the make are not forwarded.
-                hidden_notes = m.hidden_note.into_iter().collect();
+                gitignore_notes = m.gitignore_note.into_iter().collect();
             }
             Err(refusal) => {
                 // Two calls at once: the other one made it, or holds the write lock while it makes
@@ -397,6 +394,17 @@ where
                 made.extend(refusal.wrote);
             }
         }
+    }
+    if super::is_make(args) {
+        // The make that this step follows has put `.gitignore` in its own commit line, with the note.
+        also_commit.retain(|rel| rel != ".gitignore");
+        gitignore_notes.clear();
+    } else if step.ledger_refused.is_some()
+        && !made.is_empty()
+        && crate::librarian::derived::guard::opt_in_is_uncommitted(&root)
+    {
+        // The box readme that a failed make left needs the opt-in line.
+        also_commit.push(".gitignore".to_string());
     }
     let mut failed = None;
     if index_missing && step.ledger_refused.is_none() {
@@ -429,7 +437,7 @@ where
             .push(format!("skeleton: made {}", made.join(", ")));
         step.lines.extend(ignored_lines(&root, &made));
         step.lines
-            .extend(hidden_notes.iter().map(|n| format!("skeleton: {n}")));
+            .extend(gitignore_notes.iter().map(|n| format!("skeleton: {n}")));
         guard.wrote(&made);
         for rel in &also_commit {
             guard.carries(rel);
@@ -666,7 +674,7 @@ mod tests {
             written: Vec::new(),
             verbs: Vec::new(),
             notes: Vec::new(),
-            hidden_note: None,
+            gitignore_note: None,
             also_commit: Vec::new(),
         }
     }
@@ -901,10 +909,10 @@ mod tests {
         assert_eq!(lines.len(), 3, "{lines:?}");
     }
 
-    /// The step forwards the make's typed `hidden_note` and no other note, whatever the other notes
+    /// The step forwards the make's typed `gitignore_note` and no other note, whatever the other notes
     /// say: a note that names `.hidden/` for another reason is not the `.gitignore` line.
     #[tokio::test]
-    async fn ensure_forwards_the_hidden_note_by_its_field_and_no_other_note() {
+    async fn ensure_forwards_the_gitignore_note_by_its_field_and_no_other_note() {
         let t = repo_with_readme("---\ntitle: L\n---\n");
         let cwd = std::fs::canonicalize(t.repo.path()).unwrap();
         let root = cwd.clone();
@@ -912,7 +920,7 @@ mod tests {
             write_ledger(&root);
             let mut m = made(&root);
             m.notes = vec!["not copied, neither a verb nor a test: .hidden/x".to_string()];
-            m.hidden_note = Some("the gitignore line is in the commit".to_string());
+            m.gitignore_note = Some("the gitignore line is in the commit".to_string());
             Ok(m)
         })
         .await
@@ -1100,23 +1108,31 @@ mod tests {
         }
     }
 
-    /// A checkout that has not opted in is refused with the line to commit, and gets no file.
-    // mutation: drop the `opted_in` arm of `checkout_refusal`.
+    /// A checkout that has not opted in is not refused: the make of the ledger adds the line, and the
+    /// commit of the skeleton takes `.gitignore` with it.
+    // mutation: refuse `Ok(false)` in `checkout_refusal`, or drop `add_opt_in` from `make_box`.
     #[tokio::test]
-    async fn a_first_add_without_the_opt_in_is_refused_before_anything_is_written() {
+    async fn a_first_add_opts_the_repository_in_and_commits_the_line() {
         let t = repo_with_readme("---\ntitle: L\n---\n");
         let root = std::fs::canonicalize(t.repo.path()).unwrap();
         let words = ["--title", "T", "--kind", "note"].map(String::from);
-        let refused = before_first_add(&first_add(), &root, &root, &words, &mut std::io::empty())
+        let step = before_first_add(&first_add(), &root, &root, &words, &mut std::io::empty())
             .await
-            .expect_err("no opt-in");
-        assert!(refused.reason.contains("has not opted in"), "{refused:?}");
+            .expect("the make opts in");
+        assert_eq!(step.ledger_refused, None);
+        assert!(!root_ledger_is_missing(&root));
+        assert!(std::fs::read_to_string(root.join(".gitignore"))
+            .unwrap()
+            .lines()
+            .any(|l| l == "/.codescout/derived.db*"));
+        let note = super::super::files::OptIn::NOTE;
+        assert!(step.lines.iter().any(|l| l.contains(note)), "{step:?}");
         assert!(
-            refused.reason.contains("/.codescout/derived.db*"),
-            "{refused:?}"
+            step.lines
+                .iter()
+                .any(|l| l.contains("git add") && l.contains(" .gitignore")),
+            "{step:?}"
         );
-        assert!(!root.join(ROOT_INDEX).exists());
-        assert!(root_ledger_is_missing(&root));
     }
 
     #[tokio::test]

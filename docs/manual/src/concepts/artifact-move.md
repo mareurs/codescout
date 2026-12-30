@@ -61,7 +61,7 @@ Git sees a rename plus the edited citers: stage both halves of the move and ever
 - Destination already exists → recoverable refusal; the file stays at the source
 - A key that names no document, or several → recoverable refusal naming the field
 - A source that is a symbolic link (to a file or a directory), a directory, or not UTF-8 text → recoverable refusal; nothing moves
-- A checkout that has not opted in → recoverable refusal naming the line to commit
+- A checkout that has not opted in → recoverable refusal naming the line to add to `.gitignore`
 
 ## When to use
 

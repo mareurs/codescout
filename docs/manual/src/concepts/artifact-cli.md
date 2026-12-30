@@ -59,7 +59,7 @@ and new records are added with `codescout box <key> add`.
 ## Text in the document
 
 `link` and `event create` write to the document and to nothing else, in a repository that
-has opted in to the derived index; in one that has not they are refused, with the line to commit
+has opted in to the derived index; in one that has not they are refused, with the line to add
 to `.gitignore` (`/.codescout/derived.db*`). A failed text write is an error that records nothing.
 
 A link adds one relation line to the source document, under a `## Relations`

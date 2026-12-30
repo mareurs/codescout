@@ -413,9 +413,24 @@ pub(crate) async fn call_tool(
     let Some(inner) = registered_tool(tool) else {
         return failure(format!("`{tool}` is not a registered tool"), None);
     };
-    let result =
-        run_recorded_tail(ctx, &record, tool, &*inner, input, &filled, encoded, None).await;
+    let result = run_recorded_tail(
+        ctx, &record, tool, &*inner, input, &filled, encoded, None, false,
+    )
+    .await;
     outcome_of_result(result)
+}
+
+/// A `doc` call of a command that holds the project write lock already ([`write_lock::take`]), so
+/// several calls and what stands between them are one step for every other writer. It leaves the usage
+/// row of [`call_tool`].
+pub(crate) async fn call_doc_under_lock(ctx: &ToolContext, input: Value) -> Outcome {
+    let record = CallRecord::start(ctx, "doc");
+    let Some(inner) = registered_tool("doc") else {
+        return failure("`doc` is not a registered tool", None);
+    };
+    outcome_of_result(
+        run_recorded_tail(ctx, &record, "doc", &*inner, input, &[], false, None, true).await,
+    )
 }
 
 /// The input stages of a door call, shared by every family of tools: the JSON parse, the object
@@ -740,11 +755,22 @@ async fn run_recorded_with_client(
         hints_dir,
         client_name,
     );
-    run_recorded_tail(ctx, &record, tool, &*inner, input, &[], false, Some(via)).await
+    run_recorded_tail(
+        ctx,
+        &record,
+        tool,
+        &*inner,
+        input,
+        &[],
+        false,
+        Some(via),
+        false,
+    )
+    .await
 }
 
 /// The tail that [`call_tool`] and [`run_recorded`] share: alias normalisation, the tool under its
-/// write lock, the usage row, the guide.
+/// write lock (which the caller took already when `lock_held`), the usage row, the guide.
 #[allow(clippy::too_many_arguments)]
 async fn run_recorded_tail(
     ctx: &ToolContext,
@@ -755,12 +781,13 @@ async fn run_recorded_tail(
     filled: &[String],
     encoded: bool,
     via: Option<&str>,
+    lock_held: bool,
 ) -> anyhow::Result<Value> {
     normalize_params(&mut input, librarian_param_aliases(tool));
 
     // From here the call reaches the tool: a refusal at the lock is a failed call and is recorded
     // with it. The recording never changes what is printed (a failure of its own goes to stderr).
-    let mut result = run_tool(ctx, tool, inner, input.clone()).await;
+    let mut result = run_tool(ctx, tool, inner, input.clone(), lock_held).await;
     // The latency is the tool's: taken before the guide and the teach lines are added.
     let latency_ms = record.elapsed_ms();
     // The guide and the teach lines are part of what the agent receives, so they come before the
@@ -807,12 +834,14 @@ async fn run_recorded_tail(
 
 /// The write lock for a call the server would also treat as a write (held until the tool body
 /// returns; a read takes none, and `librarian(action="reindex")` takes its own vectors lock
-/// instead of `.codescout/write.lock`), then the tool's own `call`.
+/// instead of `.codescout/write.lock`), then the tool's own `call`. `lock_held`: the caller holds the
+/// lock, and a second take in one process would wait for the first until the timeout.
 async fn run_tool(
     ctx: &ToolContext,
     tool: &str,
     inner: &dyn crate::librarian::tools::Tool,
     input: Value,
+    lock_held: bool,
 ) -> anyhow::Result<Value> {
     let _lock = if librarian_call_is_write(tool, &input) {
         refuse_when_writes_are_off(ctx, tool)?;
@@ -823,7 +852,7 @@ async fn run_tool(
         if tool == "doc" && input.get("repo").is_none() {
             crate::librarian::tools::derived_checkout_for_write(ctx)?;
         }
-        if librarian_call_takes_write_lock(tool, &input) {
+        if !lock_held && librarian_call_takes_write_lock(tool, &input) {
             let action = input.get("action").and_then(Value::as_str).unwrap_or("");
             Some(write_lock::take(ctx, &format!("call {tool}.{action}")).await?)
         } else {
@@ -839,7 +868,7 @@ async fn run_tool(
 /// the text the server's access gate gives (`check_tool_access`). A call outside every project has
 /// no config to read and is not gated. A read-only activation is MCP session state and does not
 /// reach the door.
-fn refuse_when_writes_are_off(ctx: &ToolContext, tool: &str) -> anyhow::Result<()> {
+pub(crate) fn refuse_when_writes_are_off(ctx: &ToolContext, tool: &str) -> anyhow::Result<()> {
     let Some(project) = ctx.current_project.as_ref() else {
         return Ok(());
     };
@@ -1904,8 +1933,8 @@ mod server_family_tests {
     #[tokio::test]
     async fn a_doc_call_records_the_bytes_with_the_guide_it_carries() {
         let (dir, ctx) = project_with_usage_db();
-        // `doc` reads come from the derived index, which a repository opts into with a committed
-        // root `.gitignore` line.
+        // `doc` reads come from the derived index, which a repository opts into with a
+        // line of its root `.gitignore`.
         std::fs::remove_dir_all(dir.path().join(".git")).unwrap();
         std::fs::write(dir.path().join(".gitignore"), "/.codescout/derived.db*\n").unwrap();
         for args in [
@@ -2194,9 +2223,15 @@ mod server_family_tests {
             called: std::sync::atomic::AtomicBool::new(false),
         };
 
-        let err = run_tool(&ctx, "librarian", &stub, json!({"action": "reindex"}))
-            .await
-            .expect_err("file_write_enabled = false must still refuse reindex");
+        let err = run_tool(
+            &ctx,
+            "librarian",
+            &stub,
+            json!({"action": "reindex"}),
+            false,
+        )
+        .await
+        .expect_err("file_write_enabled = false must still refuse reindex");
         assert!(
             err.to_string().to_lowercase().contains("write"),
             "refusal should mention writes disabled: {err}"
@@ -2224,9 +2259,15 @@ mod server_family_tests {
             called: std::sync::atomic::AtomicBool::new(false),
         };
         let started = std::time::Instant::now();
-        let out = run_tool(&ctx, "librarian", &stub, json!({"action": "reindex"}))
-            .await
-            .expect("reindex must succeed while write.lock is held");
+        let out = run_tool(
+            &ctx,
+            "librarian",
+            &stub,
+            json!({"action": "reindex"}),
+            false,
+        )
+        .await
+        .expect("reindex must succeed while write.lock is held");
         assert_eq!(out, json!({"ok": true}));
         assert!(stub.called.load(std::sync::atomic::Ordering::SeqCst));
         assert!(
@@ -2244,6 +2285,7 @@ mod server_family_tests {
             "librarian",
             &blocked_stub,
             json!({"action": "link_scan", "write": true}),
+            false,
         )
         .await
         .expect_err("link_scan(write=true) must still wait on and fail against a held write.lock");

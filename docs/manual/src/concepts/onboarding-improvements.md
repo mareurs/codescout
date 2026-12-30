@@ -69,8 +69,8 @@ state of the repository cannot drift from it.
 
 Onboarding writes the two memories above and, when `.gitignore` lacks them,
 adds the derived-index and lock lines. It reports that edit and does not
-commit it: the agent does, after your yes. The memories box and the root ledger
-both need that committed line.
+commit it: the agent does, after your yes. The commit carries the opt-in to every
+clone.
 
 When the map does not fit the persistent channel, it arrives whole in the first
 tool response, and the note that trims the instructions names it.

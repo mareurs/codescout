@@ -1158,25 +1158,12 @@ fn left_out_note(left_out: &[String]) -> Option<String> {
     Some(format!("not copied, outside scripts/: {}", named(left_out)))
 }
 
-/// The `doc` door call of the make: write the readme of the box (and its catalog row).
-async fn through_the_door(root: &Path, input: &Value) -> Result<(), String> {
-    let opts = crate::cli::CommonOpts {
-        project: Some(root.to_path_buf()),
-        json: false,
-        no_color: true,
-    };
-    let ctx = crate::cli::open_ctx(&opts)
-        .await
-        .map_err(|e| format!("{e:#}"))?;
-    let answer = crate::cli::call::call_tool(
-        &ctx,
-        "doc",
-        &input.to_string(),
-        &[],
-        false,
-        &mut std::io::empty(),
-    )
-    .await;
+/// The `doc` door call of the make: write the readme of the box. The make holds the write lock.
+async fn through_the_door(
+    ctx: &crate::librarian::tools::ToolContext,
+    input: &Value,
+) -> Result<(), String> {
+    let answer = crate::cli::call::call_doc_under_lock(ctx, input.clone()).await;
     if answer.code != 0 {
         let error = serde_json::from_str::<Value>(&answer.stdout)
             .ok()
@@ -1185,6 +1172,31 @@ async fn through_the_door(root: &Path, input: &Value) -> Result<(), String> {
         return Err(error);
     }
     Ok(())
+}
+
+/// Take the project write lock for a make in `root`. What refuses every write is refused first, so
+/// that a repository that never adopted codescout gets no lock file: writes that are off, and a
+/// checkout that has not opted in and cannot be given the line ([`super::files::can_opt_in`]).
+async fn lock_the_make(
+    ctx: &crate::librarian::tools::ToolContext,
+    root: &Path,
+) -> Result<crate::agent::WriteGuard, String> {
+    let said = |e: anyhow::Error| match e
+        .downcast_ref::<crate::librarian::tools::LibrarianRecoverableError>()
+    {
+        Some(refusal) => refusal.message.clone(),
+        None => match e.downcast_ref::<crate::error::RecoverableError>() {
+            Some(refusal) => refusal.message.clone(),
+            None => format!("{e:#}"),
+        },
+    };
+    crate::cli::call::refuse_when_writes_are_off(ctx, "doc").map_err(said)?;
+    if !super::files::can_opt_in(root) {
+        crate::librarian::tools::derived_checkout_for_write(ctx).map_err(said)?;
+    }
+    crate::cli::write_lock::take(ctx, "box new")
+        .await
+        .map_err(said)
 }
 
 /// What a make leaves behind, for the answer: the collection made, the box readme when the make
@@ -1202,9 +1214,9 @@ pub(super) struct Made {
     pub(super) written: Vec<String>,
     pub(super) verbs: Vec<String>,
     pub(super) notes: Vec<String>,
-    /// The note of the line `.hidden/` in `.gitignore` ([`super::files::ignore_hidden`]), apart
+    /// The note of the lines added to `.gitignore` ([`super::files::gitignore_lines`]), apart
     /// from `notes` so that a step that forwards only it does not read note texts.
-    pub(super) hidden_note: Option<String>,
+    pub(super) gitignore_note: Option<String>,
     pub(super) also_commit: Vec<String>,
 }
 
@@ -1238,6 +1250,17 @@ pub(super) async fn make_box(args: &BoxArgs, cwd: &Path) -> Result<Made, Refusal
     let (new_args, parse_notes) = parse_args(&args.args)?;
     let mut notes: Vec<String> = read_note.into_iter().chain(parse_notes).collect();
     let (address, input) = door_input(&template, &new_args)?;
+    // The check that `codescout call doc` makes of its input: a title with an ESC would reach the
+    // terminal of every reader of the box. Only of what the caller typed: the text of a template is a
+    // file, where a tab or a CRLF is no slip.
+    let typed = json!({
+        "title": new_args.title,
+        "owner": new_args.owner,
+        "exit_when": new_args.exit_when,
+    });
+    if let Some(hit) = crate::cli::text_fields::find_control_escape(&typed) {
+        return Err(crate::cli::text_fields::guard_refusal("doc", &hit).0.into());
+    }
     // `door_input` has read the same key, and cannot return a note: the one of a default is here.
     notes.extend(resolve_target(&template, new_args.key.as_deref())?.1);
     let target = target_of(&address);
@@ -1258,33 +1281,53 @@ pub(super) async fn make_box(args: &BoxArgs, cwd: &Path) -> Result<Made, Refusal
             wrote: Vec::new(),
         });
     }
+    // From here to the end, the make is one step for every other writer of the checkout: a second
+    // make waits, and then finds what this one wrote.
+    let ctx = super::write::context_of(&root)
+        .await
+        .map_err(|e| format!("{e:#}"))?;
+    let _lock = lock_the_make(&ctx, &root).await?;
+    check_box_is_free(&root, &address)?;
     let box_key = address.box_key.as_str();
-    let mut new_box =
+    let new_box =
         (!has_readme(&root.join(BOXES_DIR).join(box_key))).then(|| box_door_input(box_key));
     notes.extend(second_holder_note(&root, &address));
     let copied = copy_bundle(&root, &address, &template)?;
+    // The first box of a repository opts it in to the derived index, which the door asks for. A
+    // refusal that leaves nothing written takes the line out again.
+    let opt_in = super::files::add_opt_in(&root);
     if let Some((_, _, box_input)) = &new_box {
-        if let Err(reason) = through_the_door(&root, box_input).await {
-            // A make that ran at the same time wrote the box readme first (the skeleton step of two
-            // first writes at once): the box is there, as this make meant, and this make did not
-            // write it. Any other refusal undoes the copies.
-            if !has_readme(&root.join(BOXES_DIR).join(box_key)) {
-                let left = copied.undo();
-                let reason = with_leftovers(reason, &root, &left);
-                return Err(Refusal {
-                    key_space_hint: names_a_template_file(&reason),
-                    reason,
-                    wrote: Vec::new(),
-                });
+        if let Err(reason) = through_the_door(&ctx, box_input).await {
+            let left = copied.undo();
+            if let Some(line) = opt_in {
+                line.undo();
             }
-            new_box = None;
+            let reason = with_leftovers(reason, &root, &left);
+            return Err(Refusal {
+                key_space_hint: names_a_template_file(&reason),
+                reason,
+                wrote: Vec::new(),
+            });
         }
     }
-    if let Err(reason) = through_the_door(&root, &input).await {
-        // Only what the checks above cannot see fails here (a parallel make of the same key, a
-        // file system error). The box readme, when this make wrote it, is named: exit 1.
+    if let Err(reason) = through_the_door(&ctx, &input).await {
+        // Only what the checks above cannot see fails here (a file system error, or a change made
+        // outside codescout). The box readme, when this make wrote it, is named: exit 1.
         let left = copied.undo();
-        let reason = with_leftovers(reason, &root, &left);
+        // The door speaks of its one file; this make has written the box readme before it.
+        let reason = match reason.strip_suffix("; nothing was written") {
+            Some(said) if new_box.is_some() => said.to_string(),
+            _ => reason,
+        };
+        let mut reason = with_leftovers(reason, &root, &left);
+        match opt_in {
+            // The box readme stays, and a write to it needs the line.
+            Some(_) if new_box.is_some() => {
+                reason = format!("{reason}; {}", super::files::OptIn::NOTE)
+            }
+            Some(line) => line.undo(),
+            None => {}
+        }
         return Err(Refusal {
             key_space_hint: names_a_template_file(&reason),
             reason,
@@ -1317,7 +1360,8 @@ pub(super) async fn make_box(args: &BoxArgs, cwd: &Path) -> Result<Made, Refusal
         .parent()
         .map(|p| p.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let (appended, hidden_note) = super::files::ignore_hidden(&root, &collection_dir);
+    let (appended, gitignore_note) =
+        super::files::gitignore_lines(&root, &collection_dir, opt_in.is_some());
     if appended {
         also_commit.push(".gitignore".to_string());
     }
@@ -1332,7 +1376,7 @@ pub(super) async fn make_box(args: &BoxArgs, cwd: &Path) -> Result<Made, Refusal
         written,
         verbs,
         notes,
-        hidden_note,
+        gitignore_note,
         also_commit,
     })
 }
@@ -1349,7 +1393,7 @@ fn render_made(made: &Made, cwd: &Path, json: bool, guard: &BranchGuard<'_>) -> 
         written,
         verbs,
         notes,
-        hidden_note,
+        gitignore_note,
         also_commit,
     } = made;
     // The paths are relative to the git root, and git reads a pathspec from the directory it runs
@@ -1427,7 +1471,7 @@ fn render_made(made: &Made, cwd: &Path, json: bool, guard: &BranchGuard<'_>) -> 
         };
         // The note of the `.gitignore` line may warn that the commit line takes other changes of
         // the file; the warning says to read the diff first, so it stands before that line.
-        let hidden_line = hidden_note
+        let hidden_line = gitignore_note
             .as_ref()
             .map(|n| format!("note: {n}\n"))
             .unwrap_or_default();
@@ -1455,7 +1499,7 @@ fn render_made(made: &Made, cwd: &Path, json: bool, guard: &BranchGuard<'_>) -> 
     // In text the note of the `.gitignore` line stands above the commit line; in JSON it comes last
     // among the notes, where it stood.
     let all: Vec<String> = if json {
-        notes.iter().chain(hidden_note).cloned().collect()
+        notes.iter().chain(gitignore_note).cloned().collect()
     } else {
         notes.clone()
     };
@@ -2508,28 +2552,17 @@ mod tests {
         );
     }
 
-    /// A `box new` refused because the checkout has not opted in to the derived index must exit 2
-    /// and leave nothing written — in particular, no `.codescout/write.lock` or
-    /// `.codescout/write.lock.holder` untracked in a clean repository.
+    /// A `box new` of a repository whose `.gitignore` cannot take the opt-in line (a link, which git
+    /// does not read) must exit 2 and leave nothing written: no line in the target of the link, no
+    /// `.codescout/write.lock` and no `.codescout/write.lock.holder`.
+    #[cfg(unix)]
     #[tokio::test]
     async fn box_new_refused_without_opt_in_leaves_no_write_lock() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
-        crate::librarian::derived::testkit::committed_checkout(root, &[("README.md", "# Probe\n")]);
-        let args = BoxArgs {
-            project: Some(root.to_path_buf()),
-            json: false,
-            help: false,
-            root_form: false,
-            key: Some("new".to_string()),
-            verb: Some("worklog".to_string()),
-            args: vec![
-                "probe/notes".to_string(),
-                "--title".to_string(),
-                "Probe".to_string(),
-            ],
-        };
-        let out = create(&args, root).await;
+        crate::librarian::derived::testkit::committed_checkout(root, &[("rules", "target/\n")]);
+        std::os::unix::fs::symlink("rules", root.join(".gitignore")).unwrap();
+        let out = create(&new_args("worklog", root, &["probe/notes"]), root).await;
         assert_eq!(out.code, 2, "expected refusal exit 2: {}", out.stdout);
         assert!(
             out.stdout.contains("has not opted in"),
@@ -2540,49 +2573,63 @@ mod tests {
             !root.join(".codescout").exists(),
             "refused box new must not create .codescout/ or write.lock"
         );
+        assert_eq!(
+            std::fs::read_to_string(root.join("rules")).unwrap(),
+            "target/\n"
+        );
     }
 
+    /// The first box of a repository where no server ever ran: the make adds the opt-in line and names
+    /// it in the commit, and git lists no lock file, through `.git/info/exclude` and not `.gitignore`.
+    // mutation: drop `ignore_local_files` from `write_lock::take_at`, or `add_opt_in` from `make_box`.
     #[tokio::test]
-    async fn box_new_names_untracked_locks_without_changing_their_ignore_rules() {
-        use crate::librarian::derived::testkit::{git, opted_in};
+    async fn the_first_box_new_opts_in_and_leaves_no_lock_file_untracked() {
+        use crate::librarian::derived::testkit::{committed_checkout, git};
         use crate::memory::LOCK_IGNORES;
 
-        let (_dir, root) = opted_in(&[]);
-        let excludes = root.join(".git/info/exclude");
-        let before = std::fs::read(&excludes).ok();
-        let args = new_args("adr", &root, &["knowledge/adr"]);
-        let out = create(&args, &root).await;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        committed_checkout(root, &[("README.md", "# Probe\n")]);
+        let out = create(&new_args("adr", root, &["knowledge/adr"]), root).await;
         assert_eq!(out.code, 0, "{}", out.stdout);
-        let status = git(&root, &["status", "--short", "--untracked-files=all"]);
-        let gitignore_path = root.join(".gitignore");
-        let gitignore = std::fs::read_to_string(&gitignore_path).unwrap();
-        let note = out
-            .stdout
-            .lines()
-            .find(|line| {
-                line.starts_with("note: Git lists local CodeScout lock files as untracked:")
-            })
-            .unwrap_or_else(|| panic!("{}", out.stdout));
-        for lock in LOCK_IGNORES {
-            assert!(status.contains(lock), "{status}");
-            assert!(note.contains(lock), "{note}");
-            assert!(!gitignore.contains(lock), "{gitignore}");
-        }
-        assert_eq!(std::fs::read(excludes).ok(), before);
-
-        std::fs::write(
-            &gitignore_path,
-            format!("{gitignore}\n{}\n", LOCK_IGNORES.join("\n")),
-        )
-        .unwrap();
-        let args = new_args("adr", &root, &["knowledge/team-adr"]);
-        let out = create(&args, &root).await;
-        assert_eq!(out.code, 0, "{}", out.stdout);
+        let gitignore = std::fs::read_to_string(root.join(".gitignore")).unwrap();
+        assert_eq!(gitignore, "/.codescout/derived.db*\n.hidden/\n");
         assert!(
-            !out.stdout.contains("lock files as untracked"),
+            out.stdout.contains(super::super::files::OptIn::NOTE)
+                && !out.stdout.contains("warning:")
+                && !out.stdout.contains("lock files as untracked"),
             "{}",
             out.stdout
         );
+        let add = out.stdout.lines().find(|l| l.starts_with("commit it:"));
+        assert!(add.is_some_and(|l| l.contains(".gitignore")), "{add:?}");
+        for lock in LOCK_IGNORES {
+            assert!(root.join(lock).exists(), "{lock}");
+        }
+        assert_eq!(
+            git(root, &["status", "--porcelain", "-uall"]).trim(),
+            "?? .gitignore\n?? docs/boxes/knowledge/adr/readme.md\n?? docs/boxes/knowledge/readme.md"
+        );
+    }
+
+    /// Where `info/exclude` cannot be written (here a link, which codescout never follows), the make
+    /// still succeeds, and the answer names the lock files that git lists.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn box_new_names_untracked_locks_when_the_exclude_file_cannot_be_written() {
+        use crate::librarian::derived::testkit::opted_in;
+
+        let (_dir, root) = opted_in(&[]);
+        let excludes = root.join(".git/info/exclude");
+        std::fs::create_dir_all(excludes.parent().unwrap()).unwrap();
+        let _ = std::fs::remove_file(&excludes);
+        std::os::unix::fs::symlink(root.join("elsewhere"), &excludes).unwrap();
+        let out = create(&new_args("adr", &root, &["knowledge/adr"]), &root).await;
+        assert_eq!(out.code, 0, "{}", out.stdout);
+        let note =
+            "note: Git lists local CodeScout lock files as untracked: .codescout/checkout.lock";
+        assert!(out.stdout.contains(note), "{}", out.stdout);
+        assert!(!root.join("elsewhere").exists());
     }
 
     fn built_in(name: &str) -> Template {

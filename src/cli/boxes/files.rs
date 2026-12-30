@@ -14,6 +14,7 @@ use super::contract::{binds, evaluate};
 use super::guard::BranchGuard;
 use super::record::commit_line;
 use super::write::Refusal;
+use crate::librarian::derived::guard::{opt_in_is_uncommitted, opted_in, IGNORE_LINE};
 use crate::librarian::lifecycle::collection::LoadedCollection;
 use crate::librarian::lifecycle::entry::class_of;
 use crate::librarian::lifecycle::file_contract::{self, hash_file_rel};
@@ -64,12 +65,12 @@ fn ignore_verdict(root: &Path, collection_dir: &str) -> Result<bool, String> {
     }
 }
 
-/// Whether `bytes` already holds a line equal to [`HIDDEN_LINE`] (ignoring surrounding ASCII
-/// whitespace), without decoding unrelated non-UTF-8 lines.
-fn has_hidden_line(bytes: &[u8]) -> bool {
+/// Whether `bytes` already holds a line equal to `want` (ignoring surrounding ASCII whitespace),
+/// without decoding unrelated non-UTF-8 lines.
+fn has_line(bytes: &[u8], want: &str) -> bool {
     bytes
         .split(|&b| b == b'\n')
-        .any(|line| line.trim_ascii() == HIDDEN_LINE.as_bytes())
+        .any(|line| line.trim_ascii() == want.as_bytes())
 }
 
 /// Make sure git ignores the `.hidden/` folder of the collection at `collection_dir`. `Ok(true)`:
@@ -87,23 +88,103 @@ pub(super) fn ensure_hidden_ignored(root: &Path, collection_dir: &str) -> std::i
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
         Err(e) => return Err(e),
     };
-    if has_hidden_line(&existing) {
+    if has_line(&existing, HIDDEN_LINE) {
         return Ok(false);
     }
+    append_line(&path, &existing, HIDDEN_LINE)?;
+    Ok(true)
+}
+
+/// Append `line` to the file at `path`, whose bytes are `existing`, after a newline when it does not
+/// end in one. Returns the bytes the file holds then. Append, never rewrite: a failed write cuts the
+/// file back to what it was, and a peer's edit is not undone.
+fn append_line(path: &Path, existing: &[u8], line: &str) -> std::io::Result<Vec<u8>> {
     let mut add = Vec::new();
     if !existing.is_empty() && !existing.ends_with(b"\n") {
         add.push(b'\n');
     }
-    add.extend_from_slice(HIDDEN_LINE.as_bytes());
+    add.extend_from_slice(line.as_bytes());
     add.push(b'\n');
-    // Append, never rewrite: a failed write keeps the file, and a peer's edit is not undone.
     let mut file = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
-        .open(&path)?;
-    file.write_all(&add)?;
-    Ok(true)
+        .open(path)?;
+    if let Err(e) = file.write_all(&add) {
+        // A full disk can take half a line, which git would read as another rule.
+        let _ = file.set_len(existing.len() as u64);
+        return Err(e);
+    }
+    Ok([existing, &add].concat())
 }
+
+/// The line [`IGNORE_LINE`] that a make added to `<root>/.gitignore` ([`add_opt_in`]), with what it
+/// takes to undo it. Both run under the project write lock, so no other box write rests on the line yet.
+pub(super) struct OptIn {
+    path: PathBuf,
+    /// The length of the file before the line, `None` when there was no file.
+    before: Option<u64>,
+    after: Vec<u8>,
+}
+
+impl OptIn {
+    /// What the answer says of the line.
+    pub(super) const NOTE: &str = "added the line /.codescout/derived.db* to .gitignore: it opts \
+         the repository in to the derived index, which every box write needs";
+
+    /// Take the line out again, for a make that was refused and wrote nothing. A file that another
+    /// writer changed since then is left as it is.
+    pub(super) fn undo(self) {
+        if !std::fs::read(&self.path).is_ok_and(|now| now == self.after) {
+            return;
+        }
+        let _ = match self.before {
+            Some(len) => std::fs::OpenOptions::new()
+                .write(true)
+                .open(&self.path)
+                .and_then(|file| file.set_len(len)),
+            None => std::fs::remove_file(&self.path),
+        };
+    }
+}
+
+/// Opt the repository at `root` in to the derived index, when it has not: append [`IGNORE_LINE`] to
+/// its root `.gitignore`. `None` when there is nothing to undo: the repository had opted in, git
+/// cannot tell, `root` is no repository, or the file cannot take the line (a link, which git does not
+/// read, or a file system that refuses it). The `doc` door then refuses the write and names the line.
+pub(super) fn add_opt_in(root: &Path) -> Option<OptIn> {
+    if !matches!(opted_in(root), Ok(false)) || git2::Repository::open(root).is_err() {
+        return None;
+    }
+    let path = root.join(".gitignore");
+    let before = match std::fs::symlink_metadata(&path) {
+        Ok(m) if m.is_file() => Some(std::fs::read(&path).ok()?),
+        Ok(_) => return None,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(_) => return None,
+    };
+    let after = append_line(&path, before.as_deref().unwrap_or_default(), IGNORE_LINE).ok()?;
+    Some(OptIn {
+        path,
+        before: before.map(|bytes| bytes.len() as u64),
+        after,
+    })
+}
+
+/// Whether [`add_opt_in`] can add the line: `<root>/.gitignore` is a file that takes a write, or is
+/// not there.
+pub(super) fn can_opt_in(root: &Path) -> bool {
+    let path = root.join(".gitignore");
+    git2::Repository::open(root).is_ok()
+        && match std::fs::symlink_metadata(&path) {
+            Ok(m) => m.is_file() && std::fs::OpenOptions::new().append(true).open(&path).is_ok(),
+            Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+        }
+}
+
+/// What the answer says of an opt-in line that an earlier call or the user added, and no commit has.
+const OPT_IN_UNCOMMITTED: &str =
+    "no commit has the line /.codescout/derived.db* of .gitignore yet, \
+     and a clone needs it: the commit line takes .gitignore too";
 
 /// Whether a call that printed the commit line of `.gitignore` takes changes no commit has with it:
 /// `appended` is whether the call added the line `.hidden/`, and without that no line is printed.
@@ -112,9 +193,10 @@ pub(super) fn gitignore_dirty(root: &Path, appended: bool) -> bool {
     appended && gitignore_has_other_changes(root)
 }
 
-/// Whether `<root>/.gitignore` holds more than its committed bytes and the line `.hidden/` that
-/// [`ensure_hidden_ignored`] appended: a change no commit has, which the printed pathspec commit of
-/// `.gitignore` takes along. A file `HEAD` lacks counts as empty.
+/// Whether `<root>/.gitignore` holds more than its committed bytes and the lines that a box write
+/// appends (`.hidden/` by [`ensure_hidden_ignored`], [`IGNORE_LINE`] by [`add_opt_in`]): a change no
+/// commit has, which the printed pathspec commit of `.gitignore` takes along. A file `HEAD` lacks
+/// counts as empty.
 fn gitignore_has_other_changes(root: &Path) -> bool {
     let committed = git(root)
         .args(["show", "HEAD:./.gitignore"])
@@ -128,12 +210,20 @@ fn gitignore_has_other_changes(root: &Path) -> bool {
     if !expected.is_empty() && !expected.ends_with(b"\n") {
         expected.push(b'\n');
     }
-    expected.extend_from_slice(HIDDEN_LINE.as_bytes());
-    expected.push(b'\n');
+    let now = std::fs::read(root.join(".gitignore")).unwrap_or_default();
+    // The opt-in line goes first: the make adds it before its write, and `.hidden/` after it.
+    if has_line(&now, IGNORE_LINE) && !has_line(&expected, IGNORE_LINE) {
+        expected.extend_from_slice(IGNORE_LINE.as_bytes());
+        expected.push(b'\n');
+    }
+    if has_line(&now, HIDDEN_LINE) && !has_line(&expected, HIDDEN_LINE) {
+        expected.extend_from_slice(HIDDEN_LINE.as_bytes());
+        expected.push(b'\n');
+    }
     // A blob that holds CRLF is kept as it is by an auto eol mode, so there an eol-only edit is a
     // change `git add` takes, and the bytes are compared as they are.
     if crlf_blob {
-        return std::fs::read(root.join(".gitignore")).map_or(true, |now| now != expected);
+        return now != expected;
     }
     // Compared as git would commit them (eol conversion and clean filters applied), so the CRLF of
     // a checkout under `core.autocrlf` or an eol attribute is no change.
@@ -828,7 +918,9 @@ pub(super) fn ignore_hidden(root: &Path, collection_dir: &str) -> (bool, Option<
     }
 }
 
-/// Name the local write locks Git would stage through a broad add. Activation owns the ignore rules.
+/// Name the local write locks Git would stage through a broad add. The write lock puts them in the
+/// repository's `info/exclude` ([`crate::memory::ignore_local_files`]), so this speaks only where that
+/// file cannot be written.
 pub(super) fn untracked_write_locks_note(root: &Path) -> Option<String> {
     let output = git(root)
         .args(["ls-files", "-z", "--others", "--exclude-standard", "--"])
@@ -844,6 +936,31 @@ pub(super) fn untracked_write_locks_note(root: &Path) -> Option<String> {
     Some(format!(
         "Git lists local CodeScout lock files as untracked: {paths}. Stage the collection paths explicitly so the locks stay local."
     ))
+}
+
+/// The two lines a make adds to `.gitignore`, once the box is written: `.hidden/`
+/// ([`ignore_hidden`]), and the opt-in line, which `opt_in` says was added before the write. Whether the
+/// commit of the box takes the file (it gained a line, or holds an opt-in line that no commit has), and
+/// the one note that says so.
+pub(super) fn gitignore_lines(
+    root: &Path,
+    collection_dir: &str,
+    opt_in: bool,
+) -> (bool, Option<String>) {
+    let (hidden, note) = ignore_hidden(root, collection_dir);
+    let mut said = if opt_in {
+        OptIn::NOTE.to_string()
+    } else if !hidden && opt_in_is_uncommitted(root) {
+        OPT_IN_UNCOMMITTED.to_string()
+    } else {
+        return (hidden, note);
+    };
+    match note {
+        Some(note) => said = format!("{said}; {note}"),
+        None if gitignore_has_other_changes(root) => said = format!("{said}; {GITIGNORE_DIRTY}"),
+        None => {}
+    }
+    (true, Some(said))
 }
 
 /// Whether `<root>/.gitignore` is a link, which git does not read.
@@ -1008,7 +1125,10 @@ fn check_hidden_for(
             });
         }
     };
-    if existing.as_deref().is_some_and(has_hidden_line) {
+    if existing
+        .as_deref()
+        .is_some_and(|text| has_line(text, HIDDEN_LINE))
+    {
         // `.gitignore` already holds `.hidden/`, yet `ignore_verdict` above said not ignored.
         return Err(Refusal {
             reason: format!(

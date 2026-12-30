@@ -26,7 +26,7 @@ Decided by the operator on 2026-12-30 (Option B). Reason: `docs/boxes/quality/fr
 **A refused call leaves nothing.** The core card says of exit 2: "refused, 0 written". So the checks of a first `add` come before the make, in this order:
 
 1. A linked worktree is refused, with the same `add` for the main checkout (`--project <main>`).
-2. A checkout that has not opted in to the derived index is refused, with the line to commit.
+2. A repository whose opt-in git cannot read is refused with git's class and code. One that has not opted in to the derived index is not refused: see "`.gitignore`" below.
 3. The entry is read and rendered against the schema that the ledger will have (`first_add_refusal`). The root ledger has no default kind, so an `add` with no `--kind` is refused here.
 
 The check is never stricter than the ledger. What needs the files of the repository or of the box is refused after the make: a `--rel` target, a key that another document holds, a file contract or a missing entry template of a repository template. That call exits 1 ("failed after write"), and its answer holds the refusal and the `skeleton:` lines with their commit commands.
@@ -35,7 +35,14 @@ The ledger is made before the index, and the index only beside a ledger that is 
 
 **A linked worktree.** `box new` works there, for a box of the branch. It makes no skeleton. One line names `codescout box --project <main> new runtime --title Runtime` when neither checkout has the ledger; there is no line for a missing index, which the next write in the main checkout makes. The root view there names only commands that work there. A worktree of a bare repository has no main checkout, so it is told to make its own ledger with `codescout box new runtime --title Runtime`.
 
-**`.gitignore`.** The step adds one line, `.hidden/`, when git does not ignore that folder: `make_box` adds it with every first collection, and the lines say so. It never adds a line that un-ignores a made path; it prints that line, or `git add -f`.
+**`.gitignore`.** `make_box` adds at most two lines, and the answer and its commit lines name them. It never adds a line that un-ignores a made path; it prints that line, or `git add -f`.
+
+- `/.codescout/derived.db*`, the opt-in to the derived index, before its first write, when the repository has not opted in (operator, 2026-12-30). The line counts from the root `.gitignore` of the checkout, before its commit, so one call is enough. The line, the readmes and the undo are one step under the project write lock: a make that the door refuses takes the line out again, and a second make at the same time waits and then finds the line. When the box readme was written before the refusal, the line stays, and the reason says so. A line that stands in the checkout and has no commit yet goes into the commit lines too. A `.gitignore` that is a link gets no line, because git does not read it, and the door refuses the write with the line to add.
+- `.hidden/`, after the write, when git does not ignore that folder.
+
+A write to a box that exists (`add`, `edit`, `close`, `now`) adds no opt-in line: in a repository without it the write is refused, with the line to add.
+
+**The lock files.** They are local to a machine, so a box call adds no line of `.gitignore` for them. The write lock of the CLI adds them to `<git-common-dir>/info/exclude`, with the derived index and the other lines that a server start writes there (`crate::memory::ignore_local_files`).
 
 **Where the lines go.** They are the last lines of the answer of the write, on stdout. With `--json` they are the array `skeleton` of its object. The array `skeleton_files` beside it names the files the step made, for a script that commits them or removes them.
 
