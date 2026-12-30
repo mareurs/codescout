@@ -14,8 +14,9 @@
 # those files and every future sibling would otherwise be refused at commit time. Narrow an
 # entry only where the names are ours. A problem left in scope is a real document the
 # migration renames, not something to hide here. Re-check an entry by dropping it and running
-# `codescout key-gate` in full mode: each entry below except `.claude`, removed alone, adds a
-# key problem (an invalid key, a new duplicate-key group) or enlarges an existing group.
+# `codescout key-gate` in full mode: each entry below except `.claude` and
+# `scripts/evals/context-miner/fixtures`, removed alone, adds a key problem (an invalid key, a
+# new duplicate-key group) or enlarges an existing group.
 # `.claude` holds one tracked SKILL.md (and a tracked symlink to another skill) today and is
 # listed on the principle, for the second skill.
 exclude = [
@@ -40,6 +41,9 @@ exclude = [
     "tests/fixtures",
     "tests/librarian/fixtures",
     "tests/librarian/audit_doc_refs/fixtures",
+    # Fixture material: a sample `docs/boxes/` tree that the controls of the context-miner grader
+    # cite. Its keys are valid; in scope, the catalog would list its files as active trackers.
+    "scripts/evals/context-miner/fixtures",
     # Per-project and per-profile memory stores: each project under `.codescout/projects/`
     # carries its own `architecture.md`, `conventions.md`, ..., and this checkout's own
     # memories use the same topic names (`architecture`, `system-prompt`, `effort-steering`
