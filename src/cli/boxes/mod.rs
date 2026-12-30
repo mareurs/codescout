@@ -2931,6 +2931,48 @@ mod tests {
         assert_eq!(out.code, 2, "{}", out.stdout);
     }
 
+    // mutation: read the word before the `/` as a collection whatever that collection holds.
+    // docs/boxes/runtime/residuals/2026-12-30-two-box-show-address-forms-are-refused-when-the-entry-sits.md
+    #[tokio::test]
+    async fn a_show_without_a_box_key_finds_a_title_that_holds_a_slash() {
+        let (_tmp, root) = box_of_two();
+        let boxes = root.join("docs/boxes");
+        for collection in ["runtime/runtime", "r/three"] {
+            let dir = boxes.join(collection);
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::copy(boxes.join("q/one/readme.md"), dir.join("readme.md")).unwrap();
+        }
+        let alpha = std::fs::read_to_string(boxes.join("q/one/2026-11-20-alpha.md")).unwrap();
+        std::fs::write(
+            boxes.join("r/three/2026-11-23-split.md"),
+            alpha.replace("Alpha thing", "The two/halves of a q/part"),
+        )
+        .unwrap();
+        // `two` is a collection and `q` a box; a flag may stand in front.
+        for (first, rest) in [
+            ("two/halves", &[][..]),
+            ("q/part", &[]),
+            ("--full", &["two/halves"]),
+        ] {
+            let out = drive(&root, "show", first, rest).await;
+            assert_eq!(out.code, 0, "{}", out.stdout);
+            assert!(
+                out.stdout
+                    .starts_with("understood: r/three\n2026-11-23-split "),
+                "{}",
+                out.stdout
+            );
+        }
+        // Controls: an address that holds the entry is read as before, and one that no reading fits
+        // is refused by the collection it names.
+        let out = drive(&root, "show", "two/beta", &[]).await;
+        let note = "note: read `box show two/beta` as `box two show beta`";
+        assert!(out.code == 0 && out.stdout.contains(note), "{}", out.stdout);
+        let out = drive(&root, "show", "two/nope", &[]).await;
+        let list = "two list --all`";
+        assert!(out.code == 2 && out.stdout.contains(list), "{}", out.stdout);
+    }
+
     /// A checkout (a `.git` folder is enough) with one collection of the old layout.
     fn old_layout_checkout() -> tempfile::TempDir {
         let dir = tempfile::tempdir().unwrap();

@@ -21,7 +21,7 @@ use super::names::{self, BOX_DIR, OLD_SCRIPTS_DIR, SCRIPTS_DIR, STATE_DIR};
 use super::new::RESERVED_KEYS;
 use super::templates::TEMPLATES_DIR;
 use super::topics::{normal, topics_in};
-use super::{BoxArgs, Outcome};
+use super::{on_box, BoxArgs, Outcome};
 use crate::librarian::kg::repo_graph::RepoGraph;
 use crate::librarian::lifecycle::box_folder::collection_addresses;
 use crate::librarian::lifecycle::collection::{
@@ -74,7 +74,8 @@ fn split_entry_address(root: &Path, word: &str) -> Option<(String, String)> {
 /// the entry after or inside the collection: `show <collection> <entry>` and `show
 /// <collection>/<entry>` (a call moved to the root ledger, `root_form`; `args` are its arguments), and
 /// `<collection>/<entry> show` (the key slot holds the address). `None` for any other call, which
-/// keeps its meaning.
+/// keeps its meaning: `show <words>` whose `/` is in the title of an entry ([`on_box::is_title`]) is
+/// for the `show` without a box key to find.
 pub(super) fn show_aim(
     root: &Path,
     root_form: bool,
@@ -93,7 +94,7 @@ pub(super) fn show_aim(
         return (args.len() >= 2).then(|| (first.clone(), args[1..].to_vec()));
     }
     let (collection, entry) = split_entry_address(root, first)?;
-    Some((collection, with_entry(entry, &args[1..])))
+    (!on_box::is_title(root, first)).then(|| (collection, with_entry(entry, &args[1..])))
 }
 
 /// `args` moved one place when its key is a core verb other than `help` (which stays `codescout box
