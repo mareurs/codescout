@@ -278,49 +278,39 @@ pub(super) fn check_half_made_worktree(
     Ok(())
 }
 
+/// The longest foreground call to name to a subagent whose client is not in `CLIENT_CUTS`. Claude
+/// Code aborts a call after 1800 s without progress (transcripts of 2.1.358, 2026-12-30:
+/// `timeout_secs` of 1800 to 3600). Any other client is assumed to cut no earlier.
+// cap-class: NOT_A_CAP — a number in a hint; nothing is refused or cut by it
+const UNLISTED_CLIENT_LIMIT_SECS: u64 = 1700;
+
 /// The start hint for a subagent, which no wake reaches: the companion's wake hooks exit when their
 /// input names an agent, its Codex intake takes only a root, and agy has no such hook.
 ///
 /// `job_pid` is `None` when a shell cannot wait on the job; the text then offers a timed snapshot
-/// and says so. `limit_secs` is the longest foreground call the client lets finish (`CLIENT_CUTS`).
-pub(super) fn subagent_start_hint(
-    ref_id: &str,
-    job_pid: Option<u32>,
-    limit_secs: Option<u64>,
-) -> String {
+/// and says so. `limit_secs` is the longest foreground call the client lets finish (`CLIENT_CUTS`,
+/// else [`UNLISTED_CLIENT_LIMIT_SECS`]).
+pub(super) fn subagent_start_hint(ref_id: &str, job_pid: Option<u32>, limit_secs: u64) -> String {
     // `kill -0` and not `tail --pid`, which only GNU has. The handle in the same command puts the
     // job's state in `jobs`.
     let read = match job_pid {
-        Some(pid) => {
-            let timeout = limit_secs.map_or_else(
-                || "<more than the job still needs>".to_string(),
-                |limit| limit.to_string(),
-            );
-            format!(
-                "When you need its result, wait in the foreground: run_command(\"while kill -0 {pid} \
-                 2>/dev/null; do sleep 1; done; tail -50 {ref_id}\", timeout_secs={timeout}) returns \
-                 the end of its output, and its state in `jobs`. If that wait times out, the job \
-                 still runs: send the same wait again."
-            )
-        }
+        Some(pid) => format!(
+            "When you need its result, wait in the foreground: run_command(\"while kill -0 {pid} \
+             2>/dev/null; do sleep 1; done; tail -50 {ref_id}\", timeout_secs={limit_secs}) returns \
+             the end of its output, and its state in `jobs`. If that wait times out, the job \
+             still runs: send the same wait again."
+        ),
         None => format!(
             "No command here can wait for its end. run_command(\"sleep 45; tail -50 {ref_id}\") \
              returns, after 45 s, the output so far, and its state in `jobs`: repeat it while the \
              state is `running`."
         ),
     };
-    let next = match limit_secs {
-        None => "Next time, run a long command in the foreground with timeout_secs, without \
-                 run_in_background."
-            .to_string(),
-        Some(limit) => format!(
-            "Next time, run a command that needs at most {limit} s in the foreground with \
-             timeout_secs, without run_in_background; this client cuts a longer call."
-        ),
-    };
     format!(
         "Started; outcome not yet observed. No wake message reaches a subagent: do not end your turn \
-         to wait for this job, and do not start it again. {read} {next}"
+         to wait for this job, and do not start it again. {read} Next time, run a command that needs \
+         at most {limit_secs} s in the foreground with timeout_secs, without run_in_background; the \
+         client can cut a longer call."
     )
 }
 
@@ -482,7 +472,8 @@ async fn spawn_background_command(
             &ref_id,
             // Windows: Git Bash's `kill` takes its own process ids, not this one.
             job_pid.filter(|_| cfg!(unix)),
-            super::client_cut(native_subagent).map(|cut| cut.limit_secs),
+            super::client_cut(native_subagent)
+                .map_or(UNLISTED_CLIENT_LIMIT_SECS, |cut| cut.limit_secs),
         )
     } else {
         format!(
