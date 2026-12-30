@@ -449,6 +449,14 @@ mod tests {
         // `{"text":"` is 9 bytes, so the first dash fills bytes 77 to 79 and a cut at byte 79 is inside it.
         let kept = format!("{{\"text\":\"{}…", "a".repeat(68));
         assert!(s.lines().any(|l| l.ends_with(&kept)), "{s}");
+
+        // ASCII is cut at byte 79: the 9 bytes before the text and 70 of its letters.
+        let v = json!([{"created_at": 1, "kind": "note", "payload": {"text": "a".repeat(100)}}]);
+        let mut buf = Vec::new();
+        write_event_list(&v, true, &mut buf).unwrap();
+        let s = String::from_utf8(buf).unwrap();
+        let kept = format!(" {{\"text\":\"{}…", "a".repeat(70));
+        assert!(s.lines().any(|l| l.ends_with(&kept)), "{s}");
     }
 
     fn human(v: &Value) -> String {
