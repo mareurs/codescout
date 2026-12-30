@@ -3,16 +3,17 @@ kind: entry
 status: accepted
 title: A lease of a gate slot removes the test pins, and a plain slot loses its incremental state when its lessee changes
 anchors:
-- scripts/slot-pool.sh#slot_drop_incremental sha256:aa961f9281eacf5b149c8f1e485198e3a432bdaa2cd5208ef8b6b281f608476b
+- scripts/slot-pool.sh#slot_drop_incremental sha256:af08be99c1cbf350761eccce9983891e6219ff5d64384a25326ad02e125f23bf
 - scripts/slot-pool.sh#slot_drop_pins sha256:81b88fe244511bcf105e20cc05ed1a1fde107f14ef515c6c2e628d28d2803e5a
-- scripts/in-canon-ns.sh sha256:81d22f8fc80d942be69fc4d6ce9fa10c06f0a79bcb846977895279f97dffbfec
+- scripts/in-canon-ns.sh sha256:dd58aad4ee1a65e9fd6bce25901f6430041074271725be8457ccb689e82c532d
 confidence: med
 created: 2026-11-23
 entry_kind: decision
 log:
 - '2026-11-23 accepted created codescout:8ad21061-c9f3-4a3a-8d6a-8f7d4017da16'
 - '2026-12-26 accepted confirmed codescout:d7bb952c-854e-4a61-8f9d-89bcca1a06b1'
-status_since: 2026-12-26
+- '2026-12-30 accepted confirmed codescout:114124ef-892b-42e3-9fc2-3cc571b3d63d'
+status_since: 2026-12-30
 ---
 
 **Decision:** A lease of a gate slot removes what the slot no longer needs, in two steps: (1) `slot_drop_pins` removes the `.cli_doc-pin-*` links of the slot at every lease, and (2) `slot_drop_incremental` removes the `incremental/` directories of a plain slot when the lease changes its lessee, in the same pass as the eviction of the foreign units. A slot made by `scripts/in-canon-ns.sh` carries the marker `.codescout-canon-path` and keeps its incremental state. `CODESCOUT_SLOT_GC=off` turns both steps off.
@@ -43,6 +44,8 @@ status_since: 2026-12-26
 2026-12-26: Checked at 285fd4a7e. `slot_drop_incremental` still removes the state of a plain slot when its lessee changes; the function now takes a reason, for a second caller. What this entry left open, the size of `incremental/` in a slot whose lessee never changes, is now bounded for disk slot 1 only, the slot that keeps incremental state: over 16384 MiB (CODESCOUT_SLOT_INCR_LIMIT_MB) the state goes at the next lease.
 
 2026-12-26: Checked at 28a19a782. This replaces the limit named in the paragraph above: CODESCOUT_SLOT_INCR_LIMIT_MB is gone. The ceiling of a disk slot is 15360 MiB (it was 49152), and a slot over it loses `incremental/` first and is emptied only when it is still over. The decision itself stands. The objection to a lower ceiling under Alternatives (the run that follows builds cold) was made for slots of about 38 GB; since the build settings of 2026-12-15 the largest of 613 runs was 13935 MiB, so the ceiling is above what a run needs.
+
+2026-12-30: Checked at 1a0e62376. `slot_drop_incremental` now finds the profile directories with `slot_profiles`, so it also works in the target layout of cargo 1.101, which has no `.fingerprint/`; when it removes the state, and what keeps it, is unchanged. The pins stay where `slot_drop_pins` looks: cargo 1.101.0 still gives `CARGO_BIN_EXE_*` as `<profile>/<binary>`. `scripts/in-canon-ns.sh` changed in c05a2f475 and still writes the marker.
 
 ## Relations
 
