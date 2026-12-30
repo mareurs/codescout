@@ -295,8 +295,7 @@ pub(crate) enum WorktreeIndexState {
 /// Pure decision at the core of the worktree branch -- see [`WorktreeIndexState`]
 /// for what each variant means and why. Kept free of any store/filesystem access
 /// so all meaningful combinations are testable without a live index.
-/// `delta_has_chunks` only matters when `dirty_paths_empty`; callers may skip
-/// that remote check otherwise (the common, non-empty case).
+/// `delta_has_chunks` only matters when `dirty_paths_empty`.
 pub(crate) fn classify_worktree_index_state(
     sidecar_present: bool,
     dirty_paths_empty: bool,
@@ -446,6 +445,29 @@ pub(crate) fn worktree_suspect_note(delta_id: &str) -> String {
          below and may be serving stale chunks for files this worktree has changed. Re-run \
          codescout index here to repair the dirty-path record."
     )
+}
+
+/// The warning for a delta with no chunks although the sidecar records dirty paths: main leaves
+/// those files out and the delta cannot supply them. `None` when no recorded path is a file with
+/// content here, because a worktree that only deleted files has an empty delta too. A file that
+/// the sync skips (ignored here, or with no text) also counts, so the note says "may".
+pub(crate) fn worktree_empty_delta_note(
+    delta_id: &str,
+    worktree_root: &std::path::Path,
+    dirty_paths: &[String],
+) -> Option<String> {
+    dirty_paths
+        .iter()
+        .any(|path| {
+            std::fs::metadata(worktree_root.join(path))
+                .is_ok_and(|file| file.is_file() && file.len() > 0)
+        })
+        .then(|| {
+            format!(
+                "The index of this checkout (`{delta_id}`) holds no chunks, so files that \
+                 differ from main may be missing from these results. Run codescout index here."
+            )
+        })
 }
 
 /// `true` when `main_last_indexed_at` parses to a later instant than
@@ -708,7 +730,8 @@ impl Tool for SemanticSearch {
                    `codescout index` here.\n\
                  - `worktree_state_warning`: the delta has chunks but no recorded dirty paths, an\n\
                    inconsistent state — main was queried with no path exclusions and may serve\n\
-                   stale chunks. Re-run `codescout index` here to repair the record.\n\
+                   stale chunks. Or changed files are recorded but the delta has no chunks, so\n\
+                   those files may be missing. Re-run `codescout index` here to repair both.\n\
                  - `main_never_indexed_note`: main has no indexed chunks at all, so every result\n\
                    below comes only from this worktree's own delta. Run `codescout index`\n\
                    in the main checkout.\n\
@@ -1355,9 +1378,7 @@ async fn search_index(
                 .as_ref()
                 .map(|s| s.dirty_paths.is_empty())
                 .unwrap_or(true);
-            // Only worth the remote check when dirty_paths is empty -- see
-            // classify_worktree_index_state: it's irrelevant otherwise.
-            let delta_has_chunks = if state.is_some() && dirty_paths_empty {
+            let delta_has_chunks = if state.is_some() {
                 client
                     .project_has_chunks(&collection, &delta_id)
                     .await
@@ -1482,7 +1503,7 @@ async fn search_index(
                     )
                 })?;
 
-            let plan = worktree_query_plan(
+            let mut plan = worktree_query_plan(
                 &main_repo,
                 &main_project_id,
                 &delta_id,
@@ -1491,6 +1512,10 @@ async fn search_index(
                 &state.last_indexed_at,
                 main_has_chunks,
             );
+            if !delta_has_chunks {
+                plan.warning =
+                    worktree_empty_delta_note(&delta_id, &worktree_root, &state.dirty_paths);
+            }
             let (main_opts, delta_opts) = worktree_search_opts(&opts, &plan);
 
             // ONE ranking over main + delta, not two lists merged by score.

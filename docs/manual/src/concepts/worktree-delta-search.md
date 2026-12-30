@@ -126,7 +126,10 @@ fields — none of them is an error, and the query still ran:
   recorded, an inconsistent state that should never happen in a healthy
   worktree (a delta only exists because something was dirty). Main was
   queried with no exclusions and may be serving stale chunks. Re-run
-  `codescout index` in the worktree to repair the record.
+  `codescout index` in the worktree to repair the record. The same field
+  names the reverse state: changed files are recorded and exist, but the delta
+  has no chunks, so these files may be missing from the results. The same command
+  repairs it, unless the worktree ignores all these files or they have no text.
 - **`main_never_indexed_note`** — main itself has no indexed chunks at all,
   so every result comes only from the worktree's own delta. Main is not
   queried at all in this state: it could only return an empty page, and

@@ -492,6 +492,44 @@ async fn a_short_page_is_truncated_in_a_worktree_with_a_delta_index() {
     assert_short_page_is_truncated(&out);
 }
 
+/// A sidecar that names changed files and a delta with no chunks: the state of a checkout whose
+/// index key changed. Main leaves those files out, so the answer must say that they are missing.
+#[tokio::test]
+async fn a_delta_with_no_chunks_is_named_when_a_changed_file_is_there() {
+    let fx = linked_worktree_with_main_index();
+    std::fs::write(fx.wt.join("src/emptied.rs"), "").unwrap();
+    let (_, delta) = crate::retrieval::sync::worktree_ids(&fx.main, &fx.wt);
+    let with_dirty = |paths: &[&str]| {
+        let paths: Vec<String> = paths.iter().map(|p| p.to_string()).collect();
+        crate::retrieval::index_state::write_index_state_with_dirty(
+            &fx.wt,
+            &paths,
+            crate::retrieval::index_state::ModelStamp::Preserve,
+            &[],
+        )
+        .unwrap();
+    };
+
+    with_dirty(&["src/deleted.rs", CHANGED]);
+    let out = search(&fx, json!({})).await;
+    assert_eq!(files(&out), vec![LIVE], "{out}");
+    let warning = out["worktree_state_warning"].as_str().unwrap_or_default();
+    assert!(warning.contains(&format!("`{delta}`")), "{out}");
+    assert!(warning.contains("codescout index"), "{out}");
+
+    // Files that are deleted or empty here give no chunks, so an empty delta is complete.
+    with_dirty(&["src/deleted.rs", "src/emptied.rs"]);
+    let out = search(&fx, json!({})).await;
+    assert!(out.get("worktree_state_warning").is_none(), "{out}");
+
+    with_dirty(&["src/deleted.rs", CHANGED]);
+    let store = SqliteVecCodeStore::at(fx.store_dir.clone());
+    seed_project(&store, &delta, CHANGED, "rust", vec![1.0, 0.0, 0.0]).await;
+    let out = search(&fx, json!({})).await;
+    assert!(files(&out).contains(&CHANGED.to_string()), "{out}");
+    assert!(out.get("worktree_state_warning").is_none(), "{out}");
+}
+
 /// Documents that all rank above every code file: `d0` is at the query vector, each later chunk is
 /// farther away, and the first code file comes after the last document.
 async fn seed_documents_above_code(fx: &Fixture, project_id: &str, documents: usize, code: usize) {
