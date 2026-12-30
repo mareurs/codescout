@@ -666,7 +666,7 @@ async fn execute_shell_command_timeout_is_enforced() {
 }
 
 /// The limit that the hint names must be one that the next call may ask for: codescout refuses more
-/// from agy and Codex, and Claude Code aborts at 1800 s.
+/// from agy and Codex, and reads more than a day as milliseconds from any client.
 #[test]
 fn a_timeout_hint_names_no_limit_that_the_client_cuts() {
     use super::inner::timeout_hint;
@@ -674,8 +674,9 @@ fn a_timeout_hint_names_no_limit_that_the_client_cuts() {
         for (timeout, client, next) in [
             (60, Some("claude-code"), Some(300)),
             (110, None, Some(330)),
-            (900, Some("claude-code"), Some(1700)),
-            (1700, Some("claude-code"), None),
+            (900, Some("claude-code"), Some(2700)),
+            (30_000, Some("claude-code"), Some(86_400)),
+            (86_400, Some("claude-code"), None),
             (60, Some("antigravity-client"), Some(170)),
             (170, Some("antigravity-client"), None),
             (60, Some("codex-mcp-client"), Some(250)),
@@ -1032,11 +1033,11 @@ async fn project_ctx_with_progress(
 
 #[cfg(unix)]
 #[tokio::test]
-async fn run_command_heartbeat_emits_progress_text() {
-    // The heartbeat task fires report_text("Ns elapsed") every 3s, N being whole seconds since it
-    // started. The test keeps the TEXTS, waits for two of them, and checks both what they say and
-    // how far apart they are, so a wrong interval or wrong text fails here too, not only a silent
-    // heartbeat.
+async fn run_command_heartbeat_emits_progress() {
+    // The heartbeat task fires report(N) every 3s, N being whole seconds since it started. The test
+    // keeps the STEPS, waits for two of them, and checks both their values and how far apart they
+    // are, so a wrong interval or wrong step fails here too, not only a silent heartbeat. A log text
+    // is not counted: Claude Code aborts a call that sends log texts only.
     //
     // The command is held open until the test has SEEN two heartbeats, so the assertion cannot
     // depend on how long the host takes. A fixed `sleep 5` under a 6s timeout raced the command's
@@ -1049,23 +1050,22 @@ async fn run_command_heartbeat_emits_progress_text() {
     // Why the bounds hold under load: a tokio sleep never returns early and `elapsed` is
     // floored, so the first tick reports N1 >= 3 and, the second sleep starting after the first
     // report, floor(t + 3) >= floor(t) + 3 gives N2 - N1 >= 3.
-    struct TextSink(std::sync::Mutex<Vec<String>>);
+    struct StepSink(std::sync::Mutex<Vec<f64>>);
     #[async_trait::async_trait]
-    impl crate::progress::ProgressSink for TextSink {
+    impl crate::progress::ProgressSink for StepSink {
         async fn emit_progress(
             &self,
-            _step: f64,
+            step: f64,
             _total: Option<f64>,
             _token: &rmcp::model::NumberOrString,
         ) {
+            self.0.lock().unwrap().push(step);
         }
-        async fn emit_text(&self, text: &str) {
-            self.0.lock().unwrap().push(text.to_string());
-        }
+        async fn emit_text(&self, _text: &str) {}
     }
 
     let (dir, mut ctx, _counting) = project_ctx_with_progress().await;
-    let sink = std::sync::Arc::new(TextSink(std::sync::Mutex::new(Vec::new())));
+    let sink = std::sync::Arc::new(StepSink(std::sync::Mutex::new(Vec::new())));
     ctx.progress = Some(crate::progress::ProgressReporter::with_sink(
         sink.clone(),
         rmcp::model::NumberOrString::Number(1),
@@ -1095,27 +1095,19 @@ async fn run_command_heartbeat_emits_progress_text() {
         result["exit_code"] == 0,
         "the held-open command must finish normally once released: {result}"
     );
-    let texts = sink.0.lock().unwrap().clone();
+    let steps = sink.0.lock().unwrap().clone();
     assert!(
         seen_two,
-        "expected at least 2 report_text() heartbeats from run_command within 20s, got {texts:?}"
+        "expected at least 2 progress heartbeats from run_command within 20s, got {steps:?}"
     );
-    let secs: Vec<u64> = texts
-        .iter()
-        .take(2)
-        .map(|t| {
-            t.strip_suffix("s elapsed")
-                .and_then(|n| n.parse().ok())
-                .unwrap_or_else(|| panic!("heartbeat text is not \"<N>s elapsed\": {t:?}"))
-        })
-        .collect();
+    let secs: Vec<u64> = steps.iter().take(2).map(|s| *s as u64).collect();
     assert!(
         secs[0] >= 3,
-        "the first heartbeat must come after the 3s interval, not early: {texts:?}"
+        "the first heartbeat must come after the 3s interval, not early: {steps:?}"
     );
     assert!(
         secs[1] - secs[0] >= 3,
-        "consecutive heartbeats must be at least 3s apart: {texts:?}"
+        "consecutive heartbeats must be at least 3s apart: {steps:?}"
     );
 }
 
@@ -15031,9 +15023,9 @@ async fn a_subagents_background_start_names_a_foreground_wait_that_works() {
         hint.contains("Next time") && hint.contains("without run_in_background"),
         "the hint must say how to run the next long command: {hint}"
     );
-    // Claude Code names its subagent this way, and aborts a call at 1800 s.
+    // Claude Code names its subagent this way, and lets a call with a heartbeat run on.
     assert!(
-        hint.contains("timeout_secs=1700)") && hint.contains("at most 1700 s"),
+        hint.contains("timeout_secs=<more than the job still needs>)") && !hint.contains("at most"),
         "{hint}"
     );
     for main_agent_text in [
@@ -15117,12 +15109,12 @@ async fn a_native_subagents_wait_stays_within_its_clients_cut() {
 /// With no process id to wait on, the hint offers a timed snapshot and does not call it a wait.
 #[test]
 fn a_subagent_start_hint_without_a_pid_promises_only_a_snapshot() {
-    let hint = super::inner::subagent_start_hint("@bg_12345678", None, 1700);
+    let hint = super::inner::subagent_start_hint("@bg_12345678", None, Some(170));
     assert!(
         hint.contains("No command here can wait for its end")
             && hint.contains("run_command(\"sleep 45; tail -50 @bg_12345678\")")
             && hint.contains("the output so far")
-            && hint.contains("at most 1700 s")
+            && hint.contains("at most 170 s")
             && hint.contains("do not start it again"),
         "{hint}"
     );
