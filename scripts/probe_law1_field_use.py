@@ -59,14 +59,14 @@ since = (
 SRC = r"\.(?:rs|py|ts|tsx|js|jsx|go|java|kt|c|cc|cpp|h|hpp|rb|sh)"
 SRC_PATH = re.compile(SRC + r"$")
 SHELL_SEGMENT = re.compile(r"^\s*(?:sudo\s+)?(sed\s+-n|cat|head|tail|awk)\b")
-TOKEN_SRC = re.compile(r"(?:^|\s)['\"]?[^\s'\"|;&<>]*" + SRC + r"(?=['\"\s]|$)")
+TOKEN_SRC = re.compile(r"(?:^|\s)(['\"]?)[^\s'\"|;&<>]*" + SRC + r"\1(?=\s|$)")
 RANGE_KEYS = ("start_line", "end_line", "offset", "limit")
 SHELL_TOOLS = ("run_command", "Bash")
 
 
 # One pass over a command: what is quoted, a comment or a heredoc body is not command text.
 LEX = re.compile(
-    r"""(?P<arith>\$\(\(.*?\)\))
+    r"""(?P<arith>\$\(\(.*?\)\)|(?<![^\s;|&])\(\([^;\n]*?\)\))
       | (?P<escape>\\.)
       | (?P<quoted>'[^']*'|"(?:\\.|[^"\\])*")
       | (?P<comment>(?<![^\s;|&(])\#[^\n]*)
@@ -76,7 +76,7 @@ LEX = re.compile(
     re.X | re.S,
 )
 # group 1: the descriptor in front of `>`, group 2: a descriptor after it (`2>&1` copies, it writes no file)
-REDIRECT = re.compile(r"(?:(?<!\S)(\d+)|&)?>>?\|?(?![ \t]*/dev/std)(&[\d-])?")
+REDIRECT = re.compile(r"(?:(?<!\S)(\d+)|&)?(?:>>|>(?!>))\|?(?![ \t]*/dev/std)(&[\d-])?")
 IN_PLACE = re.compile(r"(?<!\S)(?:-[a-zA-Z]*i\S*|--in-place\S*)")
 
 

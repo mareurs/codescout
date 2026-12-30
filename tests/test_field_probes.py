@@ -148,6 +148,31 @@ class Law1(ProbeCase):
             0,
         )
 
+    def test_the_edges_of_the_lexer(self):
+        self.assertEqual(
+            self.shell_calls(
+                'cat src/lib.rs >> /dev/stderr',
+                '((y = 1 << n))\ncat src/lib.rs',
+                'echo it\\\'s\ncat src/lib.rs',
+                'echo "a \\" b"; cat src/lib.rs',
+                'cat notes#1 src/lib.rs',
+                'cat <<A <<B\ntext\nA\ntext\nB\ncat src/lib.rs',
+                "sed -n 1p src/my-index.rs",
+            ),
+            7,
+        )
+
+    def test_edges_that_are_no_read(self):
+        self.assertEqual(
+            self.shell_calls(
+                """awk '{print "write.rs mtime", $6}' notes.log""",
+                "tail -1 log; pgrep -f 'cli.ts serve'",
+                "cat <<A <<B\nA\ncat fake.rs\nB",
+                "cat src/a.rs >|out.txt",
+            ),
+            0,
+        )
+
     def test_the_sed_row_the_window_and_every_profile_and_worktree(self):
         early = shell("early", "cat src/lib.rs")
         early["timestamp"] = "2025-12-31T12:00:00Z"
