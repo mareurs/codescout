@@ -3387,7 +3387,7 @@ pub struct Plain {
 }
 
 impl Foo {
-    pub const LIMIT: u32 = 3;
+    pub const SIZE: u32 = 3;
     pub fn new() -> Self {
         Self { x: 1 }
     }
