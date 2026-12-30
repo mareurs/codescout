@@ -868,6 +868,7 @@ pub(super) mod tests {
             .arg("-C")
             .arg(root)
             .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+            .args(["-c", "commit.gpgsign=false"])
             .args(args)
             .output()
             .unwrap();

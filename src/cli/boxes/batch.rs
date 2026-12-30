@@ -468,7 +468,22 @@ pub enum Verdict {
 /// chain); HEAD being no point of the chain; the working file differing from the last `post`. So the
 /// diff of an eligible chain is recorded writes and nothing else. Every `Stuck` chain has a working
 /// file that differs from HEAD, so committing the path by hand turns it into `Done`.
+///
+/// The commands of the text run in the git root, which the paths of a chain are relative to. For a
+/// reader who may stand elsewhere the judge is [`judge_away`].
 pub fn judge(chain: &Chain, head: &Blob, work: &Blob, held: &dyn Fn(&str) -> bool) -> Verdict {
+    judge_away(chain, head, work, held, None)
+}
+
+/// [`judge`] for the reader of its text: `away` is the git root when the reader does not stand in it
+/// ([`away_from`]), and each command of the text then names it.
+pub(super) fn judge_away(
+    chain: &Chain,
+    head: &Blob,
+    work: &Blob,
+    held: &dyn Fn(&str) -> bool,
+    away: Option<&Path>,
+) -> Verdict {
     let Some(last) = chain.records.last() else {
         return Verdict::Stuck("the chain has no records".to_string());
     };
@@ -486,7 +501,7 @@ pub fn judge(chain: &Chain, head: &Blob, work: &Blob, held: &dyn Fn(&str) -> boo
     let since = chain.since(head);
     // The diff starts at the last blob the records explain. When HEAD is no point of the chain, a write
     // before the first record or a commit is unexplained too, so it starts at what HEAD holds.
-    let advice = |known| read_then_commit(path, since.map_or(head, |_| known), work);
+    let advice = |known| read_then_commit(path, since.map_or(head, |_| known), work, away);
     for pair in since.unwrap_or(&chain.records).windows(2) {
         if pair[1].pre != pair[0].post {
             return Verdict::Stuck(format!(
@@ -507,9 +522,12 @@ pub fn judge(chain: &Chain, head: &Blob, work: &Blob, held: &dyn Fn(&str) -> boo
     }
     if *work != last.post {
         let what = match (work, &last.post) {
+            // The shell opens the file after `>`, so `-C` does not reach it: away from the root it
+            // is the absolute path.
             (Blob::Absent, Blob::Id(post)) => format!(
-                "the file was deleted after its last record (`git cat-file -p {post} > {}` restores it)",
-                super::promote::quoted(path)
+                "the file was deleted after its last record (`{} cat-file -p {post} > {}` restores it)",
+                git_word(away),
+                super::new::quoted_root(&away.map_or_else(|| path.into(), |root| root.join(path)))
             ),
             _ => "the working file changed after its last record".to_string(),
         };
@@ -518,31 +536,50 @@ pub fn judge(chain: &Chain, head: &Blob, work: &Blob, held: &dyn Fn(&str) -> boo
     Verdict::Eligible
 }
 
+/// `root` when the process does not stand in it, else `None`: the `away` of [`judge_away`].
+pub(super) fn away_from(root: &Path) -> Option<&Path> {
+    let at_root = std::env::current_dir().is_ok_and(|cwd| super::new::is_at_root(root, &cwd));
+    (!at_root).then_some(root)
+}
+
+/// The start of each git command of a reason: `git`, or `git -C <root>` when the reader is `away`.
+fn git_word(away: Option<&Path>) -> String {
+    away.map_or_else(
+        || "git".to_string(),
+        |root| format!("git -C {}", super::new::quoted_root(root)),
+    )
+}
+
 /// The one line that commits `path` alone: `git add -- <path> && git commit -m <message> -- <path>`,
 /// or the `git commit` alone for a file that is `gone`: `git add` fails when the deletion is staged.
-fn commit_by_hand(path: &str, gone: bool) -> String {
+fn commit_by_hand(path: &str, gone: bool, away: Option<&Path>) -> String {
+    let git = git_word(away);
     let file = super::promote::quoted(path);
     let message = super::promote::quoted(&format!("docs: {path}"));
-    let commit = format!("git commit -m {message} -- {file}");
+    let commit = format!("{git} commit -m {message} -- {file}");
     match gone {
         true => commit,
-        false => format!("git add -- {file} && {commit}"),
+        false => format!("{git} add -- {file} && {commit}"),
     }
 }
 
-/// Where the advice of [`read_then_commit`] starts in a reason.
-const READ_DIFF: &str = "; read `git diff ";
+/// Where the advice of [`read_then_commit`] starts in a reason: up to the word `git` of its diff,
+/// which `-C <root>` may follow.
+const READ_GIT: &str = "; read `git";
+/// What stands between that word, with its `-C <root>`, and where the diff starts.
+const DIFF: &str = " diff ";
 /// What stands between its diff and its hand commit.
 const THEN_COMMIT: &str = ", then commit the path by hand to settle it: ";
 
 /// The way out of a stuck chain, to follow what is wrong: the working file may hold a write the
 /// records do not explain (a peer's), so the diff is read before the hand commit. The diff starts
 /// where [`diff_start`] says.
-fn read_then_commit(path: &str, known: &Blob, work: &Blob) -> String {
+fn read_then_commit(path: &str, known: &Blob, work: &Blob, away: Option<&Path>) -> String {
+    let git = git_word(away);
     let file = super::promote::quoted(path);
     let start = diff_start(known, work);
-    let commit = commit_by_hand(path, *work == Blob::Absent);
-    format!("{READ_DIFF}{start}-- {file}`{THEN_COMMIT}{commit}")
+    let commit = commit_by_hand(path, *work == Blob::Absent, away);
+    format!("; read `{git}{DIFF}{start}-- {file}`{THEN_COMMIT}{commit}")
 }
 
 /// What `git diff` must compare the working file with to show the unexplained write, with a space
@@ -557,30 +594,39 @@ fn diff_start(known: &Blob, work: &Blob) -> String {
     }
 }
 
-/// The diff of [`read_then_commit`] for a line that names the path already: `start` is as
-/// [`diff_start`] writes it, and a blob is cut to 12 digits.
-fn short_diff(start: &str) -> String {
+/// The diff of [`read_then_commit`] for a line that names the path already: `git` is its first words,
+/// `start` is as [`diff_start`] writes it, and a blob is cut to 12 digits.
+fn short_diff(git: &str, start: &str) -> String {
     match start.trim_end() {
-        flags if flags.starts_with('-') => format!("its `git diff {flags}`"),
-        blob => format!("its `git diff {}`", blob.get(..12).unwrap_or(blob)),
+        flags if flags.starts_with('-') => format!("its `{git}{DIFF}{flags}`"),
+        blob => format!("its `{git}{DIFF}{}`", blob.get(..12).unwrap_or(blob)),
     }
+}
+
+/// `why` as `(what is wrong, the ` -C <root>` of its diff or nothing, where the diff starts, what
+/// follows the diff)` when it holds the diff of [`read_then_commit`]. The root is free text, so the
+/// last [`DIFF`] in front of the path ends it: no start of a diff holds one.
+fn cut_at_diff<'w>(why: &'w str, path: &str) -> Option<(&'w str, &'w str, &'w str, &'w str)> {
+    let (what, rest) = why.rsplit_once(READ_GIT)?;
+    let (diff, after) = rest.split_once(&format!("-- {}`", super::promote::quoted(path)))?;
+    let (away, start) = diff.rsplit_once(DIFF)?;
+    Some((what, away, start, after))
 }
 
 /// `why` as `(what is wrong, the short diff, the hand commit)` when it ends with the advice of
 /// [`read_then_commit`], for a view that has no room for the whole reason.
 pub(super) fn split_advice<'w>(why: &'w str, path: &str) -> Option<(&'w str, String, &'w str)> {
-    let (before, commit) = why.rsplit_once(THEN_COMMIT)?;
-    let (what, diff) = before.rsplit_once(READ_DIFF)?;
-    let start = diff.strip_suffix(&format!("-- {}`", super::promote::quoted(path)))?;
-    Some((what, short_diff(start), commit))
+    let (what, away, start, after) = cut_at_diff(why, path)?;
+    let commit = after.strip_prefix(THEN_COMMIT)?;
+    Some((what, short_diff(&format!("git{away}"), start), commit))
 }
 
-/// `why` with its `git diff` command in the short form, for a line that names the path already.
+/// `why` with its `git diff` command in the short form, for a line that names the path already. The
+/// line is clipped at its end, so the form leaves out `-C <root>` too: a long root would push off the
+/// cause that follows the diff. The whole command is in `--json`.
 pub(super) fn with_short_diff(why: &str, path: &str) -> String {
-    let end = format!("-- {}`", super::promote::quoted(path));
-    why.rsplit_once(READ_DIFF)
-        .and_then(|(what, rest)| Some((what, rest.split_once(&end)?)))
-        .map(|(what, (start, after))| format!("{what}; read {}{after}", short_diff(start)))
+    cut_at_diff(why, path)
+        .map(|(what, _, start, after)| format!("{what}; read {}{after}", short_diff("git", start)))
         .unwrap_or_else(|| why.to_string())
 }
 
@@ -595,7 +641,7 @@ pub(super) fn naming_last_commit(
     path: &str,
     last: impl FnOnce() -> Option<String>,
 ) -> String {
-    let Some(at) = why.find(READ_DIFF) else {
+    let Some(at) = why.find(READ_GIT) else {
         return why;
     };
     match last() {
@@ -852,6 +898,74 @@ mod tests {
         );
     }
 
+    // mutation: a command of a reason without the root, the restore with a path that the shell opens
+    // from the reader's directory, or a cut that ends the root at its own ` diff `.
+    #[test]
+    fn every_command_of_a_reason_names_the_root_for_a_reader_away_from_it() {
+        let c = chain(vec![rec("d/a.md", id("h0"), id("a1"), "s1", &at(1))]);
+        let new = chain(vec![rec("d/a.md", id("h0"), Blob::Absent, "s1", &at(1))]);
+        for (root, word) in [
+            ("/r", "/r"),
+            ("/a b/r", "'/a b/r'"),
+            ("/a diff b/r", "'/a diff b/r'"),
+            ("/it's/r", r"'/it'\''s/r'"),
+        ] {
+            let away = Some(Path::new(root));
+            let git = format!("git -C {word}");
+            let commit = format!("{git} commit -m 'docs: d/a.md' -- d/a.md");
+            let add = format!("{git} add -- d/a.md && {commit}");
+            let kept = super::super::new::quoted_root(Path::new(&format!("{root}/d/a.md")));
+            let changed = "the working file changed after its last record";
+            let gone = format!(
+                "the file was deleted after its last record (`{git} cat-file -p a1 > {kept}` restores it)"
+            );
+            for (c, work, what, start, by_hand) in [
+                (&c, id("edited"), changed, "a1", &add),
+                (&new, id("edited"), changed, "--no-index /dev/null", &add),
+                (&c, Blob::Absent, gone.as_str(), "HEAD", &commit),
+            ] {
+                let why = stuck(judge_away(c, &id("h0"), &work, &never, away));
+                assert_eq!(
+                    why,
+                    format!(
+                        "{what}; read `{git} diff {start} -- d/a.md`, then commit the path by hand to \
+                         settle it: {by_hand}"
+                    )
+                );
+                // The views cut the reason into its parts again.
+                assert_eq!(
+                    split_advice(&why, "d/a.md"),
+                    Some((what, format!("its `{git} diff {start}`"), by_hand.as_str()))
+                );
+                assert_eq!(
+                    with_short_diff(&why, "d/a.md"),
+                    format!(
+                        "{what}; read its `git diff {start}`, then commit the path by hand to settle \
+                         it: {by_hand}"
+                    )
+                );
+                let named = naming_last_commit(why.clone(), "d/a.md", || Some("abc".into()));
+                assert!(
+                    named.starts_with(&format!(
+                        "{what}; the last commit of d/a.md is abc; read `git"
+                    )),
+                    "{named}"
+                );
+            }
+        }
+    }
+
+    // mutation: name the root for a reader who stands in it, or for none.
+    #[test]
+    fn a_reader_is_away_unless_it_stands_in_the_root() {
+        let here = std::fs::canonicalize(std::env::current_dir().unwrap()).unwrap();
+        assert_eq!(away_from(&here), None);
+        let above = here.parent().unwrap();
+        assert_eq!(away_from(above), Some(above), "a reader in a subdirectory");
+        let below = here.join("src");
+        assert_eq!(away_from(&below), Some(below.as_path()));
+    }
+
     // An agent that edits the entry it just added with `edit_file` has no record for that edit. The
     // reason prints the one line that settles it, so the way out is one call, not five.
     // docs/boxes/quality/frictions/2026-12-14-box-add-then-edit-file-on-the-same-entry-flush-refuses-with.md
@@ -1083,7 +1197,7 @@ mod tests {
             "the restore names the post and the path: {reason}"
         );
         assert!(
-            reason.ends_with(&commit_by_hand("d/a.md", true)),
+            reason.ends_with(&commit_by_hand("d/a.md", true, None)),
             "{reason}"
         );
     }

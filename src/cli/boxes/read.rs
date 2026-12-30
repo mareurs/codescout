@@ -7722,6 +7722,7 @@ mod tests {
     fn git_in(dir: &Path, args: &[&str]) {
         let mut cmd = std::process::Command::new("git");
         cmd.args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+            .args(["-c", "commit.gpgsign=false"])
             .arg("-C")
             .arg(dir)
             .args(args);

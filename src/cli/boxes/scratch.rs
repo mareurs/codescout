@@ -4033,7 +4033,9 @@ mod tests {
 
         fn git(&self, args: &[&str]) -> String {
             let mut cmd = std::process::Command::new("git");
-            cmd.args(args).current_dir(self.checkout.path());
+            cmd.args(["-c", "commit.gpgsign=false"])
+                .args(args)
+                .current_dir(self.checkout.path());
             for var in crate::util::git_env::GIT_REDIRECTING_ENV {
                 cmd.env_remove(var);
             }
@@ -8229,9 +8231,10 @@ mod promote_dead_tests {
         fn commit_all(&self) {
             self.checkout
                 .write(".gitignore", "/.codescout/derived.db*\n");
-            // The identity of the commits the writes of a `new-entries` target make.
+            // The identity of the commits the writes of a `new-entries` target make, unsigned.
             self.git(&["config", "user.name", "t"]);
             self.git(&["config", "user.email", "t@example.com"]);
+            self.git(&["config", "commit.gpgsign", "false"]);
             self.git(&["add", "-A"]);
             self.git(&["commit", "-q", "-m", "fixture"]);
             crate::librarian::derived::reader::open_fresh(self.checkout.path()).unwrap();
@@ -8239,7 +8242,9 @@ mod promote_dead_tests {
 
         fn git(&self, args: &[&str]) -> String {
             let mut cmd = std::process::Command::new("git");
-            cmd.args(args).current_dir(self.checkout.path());
+            cmd.args(["-c", "commit.gpgsign=false"])
+                .args(args)
+                .current_dir(self.checkout.path());
             for var in crate::util::git_env::GIT_REDIRECTING_ENV {
                 cmd.env_remove(var);
             }
@@ -8545,7 +8550,11 @@ mod promote_dead_tests {
             .unwrap_or_else(|| panic!("no command: {lines:?}"))
             .1;
         let mut sh = std::process::Command::new("sh");
-        sh.args(["-c", command]).current_dir(p.checkout.path());
+        sh.args(["-c", command])
+            .current_dir(p.checkout.path())
+            .env("GIT_CONFIG_COUNT", "1")
+            .env("GIT_CONFIG_KEY_0", "commit.gpgsign")
+            .env("GIT_CONFIG_VALUE_0", "false");
         for var in crate::util::git_env::GIT_REDIRECTING_ENV {
             sh.env_remove(var);
         }
