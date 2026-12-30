@@ -14,7 +14,7 @@ use super::contract::{binds, evaluate};
 use super::guard::BranchGuard;
 use super::record::commit_line;
 use super::write::Refusal;
-use crate::librarian::derived::guard::{opted_in, IGNORE_LINE};
+use crate::librarian::derived::guard::{opt_in_is_uncommitted, opted_in, IGNORE_LINE};
 use crate::librarian::lifecycle::collection::LoadedCollection;
 use crate::librarian::lifecycle::entry::class_of;
 use crate::librarian::lifecycle::file_contract::{self, hash_file_rel};
@@ -96,8 +96,8 @@ pub(super) fn ensure_hidden_ignored(root: &Path, collection_dir: &str) -> std::i
 }
 
 /// Append `line` to the file at `path`, whose bytes are `existing`, after a newline when it does not
-/// end in one. Returns the bytes the file holds then. Append, never rewrite: a failed write keeps the
-/// file, and a peer's edit is not undone.
+/// end in one. Returns the bytes the file holds then. Append, never rewrite: a failed write cuts the
+/// file back to what it was, and a peer's edit is not undone.
 fn append_line(path: &Path, existing: &[u8], line: &str) -> std::io::Result<Vec<u8>> {
     let mut add = Vec::new();
     if !existing.is_empty() && !existing.ends_with(b"\n") {
@@ -109,16 +109,20 @@ fn append_line(path: &Path, existing: &[u8], line: &str) -> std::io::Result<Vec<
         .create(true)
         .append(true)
         .open(path)?;
-    file.write_all(&add)?;
+    if let Err(e) = file.write_all(&add) {
+        // A full disk can take half a line, which git would read as another rule.
+        let _ = file.set_len(existing.len() as u64);
+        return Err(e);
+    }
     Ok([existing, &add].concat())
 }
 
 /// The line [`IGNORE_LINE`] that a make added to `<root>/.gitignore` ([`add_opt_in`]), with what it
-/// takes to undo it.
+/// takes to undo it. Both run under the project write lock, so no other box write rests on the line yet.
 pub(super) struct OptIn {
     path: PathBuf,
-    /// The bytes of the file before the line, `None` when there was no file.
-    before: Option<Vec<u8>>,
+    /// The length of the file before the line, `None` when there was no file.
+    before: Option<u64>,
     after: Vec<u8>,
 }
 
@@ -134,7 +138,10 @@ impl OptIn {
             return;
         }
         let _ = match self.before {
-            Some(bytes) => std::fs::write(&self.path, bytes),
+            Some(len) => std::fs::OpenOptions::new()
+                .write(true)
+                .open(&self.path)
+                .and_then(|file| file.set_len(len)),
             None => std::fs::remove_file(&self.path),
         };
     }
@@ -158,10 +165,24 @@ pub(super) fn add_opt_in(root: &Path) -> Option<OptIn> {
     let after = append_line(&path, before.as_deref().unwrap_or_default(), IGNORE_LINE).ok()?;
     Some(OptIn {
         path,
-        before,
+        before: before.map(|bytes| bytes.len() as u64),
         after,
     })
 }
+
+/// Whether [`add_opt_in`] can add the line: `<root>/.gitignore` is a file, or is not there.
+pub(super) fn can_opt_in(root: &Path) -> bool {
+    git2::Repository::open(root).is_ok()
+        && match std::fs::symlink_metadata(root.join(".gitignore")) {
+            Ok(m) => m.is_file(),
+            Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+        }
+}
+
+/// What the answer says of an opt-in line that an earlier call or the user added, and no commit has.
+const OPT_IN_UNCOMMITTED: &str =
+    "no commit has the line /.codescout/derived.db* of .gitignore yet, \
+     and a clone needs it: the commit line takes .gitignore too";
 
 /// Whether a call that printed the commit line of `.gitignore` takes changes no commit has with it:
 /// `appended` is whether the call added the line `.hidden/`, and without that no line is printed.
@@ -917,17 +938,21 @@ pub(super) fn untracked_write_locks_note(root: &Path) -> Option<String> {
 
 /// The two lines a make adds to `.gitignore`, once the box is written: `.hidden/`
 /// ([`ignore_hidden`]), and the opt-in line, which `opt_in` says was added before the write. Whether the
-/// file gained a line, and the one note that says so.
+/// commit of the box takes the file (it gained a line, or holds an opt-in line that no commit has), and
+/// the one note that says so.
 pub(super) fn gitignore_lines(
     root: &Path,
     collection_dir: &str,
     opt_in: bool,
 ) -> (bool, Option<String>) {
     let (hidden, note) = ignore_hidden(root, collection_dir);
-    if !opt_in {
+    let mut said = if opt_in {
+        OptIn::NOTE.to_string()
+    } else if !hidden && opt_in_is_uncommitted(root) {
+        OPT_IN_UNCOMMITTED.to_string()
+    } else {
         return (hidden, note);
-    }
-    let mut said = OptIn::NOTE.to_string();
+    };
     match note {
         Some(note) => said = format!("{said}; {note}"),
         None if gitignore_has_other_changes(root) => said = format!("{said}; {GITIGNORE_DIRTY}"),

@@ -1158,25 +1158,12 @@ fn left_out_note(left_out: &[String]) -> Option<String> {
     Some(format!("not copied, outside scripts/: {}", named(left_out)))
 }
 
-/// The `doc` door call of the make: write the readme of the box (and its catalog row).
-async fn through_the_door(root: &Path, input: &Value) -> Result<(), String> {
-    let opts = crate::cli::CommonOpts {
-        project: Some(root.to_path_buf()),
-        json: false,
-        no_color: true,
-    };
-    let ctx = crate::cli::open_ctx(&opts)
-        .await
-        .map_err(|e| format!("{e:#}"))?;
-    let answer = crate::cli::call::call_tool(
-        &ctx,
-        "doc",
-        &input.to_string(),
-        &[],
-        false,
-        &mut std::io::empty(),
-    )
-    .await;
+/// The `doc` door call of the make: write the readme of the box. The make holds the write lock.
+async fn through_the_door(
+    ctx: &crate::librarian::tools::ToolContext,
+    input: &Value,
+) -> Result<(), String> {
+    let answer = crate::cli::call::call_doc_under_lock(ctx, input.clone()).await;
     if answer.code != 0 {
         let error = serde_json::from_str::<Value>(&answer.stdout)
             .ok()
@@ -1185,6 +1172,31 @@ async fn through_the_door(root: &Path, input: &Value) -> Result<(), String> {
         return Err(error);
     }
     Ok(())
+}
+
+/// Take the project write lock for a make in `root`. What refuses every write is refused first, so
+/// that a repository that never adopted codescout gets no lock file: writes that are off, and a
+/// checkout that has not opted in and cannot be given the line ([`super::files::can_opt_in`]).
+async fn lock_the_make(
+    ctx: &crate::librarian::tools::ToolContext,
+    root: &Path,
+) -> Result<crate::agent::WriteGuard, String> {
+    let said = |e: anyhow::Error| match e
+        .downcast_ref::<crate::librarian::tools::LibrarianRecoverableError>()
+    {
+        Some(refusal) => refusal.message.clone(),
+        None => match e.downcast_ref::<crate::error::RecoverableError>() {
+            Some(refusal) => refusal.message.clone(),
+            None => format!("{e:#}"),
+        },
+    };
+    crate::cli::call::refuse_when_writes_are_off(ctx, "doc").map_err(said)?;
+    if !super::files::can_opt_in(root) {
+        crate::librarian::tools::derived_checkout_for_write(ctx).map_err(said)?;
+    }
+    crate::cli::write_lock::take(ctx, "box new")
+        .await
+        .map_err(said)
 }
 
 /// What a make leaves behind, for the answer: the collection made, the box readme when the make
@@ -1258,50 +1270,52 @@ pub(super) async fn make_box(args: &BoxArgs, cwd: &Path) -> Result<Made, Refusal
             wrote: Vec::new(),
         });
     }
+    // From here to the end, the make is one step for every other writer of the checkout: a second
+    // make waits, and then finds what this one wrote.
+    let ctx = super::write::context_of(&root)
+        .await
+        .map_err(|e| format!("{e:#}"))?;
+    let _lock = lock_the_make(&ctx, &root).await?;
+    check_box_is_free(&root, &address)?;
     let box_key = address.box_key.as_str();
-    let mut new_box =
+    let new_box =
         (!has_readme(&root.join(BOXES_DIR).join(box_key))).then(|| box_door_input(box_key));
     notes.extend(second_holder_note(&root, &address));
     let copied = copy_bundle(&root, &address, &template)?;
     // The first box of a repository opts it in to the derived index, which the door asks for. A
     // refusal that leaves nothing written takes the line out again.
-    let mut opt_in = super::files::add_opt_in(&root);
+    let opt_in = super::files::add_opt_in(&root);
     if let Some((_, _, box_input)) = &new_box {
-        if let Err(reason) = through_the_door(&root, box_input).await {
-            // A make that ran at the same time wrote the box readme first (the skeleton step of two
-            // first writes at once): the box is there, as this make meant, and this make did not
-            // write it. Any other refusal undoes the copies.
-            if !has_readme(&root.join(BOXES_DIR).join(box_key)) {
-                let left = copied.undo();
-                if let Some(line) = opt_in.take() {
-                    line.undo();
-                }
-                let reason = with_leftovers(reason, &root, &left);
-                return Err(Refusal {
-                    key_space_hint: names_a_template_file(&reason),
-                    reason,
-                    wrote: Vec::new(),
-                });
+        if let Err(reason) = through_the_door(&ctx, box_input).await {
+            let left = copied.undo();
+            if let Some(line) = opt_in {
+                line.undo();
             }
-            new_box = None;
+            let reason = with_leftovers(reason, &root, &left);
+            return Err(Refusal {
+                key_space_hint: names_a_template_file(&reason),
+                reason,
+                wrote: Vec::new(),
+            });
         }
     }
-    if let Err(reason) = through_the_door(&root, &input).await {
-        // Only what the checks above cannot see fails here (a parallel make of the same key, a
-        // file system error). The box readme, when this make wrote it, is named: exit 1.
+    if let Err(reason) = through_the_door(&ctx, &input).await {
+        // Only what the checks above cannot see fails here (a file system error, or a change made
+        // outside codescout). The box readme, when this make wrote it, is named: exit 1.
         let left = copied.undo();
-        let mut wrote: Vec<String> = new_box.map(|(box_rel, _, _)| box_rel).into_iter().collect();
+        let mut reason = with_leftovers(reason, &root, &left);
         match opt_in {
-            // The box readme that stays needs the line, so both are named.
-            Some(_) if !wrote.is_empty() => wrote.push(".gitignore".to_string()),
+            // The box readme stays, and a write to it needs the line.
+            Some(_) if new_box.is_some() => {
+                reason = format!("{reason}; {}", super::files::OptIn::NOTE)
+            }
             Some(line) => line.undo(),
             None => {}
         }
-        let reason = with_leftovers(reason, &root, &left);
         return Err(Refusal {
             key_space_hint: names_a_template_file(&reason),
             reason,
-            wrote,
+            wrote: new_box.map(|(box_rel, _, _)| box_rel).into_iter().collect(),
         });
     }
     let written: Vec<String> = copied.files.iter().map(|f| rel_of(&root, f)).collect();

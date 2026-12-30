@@ -395,6 +395,17 @@ where
             }
         }
     }
+    if super::is_make(args) {
+        // The make that this step follows has put `.gitignore` in its own commit line, with the note.
+        also_commit.retain(|rel| rel != ".gitignore");
+        gitignore_notes.clear();
+    } else if step.ledger_refused.is_some()
+        && !made.is_empty()
+        && crate::librarian::derived::guard::opt_in_is_uncommitted(&root)
+    {
+        // The box readme that a failed make left needs the opt-in line.
+        also_commit.push(".gitignore".to_string());
+    }
     let mut failed = None;
     if index_missing && step.ledger_refused.is_none() {
         match make_index(&root) {

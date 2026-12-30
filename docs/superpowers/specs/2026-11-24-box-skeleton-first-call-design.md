@@ -37,12 +37,12 @@ The ledger is made before the index, and the index only beside a ledger that is 
 
 **`.gitignore`.** `make_box` adds at most two lines, and the answer and its commit lines name them. It never adds a line that un-ignores a made path; it prints that line, or `git add -f`.
 
-- `/.codescout/derived.db*`, the opt-in to the derived index, before its first write, when the repository has not opted in (operator, 2026-12-30). The line counts from the root `.gitignore` of the checkout, before its commit, so one call is enough. A make that the door refuses takes the line out again. A `.gitignore` that is a link gets no line, because git does not read it, and the door refuses the write with the line to add.
+- `/.codescout/derived.db*`, the opt-in to the derived index, before its first write, when the repository has not opted in (operator, 2026-12-30). The line counts from the root `.gitignore` of the checkout, before its commit, so one call is enough. The line, the readmes and the undo are one step under the project write lock: a make that the door refuses takes the line out again, and a second make at the same time waits and then finds the line. When the box readme was written before the refusal, the line stays, and the reason says so. A line that stands in the checkout and has no commit yet goes into the commit lines too. A `.gitignore` that is a link gets no line, because git does not read it, and the door refuses the write with the line to add.
 - `.hidden/`, after the write, when git does not ignore that folder.
 
 A write to a box that exists (`add`, `edit`, `close`, `now`) adds no opt-in line: in a repository without it the write is refused, with the line to add.
 
-**The lock files.** They are local to a machine, so a box call adds no line of `.gitignore` for them. The write lock of the CLI adds them to `<git-common-dir>/info/exclude`, with the other lines that a server start writes there (`crate::memory::ignore_local_files`).
+**The lock files.** They are local to a machine, so a box call adds no line of `.gitignore` for them. The write lock of the CLI adds them to `<git-common-dir>/info/exclude`, with the derived index and the other lines that a server start writes there (`crate::memory::ignore_local_files`).
 
 **Where the lines go.** They are the last lines of the answer of the write, on stdout. With `--json` they are the array `skeleton` of its object. The array `skeleton_files` beside it names the files the step made, for a script that commits them or removes them.
 

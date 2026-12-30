@@ -110,7 +110,8 @@ pub(crate) async fn take_at(root: &Path, timeout: Duration, command: &str) -> Re
         &format!("codescout-cli {command}"),
     )
     .await?;
-    // Under the lock, so two CLI writers never rewrite the exclude file at once.
+    // Under the lock, so two CLI writers of one checkout do not rewrite the exclude file at once. A
+    // writer of another worktree can; a line that it drops comes back with the next write.
     crate::memory::ignore_local_files(root);
     Ok(guard)
 }

@@ -16,7 +16,7 @@ revisit_by: 2027-02-21
 status_since: 2026-12-21
 ---
 
-- On a derived-index checkout (this repository) a citation edge is not a row: edges come from the files on every read, so a move or a reindex cannot drop one. `context` refuses a checkout that has not committed the `/.codescout/derived.db*` line, at scope `project` and `repo` (`derived_scope_for_read` in `src/librarian/tools/context.rs` / `derived_checkout_for_read` in `src/librarian/tools/mod.rs`).
+- On a derived-index checkout (this repository) a citation edge is not a row: edges come from the files on every read, so a move or a reindex cannot drop one. `context` refuses a checkout without the line `/.codescout/derived.db*` in its root `.gitignore`, at scope `project` and `repo` (`derived_scope_for_read` in `src/librarian/tools/context.rs` / `derived_checkout_for_read` in `src/librarian/tools/mod.rs`).
 - Never hand-curate `cites` edges. Cite in prose, as `[[key]]` or `[[key:TOKEN]]`, and fix a broken citation by editing the citing file. `librarian(action="link_scan")` reports the dangling, ambiguous and malformed citations and the `legacy_forms`; `write=true` is refused on a derived-index checkout.
 - `context(anchor_id=…)` large-hub neighbor starvation is FIXED (2026-07-05, `src/librarian/tools/context.rs::call`): the packing reserves half of `char_cap` for neighbors (`anchor_reserve` in `src/librarian/tools/context.rs` for entry packs and `anchor_reserve_cap` in `src/librarian/tools/context_derived.rs` for file-grain packs, reserving `char_cap / 2`) and truncates an oversized anchor.
 - `codescout call doc '{"action":"graph",…}'` plus targeted `get(heading=…)` remains an alternative, no longer required.

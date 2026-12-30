@@ -5299,6 +5299,7 @@ mod tests {
             ".codescout/native-provenance-v1.counter",
             ".codescout/native-provenance-v1.lock",
             ".codescout/tmp/",
+            ".codescout/derived.db*",
         ] {
             assert!(
                 content.lines().any(|l| l.trim() == name),
