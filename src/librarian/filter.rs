@@ -1,18 +1,56 @@
 use crate::error::RecoverableError;
 use anyhow::Result;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 use std::cmp::Ordering;
 
 /// Recursive filter AST ported from redis/agent-memory-server filters.py
 /// (Apache-2.0). See CREDITS.md.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+///
+/// Several keys in one object mean "and", as in MongoDB: the parse makes them an [`Self::And`] of
+/// one-key nodes, so every walk below sees one key a node and no key is dropped.
+#[derive(Debug, Clone, Serialize)]
 #[serde(untagged)]
 pub enum FilterNode {
     And { and: Vec<FilterNode> },
     Or { or: Vec<FilterNode> },
     Not { not: Box<FilterNode> },
     Leaf(serde_json::Map<String, Value>),
+}
+
+/// The forms of an object with at most one key. serde ignores a second key beside `and`, `or` or
+/// `not`, so [`FilterNode`] splits the keys before it reads one of these.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum OneKey {
+    And { and: Vec<FilterNode> },
+    Or { or: Vec<FilterNode> },
+    Not { not: Box<FilterNode> },
+    Leaf(serde_json::Map<String, Value>),
+}
+
+impl<'de> Deserialize<'de> for FilterNode {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
+        let map = serde_json::Map::<String, Value>::deserialize(deserializer)?;
+        let one = |map| {
+            OneKey::deserialize(Value::Object(map))
+                .map(|node| match node {
+                    OneKey::And { and } => Self::And { and },
+                    OneKey::Or { or } => Self::Or { or },
+                    OneKey::Not { not } => Self::Not { not },
+                    OneKey::Leaf(map) => Self::Leaf(map),
+                })
+                .map_err(serde::de::Error::custom)
+        };
+        if map.len() < 2 {
+            return one(map);
+        }
+        let and = map
+            .into_iter()
+            .map(|entry| one(serde_json::Map::from_iter([entry])))
+            .collect::<std::result::Result<_, _>>()?;
+        Ok(Self::And { and })
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -136,7 +174,7 @@ fn compile_leaf(map: &serde_json::Map<String, Value>, extra: &[&str]) -> Result<
     if map.len() != 1 {
         return Err(RecoverableError::with_hint(
             format!("leaf must have exactly one field, got {}", map.len()),
-            "Each leaf has shape `{field: {op: value}}`. Wrap multiple fields with `and`/`or`.",
+            "Each leaf has shape `{field: {op: value}}`; several fields in one object mean `and`.",
         )
         .into());
     }
@@ -570,7 +608,7 @@ fn eval_leaf(
     if map.len() != 1 {
         return Err(RecoverableError::with_hint(
             format!("leaf must have exactly one field, got {}", map.len()),
-            "Each leaf has shape `{field: {op: value}}`. Wrap multiple fields with `and`/`or`.",
+            "Each leaf has shape `{field: {op: value}}`; several fields in one object mean `and`.",
         )
         .into());
     }
@@ -965,6 +1003,72 @@ mod tests {
     fn rejects_non_allowlisted_column() {
         let node = parse(json!({"sqlite_master": {"eq": "x"}}));
         assert!(compile(&node).is_err());
+    }
+
+    /// MongoDB reads several keys in one object as "and". The filter names that style, so it keeps
+    /// the rule, and no key is dropped: `and` beside a field used to lose the field in silence.
+    #[test]
+    fn several_keys_in_one_object_mean_and() {
+        let entry = json!({"status": "open", "severity": "high", "kind": "bug"});
+        let entry = entry.as_object().unwrap();
+        for (several, wrapped) in [
+            (
+                json!({"status": {"eq": "open"}, "kind": {"eq": "bug"}}),
+                json!({"and": [{"status": {"eq": "open"}}, {"kind": {"eq": "bug"}}]}),
+            ),
+            (
+                json!({"and": [{"kind": {"eq": "bug"}}], "status": {"eq": "done"}}),
+                json!({"and": [{"and": [{"kind": {"eq": "bug"}}]}, {"status": {"eq": "done"}}]}),
+            ),
+            (
+                json!({"or": [{"kind": {"eq": "spec"}}, {"kind": {"eq": "bug"}}], "not": {"status": {"eq": "open"}}}),
+                json!({"and": [
+                    {"or": [{"kind": {"eq": "spec"}}, {"kind": {"eq": "bug"}}]},
+                    {"not": {"status": {"eq": "open"}}}
+                ]}),
+            ),
+            (
+                json!({"not": {"status": {"eq": "open"}, "kind": {"eq": "spec"}}}),
+                json!({"not": {"and": [{"status": {"eq": "open"}}, {"kind": {"eq": "spec"}}]}}),
+            ),
+        ] {
+            let (a, b) = (parse(several.clone()), parse(wrapped));
+            let (sa, sb) = (compile(&a).unwrap(), compile(&b).unwrap());
+            assert_eq!((sa.sql, sa.params), (sb.sql, sb.params), "{several}");
+            assert_eq!(
+                eval(&a, entry).unwrap(),
+                eval(&b, entry).unwrap(),
+                "{several}"
+            );
+        }
+        let open = parse(json!({"status": {"eq": "open"}, "severity": {"eq": "high"}}));
+        let low = parse(json!({"status": {"eq": "open"}, "severity": {"eq": "low"}}));
+        assert!(eval(&open, entry).unwrap());
+        assert!(!eval(&low, entry).unwrap());
+    }
+
+    /// A key that is wrong beside a right one is refused, not dropped; an empty object still is.
+    #[test]
+    fn a_wrong_key_beside_a_right_one_is_refused() {
+        for bad in [
+            json!({"kind": {"eq": "bug"}, "nope": {"eq": 1}}),
+            json!({"kind": {"eq": "bug"}, "and": "x"}),
+            json!({"kind": {"eq": "bug"}, "or": []}),
+            json!({"kind": {"eq": "bug"}, "status": "open"}),
+            json!({}),
+        ] {
+            assert!(compile(&parse(bad.clone())).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn repair_reaches_an_inverted_leaf_beside_another_key() {
+        let mut node = parse(json!({
+            "eq": {"field": "status", "value": "active"},
+            "kind": {"eq": "tracker"}
+        }));
+        assert_eq!(repair_inverted_leaves(&mut node).len(), 1);
+        assert!(compile(&node).is_ok());
     }
 
     #[test]
@@ -1490,7 +1594,7 @@ mod tests {
             json!({"topic": {"near": "a"}}),
             json!({"topic": "a"}),
             json!({"topic": {"eq": "a", "ne": "b"}}),
-            json!({"topic": {"eq": "a"}, "kind": {"eq": "b"}}),
+            json!({"topic": {"eq": "a"}, "kind": "b"}),
             json!({"and": []}),
             json!({"or": []}),
         ] {

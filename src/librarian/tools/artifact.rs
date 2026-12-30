@@ -208,7 +208,7 @@ impl Tool for Artifact {
                 },
                 "filter": {
                     "type": "object",
-                    "description": "find: MongoDB-style filter without `$`: {\"and\"|\"or\":[…]}, {\"not\":{…}}, leaf {field: {op: value}}, e.g. {\"kind\": {\"eq\": \"spec\"}}. Ops: eq ne in nin gt lt gte lte contains prefix; contains = substring, or membership for tags/owners. rel_path is repo-relative, and its gt/lt/gte/lte are refused."
+                    "description": "find: MongoDB-style filter without `$`: {\"and\"|\"or\":[…]}, {\"not\":{…}}, leaf {field: {op: value}}, e.g. {\"kind\": {\"eq\": \"spec\"}}; several fields in one object mean and; one op per field. Ops: eq ne in nin gt lt gte lte contains prefix; contains = substring, or membership for tags/owners. rel_path is repo-relative, and its gt/lt/gte/lte are refused."
                 },
                 "kind": {
                     "type": "string",
