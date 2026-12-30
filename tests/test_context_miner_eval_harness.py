@@ -79,12 +79,12 @@ def test_a_wrong_expected_verdict_of_any_control_is_a_mismatch(tmp_path):
         assert [j for j, (ok, _) in enumerate(verdicts(out)) if not ok] == [i], out.stdout
 
 
-def test_a_moved_line_number_of_a_control_is_a_mismatch(tmp_path):
+def test_a_line_number_far_from_the_quote_of_an_ok_control_is_a_mismatch(tmp_path):
     copy = grader_copy(tmp_path)
     path = copy / "controls.json"
     cases = json.loads(path.read_text())
     lined = [i for i, c in enumerate(cases) if c["expect"] == "OK" and re.search(r"\.\w+:\d+", c["bullet"])]
-    assert len(lined) == 4  # a path, an absolute path, a source literal, a range
+    assert lined
     for i in lined:
         moved = dict(cases[i], bullet=re.sub(r"(\.\w+):\d+(?:-\d+)?", r"\1:900", cases[i]["bullet"]))
         path.write_text(json.dumps(cases[:i] + [moved] + cases[i + 1:]))

@@ -17,6 +17,10 @@ pub fn schema() -> &'static str {
     "Keep the drawers that match label(s), e.g. \"*.box\" or [\"top/**\", \"*.tin\"]"
 }
 
-// The walk starts at the top shelf, so a label that names another shelf is
-// **unreachable by construction**: every candidate carries the top shelf as a prefix.
+/// The walk starts at the top shelf, so a label that names another shelf is
+/// **unreachable by construction**: every candidate carries the top shelf as a prefix.
 pub fn walk() {}
+
+// The lantern is lit before the first drawer opens, and
+// it is put out after the last one closes.
+pub fn light() {}

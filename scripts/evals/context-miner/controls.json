@@ -108,5 +108,30 @@
   "name": "key cite with an invented quote",
   "expect": "BAD",
   "bullet": "- status - [[2020-01-03-pebble-owns-the-drawer-transport]] - \"the decision was reversed and the crate was deleted in December\""
+ },
+ {
+  "name": "quote runs over two plain // lines",
+  "expect": "OK",
+  "bullet": "- lantern - sample/topics.rs:24-25 - \"before the first drawer opens, and it is put out after the last one closes\""
+ },
+ {
+  "name": "cite 3 lines above the quote (last line of the window)",
+  "expect": "OK",
+  "bullet": "- crate waits - docs/boxes/sample/notes/2020-01-01-the-lantern-crate-waits-for-a-second-reader.md:7 - \"A separate `lantern` crate waits until a second house reads the drawers.\""
+ },
+ {
+  "name": "cite 3 lines below the quote (first line of the window)",
+  "expect": "OK",
+  "bullet": "- schema - sample/topics.rs:20 - \"Keep the drawers that match label(s)\""
+ },
+ {
+  "name": "cite 4 lines below the quote (just outside the window)",
+  "expect": "BAD_LINE",
+  "bullet": "- schema - sample/topics.rs:21 - \"Keep the drawers that match label(s)\""
+ },
+ {
+  "name": "quote at the end of a cited range",
+  "expect": "OK",
+  "bullet": "- schema - sample/topics.rs:7-17 - \"Keep the drawers that match label(s)\""
  }
 ]
