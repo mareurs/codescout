@@ -136,6 +136,7 @@ Search semantic memories with `memory(action="read", query=...)`.
 | `archived` | always | The archive filter applied to this query |
 | `truncated` | always | `true` when the page fills `limit` or eligible hits may lie past the bounded search window |
 | `truncated_hint` | when `truncated` | Advice to raise `limit` or narrow the query |
+| `more_files` | when further files matched and the answer stays inline | Up to 10 files that rank after the page, as `path:start-end`, code first, with no text |
 | `hidden_archived` | when above 0 | Archived hits skipped ahead of the page cutoff in `exclude` mode |
 | `include_archived_hint` | when `hidden_archived` is set | Suggests `archived="include"` |
 | `scope_note` | when a sub-project has no index of its own | Names the directory that was searched in the index of the workspace root |
