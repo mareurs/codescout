@@ -456,7 +456,7 @@ impl Tool for RunCommand {
                     "type": "string",
                     "description": "Shell command. May reference @cmd_* buffers (e.g. grep FAILED @cmd_abc)."
                 },
-                "timeout_secs": { "type": "integer", "default": DEFAULT_TIMEOUT_SECS, "description": "Max seconds. A client may cut a foreground call earlier (agy: 180 s, Codex: 300 s): for longer work use run_in_background." },
+                "timeout_secs": { "type": "integer", "default": DEFAULT_TIMEOUT_SECS, "description": "Max seconds. A client may cut a foreground call (agy: 180 s, Codex: 300 s) or background it (Claude Code main agent: 120 s): for longer work use run_in_background." },
                 "cwd": { "type": "string", "description": "Subdirectory of project root." },
                 "acknowledge_risk": { "type": "boolean", "description": "Bypass dangerous-command check. Prefer @ack_* handle from the rejection." },
                 "run_in_background": { "type": "boolean", "description": "Detach, return immediately. For long-running or `&` commands." }
