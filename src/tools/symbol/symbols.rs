@@ -5,8 +5,10 @@
 //! Both → scoped name search.
 
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use serde_json::{json, Value};
+use tokio_util::sync::CancellationToken;
 
 use crate::ast;
 use crate::error::RecoverableError;
@@ -327,12 +329,10 @@ impl Tool for Symbols {
         let pattern_lower = pattern.to_lowercase();
         // Build the name predicate once: exact matching for name_path lookups,
         // case-insensitive substring matching for pattern searches.
-        // Box<dyn Fn>: two different closure types must be held under one variable across a conditional; generics cannot express this at runtime.
-        // Send + Sync: the predicate is borrowed across the search helpers' .await
-        // points, so the referent must be Sync to keep their futures Send (Tool: Send + Sync).
-        let name_ok: Box<dyn Fn(&SymbolInfo) -> bool + Send + Sync> = if is_name_path {
+        // Shared, not borrowed: the project search moves it onto a blocking thread (`NameMatch`).
+        let name_ok: NameMatch = if is_name_path {
             let p = pattern.to_owned();
-            Box::new(move |sym: &SymbolInfo| symbol_name_matches(sym, &p))
+            Arc::new(move |sym: &SymbolInfo| symbol_name_matches(sym, &p))
         } else {
             let p = pattern_lower.clone();
             // Only consult name_path when the pattern itself looks hierarchical
@@ -340,7 +340,7 @@ impl Tool for Symbols {
             // into every descendant of any matched container (e.g. "foo" matches
             // every parameter of a function `foo` via name_path "foo/<param>").
             let consult_name_path = p.contains('/');
-            Box::new(move |sym: &SymbolInfo| {
+            Arc::new(move |sym: &SymbolInfo| {
                 sym.name.to_lowercase().contains(&p)
                     || (consult_name_path && sym.name_path.to_lowercase().contains(&p))
             })
@@ -389,7 +389,7 @@ impl Tool for Symbols {
                     ctx,
                     &root,
                     &pattern_lower,
-                    name_ok.as_ref(),
+                    &name_ok,
                     kind_filter,
                     &scope,
                     include_body,
@@ -474,10 +474,11 @@ impl Tool for Symbols {
                 ctx,
                 &root,
                 &pattern_lower,
-                name_ok.as_ref(),
+                &name_ok,
                 kind_filter,
                 &scope,
                 search_pool_cap,
+                FOUND_ELSEWHERE_TIMEOUT,
             )
             .await
             {
@@ -678,14 +679,17 @@ async fn search_files(
         };
         // A file whose text lacks the searched name cannot hold a match (`name_prefilter_needle`),
         // so the server is not asked for it; the project-wide branch skips it the same way. A file
-        // that cannot be read as text goes to the server as before.
-        let text = match name_needle.map(|n| (n, std::fs::read_to_string(file_path))) {
-            Some((n, Ok(text))) if !text.to_lowercase().contains(n) => {
-                ruled_out += 1;
-                continue;
-            }
-            Some((_, Ok(text))) => Some(text),
-            _ => None,
+        // that cannot be read as text goes to the server as before. The read is awaited: a run of
+        // files ruled out here has no other `.await`, so a caller's timeout could not stop it.
+        let text = match name_needle {
+            Some(n) => match tokio::fs::read_to_string(file_path).await {
+                Ok(text) if !text.to_lowercase().contains(n) => {
+                    ruled_out += 1;
+                    continue;
+                }
+                read => read.ok(),
+            },
+            None => None,
         };
         if searched > 0 {
             let started = *clock.get_or_insert_with(std::time::Instant::now);
@@ -776,16 +780,20 @@ async fn search_files(
 const FOUND_ELSEWHERE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// Where the name lives, for a zero under a path: a project-wide search with the same predicate,
-/// bounded by [`FOUND_ELSEWHERE_TIMEOUT`]. `None` when nothing matches, when the search fails, or
-/// when it runs out of time: the pointer is a courtesy and a failure leaves the bare zero as it was.
+/// bounded by `limit` ([`FOUND_ELSEWHERE_TIMEOUT`]). `None` when nothing matches, when the search
+/// fails, or when it runs out of time: the pointer is a courtesy and a failure leaves the bare zero
+/// as it was. The timeout drops the search, which stops its blocking phases too
+/// ([`run_blocking_until_dropped`]).
+#[allow(clippy::too_many_arguments)]
 async fn found_elsewhere(
     ctx: &ToolContext,
     root: &std::path::Path,
     pattern_lower: &str,
-    name_ok: &(dyn Fn(&SymbolInfo) -> bool + Send + Sync),
+    name_ok: &NameMatch,
     kind_filter: Option<&str>,
     scope: &crate::library::scope::Scope,
     search_pool_cap: usize,
+    limit: std::time::Duration,
 ) -> Option<Value> {
     let mut matches: Vec<Value> = Vec::new();
     let mut audit = WalkAudit::default();
@@ -802,10 +810,7 @@ async fn found_elsewhere(
         &mut matches,
         &mut audit,
     );
-    tokio::time::timeout(FOUND_ELSEWHERE_TIMEOUT, search)
-        .await
-        .ok()?
-        .ok()?;
+    tokio::time::timeout(limit, search).await.ok()?.ok()?;
     if matches.is_empty() {
         return None;
     }
@@ -1163,16 +1168,148 @@ fn in_tests_fixtures(rel: &std::path::Path) -> bool {
     })
 }
 
+/// The name predicate of a search, shared so a blocking phase can own it.
+type NameMatch = Arc<dyn Fn(&SymbolInfo) -> bool + Send + Sync>;
+
+/// Run `work` on a blocking thread and wait for it. When the caller is dropped first (a timeout, a
+/// cancelled tool call), the token that `work` holds is cancelled. A blocking task cannot be
+/// aborted, so `work` must look at the token at each step and return early; nobody reads what it
+/// returns then.
+async fn run_blocking_until_dropped<T: Send + 'static>(
+    work: impl FnOnce(&CancellationToken) -> T + Send + 'static,
+) -> anyhow::Result<T> {
+    let stop = CancellationToken::new();
+    let _stop_when_dropped = stop.clone().drop_guard();
+    match tokio::task::spawn_blocking(move || work(&stop)).await {
+        Ok(done) => Ok(done),
+        // A panic in `work` reaches the caller as it did when `work` ran inline.
+        Err(e) if e.is_panic() => std::panic::resume_unwind(e.into_panic()),
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// What the project walk found.
+#[derive(Default)]
+struct SourceWalk {
+    /// The source files that the walk accepted.
+    files: std::collections::HashSet<PathBuf>,
+    languages: std::collections::HashSet<&'static str>,
+    /// The languages with a file outside `tests/fixtures`: see `in_tests_fixtures`.
+    own_languages: std::collections::HashSet<&'static str>,
+    /// Walk entries that could not be read.
+    errors: usize,
+}
+
+/// Walk `root` for source files. Once `stop` is cancelled it ends at the next entry that the walk
+/// yields; the walker passes over hidden and ignored entries without a look at `stop`.
+fn walk_source_files(root: &std::path::Path, stop: &CancellationToken) -> SourceWalk {
+    let mut walk = SourceWalk::default();
+    let walker = ignore::WalkBuilder::new(root)
+        .hidden(true)
+        .git_ignore(true)
+        .build();
+    for entry in walker {
+        if stop.is_cancelled() {
+            break;
+        }
+        // Counted, never dropped. `.flatten()` here made a partial walk look
+        // identical to a complete one, and every LSP match is gated on
+        // the accepted files, so a truncated walk zeroes the whole search.
+        let entry = match entry {
+            Ok(e) => e,
+            Err(e) => {
+                walk.errors += 1;
+                tracing::warn!(error = %e, "symbols: project walk entry unreadable");
+                continue;
+            }
+        };
+        if entry.file_type().map(|t| t.is_file()).unwrap_or(false) {
+            let path = entry.into_path();
+            if let Some(lang) = ast::detect_language(&path) {
+                walk.languages.insert(lang);
+                if !in_tests_fixtures(path.strip_prefix(root).unwrap_or(&path)) {
+                    walk.own_languages.insert(lang);
+                }
+                walk.files.insert(path);
+            }
+        }
+    }
+    walk
+}
+
+/// The tree-sitter pass of a project search, over every accepted file.
+struct TreeSitterPass {
+    /// Sorted (`files_needing_fallback`): the pool cap makes the order decide what survives.
+    files: Vec<PathBuf>,
+    /// `name_prefilter_needle` of the pattern.
+    needle: Option<String>,
+    name_ok: NameMatch,
+    kind_filter: Option<String>,
+    include_body: bool,
+    depth: usize,
+    search_pool_cap: usize,
+}
+
+impl TreeSitterPass {
+    /// Add to `matches` what the files hold and `pushed_keys` does not name yet. It stops at the
+    /// next file once `stop` is cancelled; the parse of one file is not interrupted.
+    fn run(
+        &self,
+        pushed_keys: &mut std::collections::HashSet<(String, String, i64)>,
+        matches: &mut Vec<Value>,
+        stop: &CancellationToken,
+    ) {
+        for path in &self.files {
+            if stop.is_cancelled() {
+                break;
+            }
+            let Ok(text) = std::fs::read_to_string(path) else {
+                continue;
+            };
+            if self
+                .needle
+                .as_deref()
+                .is_some_and(|n| !text.to_lowercase().contains(n))
+            {
+                continue;
+            }
+            if let Ok(symbols) = crate::ast::extract_symbols_from_text(&text, path) {
+                let source = self.include_body.then_some(text.as_str());
+                let mut candidates = Vec::new();
+                collect_matching(
+                    &symbols,
+                    self.name_ok.as_ref(),
+                    self.include_body,
+                    source,
+                    self.depth,
+                    true,
+                    &mut candidates,
+                    self.kind_filter.as_deref(),
+                );
+                merge_deduped(candidates, pushed_keys, matches);
+            }
+            // Early cap to avoid scanning entire huge projects.
+            // Uses the decoupled search-pool ceiling, not guard.max_results,
+            // so a small user-supplied limit doesn't shrink the pool.
+            if matches.len() > self.search_pool_cap {
+                break;
+            }
+        }
+    }
+}
+
 /// Project-scope search (branch B of `Symbols::call`): one `workspace/symbol`
 /// request per language (per-language timeout), then a tree-sitter pass over every
-/// accepted file that merges in anything the LSP's own answer omitted. Body is the
-/// old `scope.includes_project()` block.
+/// accepted file that merges in anything the LSP's own answer omitted.
+///
+/// It has no time limit of its own. The walk and the tree-sitter pass run on a blocking thread
+/// ([`run_blocking_until_dropped`]), so a caller bounds the whole search by dropping it.
 #[allow(clippy::too_many_arguments)]
 async fn search_project_symbols(
     ctx: &ToolContext,
     root: &std::path::Path,
     pattern_lower: &str,
-    name_ok: &(dyn Fn(&SymbolInfo) -> bool + Send + Sync),
+    name_ok: &NameMatch,
     kind_filter: Option<&str>,
     scope: &crate::library::scope::Scope,
     include_body: bool,
@@ -1183,37 +1320,16 @@ async fn search_project_symbols(
 ) -> anyhow::Result<()> {
     // Fast path: workspace/symbol — one LSP request per language instead of
     // one textDocument/documentSymbol request per file.
-    let mut languages = std::collections::HashSet::new();
-    // The languages with a file outside `tests/fixtures`: see `in_tests_fixtures`.
-    let mut own_languages = std::collections::HashSet::new();
-    let mut accepted_files = std::collections::HashSet::<PathBuf>::new();
-    let walker = ignore::WalkBuilder::new(root)
-        .hidden(true)
-        .git_ignore(true)
-        .build();
-    for entry in walker {
-        // Counted, never dropped. `.flatten()` here made a partial walk look
-        // identical to a complete one, and every LSP match is gated on
-        // `accepted_files` below, so a truncated walk zeroes the whole search.
-        let entry = match entry {
-            Ok(e) => e,
-            Err(e) => {
-                audit.errors += 1;
-                tracing::warn!(error = %e, "symbols: project walk entry unreadable");
-                continue;
-            }
-        };
-        if entry.file_type().map(|t| t.is_file()).unwrap_or(false) {
-            let path = entry.path().to_path_buf();
-            if let Some(lang) = ast::detect_language(&path) {
-                languages.insert(lang);
-                if !in_tests_fixtures(path.strip_prefix(root).unwrap_or(&path)) {
-                    own_languages.insert(lang);
-                }
-                accepted_files.insert(path);
-            }
-        }
-    }
+    let SourceWalk {
+        files: accepted_files,
+        languages,
+        own_languages,
+        errors,
+    } = {
+        let root = root.to_path_buf();
+        run_blocking_until_dropped(move |stop| walk_source_files(&root, stop)).await?
+    };
+    audit.errors += errors;
     audit.accepted = accepted_files.len();
 
     // Concurrently start/query all LSP servers so different languages
@@ -1228,7 +1344,6 @@ async fn search_project_symbols(
     // covered the same way as one that answers but omits a match.
     // cap-class: RESULT_CAP symbols.per_lang_budget — probed
     const PER_LANG_BUDGET: std::time::Duration = std::time::Duration::from_secs(8);
-    let languages: Vec<&str> = languages.into_iter().collect();
     // (file, symbol name-path, start_line) keys already pushed to `matches`. Grown by
     // the LSP loop below and consulted by `merge_deduped` so the tree-sitter pass
     // that follows cannot duplicate a symbol the LSP already found.
@@ -1435,7 +1550,7 @@ async fn search_project_symbols(
             &uncovered,
             ctx,
             root,
-            name_ok,
+            name_ok.as_ref(),
             name_prefilter_needle(pattern_lower),
             include_body,
             depth,
@@ -1462,37 +1577,21 @@ async fn search_project_symbols(
     // would be a byte-identical population computed twice.
     // A file whose text lacks the searched name cannot hold a match, so it is not parsed;
     // the text read for that test is also what the parser and `include_body` consume.
-    let needle = name_prefilter_needle(pattern_lower);
-    for path in files_needing_fallback(&accepted_files) {
-        let path = path.as_path();
-        let Ok(text) = std::fs::read_to_string(path) else {
-            continue;
-        };
-        if needle.is_some_and(|n| !text.to_lowercase().contains(n)) {
-            continue;
-        }
-        if let Ok(symbols) = crate::ast::extract_symbols_from_text(&text, path) {
-            let source = include_body.then_some(text.as_str());
-            let mut candidates = Vec::new();
-            collect_matching(
-                &symbols,
-                name_ok,
-                include_body,
-                source,
-                depth,
-                true,
-                &mut candidates,
-                kind_filter,
-            );
-            merge_deduped(candidates, &mut pushed_keys, matches);
-        }
-        // Early cap to avoid scanning entire huge projects.
-        // Uses the decoupled search-pool ceiling, not guard.max_results,
-        // so a small user-supplied limit doesn't shrink the pool.
-        if matches.len() > search_pool_cap {
-            break;
-        }
-    }
+    let pass = TreeSitterPass {
+        files: files_needing_fallback(&accepted_files),
+        needle: name_prefilter_needle(pattern_lower).map(str::to_owned),
+        name_ok: Arc::clone(name_ok),
+        kind_filter: kind_filter.map(str::to_owned),
+        include_body,
+        depth,
+        search_pool_cap,
+    };
+    let mut found = std::mem::take(matches);
+    *matches = run_blocking_until_dropped(move |stop| {
+        pass.run(&mut pushed_keys, &mut found, stop);
+        found
+    })
+    .await?;
     Ok(())
 }
 
@@ -2481,5 +2580,237 @@ mod project_search_cost_tests {
         assert!(src
             .to_lowercase()
             .contains(name_prefilter_needle("companion").unwrap()));
+    }
+}
+
+/// The phases of a project search that have no `.await` of their own: they run off the async
+/// worker, and they stop when the search is dropped. No test here waits on a clock.
+/// docs/boxes/quality/frictions/2026-12-30-symbols-the-5-s-limit-of-the-pointer-search-after-a-zero.md
+#[cfg(test)]
+mod blocking_phase_tests {
+    use super::super::tests::path_scoped_ctx;
+    use super::*;
+    use crate::lsp::mock::{MockLspClient, MockLspProvider};
+    use std::collections::{BTreeSet, HashSet};
+    use std::sync::{mpsc, Mutex};
+    use std::time::Duration;
+
+    const FILES: usize = 5;
+    /// Long enough that only a hang reaches it, so a broken build fails instead of hanging.
+    const HANG: Duration = Duration::from_secs(20);
+
+    /// A project of `FILES` Rust files, each with one function `alpha`.
+    fn project() -> (tempfile::TempDir, PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        std::fs::create_dir_all(root.join(".codescout")).unwrap();
+        for i in 0..FILES {
+            std::fs::write(root.join(format!("f{i}.rs")), "fn alpha() {}\n").unwrap();
+        }
+        (dir, root)
+    }
+
+    async fn ctx(root: &std::path::Path) -> ToolContext {
+        path_scoped_ctx(root, MockLspProvider::with_client(MockLspClient::new())).await
+    }
+
+    async fn pointer(
+        ctx: &ToolContext,
+        root: &std::path::Path,
+        name_ok: &NameMatch,
+        limit: Duration,
+    ) -> Option<Value> {
+        let scope = crate::library::scope::Scope::Project;
+        found_elsewhere(ctx, root, "alpha", name_ok, None, &scope, 50, limit).await
+    }
+
+    /// A predicate that stops the tree-sitter pass inside its first file until it is released.
+    struct Held {
+        name_ok: NameMatch,
+        /// Woken when the pass is inside its first file.
+        entered: Arc<tokio::sync::Notify>,
+        release: mpsc::Sender<()>,
+        /// The files whose symbols the predicate saw.
+        seen: Arc<Mutex<BTreeSet<PathBuf>>>,
+        /// Disconnected once every clone of the predicate is gone, so once the pass has ended.
+        ended: mpsc::Receiver<()>,
+    }
+
+    fn held() -> Held {
+        let entered = Arc::new(tokio::sync::Notify::new());
+        let (release, released) = mpsc::channel::<()>();
+        let (alive, ended) = mpsc::channel::<()>();
+        let seen = Arc::new(Mutex::new(BTreeSet::new()));
+        let (enter, files, released) = (entered.clone(), seen.clone(), Mutex::new(released));
+        let alive = Mutex::new(alive);
+        let name_ok: NameMatch = Arc::new(move |sym: &SymbolInfo| {
+            let _alive = &alive;
+            let first = {
+                let mut files = files.lock().unwrap();
+                files.insert(sym.file.clone()) && files.len() == 1
+            };
+            if first {
+                enter.notify_one();
+                let _ = released.lock().unwrap().recv_timeout(HANG);
+            }
+            true
+        });
+        Held {
+            name_ok,
+            entered,
+            release,
+            seen,
+            ended,
+        }
+    }
+
+    // mutation: drop the `is_cancelled` look of `walk_source_files`.
+    #[test]
+    fn the_project_walk_stops_when_its_token_is_cancelled() {
+        let (_dir, root) = project();
+        let stop = CancellationToken::new();
+        assert_eq!(walk_source_files(&root, &stop).files.len(), FILES);
+        stop.cancel();
+        assert_eq!(walk_source_files(&root, &stop).files.len(), 0);
+    }
+
+    // mutation: drop the `is_cancelled` look of `TreeSitterPass::run`.
+    #[test]
+    fn the_tree_sitter_pass_stops_at_the_next_file_when_its_token_is_cancelled() {
+        let (_dir, root) = project();
+        let run = |cancel_in_first_file: bool| {
+            let stop = CancellationToken::new();
+            let inner = stop.clone();
+            let pass = TreeSitterPass {
+                files: files_needing_fallback(&walk_source_files(&root, &stop).files),
+                needle: Some("alpha".to_string()),
+                name_ok: Arc::new(move |_: &SymbolInfo| {
+                    if cancel_in_first_file {
+                        inner.cancel();
+                    }
+                    true
+                }),
+                kind_filter: None,
+                include_body: false,
+                depth: 0,
+                search_pool_cap: 50,
+            };
+            let mut matches = Vec::new();
+            pass.run(&mut HashSet::new(), &mut matches, &stop);
+            matches.len()
+        };
+        assert_eq!(run(false), FILES);
+        assert_eq!(run(true), 1, "the file in hand ends, the rest is not read");
+    }
+
+    /// The pass is held inside its first file, so only the time limit can end the call. A limit that
+    /// ran out before the pass began proves nothing, so it doubles until one ran out inside it.
+    // mutation: run `work` inline in `run_blocking_until_dropped`.
+    #[tokio::test]
+    async fn the_time_limit_ends_the_pointer_search_while_a_file_is_being_parsed() {
+        let (_dir, root) = project();
+        let ctx = ctx(&root).await;
+        let mut limit = Duration::from_millis(1);
+        loop {
+            let held = held();
+            let got = pointer(&ctx, &root, &held.name_ok, limit).await;
+            let in_a_file = !held.seen.lock().unwrap().is_empty();
+            let _ = held.release.send(());
+            assert!(got.is_none(), "{got:?}");
+            if in_a_file {
+                break;
+            }
+            limit *= 2;
+        }
+
+        // The control: the same search with time to finish does name the files.
+        let all: NameMatch = Arc::new(|_: &SymbolInfo| true);
+        let got = pointer(&ctx, &root, &all, HANG).await.expect("a pointer");
+        assert_eq!(got["files"].as_array().unwrap().len(), FILES, "{got}");
+    }
+
+    /// The timeout drops the search. The parse in hand ends, and no other file is read.
+    // mutation: no drop guard in `run_blocking_until_dropped`.
+    #[tokio::test]
+    async fn a_dropped_search_stops_the_blocking_pass_it_left_behind() {
+        let (_dir, root) = project();
+        let ctx = ctx(&root).await;
+        let Held {
+            name_ok,
+            entered,
+            release,
+            seen,
+            ended,
+        } = held();
+
+        // One runtime thread: that this arm runs while the pass is held shows that the pass does
+        // not hold the async worker.
+        tokio::select! {
+            got = pointer(&ctx, &root, &name_ok, HANG * 10) => panic!("the pass is held: {got:?}"),
+            _ = entered.notified() => {}
+        }
+
+        drop(name_ok);
+        release.send(()).unwrap();
+        assert_eq!(
+            ended.recv_timeout(HANG),
+            Err(mpsc::RecvTimeoutError::Disconnected),
+            "the pass must end"
+        );
+        assert_eq!(seen.lock().unwrap().len(), 1, "of {FILES} files");
+    }
+
+    /// The files of a language that only a server reads are ruled out by their text one by one. A
+    /// run of them had no `.await`, so no timeout could stop it. More files than the 128 steps
+    /// that tokio lets a task take without a yield, so the first poll cannot finish the run.
+    // mutation: read the text with `std::fs::read_to_string` in `search_files`.
+    #[tokio::test]
+    async fn a_run_of_files_ruled_out_by_their_text_can_be_interrupted() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        std::fs::create_dir_all(root.join(".codescout")).unwrap();
+        let files: Vec<PathBuf> = (0..200)
+            .map(|i| {
+                let file = root.join(format!("f{i}.css"));
+                std::fs::write(&file, ".beta {}\n").unwrap();
+                file
+            })
+            .collect();
+        let ctx = ctx(&root).await;
+        let any = |_: &SymbolInfo| true;
+        let mut matches = Vec::new();
+
+        let search = search_files(
+            &files,
+            &ctx,
+            &root,
+            &any,
+            Some("alpha"),
+            false,
+            0,
+            None,
+            HANG,
+            &mut matches,
+        );
+
+        tokio::select! {
+            biased;
+            _ = search => panic!("the run finished in one poll"),
+            _ = std::future::ready(()) => {}
+        }
+    }
+
+    // mutation: turn a panic of `work` into an `Err`, which `found_elsewhere` would swallow.
+    #[tokio::test]
+    async fn a_panic_in_a_blocking_phase_reaches_the_caller() {
+        let task = tokio::spawn(run_blocking_until_dropped(|_| panic!("in the phase")));
+        let err: tokio::task::JoinError = match task.await {
+            Err(e) => e,
+            Ok(done) => {
+                let _: anyhow::Result<()> = done;
+                panic!("the panic was swallowed")
+            }
+        };
+        assert!(err.is_panic());
     }
 }
