@@ -19,7 +19,7 @@ status_since: 2026-12-30
 - `lease` lines of `with-slot.sh`: the share that got the tree of its own checkout. Low while worktrees hold older scripts: their leases reclaim the free slots 2 and up (KEEP 2) and take no permit. Count those worktrees first (`git worktree list`, then grep `MID_POOL_TREES` in each `scripts/slot-pool.sh`).
 - `peak_own_mb` of slots 1 to 7 and the free space of the disk.
 
-On 2026-12-30 at 13:10, 19 of 20 worktrees held the older scripts, and their runs still waited 290 to 350 s for "all 2 disk slots".
+**First hour** (same log, 2026-12-30 13:10 to 14:13, 54 leases): 44 waited in the queue, median 100 s, longest 310 s, 4,630 s in all, no wait for "all 2 disk slots". From 09:32 to 13:10 it was 64 leases, 50 waits, median 290 s, longest 1,650 s, 22,040 s in all. 48 of 55 leases got the tree that their checkout used last, and the other 7 were the first lease of a checkout. Not a controlled comparison: the runs differ, and the laptop moved to the performance profile that day. At 14:13, 16 of 24 checkouts still held the older scripts; none of them took a lease after 13:10.
 
 **Measured once only:** a one-line edit rebuilt the `--lib` tests in 32 s, and an empty tree took 262 of 297 Rust units from sccache in 132 s.
 
