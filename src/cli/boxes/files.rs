@@ -170,11 +170,13 @@ pub(super) fn add_opt_in(root: &Path) -> Option<OptIn> {
     })
 }
 
-/// Whether [`add_opt_in`] can add the line: `<root>/.gitignore` is a file, or is not there.
+/// Whether [`add_opt_in`] can add the line: `<root>/.gitignore` is a file that takes a write, or is
+/// not there.
 pub(super) fn can_opt_in(root: &Path) -> bool {
+    let path = root.join(".gitignore");
     git2::Repository::open(root).is_ok()
-        && match std::fs::symlink_metadata(root.join(".gitignore")) {
-            Ok(m) => m.is_file(),
+        && match std::fs::symlink_metadata(&path) {
+            Ok(m) => m.is_file() && std::fs::OpenOptions::new().append(true).open(&path).is_ok(),
             Err(e) => e.kind() == std::io::ErrorKind::NotFound,
         }
 }

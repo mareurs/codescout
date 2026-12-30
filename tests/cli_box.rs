@@ -16103,12 +16103,11 @@ fn the_first_write_of_a_repository_opts_it_in_and_leaves_no_lock_file_untracked(
     }
 }
 
-/// A door that refuses the first `box new` after the opt-in line was added (here the project turns file
-/// writes off): the end state is unchanged. The line is taken out again, and so is the copy of the
-/// template's scripts.
-// mutation: drop an `undo` of the opt-in line from `make_box`.
+/// A project that turns file writes off refuses the first `box new` before it takes the lock: no opt-in
+/// line, no copy of the template's scripts and no lock file.
+// mutation: drop `refuse_when_writes_are_off` from `lock_the_make`.
 #[test]
-fn a_box_new_refused_by_the_door_takes_the_opt_in_line_out_again() {
+fn a_box_new_with_file_writes_off_writes_nothing() {
     for with_gitignore in [false, true] {
         let fx = bare_repo_fixture();
         put(
@@ -16132,11 +16131,42 @@ fn a_box_new_refused_by_the_door_takes_the_opt_in_line_out_again() {
         assert!(!fx.root.join("docs/boxes").exists(), "{shown}");
         assert!(scripts_folders(&fx).is_empty(), "{shown}");
         assert_eq!(porcelain_without_the_lock(&fx), before, "nothing changed");
+        assert!(!fx.root.join(".codescout/write.lock").exists(), "{shown}");
         assert_eq!(
             std::fs::read_to_string(fx.root.join(".gitignore")).ok(),
             with_gitignore.then(|| "target/".to_string())
         );
     }
+}
+
+/// A `.gitignore` that takes no write: the refusal names the line, and no lock file is left.
+// mutation: drop the `open` from `can_opt_in`.
+#[cfg(unix)]
+#[test]
+fn a_read_only_gitignore_refuses_the_first_make_and_leaves_no_lock_file() {
+    use std::os::unix::fs::PermissionsExt;
+    let fx = fresh_repository(false);
+    let ignore = fx.root.join(".gitignore");
+    std::fs::set_permissions(&ignore, std::fs::Permissions::from_mode(0o444)).unwrap();
+    let out = boxed(&fx, &["new", "adr", "knowledge/adr", "--title", "ADR"]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{shown}");
+    assert!(shown.contains("/.codescout/derived.db*"), "{shown}");
+    assert!(!fx.root.join(".codescout/write.lock").exists(), "{shown}");
+}
+
+/// A title with a control character is refused before anything is written, as `codescout call doc` does.
+// mutation: drop the `find_control_escape` check from `make_box`.
+#[test]
+fn a_box_new_with_a_control_character_in_its_title_writes_nothing() {
+    let fx = fresh_repository(false);
+    let title = "a\u{1b}[31mb";
+    let out = boxed(&fx, &["new", "adr", "knowledge/adr", "--title", title]);
+    let shown = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(2), "{shown}");
+    assert!(shown.contains("`/title` holds"), "{shown}");
+    assert!(!shown.contains('\u{1b}'), "{shown:?}");
+    assert_eq!(git(&fx.root, &["status", "--porcelain", "-uall"]), "");
 }
 
 /// Hold the lock file `name` of the repository, as another process that writes there does.
@@ -16161,15 +16191,19 @@ fn hold_lock(fx: &Fixture, name: &str) -> std::fs::File {
 #[test]
 fn a_first_write_that_gets_no_lock_leaves_nothing() {
     let new = ["new", "adr", "knowledge/adr", "--title", "ADR"];
-    for (lock, args, box_there) in [
-        ("write.lock", &new[..], false),
-        ("write.lock", &FIRST_ADD[..], false),
-        ("checkout.lock", &new, false),
-        ("checkout.lock", &new, true),
-        ("checkout.lock", &FIRST_ADD, false),
+    for (lock, args, box_there, ignore) in [
+        ("write.lock", &new[..], false, Some("target/\n")),
+        ("write.lock", &FIRST_ADD[..], false, Some("target/\n")),
+        ("checkout.lock", &new, false, Some("target/\n")),
+        ("checkout.lock", &new, false, None),
+        ("checkout.lock", &new, true, Some("target/\n")),
+        ("checkout.lock", &FIRST_ADD, false, Some("target/\n")),
     ] {
-        let case = format!("{lock} {args:?} box_there={box_there}");
+        let case = format!("{lock} {args:?} box_there={box_there} ignore={ignore:?}");
         let fx = fresh_repository(false);
+        if ignore.is_none() {
+            std::fs::remove_file(fx.root.join(".gitignore")).unwrap();
+        }
         put(
             &fx,
             ".codescout/project.toml",
@@ -16189,8 +16223,10 @@ fn a_first_write_that_gets_no_lock_leaves_nothing() {
         let shown = text(&out.stdout);
         assert_eq!(out.status.code(), Some(2), "{case}: {shown}");
         assert_eq!(
-            std::fs::read_to_string(fx.root.join(".gitignore")).unwrap(),
-            "target/\n",
+            std::fs::read_to_string(fx.root.join(".gitignore"))
+                .ok()
+                .as_deref(),
+            ignore,
             "{case}: {shown}"
         );
         let status = git(&fx.root, &["status", "--porcelain", "-uall"]);
@@ -16282,6 +16318,7 @@ fn a_make_that_fails_after_the_box_readme_keeps_the_opt_in_line_and_says_so() {
         shown.contains("added the line /.codescout/derived.db* to .gitignore"),
         "{shown}"
     );
+    assert!(!shown.contains("nothing was written"), "{shown}");
     let wrote = shown.lines().find(|l| l.starts_with("wrote: ")).unwrap();
     assert!(!wrote.contains(".gitignore"), "{shown}");
     assert!(std::fs::read_to_string(fx.root.join(".gitignore"))

@@ -9,4 +9,4 @@ log:
 status_since: 2026-12-14
 ---
 
-The prompt says that a checkout opts in by committing `/.codescout/derived.db*`, how writes resolve in a linked worktree, and how box writes batch there.
+The prompt says that a checkout opts in by the line `/.codescout/derived.db*` in its root `.gitignore`, how writes resolve in a linked worktree, and how box writes batch there.

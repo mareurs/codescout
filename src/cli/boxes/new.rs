@@ -1250,6 +1250,11 @@ pub(super) async fn make_box(args: &BoxArgs, cwd: &Path) -> Result<Made, Refusal
     let (new_args, parse_notes) = parse_args(&args.args)?;
     let mut notes: Vec<String> = read_note.into_iter().chain(parse_notes).collect();
     let (address, input) = door_input(&template, &new_args)?;
+    // The check that `codescout call doc` makes of its input: a title with an ESC would reach the
+    // terminal of every reader of the box.
+    if let Some(hit) = crate::cli::text_fields::find_control_escape(&input) {
+        return Err(crate::cli::text_fields::guard_refusal("doc", &hit).0.into());
+    }
     // `door_input` has read the same key, and cannot return a note: the one of a default is here.
     notes.extend(resolve_target(&template, new_args.key.as_deref())?.1);
     let target = target_of(&address);
@@ -1303,6 +1308,11 @@ pub(super) async fn make_box(args: &BoxArgs, cwd: &Path) -> Result<Made, Refusal
         // Only what the checks above cannot see fails here (a file system error, or a change made
         // outside codescout). The box readme, when this make wrote it, is named: exit 1.
         let left = copied.undo();
+        // The door speaks of its one file; this make has written the box readme before it.
+        let reason = match reason.strip_suffix("; nothing was written") {
+            Some(said) if new_box.is_some() => said.to_string(),
+            _ => reason,
+        };
         let mut reason = with_leftovers(reason, &root, &left);
         match opt_in {
             // The box readme stays, and a write to it needs the line.
