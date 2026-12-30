@@ -4432,7 +4432,8 @@ pub(crate) fn project_source_reads(
 /// script. Each command must be a reader, a search or a quiet one ([`PAGE_COMMANDS`]), with no
 /// substitution and nothing in the background, and each file reader that opens a pipeline must
 /// name source files and no other file. A reader that writes its text to a file (`cat > a.rs <<E`,
-/// `sed -i`) is quiet. A miss costs the page, never the output.
+/// `sed -i`) is quiet. A miss costs the page, never the output. A name that the shell expands
+/// (`*.log`, `$LOG`) is not seen: a `$` also stands in `sed -n '10,$p'`.
 pub(crate) fn prints_source(command: &str, start: &Path) -> bool {
     // The top of `start` itself, so a drive prefix is kept.
     let (Some(disk), Some((cmd_re, ext_re))) = (start.ancestors().last(), source_reader_patterns())
@@ -4441,7 +4442,11 @@ pub(crate) fn prints_source(command: &str, start: &Path) -> bool {
     };
     let runs = sequential_runs(command);
     let runs_something_else = |run: &String| {
-        ["$(", "`", "<("].iter().any(|sub| run.contains(sub))
+        // A run ends at a newline, so one inside it stands in a quote, and the quote may be the
+        // apostrophe of a comment: what follows it is then a command that nothing here reads.
+        ["$(", "`", "<(", ">(", "\n"]
+            .iter()
+            .any(|sub| run.contains(sub))
             || split_outside_quotes(run, &["&"]).len() > 1
     };
     if runs.iter().any(runs_something_else) {
@@ -8022,6 +8027,7 @@ mod tests {
             "cd . && wc -l a.rs; echo ==; cat a.rs | grep -v '^//' | nl",
             "# the whole file\ncat a.rs",
             "[ -f a.rs ] && cat a.rs | tr -d x",
+            "sed -n '10,$p' a.rs",
             "grep -n x a.rs; sed -n -e '/>/p' a.rs 2>/dev/null",
             "cat > note.txt <<'E'\nx\nE\ntail -5 a.rs",
             &format!("cd {} && cat a.rs", other.path().display()),
@@ -8050,6 +8056,10 @@ mod tests {
             "sed -n 1,2p a.rs; echo \"$(python3 long.py)\"",
             "sed -n 1,2p a.rs; echo `python3 long.py`",
             "cat a.rs <(python3 long.py)",
+            "cat a.rs > >(python3 long.py); head a.rs",
+            // The quote of a comment hides the command on the next line.
+            "cat a.rs\n# let's run it\npython3 long.py",
+            "cat a.rs # it's here\npython3 long.py",
             "cat a.rs & tail -n 700 a.rs.log",
         ] {
             assert!(!prints_source(cmd, start), "{cmd}");

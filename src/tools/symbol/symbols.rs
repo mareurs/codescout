@@ -2148,7 +2148,7 @@ pub(crate) fn focus_single_symbol(matches: &mut [Value], root: &std::path::Path)
 fn name_methods_outside_the_body(matches: &mut [Value], pattern: &str, root: &std::path::Path) {
     let wanted = pattern.rsplit('/').next().unwrap_or(pattern);
     for item in matches.iter_mut() {
-        let is_type = matches!(item["kind"].as_str(), Some("Struct" | "Enum"));
+        let is_type = matches!(item["kind"].as_str(), Some("Struct" | "Enum" | "Class"));
         let (Some(name), Some(file), Some(start), Some(end)) = (
             item["name"].as_str(),
             item["file"].as_str(),
@@ -3542,6 +3542,25 @@ impl inner::Foo {
             "the parser sees the method: {held:?}"
         );
         assert_eq!(line("Held.java", "Held", 4), None);
+    }
+
+    /// gopls gives a named type that is not a struct the kind `Class`; its methods stand outside.
+    #[test]
+    fn a_go_type_that_is_not_a_struct_names_its_methods() {
+        let dir = tempfile::tempdir().unwrap();
+        let go =
+            "package a\n\ntype Level int\n\nfunc (l Level) Name() string {\n\treturn \"\"\n}\n";
+        std::fs::write(dir.path().join("a.go"), go).unwrap();
+        let mut found = vec![json!({
+            "name": "Level", "symbol": "Level", "kind": "Class",
+            "file": "a.go", "start_line": 3, "end_line": 3,
+        })];
+        name_methods_outside_the_body(&mut found, "Level", dir.path());
+        let hint = found[0]["members_hint"].as_str().unwrap();
+        assert!(
+            hint.starts_with("methods in this file: Name 5-7; "),
+            "{hint}"
+        );
     }
 
     /// Nothing to add: a type with no methods, a method, and a name that only contains the query.
