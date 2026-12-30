@@ -1593,8 +1593,15 @@ async fn search_index(
                     })
                     .await
                 {
-                    if active == project_id {
-                        two_names = two_names_hint(root.as_deref(), &project_id).await;
+                    // `codescout index` stores the focused project under its workspace id.
+                    let id = match root.as_deref().filter(|_| active == project_id) {
+                        Some(root) => crate::agent::workspace_member_id(root).await,
+                        None => None,
+                    };
+                    if let (Some(root), Some(id)) = (root.as_deref(), id) {
+                        two_names = crate::workspace::TwoNames::of(root, &id)
+                            .filter(|two| two.name == project_id);
+                        candidates.push(id);
                     }
                     candidates.push(active);
                 }
@@ -1618,9 +1625,12 @@ async fn search_index(
                     }
                 }
             }
-            if let Some(hint) = two_names
-                .or_else(|| empty_result_scope_hint(&project_id, searched_has_chunks, &holding))
-            {
+            if let Some(hint) = empty_result_scope_hint(
+                &project_id,
+                searched_has_chunks,
+                &holding,
+                two_names.as_ref(),
+            ) {
                 out["hint"] = serde_json::json!(hint);
             }
         }
@@ -1844,19 +1854,6 @@ fn index_skip_note(root: Option<&std::path::Path>) -> Option<String> {
     ))
 }
 
-/// The note for an empty search of the focused project at `root` under `searched`, the name it has
-/// for itself, when its workspace gives it another id: `codescout index` stores it under that id,
-/// so the advice to run it again would not help. `None` for a project with one name.
-async fn two_names_hint(root: Option<&std::path::Path>, searched: &str) -> Option<String> {
-    let root = root?;
-    let id = crate::agent::workspace_member_id(root).await?;
-    let two = crate::workspace::TwoNames::of(root, &id).filter(|two| two.name == searched)?;
-    Some(format!(
-        "No chunks are indexed under project id `{searched}`, so nothing could match: {}",
-        two.note()
-    ))
-}
-
 /// The note for a search that came back empty because the `project_id` it searched holds no
 /// chunks, or `None` when the project does hold chunks (then the empty page is a real "no
 /// match" and needs no scope note).
@@ -1865,27 +1862,38 @@ async fn two_names_hint(root: Option<&std::path::Path>, searched: &str) -> Optio
 /// page that reads like "nothing matches". The note names the id that was searched and the
 /// projects of this workspace that do hold chunks, so a mistyped or outdated id is visible.
 /// docs/issues/archive/2026-10-29-semantic-search-project-id-takes-the-directory-name-not-the-declared-member-id.md
+///
+/// `two_names` is given when `searched` is the project's own name and its workspace has another id
+/// for it. `codescout index` stores it under that id, so its note takes the place of the advice to
+/// run the command.
 pub(crate) fn empty_result_scope_hint(
     searched: &str,
     searched_has_chunks: bool,
     holding_chunks: &[String],
+    two_names: Option<&crate::workspace::TwoNames>,
 ) -> Option<String> {
     if searched_has_chunks {
         return None;
     }
-    if holding_chunks.is_empty() {
-        return Some(format!(
-            "No chunks are indexed under project id `{searched}`, and no project of this \
-             workspace holds any, so nothing could match. Run codescout index."
-        ));
-    }
     let named: Vec<String> = holding_chunks.iter().map(|id| format!("`{id}`")).collect();
-    Some(format!(
-        "No chunks are indexed under project id `{searched}`, so nothing could match. \
-         Projects of this workspace that hold chunks: {}. Pass one of them as project_id, \
-         or run codescout index for `{searched}`.",
-        named.join(", ")
-    ))
+    let named = named.join(", ");
+    let empty = format!("No chunks are indexed under project id `{searched}`");
+    Some(match (named.is_empty(), two_names) {
+        (true, None) => format!(
+            "{empty}, and no project of this workspace holds any, so nothing could match. \
+             Run codescout index."
+        ),
+        (true, Some(two)) => format!("{empty}, so nothing could match: {}", two.note()),
+        (false, None) => format!(
+            "{empty}, so nothing could match. Projects of this workspace that hold chunks: \
+             {named}. Pass one of them as project_id, or run codescout index for `{searched}`."
+        ),
+        (false, Some(two)) => format!(
+            "{empty}, so nothing could match. Projects of this workspace that hold chunks: \
+             {named}. Pass one of them as project_id. Also, {}",
+            two.note()
+        ),
+    })
 }
 
 pub(crate) fn format_semantic_search(val: &Value) -> String {
@@ -3639,8 +3647,9 @@ mod empty_result_scope_hint_tests {
 
     #[test]
     fn a_project_without_chunks_is_named_with_the_projects_that_hold_chunks() {
-        let hint = empty_result_scope_hint("thecrew-module", false, &ids(&["kodi", "pytool"]))
-            .expect("an id with no chunks must be named");
+        let hint =
+            empty_result_scope_hint("thecrew-module", false, &ids(&["kodi", "pytool"]), None)
+                .expect("an id with no chunks must be named");
 
         assert!(hint.contains("`thecrew-module`"), "{hint}");
         assert!(
@@ -3652,7 +3661,7 @@ mod empty_result_scope_hint_tests {
 
     #[test]
     fn a_project_without_chunks_in_a_workspace_without_any_says_to_build() {
-        let hint = empty_result_scope_hint("kodi", false, &[]).expect("must be named");
+        let hint = empty_result_scope_hint("kodi", false, &[], None).expect("must be named");
 
         assert!(hint.contains("`kodi`"), "{hint}");
         assert!(hint.contains("codescout index"), "{hint}");
@@ -3660,7 +3669,34 @@ mod empty_result_scope_hint_tests {
 
     #[test]
     fn a_project_with_chunks_gets_no_note_because_the_empty_page_is_a_real_miss() {
-        assert_eq!(empty_result_scope_hint("kodi", true, &ids(&["kodi"])), None);
+        assert_eq!(
+            empty_result_scope_hint("kodi", true, &ids(&["kodi"]), None),
+            None
+        );
+    }
+
+    // mutation: drop the list of projects when there is a note, or keep the advice to build.
+    #[test]
+    fn a_project_with_two_names_gets_the_edit_and_the_projects_that_hold_chunks() {
+        let two = crate::workspace::TwoNames {
+            root: "/ws/b/app".into(),
+            id: "b-app".into(),
+            name: "app".into(),
+        };
+        let edit = "name = \"b-app\"";
+        let hint = |holding: &[&str]| {
+            empty_result_scope_hint("app", false, &ids(holding), Some(&two)).unwrap()
+        };
+
+        let alone = hint(&[]);
+        assert!(alone.contains(edit), "{alone}");
+        let with_others = hint(&["b-app", "core"]);
+        assert!(with_others.contains(edit), "{with_others}");
+        assert!(
+            with_others.contains("`b-app`, `core`. Pass one"),
+            "{with_others}"
+        );
+        assert!(!with_others.contains("index for `app`"), "{with_others}");
     }
 }
 

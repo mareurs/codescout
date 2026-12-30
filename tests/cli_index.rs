@@ -27,6 +27,7 @@ fn index(dir: &Path, flags: &[&str]) -> Output {
         .arg("--project")
         .arg(dir)
         .env("CODESCOUT_VECTOR_BACKEND", "sqlite-vec")
+        .env_remove("CODESCOUT_SQLITE_DIR")
         .output()
         .unwrap()
 }
@@ -109,6 +110,7 @@ fn cli_index_refuses_an_oversized_root_without_a_terminal() {
         .arg("--project")
         .arg(dir.path())
         .env("CODESCOUT_VECTOR_BACKEND", "sqlite-vec")
+        .env_remove("CODESCOUT_SQLITE_DIR")
         .stdin(std::process::Stdio::null())
         .output()
         .unwrap();
@@ -214,6 +216,8 @@ fn isolated_codescout(sandbox: &Path, embed_url: &str) -> Command {
         .env("LIBRARIAN_EMBED_MODEL", "fixture-model")
         .env("LIBRARIAN_EMBED_URL", embed_url)
         .env("CODESCOUT_VECTOR_BACKEND", "sqlite-vec")
+        // A shared store of the developer: the tests would write into it.
+        .env_remove("CODESCOUT_SQLITE_DIR")
         .env_remove("CODESCOUT_NO_AUTO_REINDEX");
     cmd
 }
@@ -638,8 +642,9 @@ fn cli_box_write_spawns_detached_sync_that_persists_markers_and_handles_relative
 /// Two members of one workspace have the directory name `app`, so the workspace calls the second
 /// `b-app` and `codescout index` stores it under that id, while a search from its directory asks
 /// for `app`. Both answers name the edit that joins the two, and after it the search finds the
-/// index that is there.
-// mutation: drop the note from `index_project_on_with`, or `two_names_hint` from the empty search.
+/// index that is there. The search also names the id that finds it with no edit.
+// mutation: drop the note from `index_project_on_with` or from the empty search, or the id from the
+// candidates.
 #[cfg(feature = "remote-embed")]
 #[test]
 fn an_index_and_an_empty_search_of_a_member_with_two_names_name_the_edit() {
@@ -693,7 +698,12 @@ fn an_index_and_an_empty_search_of_a_member_with_two_names_name_the_edit() {
     assert!(indexed.contains(edit), "{indexed}");
     let missed = search("b/app");
     assert_eq!(missed["total"], 0, "{missed}");
-    assert!(missed["hint"].as_str().unwrap().contains(edit), "{missed}");
+    let hint = missed["hint"].as_str().unwrap();
+    assert!(hint.contains(edit), "{missed}");
+    assert!(hint.contains("`b-app`. Pass one"), "{missed}");
+    let by_id = r#"{"query":"hello","project_id":"b-app"}"#;
+    let by_id = stdout_json(&run("b/app", &["call", "search_by_description", by_id]));
+    assert!(by_id["total"].as_u64() > Some(0), "{by_id}");
 
     let toml = workspace.join("b/app/.codescout/project.toml");
     std::fs::write(toml, format!("[project]\n{edit}\nlanguages = [\"go\"]\n")).unwrap();

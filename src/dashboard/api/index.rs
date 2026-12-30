@@ -44,17 +44,18 @@ pub async fn get_index(State(state): State<DashboardState>) -> Json<Value> {
 }
 
 /// The id under which `codescout index` stores the project at `root`: the one its workspace gives
-/// it, else its own name.
+/// it, else its own name; in a linked worktree, that of the worktree's own index.
 async fn index_id(root: &std::path::Path) -> String {
-    if let Some(id) = crate::agent::workspace_member_id(root).await {
-        return id;
-    }
-    match crate::config::project::ProjectConfig::load_or_default(root) {
-        Ok(config) => config.project.name,
-        Err(_) => root
-            .file_name()
-            .map_or_else(|| "root".into(), |name| name.to_string_lossy().into_owned()),
-    }
+    let id = match crate::agent::workspace_member_id(root).await {
+        Some(id) => id,
+        None => match crate::config::project::ProjectConfig::load_or_default(root) {
+            Ok(config) => config.project.name,
+            Err(_) => root
+                .file_name()
+                .map_or_else(|| "root".into(), |name| name.to_string_lossy().into_owned()),
+        },
+    };
+    crate::tools::semantic::index::store_project_id(id, Some(root))
 }
 
 #[derive(Deserialize)]
@@ -81,7 +82,7 @@ pub async fn get_drift(
 
 #[cfg(test)]
 mod tests {
-    // mutation: answer with the directory name, or skip `workspace_member_id`.
+    // mutation: answer with the directory name, or skip `workspace_member_id` or `store_project_id`.
     #[tokio::test]
     async fn the_index_id_is_the_one_that_codescout_index_uses() {
         let host = tempfile::tempdir().unwrap();
@@ -104,5 +105,14 @@ mod tests {
         )
         .unwrap();
         assert_eq!(super::index_id(&member).await, "addon-id");
+
+        let git_dir = root.join(".git/worktrees/wt");
+        std::fs::create_dir_all(&git_dir).unwrap();
+        std::fs::write(git_dir.join("HEAD"), "ref: refs/heads/wt\n").unwrap();
+        let worktree = host.path().join("wt");
+        std::fs::create_dir_all(&worktree).unwrap();
+        let pointer = format!("gitdir: {}\n", git_dir.display());
+        std::fs::write(worktree.join(".git"), pointer).unwrap();
+        assert_eq!(super::index_id(&worktree).await, "home@wt");
     }
 }

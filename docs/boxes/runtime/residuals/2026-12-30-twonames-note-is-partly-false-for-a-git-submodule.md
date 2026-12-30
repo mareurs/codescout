@@ -11,4 +11,4 @@ source: two-names-hints
 status_since: 2026-12-30
 ---
 
-codescout index stores a submodule under a worktree-style key, and the member's own search finds it (run by the review of ff9d5da6c). The note of TwoNames (src/workspace.rs) still says that each side misses the code index of the other; only the memory part applies. index --verify and migrate-memories gave it before; codescout index gives it since ff9d5da6c. Closes when: the note for a submodule names the memory points only.
+codescout index stores a submodule under a worktree-style key, and the member's own search finds it (run by the review of the branch two-names-hints). The note of TwoNames (src/workspace.rs) still says that each side misses the code index of the other; only the memory part applies. index --verify and migrate-memories gave it before; codescout index gives it since that branch. Closes when: the note for a submodule names the memory points only.

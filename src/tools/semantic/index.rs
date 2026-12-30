@@ -74,7 +74,7 @@ pub(crate) fn written_by_report(
 /// an empty file and reports `indexed: false` after a successful build. The ids come
 /// from `worktree_ids`, the one derivation the build and the search side also use.
 /// codescout#34.
-fn store_project_id(project_id: String, root: Option<&std::path::Path>) -> String {
+pub(crate) fn store_project_id(project_id: String, root: Option<&std::path::Path>) -> String {
     let Some(root) = root else {
         return project_id;
     };
