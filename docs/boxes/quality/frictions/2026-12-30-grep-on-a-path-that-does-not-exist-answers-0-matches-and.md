@@ -18,3 +18,7 @@ A misspelled `path` gives a success with 0 matches and the warning "The walk cou
 **Seen 2026-12-30:** `grep(pattern="zzzq", path="src/ledger.ts")` with no such file. `symbols` on the same path answers `path not found` and names the nearest directory.
 
 **Suggested fix:** before the walk, refuse a missing `path` with the error and hint that `symbols` gives.
+
+## Now
+
+**Fixed on `experiments` (branch `grep-missing-path-and-symbols-timeout`, commits `c5eee8b4a`, `51baecbc6`), awaiting live install verification:** `grep` now validates a missing `path` pre-walk with `resolve_read_path_for`'s `path not found` error and nearest-directory / neighbour hint (telling glob-shaped missing paths to use `glob`, preserving the unreadable-directory warning on permission errors, and centrally blocking missing paths under symlinks/`..` into deny-listed directories in `validate_read_path`).
