@@ -4193,6 +4193,29 @@ mod cross_repo_tests {
         assert_eq!(witnesses.len(), 6, "{witnesses:?}");
     }
 
+    // mutation: drop `commit.gpgsign=false` from the commit of the fixture.
+    // docs/boxes/runtime/residuals/2026-12-30-check-garden-is-propose-only-test-omits-c-commit-gpgsign.md
+    #[cfg(unix)]
+    #[test]
+    fn the_garden_fixture_commits_on_a_host_that_signs_and_cannot() {
+        use std::os::unix::fs::PermissionsExt;
+        let host = tempfile::tempdir().unwrap();
+        let config = host.path().join("gitconfig");
+        std::fs::write(&config, "[commit]\n\tgpgsign = true\n").unwrap();
+        let gnupg = host.path().join("gnupg");
+        std::fs::create_dir(&gnupg).unwrap();
+        std::fs::set_permissions(&gnupg, std::fs::Permissions::from_mode(0o500)).unwrap();
+        crate::platform::test_child::run(
+            module_path!(),
+            "the_garden_fixture_commits_on_a_host_that_signs_and_cannot",
+            &[
+                ("GIT_CONFIG_GLOBAL", config.to_str()),
+                ("GNUPGHOME", gnupg.to_str()),
+            ],
+            check_garden_is_propose_only_exits_0_and_never_runs_check_py,
+        );
+    }
+
     #[test]
     fn check_garden_is_propose_only_exits_0_and_never_runs_check_py() {
         use crate::cli::boxes::tests::Repo;
@@ -4233,6 +4256,8 @@ mod cross_repo_tests {
                 "user.name=t",
                 "-c",
                 "user.email=t@example.com",
+                "-c",
+                "commit.gpgsign=false",
                 "commit",
                 "-q",
                 "-m",
