@@ -24,4 +24,4 @@ status_since: 2026-12-30
 
 2026-12-30: fa183785d: the first `box new` makes the root index and the root ledger, so the fragment lost its `codescout box` step and the entry text was updated.
 
-2026-12-30: 4ddf7fb6b: the opt-in line in the root .gitignore of the checkout counts before its commit; only that wording of the segment changed, and what the entry holds is the same.
+2026-12-30: c352815b1: the opt-in line in the root .gitignore of the checkout counts before its commit; only that wording of the segment changed, and what the entry holds is the same.
