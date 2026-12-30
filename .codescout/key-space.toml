@@ -59,8 +59,8 @@ exclude = [
     # the binary, not a document. Its stem is the type name (`bug`, `law`), which a document of
     # this repository may need as its own key.
     "src/librarian/lifecycle/types",
-    # The built-in text of the root index, written into a new repository by the first bare
-    # `codescout box` call: a text, not a document of this repository (its H1 repeats the real index's).
+    # The built-in text of the root index, written into a new repository by the first
+    # box write: a text, not a document of this repository (its H1 repeats the real index's).
     "src/cli/boxes/skeleton",
     # Persona memory: `.buddy/memory/INDEX.md` shares the key `index` with three trackers.
     ".buddy",

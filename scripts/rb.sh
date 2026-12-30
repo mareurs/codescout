@@ -197,11 +197,13 @@ release_built() {
 build_and_exit() {
     warn_uncommitted_rust
     warn_ungated_rust
-    # A machine that builds one thing at a time (CODESCOUT_GATE_ONE_BUILD, gate_turn_take) makes the release build
+    # A machine that bounds its builds (CODESCOUT_GATE_BUILDS, gate_turn_take) makes the release build
     # wait too. The turn ends with the build, not with the reports below, and the build does not inherit the lock: an
     # sccache server that cargo starts would keep it.
     . "$_rb_here/slot-pool.sh" || exit 2
     gate_turn_take rb.sh || exit 2
+    export CODESCOUT_RUSTC_THREADS=0 # a release is built by the compiler as it ships, also inside a with-slot.sh lease
+    [ -z "${CARGO_TARGET_DIR:-}" ] || rustc_units_settle rb.sh "$CARGO_TARGET_DIR"
     # shellcheck disable=SC2086  # deliberate word-splitting: the override is a command line
     ( [ -z "${GATE_TURN_FD:-}" ] || exec {GATE_TURN_FD}>&-; exec $CODESCOUT_RB_BUILD_CMD "$@" )
     local rc=$?

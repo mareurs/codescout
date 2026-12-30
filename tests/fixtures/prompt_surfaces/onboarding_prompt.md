@@ -39,10 +39,9 @@ rules of the user: write one only when they give you rules, in their words.
 1. No yes, or the project is not the root of a git repository: a box cannot be made. Write each memory with `memory(action="write", topic=<name>, content=<text>)`, commit nothing, run no `codescout box`, and stop.
 2. With the yes: run `gitignore_commit` when present, then commit the new files under `.codescout/`.
 3. Run these with `run_command`, one at a time, and any commit line a call prints (an entry commits itself once its box is committed). They need the `.gitignore` line of `gitignore_commit` committed, and say so without it. With a memories box already there, skip the first.
-   - `codescout box new memory memories/core --title "Core repository memories"`
+   - `codescout box new memory memories/core --title "Core repository memories"`; it also makes the index and the root ledger
    - `codescout box memories/core add --title development-commands --text body -`, the memory on stdin; the same for `gotchas`
-   - `codescout box`: makes the index and the root ledger
-4. In a linked worktree the plain `codescout box` makes nothing and names the main checkout: it has no commit line to run.
+4. In a linked worktree `codescout box new` makes the box only. Its `skeleton:` line names a command for the main checkout: give it to the user, and do not run it.
 5. Tell the user in three lines or fewer what you wrote and what you could not verify.
 
 ## Gathered Project Data

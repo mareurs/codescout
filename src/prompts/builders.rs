@@ -846,9 +846,8 @@ pub(crate) fn build_synthesis_prompt(projects: &[(String, Vec<String>)]) -> Stri
     // The end of the run: what no call before it makes or commits.
     prompt.push_str("---\n\n## Finish\n\n");
     prompt.push_str(
-        "With the user's yes:\n\n\
-         - run `codescout box` once: it makes the index and the root ledger; run the commit line it prints\n\
-         - commit the new files under `.codescout/`, and `CLAUDE.md` when you changed it\n\n",
+        "With the user's yes, commit the new files under `.codescout/`, and `CLAUDE.md` when you \
+         changed it.\n\n",
     );
 
     // Return contract

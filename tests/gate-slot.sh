@@ -67,6 +67,12 @@ set -u
 unset CODESCOUT_SLOT_DIR
 PATH="$(printf '%s' "$PATH" | tr ':' '\n' | grep -v '/scripts/slot-bin$' | paste -sd: -)"
 
+# The cases with a real cargo build toy crates outside this repository, where rustup would pick the machine's default
+# toolchain. They must see the target layout that the slots hold: cargo 1.101 writes no `deps/` or `.fingerprint/`,
+# and the evictions then find nothing (2026-12-30). When the pin moves to such a cargo, these cases go red.
+RUSTUP_TOOLCHAIN="$(sed -n 's/^channel = "\(.*\)"/\1/p' "$(dirname "${BASH_SOURCE[0]}")/../rust-toolchain.toml")"
+[ -z "$RUSTUP_TOOLCHAIN" ] || export RUSTUP_TOOLCHAIN
+
 # sccache_server_fix (scripts/slot-pool.sh) starts and restarts the sccache server of the machine. No case
 # here may touch it, so every driven script gets the opt-out; case AH turns it on with a port of its own.
 export CODESCOUT_SCCACHE_PREFLIGHT=off
@@ -213,7 +219,7 @@ MEMINFO_HOST="$WORK/meminfo-host"; printf '%s\n' "MemAvailable:   67108864 kB" >
 # so a real ~/.config/codescout/gate-pool.env, an exported knob or a stray tier name cannot move
 # cases A-R off the disk pool. Computed per call: case S exports one on purpose. Fills the array `SCRUB`.
 scrub_ram_env() {
-    SCRUB=(-u XDG_CONFIG_HOME -u GATE_TIER -u RAM_DEV -u RAM_MMSTAT -u CODESCOUT_GATE_ONE_BUILD -u CODESCOUT_GATE_TURN)
+    SCRUB=(-u XDG_CONFIG_HOME -u GATE_TIER -u RAM_DEV -u RAM_MMSTAT -u CODESCOUT_GATE_ONE_BUILD -u CODESCOUT_GATE_BUILDS -u CODESCOUT_GATE_TURN -u CODESCOUT_RUSTC_THREADS -u RUSTC_WRAPPER)
     local v
     while read -r v; do [ -n "$v" ] && SCRUB+=(-u "$v"); done < <(compgen -v CODESCOUT_GATE_RAM_)
 }
@@ -782,7 +788,7 @@ eq "with no checkout nothing is evicted" "$(slot_script foreign-4444)$(slot_scri
 POOL="$WORK/pool-n3"; fixture_l "$POOL/slot-0"
 scrub_ram_env
 got="$( cd "$WORK/repo" && env -u CARGO_TARGET_DIR -u CARGO_HOME "${SCRUB[@]}" HOME="$WORK/home" PATH="$WORK/bin:$PATH" \
-    CODESCOUT_GATE_POOL="$POOL" bash "$WITH" echo hi 2>/dev/null )"
+    CODESCOUT_GATE_POOL="$POOL" CODESCOUT_GATE_RAM_MEMINFO="$MEMINFO_HOST" bash "$WITH" echo hi 2>/dev/null )"
 eq "an eviction is reported on stderr only" "$got" "hi"
 eq "and the eviction did happen in that run" "$(slot_script foreign-4444)" "gone"
 
@@ -1497,7 +1503,7 @@ eq "S11 saying so" "$(grep -c "must be 0 to 64, got '65'" "$WORK/out-s11c")" "1"
 # machine whose $TMPDIR has little free space (a 15G tmpfs gives a -5916M limit) the real `df` refuses it.
 rm -rf "$POOL" "$WORK/ram"; rm -f "$WORK/tdir-s12" "$WORK/tdir-s12b"
 ( cd "$WORK/repo" && exec env -i PATH="$WORK/bin:$PATH" CODESCOUT_GATE_POOL="$POOL" CARGO_HOME="$WORK/home/.cargo" \
-    CODESCOUT_GATE_DISK_MIN_FREE_MB=0 bash "$WITH" sh -c 'echo "$CARGO_TARGET_DIR" > "$1"' _ "$WORK/tdir-s12" ) > "$WORK/out-s12" 2>&1; rc=$?
+    CODESCOUT_GATE_DISK_MIN_FREE_MB=0 CODESCOUT_GATE_RAM_MEMINFO="$MEMINFO_HOST" bash "$WITH" sh -c 'echo "$CARGO_TARGET_DIR" > "$1"' _ "$WORK/tdir-s12" ) > "$WORK/out-s12" 2>&1; rc=$?
 eq "S12 a lease with HOME and XDG_CONFIG_HOME unset exits 0" "$rc" "0"
 eq "S12 with no unbound variable" "$(grep -c 'unbound variable' "$WORK/out-s12")" "0"
 eq "S12 on the disk pool" "$(s_target s12)" "$POOL/slot-0"
@@ -3273,9 +3279,9 @@ ar_cfg() {
             gate_turn_take t; echo "$RAM_SLOTS $RAM_INCR_SLOTS $RAM_MEM_FLOOR_MB ${GATE_TURN_FD:+turn}"' _ "$POOLDIR/slot-pool.sh" 2>&1
 }
 eq "AR1 125 GiB: 6 slots, 4 incremental, a tenth stays free" "$(ar_cfg 125)" "6 4 12800 "
-eq "AR1 62 GiB, a 64 GB laptop: 3 slots" "$(ar_cfg 62)" "3 1 6348 "
+eq "AR1 62 GiB, a 64 GB laptop: 3 slots, a bounded number of builds" "$(ar_cfg 62)" "3 1 6348 turn"
 eq "AR1 30 GiB, a 32 GB laptop: no RAM slot, one build at a time" "$(ar_cfg 30)" "0 1 6144 turn"
-eq "AR1 46 GiB, a 48 GB machine, is not small" "$(ar_cfg 46)" "2 1 6144 "
+eq "AR1 46 GiB, a 48 GB machine, is not small" "$(ar_cfg 46)" "2 1 6144 turn"
 eq "AR1 a very large machine stays in the range of the slot count" "$(ar_cfg 4000 | cut -d' ' -f1)" "64"
 eq "AR2 no readable MemTotal: the fixed defaults" "$(ar_cfg none)" "2 1 12288 "
 eq "AR3 a local value wins, and the incremental slots follow the count" \
@@ -3292,7 +3298,7 @@ if hold_lock ao1 "$POOL/turn.lock"; then
     ai_run ao1a; eq "AO1 off by default: a held turn stops nobody" "$?" "0"
     ai_run ao1b $ONE $NOWAIT; eq "AO1 a held turn refuses the run" "$?" "2"
     eq "AO1 and the command did not run" "$(ac_ran ao1b)" "none"
-    eq "AO1 and the refusal names the setting" "$(grep -c 'nothing was run.*CODESCOUT_GATE_ONE_BUILD' "$WORK/out-ao1b")" "1"
+    eq "AO1 and the refusal names the setting" "$(grep -c 'nothing was run.*CODESCOUT_GATE_BUILDS' "$WORK/out-ao1b")" "1"
     run_gate ao1c sid-ao1c $ONE $NOWAIT; eq "AO1 gate.sh takes the same turn" "$?" "2"
     eq "AO1 and ran no lane" "$([ -e "$WORK/seen-ao1c" ] && echo ran || echo none)" "none"
     ai_run ao1d $ONE $NOWAIT CARGO_TARGET_DIR="$WORK/mine-ao"; eq "AO1 a preset CARGO_TARGET_DIR does not go round it" "$?" "2"
@@ -3425,7 +3431,7 @@ POOL="$WORK/pool-ao7"; mkdir -p "$POOL"; : > "$WORK/hold-ao7"
 if hold_lock ao7 "$POOL/turn.lock"; then
     run_with ao7to $ONE CODESCOUT_GATE_POOL_WAIT_S=1 CODESCOUT_GATE_POOL_POLL_S=1 bash "$WITH" true
     eq "AO7 timed-out waiter exits 2" "$?" "2"
-    eq "AO7 refusal mentions nothing was run" "$(grep -c 'nothing was run.*CODESCOUT_GATE_ONE_BUILD' "$WORK/out-ao7to")" "1"
+    eq "AO7 refusal mentions nothing was run" "$(grep -c 'nothing was run.*CODESCOUT_GATE_BUILDS' "$WORK/out-ao7to")" "1"
     eq "AO7 the first in line gives up at twice the limit, and names the setting that raises it" \
         "$(grep -c 'after 2s .*nothing was run.*raise CODESCOUT_GATE_POOL_WAIT_S (now 1)' "$WORK/out-ao7to")" "1"
     eq "AO7 timed-out waiter cleans up its ticket file" "$(ao_tickets)" "0"
@@ -3591,7 +3597,7 @@ if wait_for "$WORK/in-ao9h"; then
     # While W_stop is still fresh and queued, verify POOL_WAIT_S=0 refusal names queued count (I3).
     ai_run ao9nowait $ONE $NOWAIT
     eq "AO9 queued NOWAIT refusal exits 2" "$?" "2"
-    eq "AO9 queued NOWAIT refusal reports older queued runs" "$(grep -c '1 older run(s) are already queued.*nothing was run.*CODESCOUT_GATE_ONE_BUILD' "$WORK/out-ao9nowait")" "1"
+    eq "AO9 queued NOWAIT refusal reports older queued runs" "$(grep -c '1 older run(s) are already queued.*nothing was run.*CODESCOUT_GATE_BUILDS' "$WORK/out-ao9nowait")" "1"
     # Freeze W_stop with SIGSTOP so its heartbeat stops updating.
     AO9_STOP_PID=$(cat "$WORK/pid-ao9stop")
     kill -STOP "$AO9_STOP_PID" 2>/dev/null || true
@@ -3613,6 +3619,125 @@ if wait_for "$WORK/in-ao9h"; then
 else
     no "the AO9 holder started" "it never did"; rm -f "$WORK/hold-ao9"
 fi
+
+echo "AS. a mid-size machine runs two builds at a time, a third with memory to spare, and keeps a tree per checkout"
+# 2026-12-30, a laptop with 54 GiB: every run waited for one of 2 slots with no order (11 of 31 were overtaken), and the
+# incremental slot changed checkout in each of its 15 leases.
+as_mem() { printf 'MemTotal: %s kB\nMemAvailable: %s kB\n' "$((54 * 1048576))" "$(($1 * 1048576))" > "$WORK/meminfo-as$1"; echo "CODESCOUT_GATE_RAM_MEMINFO=$WORK/meminfo-as$1"; }
+MID="$(as_mem 20)"; ROOMY="$(as_mem 40)"
+POOL="$WORK/pool-as1"; mkdir -p "$POOL"
+if hold_lock as1a "$POOL/turn.lock"; then
+    ai_run as1a "$MID" $NOWAIT; eq "AS1 one build runs: the second goes on" "$?" "0"
+    if hold_lock as1b "$POOL/turn-1.lock"; then
+        ai_run as1b "$MID" $NOWAIT; eq "AS1 two run: the third is refused" "$?" "2"
+        eq "AS1 and the refusal names the setting" "$(grep -c 'nothing was run.*CODESCOUT_GATE_BUILDS' "$WORK/out-as1b")" "1"
+        ai_run as1c "$ROOMY" $NOWAIT; eq "AS1 with 40 GiB free the third runs" "$?" "0"
+        ai_run as1d "$ROOMY" $NOWAIT CODESCOUT_GATE_BUILDS=2; eq "AS1 a count that was set has no extra build" "$?" "2"
+        ai_run as1e "$MID" $NOWAIT CODESCOUT_GATE_BUILDS=3; eq "AS1 CODESCOUT_GATE_BUILDS=3 admits a third" "$?" "0"
+        ai_run as1f "$MID" $NOWAIT CODESCOUT_GATE_BUILDS=0; eq "AS1 0 takes the bound off" "$?" "0"
+        ai_run as1g "$MID" $NOWAIT $ONE CODESCOUT_GATE_BUILDS=3; eq "AS1 the new setting wins over the old one" "$?" "0"
+        ai_run as1h "$MID" $NOWAIT CODESCOUT_GATE_TURN="$POOL/turn.lock"; eq "AS1 a run inside a turn does not wait" "$?" "0"
+        ( run_with as1w "$MID" CODESCOUT_GATE_POOL_WAIT_S=60 CODESCOUT_GATE_POOL_POLL_S=1 bash "$WITH" sh -c ': > "$1"' _ "$WORK/ran-as1w"; echo "$?" > "$WORK/rc-as1w" ) & PIDS+=("$!")
+        ao_wait_tickets 1 || no "AS1 the waiter enqueued" "ticket never appeared"
+        rm -f "$WORK/hold-as1b"; wait_for "$WORK/rc-as1w"
+        eq "AS1 the waiter takes the second permit when it is free" "$(cat "$WORK/rc-as1w" 2>/dev/null)$([ -e "$WORK/ran-as1w" ] && echo ran)" "0ran"
+    else
+        no "the AS1 holder of the second permit took it" "it never did"
+    fi
+else
+    no "the AS1 holder of the first permit took it" "it never did"
+fi
+rm -f "$WORK/hold-as1a" "$WORK/hold-as1b"
+# The count decides, not the number of the permit: the extra one is held and a plain one is free.
+POOL="$WORK/pool-as1x"; mkdir -p "$POOL"
+if hold_lock as1x "$POOL/turn-1.lock" && hold_lock as1y "$POOL/turn-2.lock"; then
+    ai_run as1x "$MID" $NOWAIT; eq "AS1 the extra build still runs: a free plain permit needs the memory too" "$?" "2"
+    ai_run as1y "$ROOMY" $NOWAIT; eq "AS1 and is taken with 40 GiB free" "$?" "0"
+    rm -f "$WORK/hold-as1y"; for _ in $(seq 1 50); do flock -n "$POOL/turn-2.lock" true && break; sleep 0.1; done
+    ai_run as1z "$MID" $NOWAIT; eq "AS1 once the extra build ended it is a second build" "$?" "0"
+else
+    no "the AS1 holders of permits 1 and 2 took them" "one never did"
+fi
+rm -f "$WORK/hold-as1x" "$WORK/hold-as1y"
+ai_run as1i CODESCOUT_GATE_BUILDS=two; eq "AS1 a bad count exits 2" "$?" "2"
+eq "AS1 and the message names the setting" "$(grep -c 'CODESCOUT_GATE_BUILDS must be' "$WORK/out-as1i")" "1"
+# AS2: which tree a run takes.
+POOL="$WORK/pool-as2"
+git init -q "$WORK/as-b"; git init -q "$WORK/as-c"
+as_cwd() { local d="$1"; shift; WITH_CWD="$d" an_run "$@"; }
+eq "AS2 a first run takes tree 1, incremental, whatever its command" "$(an_run as2a "$MID" -- cargo clippy)" "$AN_INC"
+eq "AS2 another checkout takes the next tree" "$(as_cwd "$WORK/as-b" as2b "$MID" -- cargo test --lib)" "slot-2 <unset> line-tables-only"
+eq "AS2 the first checkout comes back to its own" "$(an_run as2c "$MID" -- cargo test --test x)" "$AN_INC"
+eq "AS2 and so does the second" "$(as_cwd "$WORK/as-b" as2d "$MID" -- cargo test --lib)" "slot-2 <unset> line-tables-only"
+eq "AS2 the free tree 2 is not reclaimed as a leftover" "$([ -d "$POOL/slot-2" ] && echo kept)" "kept"
+touch -d '-1 hour' "$POOL/slot-1/.codescout-lessee"; cp "$POOL/slot-1/.codescout-lessee" "$WORK/as-own"
+mkdir -p "$POOL/slot-3"; cat "$WORK/as-own" > "$POOL/slot-3/.codescout-lessee"
+eq "AS2 a checkout with two trees takes the newer one" "$(an_run as2h "$MID" -- cargo test --lib)" "slot-3 <unset> line-tables-only"
+eq "AS2 and stays on it" "$(an_run as2i "$MID" -- cargo test --lib)" "slot-3 <unset> line-tables-only"
+rm -rf "$POOL/slot-3"
+run_gate as2e sid-as2e "$MID"; eq "AS2 gate.sh takes tree 0" "$(first_seen as2e)" "$POOL/slot-0"
+eq "AS2 with every tree used, a new checkout takes the one leased longest ago" "$(
+    for n in 3 4 5 6 7; do mkdir -p "$POOL/slot-$n"; echo /elsewhere > "$POOL/slot-$n/.codescout-lessee"; done
+    touch -d '-2 hours' "$POOL/slot-5/.codescout-lessee"
+    as_cwd "$WORK/as-c" as2f "$MID" -- cargo test --lib)" "slot-5 <unset> line-tables-only"
+eq "AS2 INCR_SLOT=off: plain slots from 0" "$(an_run as2g "$MID" CODESCOUT_GATE_INCR_SLOT=off -- cargo test --lib)" "$AN_PLAIN"
+# Two checkouts wait for the turn together: each reads the trees when its turn comes.
+POOL="$WORK/pool-as3"; mkdir -p "$POOL"
+as_wait() { ( as_cwd "$1" "$2" "$MID" CODESCOUT_GATE_BUILDS=1 CODESCOUT_GATE_POOL_WAIT_S=60 CODESCOUT_GATE_POOL_POLL_S=1 -- cargo test --lib > "$WORK/tree-$2"; : > "$WORK/done-$2" ) & PIDS+=("$!"); }
+if hold_lock as3 "$POOL/turn.lock"; then
+    as_wait "$WORK/as-b" as3b; as_wait "$WORK/as-c" as3c
+    ao_wait_tickets 2 || no "AS3 both runs enqueued" "a ticket never appeared"
+    rm -f "$WORK/hold-as3"; wait_for "$WORK/done-as3b"; wait_for "$WORK/done-as3c"
+    eq "AS3 runs that waited together take different trees" "$(cut -d' ' -f1 "$WORK/tree-as3b" "$WORK/tree-as3c" | sort | tr '\n' ' ')" "slot-1 slot-2 "
+else
+    no "the AS3 holder took the turn" "it never did"
+fi
+
+echo "AT. a leased build runs rustc through scripts/slot-bin/rustc-wrapper"
+WRAP="$POOLDIR/slot-bin/rustc-wrapper"; mkdir -p "$WORK/bin-at"
+printf '#!/usr/bin/env bash\necho "sccache ${CARGO_TARGET_DIR-<unset>} ${CARGO_INCREMENTAL-<unset>} $*"\n' > "$WORK/bin-at/sccache"
+printf '#!/usr/bin/env bash\necho "rustc ${RUSTC_BOOTSTRAP-<unset>} $*"\n' > "$WORK/bin-at/rustc"
+chmod +x "$WORK/bin-at/sccache" "$WORK/bin-at/rustc"
+at_wrap() { env -u CODESCOUT_RUSTC_THREADS -u RUSTC_BOOTSTRAP PATH="$WORK/bin-at:$PATH" CARGO_TARGET_DIR=/t CARGO_INCREMENTAL=0 "$@"; }
+eq "AT1 a dependency goes to sccache without the two variables that split its key" \
+    "$(at_wrap CODESCOUT_RUSTC_THREADS=8 "$WRAP" rustc --crate-name serde x.rs)" "sccache <unset> <unset> rustc --crate-name serde x.rs"
+eq "AT1 the crate codescout gets the parallel frontend, without sccache" \
+    "$(at_wrap CODESCOUT_RUSTC_THREADS=8 "$WRAP" rustc --crate-name codescout src/lib.rs)" "rustc 1 --crate-name codescout src/lib.rs -Zthreads=8"
+eq "AT1 and not when the threads are off, as in gate.sh" \
+    "$(at_wrap "$WRAP" rustc --crate-name codescout src/lib.rs)" "sccache <unset> <unset> rustc --crate-name codescout src/lib.rs"
+eq "AT1 a probe with no crate name goes to sccache" "$(at_wrap CODESCOUT_RUSTC_THREADS=8 "$WRAP" rustc -vV)" "sccache <unset> <unset> rustc -vV"
+mkdir -p "$WORK/bin-at2"; printf '#!/usr/bin/env bash\necho "${RUSTC_WRAPPER-<unset>} ${CODESCOUT_RUSTC_THREADS-<unset>}" > "$AN_OUT"\n' > "$WORK/bin-at2/cargo"; chmod +x "$WORK/bin-at2/cargo"
+at_run() { an_run "$1" PATH="$WORK/bin-at2:$WORK/bin:$PATH" "${@:2}"; }
+POOL="$WORK/pool-at2"
+eq "AT2 a checkout that names no sccache gets no wrapper" "$(at_run at2a "$MID" -- cargo test)" "<unset> 8"
+mkdir -p "$WORK/repo/.cargo"; printf '[build]\nrustc-wrapper = "sccache"\n' > "$WORK/repo/.cargo/config.toml"
+eq "AT2 one that names it gets ours" "$(at_run at2b "$MID" -- cargo test)" "$WRAP 8"
+eq "AT2 a RUSTC_WRAPPER of the caller wins" "$(at_run at2c "$MID" RUSTC_WRAPPER=mine -- cargo test)" "mine 8"
+eq "AT2 CODESCOUT_RUSTC_THREADS of the caller wins" "$(at_run at2d "$MID" CODESCOUT_RUSTC_THREADS=0 -- cargo test)" "$WRAP 0"
+eq "AT2 a machine of unknown or small memory keeps the threads off" "$(at_run at2e -- cargo test)" "$WRAP 0"
+printf 'MemTotal: %s kB\nMemAvailable: %s kB\n' "$((125 * 1048576))" "$((60 * 1048576))" > "$WORK/meminfo-at125"
+eq "AT2 and so does one of 96 GiB and more" "$(at_run at2h CODESCOUT_GATE_RAM_MEMINFO="$WORK/meminfo-at125" -- cargo test)" "$WRAP 0"
+eq "AT2 a preset CARGO_TARGET_DIR gets the wrapper too" "$(at_run at2f "$MID" CARGO_TARGET_DIR="$WORK/at-t" -- cargo test)" "$WRAP 8"
+eq "AT2 a bad number runs nothing" "$(at_run at2g CODESCOUT_RUSTC_THREADS=x -- cargo test)" "none"
+rm -rf "$WORK/repo/.cargo"
+# AT3: cargo cannot tell a unit of the parallel frontend from another, so a run without it drops them.
+POOL="$WORK/pool-at3"; fixture_p "$POOL/slot-0"; echo "$REPO" > "$POOL/slot-0/.codescout-lessee"; : > "$POOL/slot-0/.codescout-rustc-threads"
+run_gate at3 sid-at3
+eq "AT3 gate.sh drops the workspace units built with it" "$(grep -c 'evicted .* workspace crates' "$WORK/out-at3")" "1"
+eq "AT3 and the mark" "$(state "$POOL/slot-0/.codescout-rustc-threads")" "gone"
+eq "AT3 and keeps the dependencies" "$(state "$POOL/slot-0/debug/deps/serde-cccc111122223333.d")" "kept"
+# The mark is written by a real lease, by a preset tree and again after a clean; gate.sh drops the units in each.
+at_mark() { state "$1/.codescout-rustc-threads"; }
+POOL="$WORK/pool-at4"; at_run at4a "$MID" -- cargo test > /dev/null
+eq "AT4 a with-slot.sh lease marks its tree" "$(at_mark "$POOL/slot-1")" "kept"
+at_run at4b "$MID" CODESCOUT_RUSTC_THREADS=0 -- cargo test > /dev/null
+eq "AT4 a run without the threads takes the mark off" "$(at_mark "$POOL/slot-1")" "gone"
+T4="$WORK/at4-t"; fixture_p "$T4"; at_run at4c "$MID" CARGO_TARGET_DIR="$T4" -- cargo test > /dev/null
+eq "AT4 a preset tree is marked too" "$(at_mark "$T4")" "kept"
+run_gate at4d sid-at4d "$MID" CARGO_TARGET_DIR="$T4" CODESCOUT_RUSTC_THREADS=8
+eq "AT4 gate.sh in a preset tree drops the units, also with the threads exported" "$(grep -c 'evicted .* workspace crates' "$WORK/out-at4d")$(at_mark "$T4")" "1gone"
+eq "AT4 and records no lessee in a tree that had none" "$(state "$T4/.codescout-lessee")" "gone"
+eq "AT4 a cargo run in a lease marks the tree again" "$( export CODESCOUT_RUSTC_THREADS=8 SLOT_DIR="$POOL/slot-1"; cd "$WORK/repo" && . "$POOLDIR/slot-pool.sh" && slot_cargo_enter t build 2>/dev/null; at_mark "$SLOT_DIR" )" "kept"
 
 echo
 echo "  $PASS passed, $FAIL failed"

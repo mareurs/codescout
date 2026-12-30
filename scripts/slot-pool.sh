@@ -71,11 +71,15 @@ SLOT_IDLE_MIN_DEFAULT=360
 # The RAM tier can hold more of them: slots 1 to CODESCOUT_GATE_RAM_INCR_SLOTS (default 1). The state serves only the
 # checkout that wrote it, so ram_slot_order offers a `--lib` run the slot of its own checkout first. In the pool log of
 # that machine (6174 `--lib` runs, simulated) 45% found their state with one such slot, 84% with 3 and 89% with 4.
+# A mid-size machine (machine_is_mid) has MID_POOL_TREES disk trees, and slots 1 and up are all incremental. 2026-12-30:
+# slot 1 changed checkout in each of its 15 leases, so its state served nobody, and a first incremental build took 168 s
+# against 97 s without. With a tree per checkout the state is there for the next edit.
 SLOT_INCR_N=1
 
 # The pool log (scripts/gate_pool_log.py, bug 1a6ad4aa9d098477): what each lease decided and how its slot grew, so a
 # full pool can be explained afterwards. The path is fixed when this file is sourced, because a caller may `cd`.
 GATE_POOL_LOG_PY="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)/gate_pool_log.py"
+RUSTC_WRAPPER_SH="${GATE_POOL_LOG_PY%/*}/slot-bin/rustc-wrapper"
 
 # gate_pool_event <event> [key=value ...] — append one line to the pool log. Best effort: it prints nothing, takes no
 # lock and never changes a return status. CODESCOUT_GATE_POOL_LOG=off turns it off.
@@ -315,6 +319,17 @@ checkout_target_tend() {
 # Under SMALL_MACHINE_MB: no RAM slot, and one build at a time. The limit is 40 GiB, because a machine sold as 48 GB
 # reports about 46 and one of 32 GB about 30. With no readable MemTotal the fixed defaults below stay.
 SMALL_MACHINE_MB=40960
+# From SMALL_MACHINE_MB up to here a machine runs two builds at a time, and a third with EXTRA_BUILD_MB of memory free;
+# its disk pool has MID_POOL_TREES trees. One rustc of this crate peaks at 11 to 15 GB (2026-12-30, 54 GiB laptop), and
+# a build that has just started has not taken its share yet, so the third needs room for two. At or over this size there
+# is no bound: the RAM tier counts its own slots.
+LARGE_MACHINE_MB=98304
+EXTRA_BUILD_MB=30720
+MID_POOL_TREES=8
+machine_is_mid() {
+    local ram; ram="$(machine_ram_mb)"
+    [[ "$ram" =~ ^[0-9]+$ ]] && [ "$ram" -ge "$SMALL_MACHINE_MB" ] && [ "$ram" -lt "$LARGE_MACHINE_MB" ]
+}
 machine_ram_mb() { awk '/^MemTotal:/ { print int($2 / 1024); exit }' "${CODESCOUT_GATE_RAM_MEMINFO:-/proc/meminfo}" 2>/dev/null; }
 
 # ram_tier_load_config <who> — read the config. Returns 0, and sets RAM_POOL RAM_SLOTS
@@ -761,25 +776,32 @@ ram_slot_is_incr() {
     [ "${CODESCOUT_GATE_INCR_SLOT:-on}" != off ] && [ "$1" -ge 1 ] && [ "$1" -le "$RAM_INCR_SLOTS" ]
 }
 
-# ram_slot_order — print the RAM slot numbers that an unnamed lease tries before the lowest free one. With
-# SLOT_PREFER_INCR=1: the incremental slots, those last leased by this checkout first, then the ones leased longest ago
-# (no stamp counts as the oldest). Otherwise the plain slots, so that a clippy or a gate run does not take the
-# incremental state of a checkout while a plain slot is free. It only orders: slot_lease takes the locks.
-ram_slot_order() {
-    local n checkout owner other m
+# slots_by_checkout <pool> <n>... — print the slots <n> in the order a `--lib` or by-checkout lease tries them: those last
+# leased by this checkout, the newest first (its state is one edit old), then the ones leased longest ago (no stamp counts as the oldest). It only orders: slot_lease
+# takes the locks.
+slots_by_checkout() {
+    local pool="$1" n checkout owner other m; shift
     checkout="$(git rev-parse --show-toplevel 2>/dev/null)" || checkout=""
-    for ((n = 0; n < RAM_SLOTS; n++)); do
-        if [ "${SLOT_PREFER_INCR:-0}" != 1 ]; then
-            ram_slot_is_incr "$n" || echo "0 0 $n"
-            continue
-        fi
-        ram_slot_is_incr "$n" || continue
+    for n in "$@"; do
         owner=""; other=1
-        { IFS= read -r owner < "$RAM_POOL/slot-$n/.codescout-lessee"; } 2>/dev/null
+        { IFS= read -r owner < "$pool/slot-$n/.codescout-lessee"; } 2>/dev/null
         [ -z "$checkout" ] || [ "$owner" != "$checkout" ] || other=0
-        m="$(stat -c %Y -- "$RAM_POOL/slot-$n/.codescout-lessee" 2>/dev/null)" || m=0
+        m="$(stat -c %Y -- "$pool/slot-$n/.codescout-lessee" 2>/dev/null)" || m=0
+        [ "$other" -eq 1 ] || m="-${m:-0}"
         echo "$other ${m:-0} $n"
     done | sort -k1,1n -k2,2n -k3,3n | cut -d' ' -f3 | tr '\n' ' '
+}
+
+# ram_slot_order — print the RAM slot numbers that an unnamed lease tries before the lowest free one. With
+# SLOT_PREFER_INCR=1: the incremental slots, by checkout (slots_by_checkout). Otherwise the plain slots, so that a clippy or a gate run does not take the
+# incremental state of a checkout while a plain slot is free. It only orders: slot_lease takes the locks.
+ram_slot_order() {
+    local n incr=() plain=()
+    for ((n = 0; n < RAM_SLOTS; n++)); do
+        if ram_slot_is_incr "$n"; then incr+=("$n"); else plain+=("$n"); fi
+    done
+    if [ "${SLOT_PREFER_INCR:-0}" = 1 ]; then slots_by_checkout "$RAM_POOL" ${incr[@]+"${incr[@]}"}
+    else echo "${plain[*]-}"; fi
 }
 
 # lease_ram_target <who> [n] [first] — lease a RAM slot from $RAM_POOL (the caller has loaded the config
@@ -1166,19 +1188,103 @@ _gate_turn_ticket_make() {
     return 0
 }
 
-# gate_turn_take <who> — ONE BUILD AT A TIME ON THIS MACHINE, the default under SMALL_MACHINE_MB of RAM. With CODESCOUT_GATE_ONE_BUILD=1 (the
-# environment, else that line in ${XDG_CONFIG_HOME:-~/.config}/codescout/gate-pool.env) every unnamed lease, rb.sh and
-# mutation-probe.sh first take `<pool>/turn.lock`, held on GATE_TURN_FD until the run ends. It is not
-# CODESCOUT_GATE_POOL_MAX=1: that bound drops slot 1, the incremental one, and never saw a release build, which has a
+# gate_builds_load <who> — set GATE_BUILDS, the builds this machine runs at a time (0 = no bound), and
+# GATE_BUILDS_EXTRA, how many more it allows while EXTRA_BUILD_MB of memory is free. The first that is set wins:
+# CODESCOUT_GATE_BUILDS=N, then the older CODESCOUT_GATE_ONE_BUILD=1|0 (1 build, no bound), each from the environment and
+# then from ${XDG_CONFIG_HOME:-~/.config}/codescout/gate-pool.env; else the RAM of the machine: 1 under
+# SMALL_MACHINE_MB, 2 and one extra under LARGE_MACHINE_MB, no bound above. Returns 2 on a bad value.
+gate_builds_load() {
+    local who="$1" cfgdir="${XDG_CONFIG_HOME:-${HOME:+$HOME/.config}}" file="" from name val="" ram
+    [ -z "$cfgdir" ] || file="$cfgdir/codescout/gate-pool.env"
+    GATE_BUILDS=0; GATE_BUILDS_EXTRA=0
+    for from in env file; do
+        for name in CODESCOUT_GATE_BUILDS CODESCOUT_GATE_ONE_BUILD; do
+            if [ "$from" = env ]; then val="${!name:-}"
+            elif [ -r "$file" ]; then val=$(sed -n "s/^$name=//p" "$file" | tail -n 1); fi
+            [ -z "$val" ] || break 2
+        done
+    done
+    if [ -z "$val" ]; then
+        ram="$(machine_ram_mb)"
+        if machine_is_mid; then GATE_BUILDS=2; GATE_BUILDS_EXTRA=1
+        elif [[ "$ram" =~ ^[0-9]+$ ]] && [ "$ram" -lt "$SMALL_MACHINE_MB" ]; then GATE_BUILDS=1; fi
+        return 0
+    fi
+    if [ "$name" = CODESCOUT_GATE_ONE_BUILD ]; then
+        case "$val" in 0|1) ;; *)
+            echo "$who: CODESCOUT_GATE_ONE_BUILD must be 1 or 0, got '$val'; nothing was run" >&2
+            return 2 ;;
+        esac
+    elif ! [[ "$val" =~ ^[0-9]{1,2}$ ]]; then
+        echo "$who: CODESCOUT_GATE_BUILDS must be a whole number of builds (0 = no bound), got '$val'; nothing was run" >&2
+        return 2
+    fi
+    GATE_BUILDS=$((10#$val))
+}
+
+# _gate_turn_file <pool> <n> — the lock file of permit <n>. Permit 0 keeps the name `turn.lock`, which scripts of
+# before 2026-12-30 take in other worktrees.
+_gate_turn_file() { if [ "$2" -eq 0 ]; then printf '%s/turn.lock' "$1"; else printf '%s/turn-%s.lock' "$1" "$2"; fi; }
+
+# _gate_turn_holders <pool> — the lines that the holders of the plain permits wrote, joined by "; ".
+_gate_turn_holders() {
+    local n line out=""
+    for ((n = 0; n < GATE_BUILDS; n++)); do
+        line=""; { IFS= read -r line < "$(_gate_turn_file "$1" "$n")"; } 2>/dev/null
+        [ -z "$line" ] || out+="${out:+; }$line"
+    done
+    printf '%s' "$out"
+}
+
+# _gate_turn_extra_held <pool> — true while a run holds an extra permit.
+_gate_turn_extra_held() {
+    local n file
+    for ((n = GATE_BUILDS; n < GATE_BUILDS + GATE_BUILDS_EXTRA; n++)); do
+        file="$(_gate_turn_file "$1" "$n")"
+        [ ! -e "$file" ] || flock -n "$file" true || return 0
+    done
+    return 1
+}
+
+# _gate_turn_grab <who> <pool> — take a free permit: GATE_TURN_FD holds its lock and GATE_TURN_FILE names it. Returns 1,
+# holding nothing, when all are held (or the extra one lacks its memory), 2 when flock fails.
+_gate_turn_grab() {
+    local who="$1" pool="$2" n rc avail
+    for ((n = 0; n < GATE_BUILDS + GATE_BUILDS_EXTRA; n++)); do
+        if [ "$n" -ge "$GATE_BUILDS" ]; then
+            avail="$(ram_mem_available_mb)"
+            [[ "$avail" =~ ^[0-9]+$ ]] && [ "$avail" -ge "$EXTRA_BUILD_MB" ] || return 1
+        fi
+        GATE_TURN_FILE="$(_gate_turn_file "$pool" "$n")"
+        # Opened for append: a plain > would empty the holder's line.
+        exec {GATE_TURN_FD}>>"$GATE_TURN_FILE" || { unset GATE_TURN_FD; return 2; }
+        rc=0; flock -n "$GATE_TURN_FD" || rc=$?
+        if [ "$rc" -eq 0 ]; then
+            [ "$n" -lt "$GATE_BUILDS" ] && _gate_turn_extra_held "$pool" || return 0
+            # The run with the extra permit still builds, so this one would be one more than GATE_BUILDS.
+            avail="$(ram_mem_available_mb)"
+            [[ "$avail" =~ ^[0-9]+$ ]] && [ "$avail" -ge "$EXTRA_BUILD_MB" ] && return 0
+            rc=1
+        fi
+        exec {GATE_TURN_FD}>&-; unset GATE_TURN_FD
+        [ "$rc" -eq 1 ] || { echo "$who: flock failed with exit $rc; nothing was run" >&2; return 2; }
+    done
+    return 1
+}
+
+# gate_turn_take <who> — A FEW BUILDS AT A TIME ON THIS MACHINE, first come, first served. Unless gate_builds_load finds
+# no bound, every unnamed lease, rb.sh and
+# mutation-probe.sh first take a permit: the lock `<pool>/turn.lock` or `<pool>/turn-<n>.lock`, held on GATE_TURN_FD
+# until the run ends. It is not CODESCOUT_GATE_POOL_MAX=1: that bound drops slot 1, the incremental one, and never saw a release build, which has a
 # target dir of its own. 2026-12-26, a laptop with 30 GB of RAM: one rustc of this crate takes up to 6 GB, two builds
 # overlapped in 4.8 of the 21.7 hours that held a lease in two days, and swap was full.
 # Contended waiters queue in FIFO order via locked ticket files in `<pool>/turn-queue/` (`<epoch_ns>-<pid>.ticket`).
-# When uncontended and no live ticket is queued, the fast path takes `turn.lock` directly without creating a ticket
-# (re-checking the queue once after acquiring `turn.lock` and yielding if a waiter finished enqueueing concurrently).
+# When uncontended and no live ticket is queued, the fast path takes a permit directly without creating a ticket
+# (re-checking the queue once after acquiring it and yielding if a waiter finished enqueueing concurrently).
 # Each ticket stays flocked and heartbeated (capped at <=10s per poll) while its waiter is alive: a SIGKILLed waiter's
 # unlocked ticket is pruned without PID-reuse hazards, and a SIGSTOPped waiter whose heartbeat exceeds
 # CODESCOUT_GATE_TURN_STALE_S (default 35s) is skipped without unlinking so it does not stall the machine and regains
-# its FIFO position upon SIGCONT. Only the oldest live, non-stale ticket may acquire `turn.lock`, and waiting runs
+# its FIFO position upon SIGCONT. Only the oldest live, non-stale ticket may take a permit, and waiting runs
 # report holder changes and queue position.
 # The wait is that of a full pool (CODESCOUT_GATE_POOL_WAIT_S, CODESCOUT_GATE_POOL_POLL_S), and twice as long for the
 # first in line: a run reaches the front within one limit, so it always has at least one whole limit there before it
@@ -1188,66 +1294,48 @@ _gate_turn_ticket_make() {
 # inside the turn pass (a gate.sh under mutation-probe.sh) instead of waiting for its own parent. A NAMED slot is the
 # operator's and takes no turn. Returns 0 to go on, 2 with "nothing was run".
 gate_turn_take() {
-    local who="$1" on="${CODESCOUT_GATE_ONE_BUILD:-}" cfgdir="${XDG_CONFIG_HOME:-${HOME:+$HOME/.config}}"
-    local pool="${CODESCOUT_GATE_POOL:-$HOME/.cache/codescout-gate}" lock qdir
+    local who="$1" pool="${CODESCOUT_GATE_POOL:-$HOME/.cache/codescout-gate}" qdir what
     local holder="" last_holder="" waited=0 rc mypid="${BASHPID:-$$}" step sleep_start wait_rc limit head_limit
     local _gt_old_exit _gt_old_int _gt_old_term _gt_old_hup
-    if [ -z "$on" ] && [ -n "$cfgdir" ] && [ -r "$cfgdir/codescout/gate-pool.env" ]; then
-        on=$(sed -n 's/^CODESCOUT_GATE_ONE_BUILD=//p' "$cfgdir/codescout/gate-pool.env" | tail -n 1)
-    fi
-    if [ -z "$on" ]; then
-        on="$(machine_ram_mb)"
-        [[ "$on" =~ ^[0-9]+$ ]] && [ "$on" -lt "$SMALL_MACHINE_MB" ] && on=1 || on=0
-    fi
-    case "${on:-0}" in 0) return 0 ;; 1) ;; *)
-        echo "$who: CODESCOUT_GATE_ONE_BUILD must be 1 or 0, got '$on'; nothing was run" >&2
-        return 2 ;;
-    esac
-    lock="$pool/turn.lock"
+    gate_builds_load "$who" || return 2
+    [ "$GATE_BUILDS" -gt 0 ] || return 0
     qdir="$pool/turn-queue"
-    [ "${CODESCOUT_GATE_TURN:-}" != "$lock" ] || return 0
+    # One name for the pool, whichever permit is held: a child of this run asks "am I inside a turn of this pool?".
+    [ "${CODESCOUT_GATE_TURN:-}" != "$pool/turn.lock" ] || return 0
     pool_wait_load "$who" || return 2
     mkdir -p "$pool" || return 2
-    # Opened for append: a plain > would empty the holder's line.
-    exec {GATE_TURN_FD}>>"$lock" || return 2
+    if [ "$GATE_BUILDS" -eq 1 ]; then what="one build at a time"; else what="$GATE_BUILDS builds at a time"; fi
 
-    # Fast path: if no older live ticket is queued, try turn.lock directly without creating a ticket.
-    if ! _gate_turn_ahead "$who" "$qdir" ""; then
-        exec {GATE_TURN_FD}>&-; unset GATE_TURN_FD
-        return 2
-    fi
+    # Fast path: if no older live ticket is queued, try the permits directly without creating a ticket.
+    _gate_turn_ahead "$who" "$qdir" "" || return 2
     if [ "$GATE_TURN_AHEAD" -eq 0 ]; then
-        rc=0; flock -n "$GATE_TURN_FD" || rc=$?
+        rc=0; _gate_turn_grab "$who" "$pool" || rc=$?
+        [ "$rc" -ne 2 ] || return 2
         if [ "$rc" -eq 0 ]; then
-            # Re-check the queue once while holding turn.lock so a waiter that finished
+            # Re-check the queue once while holding the permit so a waiter that finished
             # enqueueing during our fast-path attempt is not jumped.
             if ! _gate_turn_ahead "$who" "$qdir" ""; then
                 exec {GATE_TURN_FD}>&-; unset GATE_TURN_FD
                 return 2
             fi
             if [ "$GATE_TURN_AHEAD" -eq 0 ]; then
-                printf '%s pid %s in %s since %s\n' "$who" "$mypid" "$PWD" "$(date '+%H:%M:%S')" > "$lock"
-                export CODESCOUT_GATE_TURN="$lock"
+                printf '%s pid %s in %s since %s\n' "$who" "$mypid" "$PWD" "$(date '+%H:%M:%S')" > "$GATE_TURN_FILE"
+                export CODESCOUT_GATE_TURN="$pool/turn.lock"
                 return 0
             fi
-            flock -u "$GATE_TURN_FD" 2>/dev/null || { exec {GATE_TURN_FD}>&-; exec {GATE_TURN_FD}>>"$lock" || return 2; }
-        elif [ "$rc" -ne 1 ]; then
-            echo "$who: flock failed with exit $rc; nothing was run" >&2
             exec {GATE_TURN_FD}>&-; unset GATE_TURN_FD
-            return 2
         fi
     fi
 
     # Contended: if POOL_WAIT_S is 0, refuse immediately without enqueueing a ticket.
     if [ "$POOL_WAIT_S" -eq 0 ]; then
-        holder=$(head -n 1 "$lock" 2>/dev/null || true)
+        holder=$(_gate_turn_holders "$pool")
         if [ "$GATE_TURN_AHEAD" -gt 0 ]; then
-            echo "$who: $GATE_TURN_AHEAD older run(s) are already queued for this machine's turn (last holder: ${holder:-unknown}); nothing was run. Run again when they end (CODESCOUT_GATE_ONE_BUILD)" >&2
+            echo "$who: $GATE_TURN_AHEAD older run(s) are already queued for this machine's turn (last holder: ${holder:-unknown}); nothing was run. Run again when they end (CODESCOUT_GATE_BUILDS)" >&2
         else
-            echo "$who: another build still has this machine's turn after 0s (${holder:-unknown holder}); nothing was run. Run again when it ends (CODESCOUT_GATE_ONE_BUILD)" >&2
+            echo "$who: another build still has this machine's turn after 0s (${holder:-unknown holder}); nothing was run. Run again when it ends (CODESCOUT_GATE_BUILDS)" >&2
         fi
         gate_pool_event turn_refused who="$who" waited_s=0 holder="$holder"
-        exec {GATE_TURN_FD}>&-; unset GATE_TURN_FD
         return 2
     fi
 
@@ -1260,7 +1348,6 @@ gate_turn_take() {
     if ! _gate_turn_ticket_make "$who" "$qdir"; then
         _gate_turn_cleanup_ticket
         _gate_turn_restore_traps "$_gt_old_exit" "$_gt_old_int" "$_gt_old_term" "$_gt_old_hup"
-        exec {GATE_TURN_FD}>&-; unset GATE_TURN_FD
         return 2
     fi
 
@@ -1275,54 +1362,50 @@ gate_turn_take() {
         touch -- "$_GATE_TURN_TICKET" 2>/dev/null || true
         # Read holder BEFORE scanning the queue; because a winner unlinks its ticket BEFORE writing
         # its holder line, any peer seeing the new holder is guaranteed not to double-count its ticket.
-        holder=$(head -n 1 "$lock" 2>/dev/null || true)
+        holder=$(_gate_turn_holders "$pool")
         if ! _gate_turn_ahead "$who" "$qdir" "$_GATE_TURN_TICKET"; then
             _gate_turn_cleanup_ticket
             _gate_turn_restore_traps "$_gt_old_exit" "$_gt_old_int" "$_gt_old_term" "$_gt_old_hup"
-            exec {GATE_TURN_FD}>&-; unset GATE_TURN_FD
             return 2
         fi
         if [ "$GATE_TURN_AHEAD" -eq 0 ]; then
-            rc=0; flock -n "$GATE_TURN_FD" || rc=$?
+            rc=0; _gate_turn_grab "$who" "$pool" || rc=$?
             if [ "$rc" -eq 0 ]; then
-                # Unlink our ticket BEFORE writing the new holder line (while holding turn.lock).
+                # Unlink our ticket BEFORE writing the new holder line (while holding the permit).
                 _gate_turn_cleanup_ticket
-                printf '%s pid %s in %s since %s\n' "$who" "$mypid" "$PWD" "$(date '+%H:%M:%S')" > "$lock"
+                printf '%s pid %s in %s since %s\n' "$who" "$mypid" "$PWD" "$(date '+%H:%M:%S')" > "$GATE_TURN_FILE"
                 _gate_turn_restore_traps "$_gt_old_exit" "$_gt_old_int" "$_gt_old_term" "$_gt_old_hup"
-                export CODESCOUT_GATE_TURN="$lock"
+                export CODESCOUT_GATE_TURN="$pool/turn.lock"
                 [ "$waited" -eq 0 ] || gate_pool_event turn_waited who="$who" waited_s="$waited" holder="$holder"
                 return 0
             fi
             if [ "$rc" -ne 1 ]; then
-                echo "$who: flock failed with exit $rc; nothing was run" >&2
                 _gate_turn_cleanup_ticket
                 _gate_turn_restore_traps "$_gt_old_exit" "$_gt_old_int" "$_gt_old_term" "$_gt_old_hup"
-                exec {GATE_TURN_FD}>&-; unset GATE_TURN_FD
                 return 2
             fi
             # Safe to refresh holder when GATE_TURN_AHEAD == 0 (we are already queue position 1).
-            holder=$(head -n 1 "$lock" 2>/dev/null || true)
+            holder=$(_gate_turn_holders "$pool")
         fi
 
         limit="$POOL_WAIT_S"
         [ "$GATE_TURN_AHEAD" -gt 0 ] || limit="$head_limit"
         if [ "$waited" -ge "$limit" ]; then
             if [ "$GATE_TURN_AHEAD" -gt 0 ]; then
-                echo "$who: $GATE_TURN_AHEAD older run(s) still ahead in queue after ${waited}s (last holder: ${holder:-unknown}); nothing was run, and this run lost its place. Run again when they end, or raise CODESCOUT_GATE_POOL_WAIT_S (now $POOL_WAIT_S) to wait longer (CODESCOUT_GATE_ONE_BUILD)" >&2
+                echo "$who: $GATE_TURN_AHEAD older run(s) still ahead in queue after ${waited}s (last holder: ${holder:-unknown}); nothing was run, and this run lost its place. Run again when they end, or raise CODESCOUT_GATE_POOL_WAIT_S (now $POOL_WAIT_S) to wait longer (CODESCOUT_GATE_BUILDS)" >&2
             else
-                echo "$who: another build still has this machine's turn after ${waited}s (${holder:-unknown holder}); nothing was run, and this run lost its place. Run again when it ends, or raise CODESCOUT_GATE_POOL_WAIT_S (now $POOL_WAIT_S) to wait longer (CODESCOUT_GATE_ONE_BUILD)" >&2
+                echo "$who: another build still has this machine's turn after ${waited}s (${holder:-unknown holder}); nothing was run, and this run lost its place. Run again when it ends, or raise CODESCOUT_GATE_POOL_WAIT_S (now $POOL_WAIT_S) to wait longer (CODESCOUT_GATE_BUILDS)" >&2
             fi
             gate_pool_event turn_refused who="$who" waited_s="$waited" holder="$holder"
             _gate_turn_cleanup_ticket
             _gate_turn_restore_traps "$_gt_old_exit" "$_gt_old_int" "$_gt_old_term" "$_gt_old_hup"
-            exec {GATE_TURN_FD}>&-; unset GATE_TURN_FD
             return 2
         fi
         if [ "$waited" -eq 0 ]; then
             if [ "$GATE_TURN_AHEAD" -gt 0 ]; then
-                echo "$who: one build at a time on this machine (CODESCOUT_GATE_ONE_BUILD): waiting up to ${POOL_WAIT_S}s, or ${head_limit}s once first in line (queue position $((GATE_TURN_AHEAD + 1)), $GATE_TURN_AHEAD older run(s) queued; last holder: ${holder:-unknown}), no slot held" >&2
+                echo "$who: $what on this machine (CODESCOUT_GATE_BUILDS): waiting up to ${POOL_WAIT_S}s, or ${head_limit}s once first in line (queue position $((GATE_TURN_AHEAD + 1)), $GATE_TURN_AHEAD older run(s) queued; last holder: ${holder:-unknown}), no slot held" >&2
             else
-                echo "$who: one build at a time on this machine (CODESCOUT_GATE_ONE_BUILD): waiting up to ${head_limit}s for ${holder:-another build}, no slot held" >&2
+                echo "$who: $what on this machine (CODESCOUT_GATE_BUILDS): waiting up to ${head_limit}s for ${holder:-another build}, no slot held" >&2
             fi
             last_holder="$holder"
         elif [ -n "$holder" ] && [ "$holder" != "$last_holder" ]; then
@@ -1333,10 +1416,10 @@ gate_turn_take() {
             fi
             last_holder="$holder"
         fi
-        # Sleep in the background with both lock fds closed so signals interrupt wait immediately
-        # and the sleep process never holds a lock fd.
+        # Sleep in the background with the ticket's lock fd closed so signals interrupt wait immediately
+        # and the sleep process never holds it.
         sleep_start=$SECONDS
-        sleep "$step" {GATE_TURN_FD}>&- {_GATE_TURN_TICKET_FD}>&- &
+        sleep "$step" {_GATE_TURN_TICKET_FD}>&- &
         _GATE_TURN_SLEEP_PID=$!
         wait_rc=0; wait "$_GATE_TURN_SLEEP_PID" 2>/dev/null || wait_rc=$?
         if [ "$wait_rc" -ge 128 ]; then
@@ -1434,12 +1517,18 @@ ram_lease_wait() {
 
 lease_gate_target() {
     local who="$1" slot="${2:-}" n disk_pool rc cargo_env=0 max waited refused first_refused
-    local incr="$SLOT_INCR_N" first=""
+    local incr="$SLOT_INCR_N" first="" trees=2 by_checkout="${SLOT_PREFER_INCR:-0}"
     case "${CODESCOUT_GATE_INCR_SLOT:-on}" in on) ;; off) incr="" ;; *)
         echo "$who: CODESCOUT_GATE_INCR_SLOT must be on or off, got '$CODESCOUT_GATE_INCR_SLOT'; nothing was run" >&2
         return 2 ;;
     esac
-    [ "${SLOT_PREFER_INCR:-0}" != 1 ] || first="$incr"
+    # A mid-size machine with the disk to spare keeps a tree per checkout: slots 1 and up are all incremental, and every
+    # with-slot.sh run goes to the tree of its checkout. How many builds run at a time is gate_turn_take's to say.
+    if machine_is_mid; then
+        trees="$MID_POOL_TREES"
+        [ -z "$incr" ] || incr="$(seq -s ' ' 1 $((trees - 1)))"
+        [ "${SLOT_BY_CHECKOUT:-0}" != 1 ] || by_checkout=1 # the disk pool only: the RAM tier has few incremental slots
+    fi
     GATE_POOL="${CODESCOUT_GATE_POOL:-$HOME/.cache/codescout-gate}"
     disk_pool="$GATE_POOL"
     GATE_TIER=disk
@@ -1487,10 +1576,10 @@ lease_gate_target() {
     [ "$GATE_TIER" != ram ] || [ -z "$slot" ] || lease_evict_lessee "$who"
     [ "$GATE_TIER" = ram ] || [ "${SLOT_RAM_ONLY:-0}" != 1 ] || return 3
     if [ "$GATE_TIER" != ram ]; then
-        # The pool holds at most CODESCOUT_GATE_POOL_MAX unnamed leases at once (default 2; 0 = no bound). The
+        # The pool holds at most CODESCOUT_GATE_POOL_MAX unnamed leases at once (default 2, or MID_POOL_TREES; 0 = no bound). The
         # budget below bounds the SUM of the slots, and nothing else bounded their number: on 2026-12-20 two held
         # slots and a third run owed 3 x COLD on a laptop disk, and the run was refused. A named slot is never bounded.
-        max="${CODESCOUT_GATE_POOL_MAX:-2}"
+        max="${CODESCOUT_GATE_POOL_MAX:-$trees}"
         case "$max" in ''|*[!0-9]*|[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]*)
             echo "$who: CODESCOUT_GATE_POOL_MAX must be a whole number of slots (0 turns the bound off), got '$max'; nothing was run" >&2
             return 2 ;;
@@ -1503,6 +1592,9 @@ lease_gate_target() {
         waited=0
         while :; do
             refused=""
+            # Read here, after the wait for the turn: runs that wait together would else all name the same oldest tree.
+            # shellcheck disable=SC2086 # $incr is a list of numbers
+            [ "$by_checkout" != 1 ] || first="$(slots_by_checkout "$disk_pool" $incr)"
             rc=0; slot_lease "$GATE_POOL" slot- "$who" "$slot" "$max" "$first" || rc=$?
             if [ "$rc" -eq 1 ]; then
                 refused="all $max disk slots are held (CODESCOUT_GATE_POOL_MAX)"
@@ -1510,8 +1602,8 @@ lease_gate_target() {
                 POOL_REFUSAL_EVT=(pool_full who="$who" max="$max")
             else
                 [ "$rc" -eq 0 ] || return 2
-                # KEEP follows the bound: a free slot numbered 2 or higher is a burst's leftover.
-                slot_tend "$who" "$GATE_POOL" slot- CODESCOUT_GATE_POOL_KEEP 2 "$SLOT_DIR" slot_remove_dir || return 2
+                # KEEP follows the bound: a free slot numbered over it is a burst's leftover.
+                slot_tend "$who" "$GATE_POOL" slot- CODESCOUT_GATE_POOL_KEEP "$trees" "$SLOT_DIR" slot_remove_dir || return 2
                 lease_evict_lessee "$who"
                 # A NAMED slot is the operator's choice and is never budgeted, as a named ram-N slot is not.
                 if [ -z "$slot" ]; then
@@ -1559,14 +1651,41 @@ lease_gate_target() {
         [ -n "${CARGO_PROFILE_DEV_DEBUG+x}" ] || export CARGO_PROFILE_DEV_DEBUG=line-tables-only
         # Unset, not 1, in the incremental slot: sccache refuses an explicit CARGO_INCREMENTAL.
         if [ "$GATE_TIER" = ram ]; then ram_slot_is_incr "$SLOT" || incr=""
-        else [ "$SLOT" = "$incr" ] || incr=""; fi
+        else case " $incr " in *" $SLOT "*) ;; *) incr="" ;; esac; fi
         [ -n "${CARGO_INCREMENTAL+x}" ] || [ -n "$incr" ] || export CARGO_INCREMENTAL=0
     fi
     gate_rustflags_apply "$who"
     # A NAMED slot is the operator's, to repair or inspect: it is never emptied for a change of settings.
     [ -n "$slot" ] || slot_reset_on_settings_change "$who" "$SLOT_DIR"
     export CARGO_TARGET_DIR="$SLOT_DIR"
+    rustc_wrapper_apply
     gate_pool_watch "$who"
+}
+
+# rustc_threads_default <who> — set CODESCOUT_RUSTC_THREADS, the threads of rustc's parallel frontend for the crate
+# `codescout` (scripts/slot-bin/rustc-wrapper; 0 = off), unless the caller set it. with-slot.sh calls it; gate.sh and
+# rb.sh do not, so the release evidence comes from the compiler as it ships. 2026-12-30, 24 threads, peers building:
+# the `--lib` test binary took 95 and 99 s with 8 threads against 161 and 181 s, and an incremental rebuild 45 and 46 s
+# against 57 and 60 s. It takes about 3 GB more memory, so a small machine keeps it off. So does a large one: there
+# gate.sh shares its slots with with-slot.sh and would rebuild the workspace units after each of its runs.
+rustc_threads_default() {
+    if [ -z "${CODESCOUT_RUSTC_THREADS:-}" ]; then
+        if machine_is_mid; then CODESCOUT_RUSTC_THREADS=8; else CODESCOUT_RUSTC_THREADS=0; fi
+        export CODESCOUT_RUSTC_THREADS
+    fi
+    [[ "$CODESCOUT_RUSTC_THREADS" =~ ^[0-9]{1,2}$ ]] || {
+        echo "$1: CODESCOUT_RUSTC_THREADS must be a whole number of threads (0 = off), got '$CODESCOUT_RUSTC_THREADS'; nothing was run" >&2
+        return 2
+    }
+}
+
+# rustc_wrapper_apply — put scripts/slot-bin/rustc-wrapper in place of the bare `sccache` that the checkout's
+# .cargo/config.toml names. A checkout that names none, and a RUSTC_WRAPPER of the caller, are left alone.
+rustc_wrapper_apply() {
+    [ -z "${RUSTC_WRAPPER+x}" ] || return 0
+    grep -q '^rustc-wrapper = "sccache"' "$(checkout_of .)/.cargo/config.toml" 2>/dev/null || return 0
+    [ -x "$RUSTC_WRAPPER_SH" ] || return 0
+    export RUSTC_WRAPPER="$RUSTC_WRAPPER_SH"
 }
 
 # ram_gib <bytes> — print <bytes> in GiB with one decimal and a G, or ? when it is not a whole number (an
@@ -1646,6 +1765,28 @@ slot_drop_failed_rustc() {
     echo "$who: removed $info: it held a failed rustc call, which cargo would replay in every run" >&2
 }
 
+# rustc_threads_mark <tree> — say in the tree that a run with the parallel frontend builds in it.
+rustc_threads_mark() {
+    [ "${CODESCOUT_RUSTC_THREADS:-0}" = 0 ] || { mkdir -p "$1" 2>/dev/null && : > "$1/.codescout-rustc-threads"; }
+}
+
+# rustc_units_settle <who> <tree> — cargo does not see the parallel frontend (the wrapper adds it), so a unit built with it
+# looks fresh to a run without it. A run with it marks the tree; one without it (gate.sh, rb.sh) drops the workspace
+# units of a marked tree. Every path that builds in a slot or in a preset CARGO_TARGET_DIR calls it.
+rustc_units_settle() {
+    local stamp="$2/.codescout-lessee" owner="" here
+    if [ "${CODESCOUT_RUSTC_THREADS:-0}" != 0 ]; then rustc_threads_mark "$2"; return 0; fi
+    [ -e "$2/.codescout-rustc-threads" ] || return 0
+    here="$(checkout_of .)"; [ -n "$here" ] || return 0
+    { IFS= read -r owner < "$stamp"; } 2>/dev/null
+    echo "$1: $2 holds units of the parallel rustc frontend; this run builds the workspace crates without it" >&2
+    rm -f -- "$stamp"
+    slot_evict_foreign_members "$1" "$2" "$here" "${CARGO_HOME:-$HOME/.cargo}"
+    # The tree keeps its lessee: a nested run sees another path (scripts/in-canon-ns.sh), and a preset tree has none.
+    if [ -n "$owner" ]; then printf '%s\n' "$owner" > "$stamp"; else rm -f -- "$stamp"; fi
+    rm -f -- "$2/.codescout-rustc-threads"
+}
+
 # checkout_of <dir> — print the git toplevel that <dir> lies in, or nothing outside git. An exported GIT_DIR or
 # GIT_WORK_TREE (a git hook, a script) would name one tree for every directory, and cargo does not read them.
 checkout_of() { env -u GIT_DIR -u GIT_WORK_TREE git -C "$1" rev-parse --show-toplevel 2>/dev/null; }
@@ -1654,6 +1795,7 @@ checkout_of() { env -u GIT_DIR -u GIT_WORK_TREE git -C "$1" rev-parse --show-top
 # will build, which is the cwd's, not the one this script lives in. Outside a git tree there is
 # none, and nothing is evicted.
 lease_evict_lessee() {
+    rustc_units_settle "$1" "$SLOT_DIR"
     slot_evict_foreign_build_scripts "$1" "$SLOT_DIR" "$(checkout_of .)" "${CARGO_HOME:-$HOME/.cargo}"
     slot_evict_foreign_members "$1" "$SLOT_DIR" "$(checkout_of .)" "${CARGO_HOME:-$HOME/.cargo}"
     slot_drop_pins "$1" "$SLOT_DIR"
@@ -1741,6 +1883,7 @@ slot_cargo_enter() {
         # A clean during that run took the stamp. The units are this checkout's, so nothing is evicted.
         mkdir -p "$SLOT_DIR" && printf '%s\n' "$here" > "$SLOT_DIR/.codescout-lessee"
     fi
+    rustc_threads_mark "$SLOT_DIR" # a `cargo clean`, or a gate.sh of this lease, may have taken the mark
     printf '%s\n%s\n%s\n' "$(proc_started "$$")" "$here" "$ns" > "$runs/$$" || {
         echo "$who: cannot record this cargo run in $runs; it was not started" >&2
         return 2
@@ -1814,7 +1957,7 @@ tmp_marker_above() {
 #   2. a server whose TMPDIR no longer exists: stop it and start it again. It fails every compile as it is,
 #      so the restart takes nothing from another session that works now. One line on stderr says so.
 # It does nothing unless the command word is `cargo`, `sccache` and `ss` are on PATH, RUSTC_WRAPPER (which
-# replaces the config value) is unset or names sccache, and CODESCOUT_SCCACHE_PREFLIGHT is not `off`. The
+# replaces the config value) is unset or names sccache or our wrapper of it, and CODESCOUT_SCCACHE_PREFLIGHT is not `off`. The
 # port is SCCACHE_SERVER_PORT or 4226. A server of another user, or one whose environment cannot be read, is
 # left alone. Always returns 0: it is a courtesy, never a reason to fail a run.
 # The server it starts appends its starts and stops to SCCACHE_ERROR_LOG (default ~/.cache/sccache-server.log):
@@ -1845,7 +1988,7 @@ sccache_server_fix() {
     [ "${CODESCOUT_SCCACHE_PREFLIGHT:-on}" = off ] && return 0
     [ "$(basename -- "${1:-}")" = cargo ] || return 0
     command -v sccache >/dev/null 2>&1 && command -v ss >/dev/null 2>&1 || return 0
-    case "${RUSTC_WRAPPER-sccache}" in *sccache) ;; *) return 0 ;; esac
+    case "${RUSTC_WRAPPER-sccache}" in *sccache|"$RUSTC_WRAPPER_SH") ;; *) return 0 ;; esac
     local port="${SCCACHE_SERVER_PORT:-4226}" pid tmp
     pid=$(ss -H -ltnp "sport = :$port" 2>/dev/null | sed -n 's/.*users:(("sccache",pid=\([0-9]*\),.*/\1/p' | head -n 1)
     if [ -z "$pid" ]; then

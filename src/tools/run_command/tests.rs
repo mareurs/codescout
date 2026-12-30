@@ -378,14 +378,15 @@ fn no_workspace_memory_has_the_name_of_a_member_memory() {
     }
 }
 
-/// The synthesis prompt ends the run: the box index, the one commit no call makes by itself, and a
-/// repository with no CLAUDE.md, where an edit of a section fails.
+/// The synthesis prompt ends the run: the one commit no call makes by itself, and a repository with
+/// no CLAUDE.md, where an edit of a section fails. It has no `codescout box` step: the `box new` of
+/// the memories box makes the root index and the root ledger.
 #[test]
 fn build_synthesis_prompt_finishes_the_run() {
     let prompt = build_synthesis_prompt(&[("backend".to_string(), vec!["rust".to_string()])]);
     let finish = prompt.split("## Finish").nth(1).expect("a Finish section");
     let finish = finish.split("\n## ").next().unwrap();
-    assert!(finish.contains("`codescout box`"), "{finish}");
+    assert!(!finish.contains("codescout box"), "{finish}");
     assert!(
         finish.contains("commit the new files under `.codescout/`"),
         "{finish}"

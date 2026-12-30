@@ -247,10 +247,14 @@ fi
 # that function never runs, and a GATE_TIER=ram brought in by the environment would turn on tier
 # branches whose GATE_POOL, RAM_DEV and report function nothing has set.
 GATE_TIER=
+# The gate is evidence about the compiler as it ships: never the parallel frontend of with-slot.sh, nor a unit it built
+# (rustc_units_settle), also when this script runs inside a with-slot.sh lease.
+export CODESCOUT_RUSTC_THREADS=0
 if [ -z "${CARGO_TARGET_DIR:-}" ]; then
     lease_gate_target gate.sh || exit 2
 elif declare -F gate_turn_take >/dev/null 2>&1; then
     gate_turn_take gate.sh || exit 2
+    rustc_units_settle gate.sh "$CARGO_TARGET_DIR"
 fi
 mkdir -p "$CARGO_TARGET_DIR" || exit 2
 

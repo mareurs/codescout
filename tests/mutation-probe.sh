@@ -598,7 +598,7 @@ for mode in "" --shared; do
         CODESCOUT_GATE_POOL_LOG=off CLAUDE_CODE_SESSION_ID=sid-k timeout 20 "$PROBE" $mode \
         --file src/lib.rs --find 'guard();' --replace '' -- touch "$WORK/ran30" 2>&1); RC=$?
     eq "30 a held turn stops the probe ${mode:-isolated}" "$RC" "2"
-    has "30 and it says why ${mode:-isolated}" "$OUT" "CODESCOUT_GATE_ONE_BUILD"
+    has "30 and it says why ${mode:-isolated}" "$OUT" "CODESCOUT_GATE_BUILDS"
     eq "30 the command did not run ${mode:-isolated}" "$([ -e "$WORK/ran30" ] && echo ran || echo none)" "none"
     eq "30 the source is not mutated ${mode:-isolated}" "$(git -C "$R" status --short -- src)" ""
 done
