@@ -1133,21 +1133,29 @@ pub(crate) fn not_found_hint(missing: &std::path::Path) -> String {
     }
 }
 
+const NATIVE_READER_HINT: &str = "View it with your harness's native file reader (e.g. Read).";
 /// Image names that Claude Code's `Read` opens, and that the companion's guard lets through to it.
+/// Both do the same for `.pdf`.
 const VIEWABLE_IMAGE_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "gif", "webp"];
 /// Image names that `Read` refuses.
 const OTHER_IMAGE_EXTENSIONS: &[&str] = &["bmp", "ico", "tiff", "tif", "heic", "heif", "avif"];
 
-/// How to view a file that is not text, or `None` when neither its extension nor its first bytes
-/// say that it is an image.
-fn image_hint(path: &std::path::Path, bytes: &[u8]) -> Option<&'static str> {
+/// The error and the hint for a file that is not text, by its extension or its first bytes.
+fn not_text(path: &std::path::Path, bytes: &[u8]) -> (&'static str, &'static str) {
+    const IMAGE: &str = "image file: codescout's read_file reads text only";
     let named = |extensions: &[&str]| {
         path.extension()
             .and_then(|e| e.to_str())
             .is_some_and(|e| extensions.iter().any(|x| e.eq_ignore_ascii_case(x)))
     };
+    if named(&["pdf"]) {
+        return (
+            "PDF file: codescout's read_file reads text only",
+            NATIVE_READER_HINT,
+        );
+    }
     if named(VIEWABLE_IMAGE_EXTENSIONS) {
-        return Some("View it with your harness's native file reader (e.g. Read).");
+        return (IMAGE, NATIVE_READER_HINT);
     }
     let image = named(OTHER_IMAGE_EXTENSIONS)
         || bytes.starts_with(b"\x89PNG\r\n\x1a\n")
@@ -1157,8 +1165,15 @@ fn image_hint(path: &std::path::Path, bytes: &[u8]) -> Option<&'static str> {
         || (bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP"))
         // `BM` alone is two letters: the reserved field of a bitmap header is zero.
         || (bytes.starts_with(b"BM") && bytes.get(6..10) == Some(&[0; 4]));
-    image.then_some(
-        "Make a .png copy of it and view that with your harness's native file reader (e.g. Read).",
+    if image {
+        return (
+            IMAGE,
+            "Make a .png copy of it and view that with your harness's native file reader (e.g. Read).",
+        );
+    }
+    (
+        "file contains non-UTF-8 data (binary file?)",
+        "read_file only works with text files. Use tree to check file types.",
     )
 }
 
@@ -1177,17 +1192,8 @@ fn read_file_text(path: &str, resolved: &std::path::PathBuf) -> Result<String> {
         _ => anyhow::anyhow!("failed to read {}: {}", resolved.display(), e),
     })?;
     String::from_utf8(bytes).map_err(|e| {
-        match image_hint(resolved, e.as_bytes()) {
-            Some(hint) => RecoverableError::with_hint(
-                "image file: codescout's read_file reads text only",
-                hint,
-            ),
-            None => RecoverableError::with_hint(
-                "file contains non-UTF-8 data (binary file?)",
-                "read_file only works with text files. Use tree to check file types.",
-            ),
-        }
-        .into()
+        let (error, hint) = not_text(resolved, e.as_bytes());
+        RecoverableError::with_hint(error, hint).into()
     })
 }
 
@@ -2354,6 +2360,15 @@ mod tests {
             assert!(error.contains("image file"), "{name} {bytes:?}: {error}");
             assert!(hint.contains("native file reader (e.g. Read)"), "{hint}");
             assert_eq!(hint.contains(".png copy"), copy, "{name} {bytes:?}: {hint}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_pdf_is_sent_to_the_harness_reader() {
+        for name in ["a.pdf", "a.PDF"] {
+            let (error, hint) = refused_read(name, b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n").await;
+            assert!(error.contains("PDF file"), "{name}: {error}");
+            assert_eq!(hint, NATIVE_READER_HINT, "{name}");
         }
     }
 

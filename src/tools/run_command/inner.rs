@@ -278,11 +278,54 @@ pub(super) fn check_half_made_worktree(
     Ok(())
 }
 
-/// The longest foreground call to name to a subagent whose client is not in `CLIENT_CUTS`. Claude
+/// The longest foreground call to name to a client that is not in `CLIENT_CUTS`. Claude
 /// Code aborts a call after 1800 s without progress (transcripts of 2.1.358, 2026-12-30:
 /// `timeout_secs` of 1800 to 3600). Any other client is assumed to cut no earlier.
 // cap-class: NOT_A_CAP — a number in a hint; nothing is refused or cut by it
 const UNLISTED_CLIENT_LIMIT_SECS: u64 = 1700;
+
+/// The hint of a command that ran past `timeout_secs`. It names a higher limit only when the client
+/// lets a longer foreground call finish: above that, `foreground_cut_refusal` or the client itself
+/// ends the next call. At the limit it also serves the wait that `subagent_start_hint` names, which
+/// must stay in the foreground.
+pub(super) fn timeout_hint(command: &str, timeout_secs: u64, client: Option<&str>) -> String {
+    let limit_secs =
+        super::client_cut(client).map_or(UNLISTED_CLIENT_LIMIT_SECS, |cut| cut.limit_secs);
+    let next = (timeout_secs < limit_secs)
+        .then(|| timeout_secs.saturating_mul(3).max(300).min(limit_secs));
+    match (classify_slow_command(command), next) {
+        (Some(label), Some(next)) => format!(
+            "Looks like a {label} command (long-running by nature). \
+             Two options: (1) re-run with run_in_background: true — returns \
+             immediately, output streams to a log file you can tail/grep; \
+             (2) re-run with a higher timeout_secs (current: {timeout_secs}s; \
+             try {next}s). If the command launches background processes \
+             (with &), prefer run_in_background — shell & leaves them holding \
+             the stdout pipe open."
+        ),
+        (Some(label), None) => format!(
+            "Looks like a {label} command (long-running by nature). Re-run with \
+             run_in_background: true — returns immediately, output streams to a log file you can \
+             tail/grep. The client can cut a longer foreground call. If this was a wait for a \
+             running job, send the same wait again."
+        ),
+        (None, next) => {
+            let slow = match next {
+                Some(next) => format!("pass a higher timeout_secs (try {next}s)."),
+                None => "use it too: the client can cut a longer foreground call. If this was a wait for \
+                         a running job, send the same wait again."
+                    .to_string(),
+            };
+            format!(
+                "Command exceeded {timeout_secs}s. If it launches background \
+                 processes (e.g. with &), use run_in_background: true — shell & \
+                 leaves background processes holding the stdout pipe open, so \
+                 output() never gets EOF. run_in_background spawns via a log file \
+                 instead and returns immediately. For genuinely slow commands, {slow}"
+            )
+        }
+    }
+}
 
 /// The start hint for a subagent, which no wake reaches: the companion's wake hooks exit when their
 /// input names an agent, its Codex intake takes only a root, and agy has no such hook.
@@ -1388,26 +1431,7 @@ pub(crate) async fn run_command_inner(
             // completed, before this arm runs; the guard sent `SIGTERM` (then `SIGKILL` after
             // `kill_grace`) to the whole group. On Windows the job object ends the tree. Nothing
             // is sent from here.
-            let next_timeout = timeout_secs.saturating_mul(3).max(300);
-            let hint = match classify_slow_command(original_command) {
-                Some(label) => format!(
-                    "Looks like a {label} command (long-running by nature). \
-                     Two options: (1) re-run with run_in_background: true — returns \
-                     immediately, output streams to a log file you can tail/grep; \
-                     (2) re-run with a higher timeout_secs (current: {timeout_secs}s; \
-                     try {next_timeout}s). If the command launches background processes \
-                     (with &), prefer run_in_background — shell & leaves them holding \
-                     the stdout pipe open."
-                ),
-                None => format!(
-                    "Command exceeded {timeout_secs}s. If it launches background \
-                     processes (e.g. with &), use run_in_background: true — shell & \
-                     leaves background processes holding the stdout pipe open, so \
-                     output() never gets EOF. run_in_background spawns via a log file \
-                     instead and returns immediately. For genuinely slow commands, \
-                     pass a higher timeout_secs (try {next_timeout}s)."
-                ),
-            };
+            let hint = timeout_hint(original_command, timeout_secs, ctx.client_name().as_deref());
             let hint = if adds_a_worktree(original_command) {
                 format!(
                     "{hint} A `git worktree add` that was cut can leave a half-made folder, and the \

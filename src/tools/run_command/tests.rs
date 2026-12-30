@@ -665,6 +665,36 @@ async fn execute_shell_command_timeout_is_enforced() {
     assert!(hint.contains("higher timeout_secs"), "{hint}");
 }
 
+/// The limit that the hint names must be one that the next call may ask for: codescout refuses more
+/// from agy and Codex, and Claude Code aborts at 1800 s.
+#[test]
+fn a_timeout_hint_names_no_limit_that_the_client_cuts() {
+    use super::inner::timeout_hint;
+    for command in ["sleep 10", "cargo test"] {
+        for (timeout, client, next) in [
+            (60, Some("claude-code"), Some(300)),
+            (110, None, Some(330)),
+            (900, Some("claude-code"), Some(1700)),
+            (1700, Some("claude-code"), None),
+            (60, Some("antigravity-client"), Some(170)),
+            (170, Some("antigravity-client"), None),
+            (60, Some("codex-mcp-client"), Some(250)),
+            (250, Some("codex-mcp-client"), None),
+        ] {
+            let hint = timeout_hint(command, timeout, client);
+            assert!(hint.contains("run_in_background: true"), "{hint}");
+            match next {
+                Some(next) => assert!(hint.contains(&format!("try {next}s)")), "{hint}"),
+                None => assert!(
+                    !hint.contains("higher timeout_secs")
+                        && hint.contains("send the same wait again"),
+                    "{hint}"
+                ),
+            }
+        }
+    }
+}
+
 // --- a killed command gets to clean up (bug e1b52000eed05c05) ---
 //
 // A `git commit -- <path>` that is still running its pre-commit hook holds `.git/index.lock` and
