@@ -7,7 +7,7 @@
 
 use crate::librarian::current_project::{linked_checkout, lookup_git_root};
 use crate::librarian::tools::constitution_check::{
-    find_global_rules, find_matching_rules, MatchedRule,
+    find_global_rules, find_matching_rules, has_constitution, MatchedRule,
 };
 use clap::Args;
 
@@ -34,6 +34,8 @@ pub async fn run(args: ConstitutionCheckArgs) {
 /// The rules the call asks for, read from the `constitution` box collection of the git root at or
 /// above `--project` (or the working directory). No git root is no rules. In a linked worktree they
 /// are those of the main checkout: a rule is in force for the repository, not for one commit of it.
+/// A main checkout with no such collection (a bare repository, a branch from before the box) has no
+/// say, and the worktree's own rules count.
 fn rules(args: &ConstitutionCheckArgs) -> Vec<MatchedRule> {
     let Some(start) = args
         .project
@@ -44,8 +46,8 @@ fn rules(args: &ConstitutionCheckArgs) -> Vec<MatchedRule> {
         return Vec::new();
     };
     let root = match linked_checkout(&start) {
-        Some((_, main)) => main,
-        None => match lookup_git_root(&start) {
+        Some((_, main)) if has_constitution(&main) => main,
+        _ => match lookup_git_root(&start) {
             Some(root) => root,
             None => return Vec::new(),
         },
@@ -116,6 +118,12 @@ mod tests {
     fn git(cwd: &Path, args: &[&str]) {
         let mut cmd = std::process::Command::new("git");
         cmd.args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+            .args([
+                "-c",
+                "commit.gpgsign=false",
+                "-c",
+                "core.hooksPath=/dev/null",
+            ])
             .args(args)
             .current_dir(cwd);
         for var in crate::util::git_env::GIT_REDIRECTING_ENV {
@@ -148,5 +156,15 @@ mod tests {
         set_rule(&main, "superseded");
         assert_eq!(ids(&main), Vec::<String>::new());
         assert_eq!(ids(&wt), Vec::<String>::new());
+    }
+
+    /// A bare repository with worktrees, a main checkout that was moved, or one on a branch from
+    /// before the box: the main folder has no rules to give, so the worktree's own ones count.
+    #[test]
+    fn a_linked_worktree_keeps_its_own_rules_when_the_main_checkout_has_no_constitution() {
+        let (_dir, main, wt) = main_and_worktree("active");
+        std::fs::remove_dir_all(main.join("docs")).unwrap();
+        assert_eq!(ids(&main), Vec::<String>::new());
+        assert_eq!(ids(&wt), ["r-1"]);
     }
 }

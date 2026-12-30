@@ -22,6 +22,11 @@ pub struct MatchedRule {
     pub rule: String,
 }
 
+/// Whether `root` holds a `constitution` collection that can be read, with or without rules in it.
+pub fn has_constitution(root: &Path) -> bool {
+    load_collection_lenient(root, COLLECTION).is_ok()
+}
+
 /// Finds active, path-scoped constitution rules whose `paths` glob-match
 /// `path`. Path-less (global) rules are never returned — they're surfaced
 /// through a different channel (UserPromptSubmit), not this one.
