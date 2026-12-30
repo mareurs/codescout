@@ -633,6 +633,12 @@ pub(crate) fn plan_tee_splice(cmd: &str) -> Option<SplicePlan> {
     })
 }
 
+/// The first line of an [`AfterFilter::StopTee`] record, which the server writes before the command
+/// runs. The file then holds disk space for the short lines after it, so they fit when the temp disk
+/// fills up (measured on a tmpfs; a copy-on-write file system can need a new block for them). Where
+/// even this line does not fit, no capture is taken.
+pub(crate) const TEE_RECORD_HEAD: &str = "tee\n";
+
 /// What the filter side of a [`splice_tee`] does once the filter exits.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum AfterFilter<'a> {
@@ -645,7 +651,8 @@ pub(crate) enum AfterFilter<'a> {
     /// (`tail -f log | grep -m1 ready`) alive after the filter ends; stopped, `tee` frees it as the
     /// plain pipeline would.
     ///
-    /// Both sides append lines to the record, so they agree on their order: the `tee` stage its pid
+    /// Both sides append lines to the record after [`TEE_RECORD_HEAD`], so they agree on their order:
+    /// the `tee` stage its pid
     /// and, when `tee` exits 0, which is after it copied the whole stream, `end`; the filter side
     /// `stop`. A `stop` before the pid tells the stage not to start `tee`; after it, the filter side
     /// kills the pid. Without `end` nothing shows that the capture is whole
@@ -665,7 +672,7 @@ pub(crate) enum AfterFilter<'a> {
 ///
 /// `after` is what the group does once the filter exits ([`AfterFilter`]). With
 /// [`AfterFilter::StopTee`] the `tee` stage is `exec 2>/dev/null; sh -c '<record $$; exec tee unless
-/// the record starts with stop>' … && echo end >> '<record>'` in place of `exec tee`, with stderr
+/// `stop` came first>' … && echo end >> '<record>'` in place of `exec tee`, with stderr
 /// closed because a shell such as dash reports the stopped `tee` there (`Terminated`). The step
 /// after the filter is then the group's EXIT trap and not text after `s=$?`: under the caller's
 /// `set -e` a filter that fails leaves the group before that text. The trap also runs when the
@@ -708,15 +715,15 @@ pub(crate) fn splice_tee(
         ),
         AfterFilter::StopTee(record) => (
             format!(
-                "exec 2>/dev/null; sh -c 'echo $$ >> \"$0\"; read -r first < \"$0\"; \
+                "exec 2>/dev/null; sh -c 'echo $$ >> \"$0\"; {{ read -r head; read -r first; }} < \"$0\"; \
                  [ \"$first\" = stop ] && exit 1; exec tee \"$1\"' '{record}' '{tee_path}' \
                  && echo end >> '{record}'"
             ),
             // `|| :`: nothing to stop is no failure, also under the caller's `set -e`. KILL: `tee`
-            // inherits a caller's `trap '' TERM`, and it holds nothing that it could still write.
+            // inherits a caller's `trap '' TERM`, and KILL loses no more of the capture than TERM.
             format!(
                 "trap '{{ [ -f \"{record}\" ] && echo stop >> \"{record}\"; grep -q end \"{record}\" || \
-                 kill -KILL $(head -n 1 \"{record}\"); }} >/dev/null 2>&1 || :' EXIT; "
+                 kill -KILL $(sed -n 2p \"{record}\"); }} >/dev/null 2>&1 || :' EXIT; "
             ),
             String::new(),
         ),
@@ -3404,7 +3411,7 @@ test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out
         assert!(shell_parses(&stop), "{stop}");
         assert!(
             stop.contains(
-                "; exec 2>/dev/null; sh -c 'echo $$ >> \"$0\"; read -r first < \"$0\"; \
+                "; exec 2>/dev/null; sh -c 'echo $$ >> \"$0\"; { read -r head; read -r first; } < \"$0\"; \
                  [ \"$first\" = stop ] && exit 1; exec tee \"$1\"' '/rec' '/cap' \
                  && echo end >> '/rec' ) | { trap '{ [ -f \"/rec\" ] && echo stop >> \"/rec\"; "
             ),

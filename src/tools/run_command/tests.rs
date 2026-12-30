@@ -14926,7 +14926,7 @@ fn run_stop_tee(
     let cap = dir.join("cap");
     let record = dir.join("record").to_str().unwrap().to_string();
     // The server makes the record before it runs the command.
-    std::fs::write(&record, "").unwrap();
+    super::inner::start_tee_record(&record).unwrap();
     let text = crate::tools::command_summary::splice_tee(
         &format!("{producer} | {filter}"),
         producer.len() + 1,
@@ -14958,7 +14958,7 @@ fn a_capture_whose_tee_died_of_a_closed_pipe_is_cut() {
     let (out, capture, cut) = run_stop_tee(
         dir.path(),
         "seq 1 1000000",
-        "until [ -s \"$DIR/cap\" ]; do sleep 0.01; done; p=$(head -n 1 \"$DIR/record\"); \
+        "until [ -s \"$DIR/cap\" ]; do sleep 0.01; done; p=$(sed -n 2p \"$DIR/record\"); \
          exec 0<&-; while kill -0 \"$p\" 2>/dev/null; do sleep 0.01; done",
     );
     assert!(out.status.success(), "{out:?}");
@@ -14996,6 +14996,22 @@ fn a_finished_tee_leaves_the_filters_status_alone() {
     }
 }
 
+/// A record that cannot take its first line (a full disk, here `/dev/full`) could not stop `tee`
+/// either, so the write must report it: the capture is then skipped. The spliced command runs with a
+/// record that has this line, the space for the lines after it.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_tee_record_that_cannot_be_written_is_an_error() {
+    assert!(super::inner::start_tee_record("/dev/full").is_err());
+
+    let dir = tempfile::tempdir().unwrap();
+    let injected =
+        super::inner::inject_tee_in("tail -f log | grep -m1 ready", false, dir.path(), true)
+            .unwrap();
+    let record = injected.tee_stop.expect("a background pipe has a record");
+    assert_eq!(std::fs::read_to_string(&record.0).unwrap(), "tee\n");
+}
+
 /// The filter side's step runs after the server removed the record too, when a timeout signals the
 /// command, and must leave no new file behind. The record is replaced by a link to a file that does
 /// not exist, once the filter has read to the end and the `tee` stage is therefore done with it: an
@@ -15030,7 +15046,7 @@ fn a_quiet_producer_ends_however_its_filter_does() {
         (
             "TERM ignored",
             "trap '' TERM; ",
-            "sh -c 'until [ -s \"$DIR/record\" ]; do sleep 0.01; done'",
+            "sh -c 'until [ -n \"$(sed -n 2p \"$DIR/record\")\" ]; do sleep 0.01; done'",
             0,
         ),
     ] {
