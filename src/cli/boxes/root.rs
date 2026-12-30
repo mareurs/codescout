@@ -145,7 +145,7 @@ pub fn root_form(args: BoxArgs) -> BoxArgs {
 /// has made it by then, or was refused by [`super::skeleton::before_first_add`]), except
 /// calls that do not require the root ledger to exist: `find` (its `--meaning` form ranks over
 /// every box, `meaning_run`), `list --ready`, filtered `list`, `check --garden`, `list`/`check`
-/// naming a target box or collection, and `show` aimed at a collection or entry. The refusal of
+/// naming a target box or collection, and `show`. The refusal of
 /// `check` adds one line per old folder of the box system ([`legacy_folder_problems`]), so a
 /// repository that has not moved yet still hears of it. A call that was not moved is never refused
 /// here.
@@ -168,15 +168,15 @@ pub fn refusal(args: &BoxArgs, root: &Path, asks_for_help: bool) -> Option<Strin
     // - `find`, `list --ready`, and `list` with a filter (read as a `find`) sweep every box;
     // - `check --garden` inspects the graph across boxes;
     // - `list <target>` and `check <target>` operate on that box or collection (`names_a_target`);
-    // - `show` aimed at a collection/entry (`show_aim`) reads that collection directly.
+    // - `show` looks for its entry in every collection, and says itself that there is no ledger
+    //   (`read::show_keyless`).
     let needs_no_root_ledger = args.verb.as_deref() == Some("find")
         || (args.verb.as_deref() == Some("list")
             && (super::read::asks_ready(&args.args) || super::read::asks_a_filter(&args.args)))
         || (args.verb.as_deref() == Some("check") && super::check::asks_garden(&args.args))
         || (matches!(args.verb.as_deref(), Some("list" | "check"))
             && args.args.first().is_some_and(|w| names_a_target(root, w)))
-        || (args.verb.as_deref() == Some("show")
-            && show_aim(root, true, ROOT_LEDGER, &args.args).is_some());
+        || args.verb.as_deref() == Some("show");
     let needs_ledger = !asks_for_help && !needs_no_root_ledger;
     (needs_ledger && !is_live_collection(root, ROOT_LEDGER)).then(|| {
         let mut reason = format!(
