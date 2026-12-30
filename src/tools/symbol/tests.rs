@@ -10700,6 +10700,43 @@ async fn symbols_overview_nested_dir_returns_overview_mode() {
     }
 }
 
+/// A glob matches below the project root only, so for a directory outside it the hint of the
+/// overview offers no scan of the full tree. The subdirectories that it lists are readable paths.
+#[tokio::test]
+async fn the_overview_of_a_directory_outside_the_project_offers_only_calls_that_run() {
+    let dir = tempdir().unwrap();
+    let base = std::fs::canonicalize(dir.path()).unwrap();
+    let (root, other) = (base.join("project"), base.join("other"));
+    std::fs::create_dir_all(root.join(".codescout")).unwrap();
+    let ctx = test_ctx_with_agent(Agent::new(Some(root)).await.unwrap());
+    // 20 files in each subdirectory give a class overview, 50 give a directory map.
+    for (files, mode) in [(20, "class_overview"), (50, "directory_map")] {
+        for sub in ["sub_a", "sub_b"] {
+            std::fs::create_dir_all(other.join(sub)).unwrap();
+            for i in 0..files {
+                std::fs::write(other.join(format!("{sub}/f{i}.rs")), "pub struct S;").unwrap();
+            }
+        }
+        for path in [other.to_str().unwrap(), "../other"] {
+            let result = Symbols.call(json!({ "path": path }), &ctx).await.unwrap();
+            assert_eq!(result["mode"], mode, "{path}: {result}");
+            let hint = result["hint"].as_str().unwrap();
+            assert!(!hint.contains('*'), "{path}: {hint}");
+            assert_eq!(hint.matches("symbols(path=").count(), 1, "{path}: {hint}");
+            for sub in result["subdirectories"].as_array().unwrap() {
+                let drilled = Symbols
+                    .call(json!({ "path": sub["path"] }), &ctx)
+                    .await
+                    .unwrap();
+                assert!(
+                    !drilled["files"].as_array().unwrap().is_empty(),
+                    "{path}: {drilled}"
+                );
+            }
+        }
+    }
+}
+
 #[tokio::test]
 async fn symbols_overview_force_mode_symbols_bypasses_threshold() {
     let dir = tempdir().unwrap();

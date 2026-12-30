@@ -798,16 +798,22 @@ pub(super) async fn list_overview(input: Value, ctx: &ToolContext) -> anyhow::Re
             return Ok(result_json);
         }
 
+        // A glob matches below the project root only, so no scan is offered for a directory outside it.
+        let full_tree = full_path
+            .starts_with(&root)
+            .then(|| full_tree_call(rel_path));
+
         // class_overview mode: 31–80 files, has subdirs
         if total_files <= LIST_SYMBOLS_RECURSE_MEDIUM {
             let directories = subdir_counts.len();
             let subdirs_json = class_overview_rows(root, subdir_counts).await?;
+            let scan = full_tree
+                .map(|call| format!(", or {call} to scan the full tree"))
+                .unwrap_or_default();
             let hint = format!(
                 "Found {total_files} files across {} directories — showing top-level classes (AST). \
-                 Drill down with symbols(path=\"<subdir>\") for full symbols, or \
-                 {} to scan the full tree.",
-                directories,
-                full_tree_call(rel_path)
+                 Drill down with symbols(path=\"<subdir>\") for full symbols{scan}.",
+                directories
             );
             return Ok(json!({
                 "directory": rel_path,
@@ -839,12 +845,13 @@ pub(super) async fn list_overview(input: Value, ctx: &ToolContext) -> anyhow::Re
             None
         };
 
+        let scan = full_tree
+            .map(|call| format!(" or use {call} to scan the full tree with file cap"))
+            .unwrap_or_default();
         let hint = format!(
             "Found {total_files} files across {} directories — too large for symbol overview. \
-             Drill down with symbols(path=\"<subdir>\") or use \
-             {} to scan the full tree with file cap.",
-            subdir_counts.len(),
-            full_tree_call(rel_path)
+             Drill down with symbols(path=\"<subdir>\"){scan}.",
+            subdir_counts.len()
         );
 
         let mut result = json!({
