@@ -1,12 +1,14 @@
 ---
 kind: entry
-status: open
+status: failed
 title: 'A-68: remove Iron Law 1 from the served slice for a measured trial; restore it if the field shows a regression'
+closed: 2026-12-30
 created: 2026-12-15
 entry_kind: audit
 log:
 - '2026-12-15 open created codescout:5096a360-12a5-4ffd-b225-3ed00704000f'
-status_since: 2026-12-15
+- '2026-12-30 open -> failed codescout:891cf4ff-63ff-4a84-a63b-ab3c2fe013f2'
+status_since: 2026-12-30
 ---
 
 **Artifact:** `docs/boxes/context-engineering/composition/files/2026-12-13-iron-law-full-read-the-iron-laws-heading-and-law-1-no-full/iron-law-full-read.md`, served as Iron Law 1 (`1. NEVER full-read source → symbols(path) overview, symbols(name=..., include_body=true) bodies. Line-range read_file is right for imports/glue.`). Text change: `62ae04ba7` on branch `chore/law1-lean`, 2026-12-15. Merged to `experiments`: 2026-12-15 (operator word), the hash is the one on `experiments`. Released: not yet.
@@ -103,3 +105,9 @@ Session concentration. All source reads of the trial are in interactive sessions
 **3. Recommendation: RESTORE, because the rule says so and the cost is 153 bytes.** The pooled number and the 5.5 stratum are on the same side of the line, so the model change is no ground to set the rule aside. The evidence that the law caused the fall is weak, so do not expect the text to bring `symbols` back. After the restore, run the probe again on 5.6 sessions: 5.6 without the law is now measured (1.1%), and a share that stays near it would suggest that the law does not bind on 5.6. Only a controlled A/B on 5.6 can show it.
 
 The entry stays `open`: the operator decides, and nothing is reverted here.
+
+**Decision 2026-12-30 (operator): RESTORE, and measure.** Law 1 is served again since `ec7a0dc9f` (the three lines of law 1 as before `62ae04ba7`; laws 4 and 5 stay out, A-69). The navigation-guide line keeps its wording of the trial, because it names the same calls. The controlled A/B on Opus 5.6 is A-77 ([[2026-12-30-a-77-does-iron-law-1-move-opus-5-6-from-range-reads-to]]): 80 runs, NO MEASURED EFFECT (+0.016 on the share of `symbols`, mean of four tasks, 95% interval -0.042 to +0.073). So the restore follows the pre-registered rule and the operator's word, not a measured benefit, and the field share of `symbols` is not expected to come back because of it.
+
+## Closed
+
+The prediction (no regression) failed in the field: `symbols` fell to 4.6% of the source reads (5.5 alone: 10.0%), under the line of 15%. `whole` held. The cause is not shown to be the removal. By the rule and the word of the operator, law 1 is restored.
