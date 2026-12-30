@@ -84,6 +84,7 @@ pub(super) fn with_notes(mut out: Outcome, notes: &[String], json: bool) -> Outc
     if notes.is_empty() {
         return out;
     }
+    let notes: Vec<String> = notes.iter().map(|n| super::naming_project(n)).collect();
     if json {
         if let Ok(serde_json::Value::Object(mut object)) =
             serde_json::from_str::<serde_json::Value>(out.stdout.trim())
@@ -1238,7 +1239,7 @@ fn list_in_with_dag(
         let unparsed = unparsed_only(&loaded);
         if !unparsed.is_empty() {
             let next = if has_check {
-                format!("codescout box {key} check")
+                format!("{} {key} check", super::box_command())
             } else {
                 let files: Vec<String> = unparsed
                     .iter()
@@ -2944,8 +2945,14 @@ fn find_in_ranked(
         }
         match unparsed_only(loaded).len() {
             0 => {}
-            1 => scope.push(format!("1 file does not parse: codescout box {key} check")),
-            n => scope.push(format!("{n} files do not parse: codescout box {key} check")),
+            1 => scope.push(format!(
+                "1 file does not parse: {} {key} check",
+                super::box_command()
+            )),
+            n => scope.push(format!(
+                "{n} files do not parse: {} {key} check",
+                super::box_command()
+            )),
         }
         let which = if opts.all {
             scope.push("live, terminal and archived searched".to_string());
@@ -3259,8 +3266,9 @@ fn find_over(
                     "files do not parse"
                 };
                 scope.push(format!(
-                    "{n} {verb}: {}; codescout box <key> check",
-                    which.join(", ")
+                    "{n} {verb}: {}; {} <key> check",
+                    which.join(", "),
+                    super::box_command()
                 ));
             }
         }
@@ -4296,8 +4304,14 @@ fn many_meaning_outcome(
     }
     match unparsed.len() {
         0 => {}
-        1 => scope.push("1 file does not parse: codescout box check".to_string()),
-        n => scope.push(format!("{n} files do not parse: codescout box check")),
+        1 => scope.push(format!(
+            "1 file does not parse: {} check",
+            super::box_command()
+        )),
+        n => scope.push(format!(
+            "{n} files do not parse: {} check",
+            super::box_command()
+        )),
     }
     if !not_searched.is_empty() {
         let names: Vec<&str> = not_searched.iter().map(|(k, _)| k.as_str()).collect();
@@ -4309,11 +4323,10 @@ fn many_meaning_outcome(
         ));
     }
     if local.is_none() && hits.is_empty() && searched > 0 {
-        scope.push(
-            "an entry the index has not embedded is never ranked: codescout box find <text> \
-             reads the folders"
-                .to_string(),
-        );
+        scope.push(format!(
+            "an entry the index has not embedded is never ranked: {} find <text> reads the folders",
+            super::box_command()
+        ));
     }
     if has_more {
         scope.push(format!(
@@ -4516,14 +4529,21 @@ fn meaning_outcome(
     }
     match unparsed.len() {
         0 => {}
-        1 => scope.push(format!("1 file does not parse: codescout box {key} check")),
-        n => scope.push(format!("{n} files do not parse: codescout box {key} check")),
+        1 => scope.push(format!(
+            "1 file does not parse: {} {key} check",
+            super::box_command()
+        )),
+        n => scope.push(format!(
+            "{n} files do not parse: {} {key} check",
+            super::box_command()
+        )),
     }
     if unranked > 0 {
         let entries = if unranked == 1 { "entry" } else { "entries" };
         scope.push(format!(
             "none of the {unranked} {entries} of the folder ranked, and an entry the index has not \
-             embedded is never ranked: codescout box {key} find <text> reads the folder"
+             embedded is never ranked: {} {key} find <text> reads the folder",
+            super::box_command()
         ));
     }
     if has_more {
@@ -7886,7 +7906,7 @@ mod tests {
             "---\nkind: collection\ntitle: L\nlifetime: ledger\nentry_kinds: [finding]\nstatuses: {open: open, done: terminal}\ninitial_status: open\n---\n",
         );
         let hint = "Reindex the project with librarian(action=\"reindex\", scope=\"project\").";
-        let empty_hint = "Rebuild the vector store with librarian(action=\"reindex\", scope=\"project\", reembed=true).";
+        let empty_hint = "The store lost vectors; embed the missing chunks with librarian(action=\"reindex\", scope=\"project\").";
         let args = strings(&["--meaning", "retries"]);
         for (embedded, ranked, expect_hint) in [
             (0, &[][..], Some(hint)),

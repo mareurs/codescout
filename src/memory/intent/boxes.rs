@@ -3089,8 +3089,8 @@ pub(crate) async fn box_query(
 }
 
 /// Copies the diagnostics of a semantic `page` into `answer`: the coverage of the checkout's derived
-/// index and, for a store that lost its vectors (which needs a forced re-embed, even if some
-/// markers are missing), the one hint that says so.
+/// index and the one hint about it: that the store lost vectors, else that some chunks have none. A
+/// plain `reindex` repairs both, because it embeds each chunk whose vector is absent.
 fn add_coverage(answer: &mut Value, page: &Value) {
     if let Some(coverage) = page.get("semantic_coverage") {
         answer["semantic_coverage"] = coverage.clone();

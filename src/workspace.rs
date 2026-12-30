@@ -685,7 +685,9 @@ pub fn member_memory_dir(
 
 /// A workspace member with two names: the id its workspace gives it, and the name that a server
 /// started in its directory uses. The memory points and the code index are filed under a name, so
-/// each side misses what the other one filed. codescout does not choose: it names the fix.
+/// each side misses what the other one filed; the code index of a git submodule has
+/// neither name in its key ([`Self::indexes_under_the_parent`]). codescout does not choose: it names
+/// the fix.
 /// docs/boxes/quality/bugs/2026-12-29-a-declared-workspace-member-whose-id-differs-from-its.md
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TwoNames {
@@ -725,6 +727,15 @@ impl TwoNames {
         root.join(".codescout").join("project.toml")
     }
 
+    /// Whether `codescout index` files the code of this root under neither of the two names: a root
+    /// whose `.git` is a pointer file (a submodule, a worktree of a bare repository) gets the key
+    /// `<parent>@<git name>`, so one name for the member does not change its code index.
+    fn indexes_under_the_parent(&self) -> bool {
+        crate::prompts::detect_worktree_info(&self.root)
+            .and_then(|info| info.main_repo)
+            .is_some()
+    }
+
     /// The edit that gives the member one name, and what must run after it.
     pub fn edit(&self) -> String {
         let Self { root, id, name } = self;
@@ -733,9 +744,12 @@ impl TwoNames {
         let file = file.display();
         // In the shared code store, an index built in a member of a linked worktree is refused while
         // the main checkout's member has the name, and else takes the name from it.
-        let index = match crate::memory::checkout::main_twin(root) {
-            Some(_) => "",
-            None => " and `codescout index`",
+        let keeps_index =
+            self.indexes_under_the_parent() || crate::memory::checkout::main_twin(root).is_some();
+        let index = if keeps_index {
+            ""
+        } else {
+            " and `codescout index`"
         };
         format!(
             "{verb} `name = \"{id}\"` under `[project]` in {file}, then run `codescout \
@@ -749,10 +763,16 @@ impl TwoNames {
     pub fn note(&self) -> String {
         let Self { id, name, .. } = self;
         let edit = self.edit();
+        let filed = if self.indexes_under_the_parent() {
+            "Memory points are filed under a name, so each side misses those that the other one \
+             filed."
+        } else {
+            "Memory points and the code index are filed under a name, so each side misses what the \
+             other one filed."
+        };
         format!(
             "this project has two names: its workspace calls it `{id}`, and a server started in its \
-             directory calls it `{name}`. Memory points and the code index are filed under a name, so \
-             each side misses what the other one filed. For one name, {edit} With sqlite-vec and no \
+             directory calls it `{name}`. {filed} For one name, {edit} With sqlite-vec and no \
              shared `CODESCOUT_SQLITE_DIR`, each directory also has its own store of memory points, and \
              one name does not join those."
         )
@@ -1278,6 +1298,40 @@ mod two_names_tests {
         let two = TwoNames::of(&inside, "id").unwrap();
         assert_eq!(two.name, "inside");
         assert!(two.edit().starts_with("create `name = \"id\"`"));
+    }
+
+    // mutation: leave `indexes_under_the_parent` out of `note` or out of `edit`.
+    // docs/boxes/runtime/residuals/2026-12-30-twonames-note-is-partly-false-for-a-git-submodule.md
+    #[test]
+    fn the_note_of_a_submodule_names_the_memory_points_only() {
+        let both = "Memory points and the code index are filed under a name";
+        for (gitdir, one_index) in [
+            // As `git submodule add` writes it, and as older versions of git did.
+            (Some("../.git/modules/member"), true),
+            (Some("/super/.git/modules/member"), true),
+            (None, false),
+        ] {
+            let (_dir, root) = member(None);
+            match gitdir {
+                Some(gitdir) => {
+                    std::fs::write(root.join(".git"), format!("gitdir: {gitdir}\n")).unwrap()
+                }
+                None => std::fs::create_dir(root.join(".git")).unwrap(),
+            }
+            let note = TwoNames::of(&root, "id").unwrap().note();
+            assert_eq!(note.contains(both), !one_index, "{gitdir:?}: {note}");
+            assert_eq!(
+                note.contains("Memory points are filed under a name"),
+                one_index,
+                "{gitdir:?}: {note}"
+            );
+            assert_eq!(
+                note.contains("`codescout index`"),
+                !one_index,
+                "{gitdir:?}: {note}"
+            );
+            assert!(note.contains("migrate-memories --in-place"), "{note}");
+        }
     }
 
     #[test]

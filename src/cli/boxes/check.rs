@@ -242,7 +242,8 @@ fn promoted_without_target(root: &Path, loaded: &LoadedCollection) -> Vec<String
 /// `edit` of the body writes the text it is given and nothing else.
 pub(super) fn fill_hint(key: &str, entry: &str) -> String {
     format!(
-        "`codescout box {key} edit {entry} --text body -` replaces the whole body, a `## Relations` section too"
+        "`{} {key} edit {entry} --text body -` replaces the whole body, a `## Relations` section too",
+        super::box_command()
     )
 }
 
@@ -353,8 +354,8 @@ fn outside_evidence(root: &Path, loaded: &LoadedCollection) -> Vec<String> {
             };
             let remedy = if alive {
                 format!(
-                    "keep what must stay with `codescout box {} edit {} --attach <path>` (`--hidden` when it must not be committed)",
-                    loaded.address, e.key
+                    "keep what must stay with `{} {} edit {} --attach <path>` (`--hidden` when it must not be committed)",
+                    super::box_command(), loaded.address, e.key
                 )
             } else {
                 "the files are gone: say in the entry what they held".to_string()
@@ -462,7 +463,8 @@ fn layout_findings(root: &Path, address: &Address) -> Vec<String> {
         if let Some(outer) = collection_above(root, inner) {
             if address == inner || *address == outer {
                 out.push(format!(
-                    "{inner} is a collection inside the collection {outer}: move it out (codescout box mv {inner} <box>/<group>/<name>) or make {outer} a group by moving its entries"
+                    "{inner} is a collection inside the collection {outer}: move it out ({} mv {inner} <box>/<group>/<name>) or make {outer} a group by moving its entries",
+                    super::box_command()
                 ));
             }
         }
@@ -475,8 +477,9 @@ fn layout_findings(root: &Path, address: &Address) -> Vec<String> {
         {
             if address == a || address == b {
                 out.push(format!(
-                    "{a} and {b} share the readme key {}: rename one with codescout box mv",
-                    a.readme_key()
+                    "{a} and {b} share the readme key {}: rename one with {} mv",
+                    a.readme_key(),
+                    super::box_command()
                 ));
             }
         }
@@ -571,8 +574,9 @@ fn findings_with(
         .flat_map(|j| {
             j.live_targets.iter().map(move |(target, holder)| {
                 format!(
-                    "{}: supersedes [[{target}]], which is still in force; run `codescout box {holder} close {target} superseded`",
-                    j.rel_path
+                    "{}: supersedes [[{target}]], which is still in force; run `{} {holder} close {target} superseded`",
+                    j.rel_path,
+                    super::box_command()
                 )
             })
         })
@@ -604,7 +608,10 @@ fn findings_with(
     let mut notes = Vec::new();
     let file_report = file_report(root, &loaded);
     notes.extend(file_report.notes);
-    let refs = ref_findings(root, &loaded, readme_path.as_deref().unwrap_or(""));
+    let refs: Vec<String> = ref_findings(root, &loaded, readme_path.as_deref().unwrap_or(""))
+        .iter()
+        .map(|finding| super::naming_project(finding))
+        .collect();
     if let Some(name) = missing_template {
         notes.push(format!(
             "template {name} not found; the readme is read as written"
@@ -666,7 +673,7 @@ fn findings_with(
 }
 
 /// Evaluate the stratified Knowledge Graph Datalog rules across `root` and return the witnesses
-/// involving `loaded`'s entries.
+/// involving `loaded`'s entries, each remedy with the `--project` of the call.
 fn graph_findings(
     graph: &RepoGraph,
     loaded: &LoadedCollection,
@@ -687,6 +694,10 @@ fn graph_findings(
         .iter()
         .filter(|w| w.involves_any(&collection_keys))
         .cloned()
+        .map(|mut w| {
+            w.remedy = super::naming_project(&w.remedy);
+            w
+        })
         .collect()
 }
 
@@ -1060,7 +1071,8 @@ fn render_text(f: &Findings, extra: Option<&Addendum>) -> String {
         .iter()
         .map(|verb| {
             format!(
-                "{verb}: the box verb runs at codescout box {box_key} {verb}; this one runs at codescout box {address} {verb}",
+                "{verb}: the box verb runs at {command} {box_key} {verb}; this one runs at {command} {address} {verb}",
+                command = super::box_command(),
                 box_key = f.address.box_key,
                 address = f.address,
             )
@@ -1252,6 +1264,28 @@ fn garden_report_json(report: &crate::librarian::kg::garden::GardenReport) -> se
     })
 }
 
+/// The gardening report of `scope`, each command with the `--project` of the call.
+fn garden_report(
+    root: &Path,
+    scope: &crate::librarian::kg::garden::GardenScope,
+    opts: crate::librarian::kg::garden::GardenOptions,
+) -> crate::librarian::kg::garden::GardenReport {
+    let mut report = crate::librarian::kg::garden::run_garden(root, scope, opts);
+    let edges = report
+        .typed_edge_upgrades
+        .iter_mut()
+        .map(|u| &mut u.command);
+    let anchors = report.missing_anchors.iter_mut().map(|m| &mut m.command);
+    let conflicts = report
+        .latent_conflicts
+        .iter_mut()
+        .flat_map(|c| [&mut c.distinct_command, &mut c.conflict_command]);
+    for command in edges.chain(anchors).chain(conflicts) {
+        *command = super::naming_project(command);
+    }
+    report
+}
+
 /// Propose-only `codescout box check --garden` across all live collections of `root`.
 pub fn garden_root(
     root: &Path,
@@ -1271,7 +1305,7 @@ pub fn garden_root(
         ));
     }
     let scope = crate::librarian::kg::garden::GardenScope::all_boxes();
-    let report = crate::librarian::kg::garden::run_garden(root, &scope, opts);
+    let report = garden_report(root, &scope, opts);
     if json {
         let stdout = format!("{}\n", garden_report_json(&report));
         Ok(super::read::with_notes(
@@ -1318,7 +1352,7 @@ pub fn garden_in_box(
         label: format!("box {box_key}"),
         collections: Some(set),
     };
-    let report = crate::librarian::kg::garden::run_garden(root, &scope, opts);
+    let report = garden_report(root, &scope, opts);
     let stdout = if json {
         format!("{}\n", garden_report_json(&report))
     } else {
@@ -1350,7 +1384,7 @@ fn garden_collection(
         label: addr_str.clone(),
         collections: Some(std::collections::BTreeSet::from([addr_str])),
     };
-    let report = crate::librarian::kg::garden::run_garden(root, &scope, opts);
+    let report = garden_report(root, &scope, opts);
     if json {
         let stdout = format!("{}\n", garden_report_json(&report));
         Ok(super::read::with_notes(

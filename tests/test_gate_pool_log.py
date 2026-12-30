@@ -163,27 +163,85 @@ class Device(unittest.TestCase):
             self.assertIn("free_mb", f)
 
 
+def unit(tree, package, digest, new_layout, fingerprint, files=(), run=False, mtime=None, **meta):
+    """One unit as Cargo writes it: `fingerprint` is the stem of its JSON file, `files` are its compiled files."""
+    if new_layout:
+        base = tree / "build" / package / digest
+        fp, out = base / "fingerprint", base / "out"
+    else:
+        fp = tree / ".fingerprint" / f"{package}-{digest}"
+        script = "build-script" in fingerprint
+        out = tree / "build" / f"{package}-{digest}" if script else tree / "deps"
+        if run:
+            out = out / "out"
+    for d in (fp, out) + ((base / "run",) if new_layout and run else ()):
+        d.mkdir(parents=True, exist_ok=True)
+    js = fp / f"{fingerprint}.json"
+    js.write_text(json.dumps({"features": "[]", "profile": 1, **meta}))
+    if mtime is not None:
+        os.utime(js, (mtime, mtime))
+    for name in files:
+        (out / name).write_text("")
+
+
+def one_build(profile, new_layout, seed):
+    """The files of one `cargo test --no-run`, read off trees of cargo 1.99.1 and 1.101.0 (2026-12-30): a build
+    script and its run, a library, its unit tests, a binary, a dependency. `seed` starts each hash."""
+    h = [seed + str(n) * 15 for n in range(6)]
+    unit(profile, "codescout", h[0], new_layout, "build-script-build-script-build",
+         ["build_script_build.d" if new_layout else f"build_script_build-{h[0]}.d"])
+    unit(profile, "codescout", h[1], new_layout, "run-build-script-build-script-build", ["copied.md", "c.d"], run=True)
+    unit(profile, "codescout", h[2], new_layout, "lib-codescout",
+         [f"codescout-{h[2]}.d", f"libcodescout-{h[2]}.rlib", f"libcodescout-{h[2]}.rmeta"])
+    unit(profile, "codescout", h[3], new_layout, "test-lib-codescout", [f"codescout-{h[3]}", f"codescout-{h[3]}.d"])
+    unit(profile, "codescout", h[4], new_layout, "bin-codescout",
+         ["codescout", "codescout.d"] if new_layout else [f"codescout-{h[4]}", f"codescout-{h[4]}.d"])
+    unit(profile, "codescout-embed", h[5], new_layout, "lib-codescout_embed",
+         [f"codescout_embed-{h[5]}.d", f"libcodescout_embed-{h[5]}.rlib"])
+
+
+class DepsStats(unittest.TestCase):
+    ONE = {"deps_files": 9, "fp_dirs": 6, "gens_codescout": 3}
+
+    # mutation: read one layout only, count the files of a build script or of its run, or miss a binary's dep-info.
+    def test_the_same_build_gives_the_same_figures_in_both_layouts(self):
+        for new_layout in (False, True):
+            with self.subTest(new_layout=new_layout), tempfile.TemporaryDirectory() as d:
+                one_build(Path(d) / "debug", new_layout, "a")
+                self.assertEqual(gpl.deps_stats(d), self.ONE)
+
+    def test_a_tree_with_both_layouts_counts_each_unit_once(self):
+        with tempfile.TemporaryDirectory() as d:
+            one_build(Path(d) / "debug", False, "a")
+            one_build(Path(d) / "debug", True, "b")
+            self.assertEqual(gpl.deps_stats(d), {k: 2 * v for k, v in self.ONE.items()})
+
+    def test_a_missing_tree_is_all_zero(self):
+        self.assertEqual(gpl.deps_stats("/nonexistent/slot"), {"deps_files": 0, "fp_dirs": 0, "gens_codescout": 0})
+
+
 class Variants(unittest.TestCase):
     def test_a_unit_built_since_the_lease_names_its_features_and_profile(self):
+        for new_layout in (False, True):
+            with self.subTest(new_layout=new_layout), tempfile.TemporaryDirectory() as d:
+                profile = Path(d)
+                unit(profile, "codescout", "a" * 16, new_layout, "lib-codescout", features="[\"default\", \"http\"]",
+                     profile=2479888663174618594, rustflags=["-C", "x"])
+                unit(profile, "codescout", "b" * 16, new_layout, "lib-codescout", mtime=1000)
+                unit(profile, "serde", "c" * 16, new_layout, "lib-serde")
+                out = gpl.variant_summary(profile, since=time.time() - 60)
+                self.assertRegex(out, r"^a{16}:lib-codescout:features=\[\"default\", \"http\"\]"
+                                      r":profile=2479888663174618594:rf=[0-9a-f]{6}$")
+
+    def test_a_tree_with_both_layouts_names_each_unit_once(self):
         with tempfile.TemporaryDirectory() as d:
-            fp = Path(d)
-            new = fp / "codescout-aaaaaaaaaaaaaaaa"
-            new.mkdir()
-            (new / "lib-codescout.json").write_text(json.dumps(
-                {"features": "[\"default\", \"http\"]", "profile": 2479888663174618594, "rustflags": ["-C", "x"]}))
-            old = fp / "codescout-bbbbbbbbbbbbbbbb"
-            old.mkdir()
-            (old / "lib-codescout.json").write_text(json.dumps({"features": "[]", "profile": 1}))
-            os.utime(old, (1000, 1000))
-            os.utime(old / "lib-codescout.json", (1000, 1000))
-            out = gpl.variant_summary(fp, since=time.time() - 60)
-            self.assertIn("aaaaaaaaaaaaaaaa", out)
-            self.assertIn("default", out)
-            self.assertIn("2479888663174618594", out)
-            self.assertNotIn("bbbbbbbbbbbbbbbb", out)
+            one_build(Path(d), False, "a")
+            one_build(Path(d), True, "b")
+            named = [row.split(":")[0] for row in gpl.variant_summary(Path(d), since=0).split(" | ")]
+            self.assertEqual(sorted(named), sorted(s + str(n) * 15 for s in "ab" for n in range(6)))
 
     def test_an_empty_or_missing_dir_is_an_empty_summary(self):
-        self.assertEqual(gpl.variant_summary(Path("/nonexistent/fp"), since=0), "")
+        self.assertEqual(gpl.variant_summary(Path("/nonexistent/debug"), since=0), "")
 
 
 def sleeper(seconds):
@@ -205,6 +263,8 @@ class Watch(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             pool, slot = self.make_pool(d)
             log = f"{d}/pool.log"
+            # The mark of a unit that the leased command built: its fingerprint is newer than the lease.
+            unit(slot / "debug", "codescout", "a" * 16, True, "lib-codescout", mtime=time.time() + 60)
             child = sleeper(1.2)
             self.assertEqual(self.run_watch(child, pool, slot, {"CODESCOUT_GATE_POOL_LOG": log}), 0)
             child.wait()
@@ -217,6 +277,7 @@ class Watch(unittest.TestCase):
             end = lines(log)[-1]
             self.assertIn("peak_own_mb", dict(gpl.split_fields(end)))
             self.assertIn("duration_s", dict(gpl.split_fields(end)))
+            self.assertIn("a" * 16, field(end, "new_variants"))
 
     def test_a_zombie_leader_counts_as_gone(self):
         with tempfile.TemporaryDirectory() as d:

@@ -26,6 +26,7 @@ use super::readme;
 use super::root::{candidates, Candidate, ROOT_LEDGER};
 use super::scratch::{self, ScratchAction, ScratchLine};
 use super::script_index;
+use super::{box_command, naming_project};
 use crate::cli::hot_view::{self, build_collection_hot_view, HotViewArgs, Outcome};
 use crate::librarian::identity::key::{is_folder_index, Key};
 use crate::librarian::identity::repo_name;
@@ -200,8 +201,9 @@ fn memory_lines(key: &str, memories: &[(String, String)]) -> String {
     if memories.len() > MEMORIES_SHOWN {
         let _ = writeln!(
             text,
-            "  … {} more: codescout box {key} find \"<words>\"",
-            memories.len() - MEMORIES_SHOWN
+            "  … {} more: {} {key} find \"<words>\"",
+            memories.len() - MEMORIES_SHOWN,
+            box_command()
         );
     }
     text
@@ -456,7 +458,8 @@ pub fn open_box(
         if let Some((in_force, suspect)) = decisions {
             let _ = writeln!(
                 text,
-                "decisions: {in_force} in force, {suspect} suspect (codescout box {key} decisions)"
+                "decisions: {in_force} in force, {suspect} suspect ({} {key} decisions)",
+                box_command()
             );
         }
         if !loaded.not_read().is_empty() {
@@ -496,10 +499,12 @@ pub fn open_box(
             let _ = writeln!(text, "scripts: {count} listed in {path}");
         }
         if let Some((count, entries)) = entry_scripts {
-            let _ = writeln!(
+            let _ =
+                writeln!(
                 text,
-                "scripts: {count} in the files of {entries} {}; `codescout box {key} show <entry>` prints {}",
+                "scripts: {count} in the files of {entries} {}; `{} {key} show <entry>` prints {}",
                 if entries == 1 { "entry" } else { "entries" },
+                box_command(),
                 if count == 1 { "its path" } else { "their paths" }
             );
         }
@@ -522,7 +527,7 @@ pub fn open_box(
                     text.push_str(&readme);
                 }
                 readme::Print::Repeat { bytes } => {
-                    text.push_str(&readme::repeat_line(key, bytes));
+                    text.push_str(&naming_project(&readme::repeat_line(key, bytes)));
                 }
             }
             text.push('\n');
@@ -634,7 +639,8 @@ fn open_whole_box(
             }
             let _ = writeln!(
                 text,
-                "open one: codescout box {key}/<collection>; a core verb on {key} runs over them (codescout box {key} help)"
+                "open one: {command} {key}/<collection>; a core verb on {key} runs over them ({command} {key} help)",
+                command = box_command()
             );
         }
         text.push_str(&box_script_lines(&box_list, &box_shadowed));
@@ -643,7 +649,7 @@ fn open_whole_box(
             match readme::print_once(session, root, key, &body, full) {
                 readme::Print::Full => text.push_str(&body),
                 readme::Print::Repeat { bytes } => {
-                    text.push_str(&readme::repeat_line(key, bytes));
+                    text.push_str(&naming_project(&readme::repeat_line(key, bytes)));
                 }
             }
             text.push('\n');
@@ -1132,8 +1138,9 @@ fn candidates_line(runtime: &Runtime) -> Option<String> {
         parts.push(format!("and {more} more"));
     }
     Some(format!(
-        "candidates: {}; see: codescout box check\n",
-        parts.join(", ")
+        "candidates: {}; see: {} check\n",
+        parts.join(", "),
+        box_command()
     ))
 }
 
@@ -1159,7 +1166,7 @@ fn streams_text(can_end: &[&str], stalled: &[Stalled]) -> String {
         );
     }
     if let Some(more) = stalled.len().checked_sub(STALLED_SHOWN).filter(|n| *n > 0) {
-        let _ = writeln!(t, "stalled: and {more} more (codescout box --json)");
+        let _ = writeln!(t, "stalled: and {more} more ({} --json)", box_command());
     }
     t
 }
@@ -1170,9 +1177,10 @@ fn streams_summary(can_end: &[&str], stalled: &[Stalled]) -> String {
         return String::new();
     }
     format!(
-        "streams: {} can end, {} stalled (codescout box --json)\n",
+        "streams: {} can end, {} stalled ({} --json)\n",
         can_end.len(),
-        stalled.len()
+        stalled.len(),
+        box_command()
     )
 }
 
@@ -1442,7 +1450,10 @@ fn fit_to_cap(text: String, cap: usize) -> String {
     if text.len() <= cap {
         return text;
     }
-    let notice = format!("… the view is capped at {cap} bytes; all of it: codescout box --json\n");
+    let notice = format!(
+        "… the view is capped at {cap} bytes; all of it: {} --json\n",
+        box_command()
+    );
     let room = cap.saturating_sub(notice.len());
     let mut end = 0;
     for line in text.split_inclusive('\n') {
@@ -1759,9 +1770,9 @@ fn root_head(f: &RootFacts, root: &Path) -> String {
             // worktree makes no index.
             let named_below = matches!(f.runtime, Runtime::Missing);
             let made_by = if named_below || crate::util::path_security::is_linked_worktree(root) {
-                "."
+                ".".to_string()
             } else {
-                "; the next codescout box add or codescout box new makes it."
+                naming_project("; the next codescout box add or codescout box new makes it.")
             };
             let _ = writeln!(head_text, "The root index {ROOT_INDEX} is missing{made_by}");
         }
@@ -1791,7 +1802,7 @@ fn root_head(f: &RootFacts, root: &Path) -> String {
             let _ = writeln!(
                 head_text,
                 "{ROOT_LEDGER_NAME}: none; {}",
-                super::skeleton::first_write(root)
+                naming_project(&super::skeleton::first_write(root))
             );
         }
         Runtime::Broken(why) => {
@@ -1851,16 +1862,18 @@ fn root_tail(f: &RootFacts, root: &Path) -> String {
     if !templates.broken.is_empty() {
         let _ = write!(
             tail,
-            " ({} broken: codescout box new)",
-            templates.broken.len()
+            " ({} broken: {} new)",
+            templates.broken.len(),
+            box_command()
         );
     }
     tail.push('\n');
     if !f.old_folders.is_empty() {
         let _ = writeln!(
             tail,
-            "old folders: {}; codescout box check names the move",
-            f.old_folders.join(", ")
+            "old folders: {}; {} check names the move",
+            f.old_folders.join(", "),
+            box_command()
         );
     }
     let dirty = f.dirty.map_or("unknown".to_string(), |n| n.to_string());
@@ -1935,18 +1948,20 @@ fn root_text(f: &RootFacts, root: &Path) -> String {
         if let Some(more) = warned.checked_sub(WARNINGS_SHOWN).filter(|n| *n > 0) {
             let _ = writeln!(
                 t,
-                "… {more} more boxes with a warning (codescout box --json)"
+                "… {more} more boxes with a warning ({} --json)",
+                box_command()
             );
         }
         if kept < droppable {
             let _ = writeln!(
                 t,
-                "… {} more boxes (codescout box --json)",
-                droppable - kept
+                "… {} more boxes ({} --json)",
+                droppable - kept,
+                box_command()
             );
         }
         if form.is_some() && grouped {
-            t.push_str("all collections of a box: codescout box <box>\n");
+            let _ = writeln!(t, "all collections of a box: {} <box>", box_command());
         }
         t.push_str(&warnings);
         t.push_str(&tail);

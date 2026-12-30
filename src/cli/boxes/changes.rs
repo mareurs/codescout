@@ -677,9 +677,10 @@ fn counts_block(collection: &CollectionChange) -> String {
         .map(|(sign, n)| format!("{sign}{n}"))
         .collect();
     format!(
-        "{}  {}  codescout box {} list\n",
+        "{}  {}  {} {} list\n",
         collection.address,
         parts.join(" "),
+        super::box_command(),
         collection.address
     )
 }

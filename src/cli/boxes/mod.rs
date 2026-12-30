@@ -171,8 +171,69 @@ pub struct BoxArgs {
     pub root_form: bool,
 }
 
+tokio::task_local! {
+    /// The `--project` of the running call as a command names it: quoted, as it was typed. Not set
+    /// when the call has none.
+    static CALL_PROJECT: String;
+}
+
+/// `codescout box`, with the `--project` that the running call was given: the start of a command that
+/// a view prints. A view uses it where it makes the command, because a title or a readme that it
+/// prints may quote one.
+pub(super) fn box_command() -> String {
+    CALL_PROJECT
+        .try_with(|dir| format!("codescout box --project {dir}"))
+        .unwrap_or_else(|_| "codescout box".to_string())
+}
+
+/// `text`, all of it codescout's own words, with the `--project` of the running call in each command.
+pub(super) fn naming_project(text: &str) -> String {
+    CALL_PROJECT
+        .try_with(|dir| write::text_with_project(text, dir))
+        .unwrap_or_else(|_| text.to_string())
+}
+
+/// `project` as [`CALL_PROJECT`] holds it.
+fn typed_project(project: &Path) -> String {
+    promote::quoted(&project.to_string_lossy())
+}
+
+/// What `run` gives, with the `project` of the call in the commands that it names.
+fn in_project<T>(project: Option<&Path>, run: impl FnOnce() -> T) -> T {
+    match project {
+        Some(dir) => CALL_PROJECT.sync_scope(typed_project(dir), run),
+        None => run(),
+    }
+}
+
+/// [`in_project`] for a call that waits.
+async fn in_project_async<T>(
+    project: Option<&Path>,
+    run: impl std::future::Future<Output = T>,
+) -> T {
+    match project {
+        Some(dir) => CALL_PROJECT.scope(typed_project(dir), run).await,
+        None => run.await,
+    }
+}
+
+/// The answer `out` of a view, with the `--project` of the call in the commands of a refusal and of
+/// the JSON notes. The text of an answer has them already ([`box_command`]). A refusal is read as
+/// codescout's own words: one that repeats a title or a word of the call that quotes a command names
+/// the project there too, because a command without its project works on another repository.
+fn view_with_project(out: Outcome, project: Option<&Path>, json: bool) -> Outcome {
+    let refused = ["NOT DONE", "NOT SHOWN"]
+        .iter()
+        .any(|word| out.stdout.starts_with(word));
+    match json || refused {
+        true => write::with_project(out, project, json),
+        false => out,
+    }
+}
+
 /// `NOT DONE — <reason>` on stdout, exit 2: the dispatcher refused to act.
 fn not_done(json: bool, reason: &str) -> Outcome {
+    let reason = naming_project(reason);
     let stdout = if json {
         format!("{}\n", json!({"done": false, "not_done": reason}))
     } else {
@@ -578,31 +639,37 @@ fn run_a_verb(
     }
     // A box key wins over a bare collection name: a box of several collections reads over them,
     // or routes the verb to the one collection it is for.
-    let (target, note) = match names::aim(root, key) {
-        names::Aim::Collection(target) => (target, None),
-        names::Aim::Box { key, collections } => {
-            if verb == "help" {
-                let (rest, _) = read::without_json(&args.args, json);
-                return help(json, root, Some(&key), rest.first().map(String::as_str));
-            }
-            if on_box::reads_over(verb, &args.args) {
-                return Ok(read_over(args, root, &key, &collections, verb, exe, json));
-            }
-            if core::is_write(verb) {
-                return Ok(not_done(
-                    json,
-                    "a write runs in `run`, not in `evaluate`: nothing is written here",
-                ));
-            }
-            match on_box::route(root, &key, &collections, verb, &args.args, json) {
-                on_box::Routed::To(address, why) => (address.to_string(), Some(why)),
-                on_box::Routed::Done(out) => return Ok(out),
-            }
+    let aim = names::aim(root, key);
+    if let names::Aim::Box { key, collections } = &aim {
+        if verb == "help" {
+            let (rest, _) = read::without_json(&args.args, json);
+            return help(json, root, Some(key), rest.first().map(String::as_str));
         }
+        if on_box::reads_over(verb, &args.args) {
+            return Ok(read_over(args, root, key, collections, verb, exe, json));
+        }
+        if core::is_write(verb) {
+            return Ok(not_done(
+                json,
+                "a write runs in `run`, not in `evaluate`: nothing is written here",
+            ));
+        }
+    }
+    let on_box::Aimed {
+        target,
+        args: rest,
+        note,
+    } = match on_box::aimed(root, aim, verb, &args.args, json) {
+        Ok(aimed) => aimed,
+        Err(out) => return Ok(out),
+    };
+    let args = &BoxArgs {
+        args: rest,
+        ..args.clone()
     };
     let out = run_in_collection(args, root, &target, verb, exe, json, reason, rec)?;
     Ok(match note {
-        Some(why) => read::with_notes(out, &[format!("ran in {target}: {why}")], json),
+        Some(note) => read::with_notes(out, &[note], json),
         None => out,
     })
 }
@@ -764,7 +831,7 @@ fn read_over(
     let shared_dag = (verb == "list" && read::asks_ready(&args.args)).then(|| graph.work_dag());
     on_box::over_each(key, collections, json, |address| {
         let target = address.to_string();
-        match verb {
+        let out = match verb {
             "list" => read::list_with_dag(root, &target, &args.args, json, shared_dag),
             "check" => check::check_box(
                 exe,
@@ -776,7 +843,8 @@ fn read_over(
             ),
             "decisions" => timeline::decisions(&graph, Some(&target), &args.args, json),
             _ => timeline::timeline(&graph, Some(&target), &args.args, json),
-        }
+        };
+        out.map(|out| view_with_project(out, args.project.as_deref(), json))
     })
 }
 
@@ -1154,7 +1222,9 @@ pub fn evaluate_in(
 ) -> Outcome {
     let (args, reading) = moved(args.clone(), cwd);
     let out = evaluate_run(&args, cwd, today, exe, session).outcome;
-    with_reading(out, reading, wants_json(&args))
+    in_project(args.project.as_deref(), || {
+        with_reading(out, reading, wants_json(&args))
+    })
 }
 
 /// `out` with the note of the rewrite [`moved`] made, when it read a natural verb. A refusal that
@@ -1244,8 +1314,21 @@ struct Evaluated {
     written_paths: Vec<String>,
 }
 
-/// [`evaluate_in`], and the root and the refusal reason the call used.
+/// [`evaluate_in`], and the root and the refusal reason the call used. The commands that the answer
+/// names carry the `--project` of the call.
 fn evaluate_run(
+    args: &BoxArgs,
+    cwd: &Path,
+    today: NaiveDate,
+    exe: Result<&Path, &str>,
+    session: &Session,
+) -> Evaluated {
+    in_project(args.project.as_deref(), || {
+        evaluate_view(args, cwd, today, exe, session)
+    })
+}
+
+fn evaluate_view(
     args: &BoxArgs,
     cwd: &Path,
     today: NaiveDate,
@@ -1276,6 +1359,7 @@ fn evaluate_run(
                 &rec,
             )
             .unwrap_or_else(|e| not_shown(json, &one_line(&e)));
+            let out = view_with_project(out, args.project.as_deref(), json);
             (out, Some(root))
         }
         Err(e) => (not_shown(json, &one_line(&e)), None),
@@ -1359,7 +1443,9 @@ async fn scratch_run_in(
     // and does not record one, so the next box call of the session still prints it.
     let card = !scratch::is_scratch(args) && core::first_box_call(session);
     let root = project_root(args, cwd).ok();
-    let out = scratch::run(args, cwd, session, input).await;
+    let ran = scratch::run(args, cwd, session, input);
+    let out = in_project_async(args.project.as_deref(), ran).await;
+    let out = view_with_project(out, args.project.as_deref(), json);
     let reason = refusal_reason(&out.stdout);
     Evaluated {
         outcome: with_core(out, Answer::Whole, card, json),
@@ -1438,6 +1524,11 @@ fn is_meaning(args: &BoxArgs) -> bool {
 /// other answer. The row is the verb `find` with the arguments as given, the flag included. A query
 /// reads and writes nothing, so it takes no write lock.
 async fn meaning_run(args: &BoxArgs, cwd: &Path, session: &Session) -> Evaluated {
+    let ranked = rank_by_meaning(args, cwd, session);
+    in_project_async(args.project.as_deref(), ranked).await
+}
+
+async fn rank_by_meaning(args: &BoxArgs, cwd: &Path, session: &Session) -> Evaluated {
     let json = wants_json(args);
     let card = core::first_box_call(session);
     let (out, root) = match project_root(args, cwd) {
@@ -1464,6 +1555,7 @@ async fn meaning_run(args: &BoxArgs, cwd: &Path, session: &Session) -> Evaluated
                 }
             };
             let out = out.unwrap_or_else(|e| not_shown(json, &one_line(&e)));
+            let out = view_with_project(out, args.project.as_deref(), json);
             (out, Some(root))
         }
         Err(e) => (not_shown(json, &one_line(&e)), None),
@@ -1493,7 +1585,26 @@ async fn write(
     let (Some(key), Some(verb)) = (args.key.as_deref(), args.verb.as_deref()) else {
         return Ok(not_done(json, "a write needs a box key and a verb"));
     };
-    let (rest, _) = read::without_json(&args.args, json);
+    let (mut rest, _) = read::without_json(&args.args, json);
+    // Every write but `add` goes to one collection: the one the key names, or the one of the box that
+    // its entry is in; a box of several is refused naming each when none decides. It is read here,
+    // before the recorder keeps the words of the call. `add` files by its kind (`write::add`), after
+    // the ledger is made.
+    let mut routed = None;
+    let mut note = None;
+    if verb != "add" {
+        if let Some(refused) = root::refusal(args, root, false) {
+            return Ok(not_done(json, &refused));
+        }
+        match on_box::aimed(root, names::aim(root, key), verb, &rest, json) {
+            Ok(aimed) => {
+                rest = aimed.args;
+                note = aimed.note;
+                routed = Some(aimed.target);
+            }
+            Err(out) => return Ok(out),
+        }
+    }
     let stdin = std::io::stdin();
     let mut empty = std::io::empty();
     let mut locked;
@@ -1525,31 +1636,19 @@ async fn write(
     }
     let mut input = std::io::Read::chain(std::io::Cursor::new(read), input);
     let input: &mut dyn std::io::Read = &mut input;
-    if let Some(refused) = root::refusal(args, root, false) {
-        return Ok(not_done(json, &refused));
-    }
-    // A box of several collections: `add` files by its kind (`write::add`); every other write goes
-    // to the one collection its entry is in, or is refused naming each collection.
-    let mut note = None;
-    let routed;
-    let key = match names::aim(root, key) {
-        names::Aim::Collection(target) => {
-            routed = target;
-            routed.as_str()
-        }
-        names::Aim::Box { .. } if verb == "add" => key,
-        names::Aim::Box {
-            key: box_key,
-            collections,
-        } => match on_box::route(root, &box_key, &collections, verb, &rest, json) {
-            on_box::Routed::To(address, why) => {
-                routed = address.to_string();
-                note = Some(format!("ran in {routed}: {why}"));
-                routed.as_str()
+    let target = match routed {
+        Some(target) => target,
+        None => {
+            if let Some(refused) = root::refusal(args, root, false) {
+                return Ok(not_done(json, &refused));
             }
-            on_box::Routed::Done(out) => return Ok(out),
-        },
+            match names::aim(root, key) {
+                names::Aim::Collection(target) => target,
+                names::Aim::Box { .. } => key.to_string(),
+            }
+        }
     };
+    let key = target.as_str();
     let out = match verb {
         "add" => write::add(root, key, &rest, json, input, reason, &rec).await,
         "now" => write::now(root, key, &rest, json, input, reason, &rec).await,
@@ -1680,6 +1779,7 @@ pub async fn run(args: BoxArgs) -> Result<()> {
     let typed_runs_on_it = runs_on_the_old_layout(&args);
     let (args, reading) = moved(args, &cwd);
     if let Some(out) = old_layout_refusal(&args, &cwd, typed_runs_on_it) {
+        let out = view_with_project(out, args.project.as_deref(), wants_json(&args));
         let mut stdout = std::io::stdout();
         let _ = stdout.write_all(out.stdout.as_bytes());
         let _ = stdout.flush();
@@ -1703,6 +1803,7 @@ pub async fn run(args: BoxArgs) -> Result<()> {
                     skeleton::first_write(root)
                 ),
             );
+            let out = view_with_project(out, args.project.as_deref(), true);
             let mut stdout = std::io::stdout();
             let _ = stdout.write_all(out.stdout.as_bytes());
             let _ = stdout.flush();
@@ -1738,7 +1839,8 @@ pub async fn run(args: BoxArgs) -> Result<()> {
     let promoted_lines = if read_only_json {
         Vec::new()
     } else {
-        scratch::promote_dead(&args, &cwd, &session).await
+        let promoted = scratch::promote_dead(&args, &cwd, &session);
+        in_project_async(args.project.as_deref(), promoted).await
     };
     // The entry an editing verb is about to change, read before the verb runs (best effort: `None`
     // leaves the usage row as it was).
@@ -1770,7 +1872,9 @@ pub async fn run(args: BoxArgs) -> Result<()> {
             &session,
         )
     };
-    done.outcome = with_reading(done.outcome, reading, wants_json(&args));
+    done.outcome = in_project(args.project.as_deref(), || {
+        with_reading(done.outcome, reading, wants_json(&args))
+    });
     if args.project.is_some() && done.outcome.stdout.contains("pending") {
         let foreign = resolved_root
             .as_deref()
@@ -1998,7 +2102,7 @@ mod tests {
                 key: key.map(str::to_string),
                 verb: None,
                 args: Vec::new(),
-                project: Some(self.path().to_path_buf()),
+                project: None,
                 json,
                 help: false,
                 root_form: false,
@@ -2048,6 +2152,275 @@ mod tests {
             )
         };
         done.outcome
+    }
+
+    /// The box `q` of two decision collections: `one` holds `2026-11-20-alpha`, and `two` holds the
+    /// decisions `2026-11-21-beta` and `2026-11-22-gamma`.
+    fn box_of_two() -> (tempfile::TempDir, PathBuf) {
+        let readme = "---\ntitle: L\nlifetime: ledger\nentry_kinds: [decision]\nanchored_kinds: [decision]\nstatuses: {accepted: open, done: terminal, superseded: terminal, promoted: terminal}\ninitial_status: accepted\n---\nRules.\n";
+        let entry = |title: &str| {
+            format!("---\nentry_kind: decision\ntitle: {title}\nstatus: accepted\nstatus_since: 2026-11-01\ncreated: 2026-11-01\n---\nThe text.\n")
+        };
+        crate::librarian::derived::testkit::opted_in(&[
+            ("docs/boxes/q/one/readme.md", readme),
+            ("docs/boxes/q/two/readme.md", readme),
+            (
+                "docs/boxes/q/one/2026-11-20-alpha.md",
+                &entry("Alpha thing"),
+            ),
+            ("docs/boxes/q/two/2026-11-21-beta.md", &entry("Beta thing")),
+            (
+                "docs/boxes/q/two/2026-11-22-gamma.md",
+                &entry("Gamma thing"),
+            ),
+            ("body.md", "Because.\n"),
+        ])
+    }
+
+    // mutation: route the call but hand the verb the words as typed, in the read or in the write path.
+    // docs/boxes/quality/frictions/2026-12-30-box-measures-show-collection-key-is-refused-while-box-show.md
+    #[tokio::test]
+    async fn every_entry_verb_takes_an_entry_written_with_its_collection() {
+        let calls: [(&str, &[&str]); 13] = [
+            ("show", &["@", "--full"]),
+            ("timeline", &["--entry", "@"]),
+            ("timeline", &["--entry=@"]),
+            ("now", &["@", "Next."]),
+            (
+                "edit",
+                &[
+                    "--rel",
+                    "depends_on",
+                    "2026-11-20-alpha",
+                    "--title",
+                    "New.",
+                    "@",
+                ],
+            ),
+            ("edit", &["--old", "The text.", "--new", "New.", "@"]),
+            ("reaffirm", &["@", "--text", "reason", "body.md"]),
+            ("close", &["@", "done", "Over."]),
+            // The words of a flag stand before the entry; a reason is the key of an entry of `one`.
+            ("close", &["--text", "reason", "body.md", "@", "done"]),
+            ("close", &["@", "done", "2026-11-20-alpha"]),
+            ("promote", &["--to", "q/one", "@"]),
+            (
+                "supersede",
+                &["@", "--title", "Next", "--text", "body", "body.md"],
+            ),
+            (
+                "supersede",
+                &[
+                    "@",
+                    "two/2026-11-22-gamma",
+                    "--title",
+                    "Next",
+                    "--text",
+                    "body",
+                    "body.md",
+                ],
+            ),
+        ];
+        for (verb, rest) in calls {
+            // The key of the box, and the key of the one collection.
+            for (key, entry) in [
+                ("q", "two/2026-11-21-beta"),
+                ("q", "q/two/2026-11-21-beta"),
+                ("q", "q/2026-11-21-beta"),
+                ("q", "two/beta"),
+                ("q/two", "two/2026-11-21-beta"),
+                ("q/two", "q/two/2026-11-21-beta"),
+            ] {
+                // Only a full key names a decision to replace.
+                if verb == "supersede" && entry == "two/beta" {
+                    continue;
+                }
+                let (_tmp, root) = box_of_two();
+                let rest: Vec<String> = rest.iter().map(|w| w.replace('@', entry)).collect();
+                let rest: Vec<String> = rest
+                    .into_iter()
+                    .map(|w| match w.as_str() {
+                        "body.md" => root.join("body.md").display().to_string(),
+                        _ => w,
+                    })
+                    .collect();
+                let words: Vec<&str> = rest.iter().map(String::as_str).collect();
+                let out = drive(&root, key, verb, &words).await;
+                let call = format!("box {key} {verb} {words:?}: {}", out.stdout);
+                assert_eq!(out.code, 0, "{call}");
+                let note = match key {
+                    "q" => "note: ran in q/two: ".to_string(),
+                    _ => format!("note: read `{entry}` as the entry `2026-11-21-beta`"),
+                };
+                assert_eq!(out.stdout.matches(&note).count(), 1, "{call}");
+                let text =
+                    std::fs::read_to_string(root.join("docs/boxes/q/two/2026-11-21-beta.md"))
+                        .unwrap();
+                let wrote = match verb {
+                    "now" => "Next.",
+                    "edit" => "New.",
+                    "reaffirm" => "Because.",
+                    "close" => "status: done",
+                    "promote" => "status: promoted",
+                    "supersede" => "status: superseded",
+                    _ => {
+                        assert!(out.stdout.contains("2026-11-21-beta"), "{call}");
+                        continue;
+                    }
+                };
+                assert!(text.contains(wrote), "{call}\n{text}");
+            }
+        }
+    }
+
+    // mutation: leave the address of another collection in front of the entry that `supersede` names.
+    #[tokio::test]
+    async fn supersede_replaces_a_decision_of_another_collection_by_its_address() {
+        let (_tmp, root) = box_of_two();
+        let rest = ["q/two/2026-11-21-beta", "--title", "Next"];
+        let out = drive(&root, "q/one", "supersede", &rest).await;
+        assert_eq!(out.code, 0, "{out:?}");
+        let text =
+            std::fs::read_to_string(root.join("docs/boxes/q/two/2026-11-21-beta.md")).unwrap();
+        assert!(text.contains("status: superseded"), "{text}");
+    }
+
+    // mutation: remove the address from every word of the call, not only from its entry.
+    #[tokio::test]
+    async fn a_reason_that_is_the_address_of_an_entry_stays_as_typed() {
+        let (_tmp, root) = box_of_two();
+        let rest = ["two/2026-11-21-beta", "done", "two/2026-11-22-gamma"];
+        let out = drive(&root, "q", "close", &rest).await;
+        assert_eq!(out.code, 0, "{out:?}");
+        let text =
+            std::fs::read_to_string(root.join("docs/boxes/q/two/2026-11-21-beta.md")).unwrap();
+        assert!(text.contains("two/2026-11-22-gamma"), "{text}");
+    }
+
+    // mutation: drop the scope of `evaluate_run`, name the project in the whole answer, or print one
+    // pointer with a plain `codescout box`.
+    // docs/boxes/runtime/residuals/2026-12-30-views-and-check-of-a-project-call-print-follow-up-codescout.md
+    #[test]
+    fn a_view_of_a_project_call_names_the_project_in_its_commands_and_nowhere_else() {
+        let r = Repo::new();
+        let readme = |kind: &str, more: &str| {
+            format!("---\ntitle: L\nlifetime: ledger\nentry_kinds: [{kind}]\n{more}statuses: {{open: open, done: terminal}}\ninitial_status: open\n---\nRules.\n")
+        };
+        let entry = |kind: &str, title: &str, more: &str| {
+            format!("---\nentry_kind: {kind}\ntitle: {title}\nstatus: open\nstatus_since: 2026-11-01\ncreated: 2026-11-01\n{more}---\nThe text.\n")
+        };
+        // Typed by a user, with the words of a command: it stays as it is.
+        const QUOTES: &str = "Why codescout box check is slow";
+        let topics = "fields:\n  topics:\n    type: list\n";
+        r.write(
+            "docs/boxes/runtime/runtime/readme.md",
+            &readme("note", topics),
+        );
+        for n in 0..5 {
+            r.write(
+                &format!("docs/boxes/runtime/runtime/2026-11-0{n}-n.md", n = n + 1),
+                &entry("note", QUOTES, "topics: [gate]\n"),
+            );
+        }
+        r.write(
+            "docs/boxes/g/one/readme.md",
+            &readme("decision", "anchored_kinds: [decision]\n"),
+        );
+        r.write(
+            "docs/boxes/g/one/2026-11-01-a.md",
+            &entry("decision", QUOTES, ""),
+        );
+        r.write(
+            "docs/boxes/g/two/readme.md",
+            &readme("task", "fields:\n  case:\n    type: ref\n    to: nowhere\n"),
+        );
+        // A relation to no entry, and a citation that could be a relation.
+        r.write(
+            "docs/boxes/g/two/2026-11-01-b.md",
+            &format!(
+                "{}It implements [[2026-11-01-a]].\n\n**Depends on:** [[2026-11-01-gone]]\n",
+                entry("task", QUOTES, "")
+            ),
+        );
+        r.write("docs/boxes/g/two/2026-11-02-bad.md", "no frontmatter\n");
+        r.write("docs/boxes/dup/dup/readme.md", &readme("note", ""));
+        // Enough collections that the root view gives them one line per box.
+        for n in 0..120 {
+            r.write(
+                &format!("docs/boxes/many/collection-number-{n:03}/readme.md"),
+                &readme("note", ""),
+            );
+        }
+        r.write("a b/x.md", "x\n");
+
+        let answer = |key: Option<&str>, verb: Option<&str>, rest: &[&str], named: bool, json| {
+            let mut args = args_of(key, verb, rest, false);
+            args.project = named.then(|| PathBuf::from("a b"));
+            args.json = json;
+            let (args, _) = moved(args, r.path());
+            let exe = Err("no binary in a unit test");
+            evaluate_run(&args, r.path(), today(), exe, &Session::none())
+                .outcome
+                .stdout
+        };
+        const NAMED: &str = " --project 'a b'";
+        let calls: [(Option<&str>, Option<&str>, &[&str]); 21] = [
+            (None, None, &[]),
+            (Some("g"), None, &[]),
+            (Some("g/one"), None, &[]),
+            (Some("g/two"), None, &[]),
+            (Some("g"), Some("list"), &[]),
+            (Some("g/two"), Some("list"), &[]),
+            (Some("g/two"), Some("list"), &["--ready", "--nope", "x"]),
+            (Some("g"), Some("find"), &["slow"]),
+            (Some("g/two"), Some("find"), &["slow"]),
+            (Some("g/two"), Some("show"), &["2026-11-01-b"]),
+            (Some("g/two"), Some("show"), &["nothing-like-it"]),
+            (Some("g"), Some("show"), &["nothing-like-it"]),
+            (Some("nobox"), Some("list"), &[]),
+            (Some("check"), None, &[]),
+            (Some("g/two"), Some("check"), &[]),
+            (Some("check"), None, &["--garden"]),
+            (Some("list"), None, &["--ready", "--nope", "x"]),
+            (Some("g"), Some("check"), &["--garden"]),
+            // A refusal of each collection, inside one answer.
+            (Some("g"), Some("decisions"), &["--at", "bad"]),
+            (Some("decisions"), None, &[]),
+            (Some("timeline"), None, &[]),
+        ];
+        let mut all = String::new();
+        for (key, verb, rest) in calls {
+            for json in [false, true] {
+                let call = format!("{key:?} {verb:?} {rest:?} json={json}");
+                let plain = answer(key, verb, rest, false, json);
+                assert!(!plain.contains("--project"), "{call}: {plain}");
+                let named = answer(key, verb, rest, true, json);
+                assert_eq!(named.replace(NAMED, ""), plain, "{call}");
+                for (at, _) in named.match_indices("codescout box") {
+                    let (before, after) = (&named[..at], &named[at + "codescout box".len()..]);
+                    // The title, and the card of the core verbs, which names a help without a repository.
+                    let left_alone = before.ends_with("Why ") || after.starts_with(" help)");
+                    let has = after.starts_with(NAMED);
+                    assert_eq!(has, !left_alone, "{call}: …codescout box{after}");
+                }
+                all.push_str(&named);
+            }
+        }
+        for pointer in [
+            "all collections of a box: codescout box --project 'a b' <box>",
+            "see: codescout box --project 'a b' check",
+            "open one: codescout box --project 'a b' g/<collection>",
+            "does not parse: codescout box --project 'a b' g/two check",
+            "move it: codescout box --project 'a b' mv dup/dup",
+            "(`codescout box --project 'a b' <key> list --ready`)",
+            "in the readme at an existing collection, as `codescout box --project 'a b'` lists them",
+            "codescout box --project 'a b' g/two edit 2026-11-01-b --unrel",
+            "codescout box --project 'a b' g/two edit 2026-11-01-b --rel",
+            "usage: codescout box --project 'a b' [<key>] decisions",
+            "list them with `codescout box --project 'a b' g/two list --all`",
+        ] {
+            assert!(all.contains(pointer), "{pointer}\n{all}");
+        }
     }
 
     // mutation: drop `with_project`, leave out the quoting, or read the flag before `lift_project`
@@ -3521,7 +3894,7 @@ mod tests {
             key: key.map(str::to_string),
             verb: verb.map(str::to_string),
             args: rest.iter().map(|s| s.to_string()).collect(),
-            project: Some(r.path().to_path_buf()),
+            project: None,
             json,
             help,
             root_form: false,
@@ -3550,7 +3923,7 @@ mod tests {
             key: key.map(str::to_string),
             verb: verb.map(str::to_string),
             args: rest.iter().map(|s| s.to_string()).collect(),
-            project: Some(r.path().to_path_buf()),
+            project: None,
             json,
             help: false,
             root_form: false,

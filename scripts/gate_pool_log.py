@@ -39,8 +39,12 @@ MIB = 1024 * 1024
 LINE_CAP = 3400
 VALUE_CAP = 1200
 SLOT_RE = re.compile(r"^slot-(\d+)$")
-UNIT_RE = re.compile(r"^codescout(?:_embed)?-([0-9a-f]{16})$")
+HASH_RE = re.compile(r"^[0-9a-f]{16}$")
+WORKSPACE_PACKAGES = ("codescout", "codescout-embed")
+UNIT_RE = re.compile(r"^(?:%s)-([0-9a-f]{16})$" % "|".join(WORKSPACE_PACKAGES))
 GEN_RE = re.compile(r"^(?:lib)?codescout-([0-9a-f]{16})\.d$")
+# Cargo 1.101 names the dep-info of a binary without the hash; its unit directory holds it.
+UNIT_GEN_RE = re.compile(r"^(?:lib)?codescout(?:-[0-9a-f]{16})?\.d$")
 LEASE_ENV_KNOBS = ("CARGO_PROFILE_DEV_DEBUG", "CARGO_INCREMENTAL", "RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS",
                    "RUSTC_WRAPPER", "CARGO_BUILD_JOBS", "CARGO_TARGET_DIR", "RUSTUP_TOOLCHAIN")
 
@@ -224,15 +228,37 @@ def device_figures(path, mm_stat_path=None):
     return out
 
 
-def variant_summary(fp_dir, since):
-    """The workspace units whose fingerprint was written since `since`: hash, unit, features, profile hash."""
-    rows = []
+def _subdirs(path):
+    """The directories in `path`, links left out, by name; none when it cannot be read."""
     try:
-        dirs = [e for e in os.scandir(fp_dir) if UNIT_RE.match(e.name) and e.is_dir(follow_symlinks=False)]
+        with os.scandir(path) as entries:
+            return sorted((e for e in entries if e.is_dir(follow_symlinks=False)), key=lambda e: e.name)
     except OSError:
-        return ""
-    for d in sorted(dirs, key=lambda e: e.name):
-        for js in sorted(Path(d.path).glob("*.json")):
+        return []
+
+
+def build_units(profile):
+    """The units of the layout of Cargo 1.101 and later, `build/<package>/<hash>/`, as (package, hash, path).
+
+    Cargo before 1.101 keeps `build/<package>-<hash>/` for a build script. A name in there is `out` or a file, never a
+    hash with a `fingerprint/`, so a tree that holds both layouts gives each unit once.
+    """
+    for package in _subdirs(Path(profile) / "build"):
+        for unit in _subdirs(package.path):
+            if HASH_RE.match(unit.name) and os.path.isdir(os.path.join(unit.path, "fingerprint")):
+                yield package.name, unit.name, Path(unit.path)
+
+
+def variant_summary(profile, since):
+    """The workspace units of the profile directory whose fingerprint was written since `since`: hash, unit,
+    features, profile hash. It reads both layouts of Cargo: `.fingerprint/` and `build_units`."""
+    dirs = [(UNIT_RE.match(e.name).group(1), Path(e.path)) for e in _subdirs(Path(profile) / ".fingerprint")
+            if UNIT_RE.match(e.name)]
+    dirs += [(unit, path / "fingerprint") for package, unit, path in build_units(profile)
+             if package in WORKSPACE_PACKAGES]
+    rows = []
+    for unit, fp in dirs:
+        for js in sorted(fp.glob("*.json")):
             try:
                 if js.stat().st_mtime < since:
                     continue
@@ -240,7 +266,7 @@ def variant_summary(fp_dir, since):
             except (OSError, ValueError):
                 continue
             rf = hashlib.sha1(json.dumps(j.get("rustflags"), sort_keys=True).encode()).hexdigest()[:6]
-            rows.append(f"{UNIT_RE.match(d.name).group(1)}:{js.stem}:features={j.get('features')}"
+            rows.append(f"{unit}:{js.stem}:features={j.get('features')}"
                         f":profile={j.get('profile')}:rf={rf}")
     if len(rows) > 12:
         rows = rows[:12] + [f"+{len(rows) - 12} more"]
@@ -285,11 +311,16 @@ def proc_environ(pid):
 
 
 def deps_stats(slot_dir):
-    """Files in deps/, fingerprint units, and the distinct build hashes of the `codescout` crate."""
-    deps, fp = Path(slot_dir) / "debug" / "deps", Path(slot_dir) / "debug" / ".fingerprint"
-    files, gens = 0, set()
+    """Compiled files, fingerprint units, and the distinct build hashes of the `codescout` crate.
+
+    Cargo before 1.101 keeps them in `deps/` and `.fingerprint/`, later ones in `build_units`; a slot holds both after
+    the toolchain moves, and the figures are their sum. The files of a build script and of its run (its `out/` is the
+    OUT_DIR) are not counted, because `deps/` never held them.
+    """
+    profile = Path(slot_dir) / "debug"
+    files, fps, gens = 0, 0, set()
     try:
-        for e in os.scandir(deps):
+        for e in os.scandir(profile / "deps"):
             files += 1
             m = GEN_RE.match(e.name)
             if m:
@@ -297,9 +328,20 @@ def deps_stats(slot_dir):
     except OSError:
         pass
     try:
-        fps = sum(1 for _ in os.scandir(fp))
+        fps = sum(1 for _ in os.scandir(profile / ".fingerprint"))
     except OSError:
-        fps = 0
+        pass
+    for package, unit, path in build_units(profile):
+        fps += 1
+        if (path / "run").is_dir():
+            continue
+        try:
+            names = [n for n in os.listdir(path / "out") if not n.startswith("build_script_")]
+        except OSError:
+            continue
+        files += len(names)
+        if package == "codescout" and any(UNIT_GEN_RE.match(n) for n in names):
+            gens.add(unit)
     return {"deps_files": files, "fp_dirs": fps, "gens_codescout": len(gens)}
 
 
@@ -390,7 +432,7 @@ def watch(pid, pool, tier, slot_dir, who, interval=30.0, poll=1.0, env=None, low
            + [("free_mb_end", dev_end.get("free_mb", ""))]
            + [(f"{k}_start", v) for k, v in stats0.items()] + [(f"{k}_end", v) for k, v in stats_end.items()]
            + ([("slots", slots_text(table))] if table else [])
-           + [("new_variants", variant_summary(slot_dir / "debug" / ".fingerprint", since=t0))], env=env)
+           + [("new_variants", variant_summary(slot_dir / "debug", since=t0))], env=env)
     return 0
 
 

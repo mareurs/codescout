@@ -3205,7 +3205,8 @@ pub(super) fn promote_lines(all: &[Promoted], json: bool) -> Vec<String> {
     }
     if more > 0 {
         lines.push(format!(
-            "scratch: {more} more boxes with entries left open (codescout box --json)"
+            "scratch: {more} more boxes with entries left open ({} --json)",
+            super::box_command()
         ));
     }
     lines
@@ -3840,8 +3841,9 @@ pub(super) fn scratch_text(lines: &[ScratchLine]) -> String {
                 flat(why)
             ),
             ScratchAction::KeptUnreadable { why } => format!(
-                "kept {id8}: cannot read it ({}); fix or remove its folder by hand (codescout box scratch --session {id} list)",
-                flat(why)
+                "kept {id8}: cannot read it ({}); fix or remove its folder by hand ({} scratch --session {id} list)",
+                flat(why),
+                super::box_command()
             ),
             ScratchAction::KeptCannotRemove { why } => format!(
                 "kept {id8}: cannot remove it ({}); remove its folder by hand",
@@ -3860,8 +3862,9 @@ pub(super) fn scratch_text(lines: &[ScratchLine]) -> String {
         let id8 = Session::short_label(id);
         let _ = writeln!(
             text,
-            "scratch: {id8} {} open, expires {expires} (codescout box scratch --session {id} list)",
-            line.open
+            "scratch: {id8} {} open, expires {expires} ({} scratch --session {id} list)",
+            line.open,
+            super::box_command()
         );
     }
     if let Some(more) = listed
@@ -3871,7 +3874,8 @@ pub(super) fn scratch_text(lines: &[ScratchLine]) -> String {
     {
         let _ = writeln!(
             text,
-            "scratch: {more} more boxes of other sessions with open entries (codescout box --json)"
+            "scratch: {more} more boxes of other sessions with open entries ({} --json)",
+            super::box_command()
         );
     }
     text
