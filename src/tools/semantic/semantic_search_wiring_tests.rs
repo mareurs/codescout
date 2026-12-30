@@ -1012,6 +1012,8 @@ async fn a_member_with_two_names_is_told_the_edit_and_never_to_choose_a_name() {
         let ctx = ctx_for(&b).await;
         let hint = hint_in(&ws.search(&ctx, json!({})).await);
         assert!(!hint.contains("as project_id"), "{hint}");
+        let held = "in the workspace root and not in the member";
+        assert!(hint.contains(held), "{hint}");
         let by_id = json!({ "project_id": "b-app" });
         let hint = hint_in(&ws.search(&ctx, by_id.clone()).await);
         assert!(hint.contains(&namesake.display().to_string()), "{hint}");
@@ -1025,6 +1027,7 @@ async fn a_member_with_two_names_is_told_the_edit_and_never_to_choose_a_name() {
         let hint = hint_in(&ws.search(&ctx, json!({})).await);
         assert!(hint.contains(edit), "{hint}");
         assert!(!hint.contains("as project_id"), "{hint}");
+        assert!(hint.contains(held), "{hint}");
         std::fs::remove_dir_all(&namesake).unwrap();
         claim(&ws.owners(), "app", &a).unwrap();
         seed_project(&ws.store, "app", "theirs.py", "python", at_query()).await;
@@ -1034,6 +1037,7 @@ async fn a_member_with_two_names_is_told_the_edit_and_never_to_choose_a_name() {
         let hint = hint_in(&ws.search(&ctx, json!({})).await);
         assert!(hint.contains(edit), "{hint}");
         assert!(hint.contains("pass `b-app` as project_id"), "{hint}");
+        assert!(!hint.contains(held), "{hint}");
         let out = ws.search(&ctx, by_id).await;
         assert_eq!(files(&out), ["mine.py"], "{out}");
     }

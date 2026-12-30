@@ -1053,6 +1053,21 @@ async fn project_dir(
     (id_above.as_deref() == Some(project_id)).then(|| workspace_root.to_path_buf())
 }
 
+/// What to add to the note of a member with two names when another checkout holds the id its
+/// workspace gives it: `codescout index` in the member, which the note names, is refused then.
+fn id_held_elsewhere(
+    client: &crate::retrieval::client::RetrievalClient,
+    two: &crate::workspace::TwoNames,
+) -> Option<String> {
+    let owner = client.other_index_owner(&two.id, &two.root)?;
+    Some(format!(
+        " The index `{}` belongs to another checkout, {}, so run `codescout index` in the workspace \
+         root and not in the member.",
+        two.id,
+        owner.display()
+    ))
+}
+
 /// Why this project's search has nothing to read, when the index under its name is another
 /// checkout's: whose it is, and how this project gets one. A workspace member is never told to choose
 /// a new name: for one that has two, the note names the edit that leaves the one its workspace uses.
@@ -1102,11 +1117,12 @@ async fn other_repository_hint(
     if let Some(two) = two_names.as_ref().filter(|two| two.name == key) {
         let mut hint = format!("{whose} Nothing was searched, because {}", two.note());
         let collection = client.config.collection("code_chunks");
-        if client.other_index_owner(&two.id, &dir).is_none()
-            && client
-                .project_has_chunks(&collection, &two.id)
-                .await
-                .unwrap_or(false)
+        if let Some(held) = id_held_elsewhere(client, two) {
+            hint.push_str(&held);
+        } else if client
+            .project_has_chunks(&collection, &two.id)
+            .await
+            .unwrap_or(false)
         {
             hint.push_str(&format!(
                 " The index `{0}` holds chunks: pass `{0}` as project_id to search it now.",
@@ -1707,12 +1723,18 @@ async fn search_index(
                     }
                 }
             }
-            if let Some(hint) = empty_result_scope_hint(
+            if let Some(mut hint) = empty_result_scope_hint(
                 &project_id,
                 searched_has_chunks,
                 &holding,
                 two_names.as_ref(),
             ) {
+                if let Some(held) = two_names
+                    .as_ref()
+                    .and_then(|two| id_held_elsewhere(client, two))
+                {
+                    hint.push_str(&held);
+                }
                 out["hint"] = serde_json::json!(hint);
             }
         }
