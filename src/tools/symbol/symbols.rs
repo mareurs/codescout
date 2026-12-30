@@ -12,7 +12,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::ast;
 use crate::error::RecoverableError;
-use crate::symbol_model::SymbolInfo;
+use crate::symbol_model::{SymbolInfo, SymbolKind};
 use crate::tools::output::{OutputGuard, OutputMode};
 use crate::tools::{
     is_regex_like, optional_bool_param, optional_u64_param, OutputForm, Tool, ToolContext,
@@ -1878,6 +1878,7 @@ fn finalize_search_results(
             auto_inline_small_bodies(&mut matches, root);
         }
     }
+    name_methods_outside_the_body(&mut matches, pattern, root);
     // Honor include_docs in search mode too (previously consumed only by the
     // overview path). Attaches each symbol's own docstring as a `docs` field.
     if include_docs {
@@ -2133,6 +2134,101 @@ pub(crate) fn focus_single_symbol(matches: &mut [Value], root: &std::path::Path)
             obj.insert("body".to_string(), json!(lines[s..e].join("\n")));
         }
     }
+}
+
+/// On a match that IS the type `pattern` names, say which methods it has outside its own body, on
+/// which lines, and the call that reads one.
+///
+/// A Rust type keeps its methods in `impl` blocks, so its body does not hold them, and a match says
+/// nothing about them: agents then read the file by line ranges (friction
+/// `2026-12-30-symbols-on-a-type-name-returns-the-struct-body-and-does-not`). Only the methods in
+/// the file of the type are known here. A class that holds its methods gets no line: its body or
+/// its `children` show them.
+fn name_methods_outside_the_body(matches: &mut [Value], pattern: &str, root: &std::path::Path) {
+    let wanted = pattern.rsplit('/').next().unwrap_or(pattern);
+    for item in matches.iter_mut() {
+        let is_type = matches!(
+            item["kind"].as_str(),
+            Some("Struct" | "Enum" | "Class" | "Object")
+        );
+        let (Some(name), Some(file), Some(start), Some(end)) = (
+            item["name"].as_str(),
+            item["file"].as_str(),
+            item["start_line"].as_u64(),
+            item["end_line"].as_u64(),
+        ) else {
+            continue;
+        };
+        if !is_type || name != wanted || file.starts_with("lib:") {
+            continue;
+        }
+        // `join` keeps an absolute path as it is.
+        let Ok(syms) = crate::ast::extract_symbols(&root.join(file)) else {
+            continue;
+        };
+        let Some(mut hint) = methods_outside_the_body(&syms, name, start, end) else {
+            continue;
+        };
+        if let Some(members) = item["members_hint"].as_str() {
+            hint = format!("{members} {hint}");
+        }
+        item["members_hint"] = json!(hint);
+    }
+}
+
+/// The methods that `syms` has for the type `name`, declared on the 1-based lines `start..=end`,
+/// outside its declaration, and the call that reads one. The lines tell two types of one name
+/// apart.
+///
+/// The owner in the call is written as its `impl` writes it (`Gen<T>`): that form matches the path
+/// of the parser and of a language server, and `Gen/get` matches only the second.
+fn methods_outside_the_body(
+    syms: &[SymbolInfo],
+    name: &str,
+    start: u64,
+    end: u64,
+) -> Option<String> {
+    let mut all: Vec<&SymbolInfo> = Vec::new();
+    let mut open: Vec<&SymbolInfo> = syms.iter().rev().collect();
+    while let Some(sym) = open.pop() {
+        all.push(sym);
+        open.extend(sym.children.iter().rev());
+    }
+    let lines = |s: &SymbolInfo| (u64::from(s.start_line) + 1, u64::from(s.end_line) + 1);
+    let ty = all.iter().find(|s| {
+        let (first, last) = lines(s);
+        s.name == name && first <= end && last >= start
+    })?;
+    let mut call_owner: Option<&str> = None;
+    let mut methods: Vec<String> = Vec::new();
+    for sym in &all {
+        let owner = sym
+            .name_path
+            .strip_suffix(&sym.name)
+            .and_then(|p| p.strip_suffix('/'))
+            .filter(|p| p.split('<').next() == Some(ty.name_path.as_str()));
+        let (Some(owner), SymbolKind::Method | SymbolKind::Function) = (owner, &sym.kind) else {
+            continue;
+        };
+        if (ty.start_line..=ty.end_line).contains(&sym.start_line) {
+            continue;
+        }
+        // An `impl Gen<u32>` beside `impl<T> Gen<T>`: its methods need their own owner.
+        let label = if *call_owner.get_or_insert(owner) == owner {
+            &sym.name
+        } else {
+            &sym.name_path
+        };
+        methods.push(match lines(sym) {
+            (first, last) if first == last => format!("{label} {first}"),
+            (first, last) => format!("{label} {first}-{last}"),
+        });
+    }
+    Some(format!(
+        "methods: {}; symbols(name=\"{}/<method>\", include_body=true)",
+        methods.join(", "),
+        call_owner?
+    ))
 }
 
 /// Find a symbol by name anywhere in an extracted symbol tree (DFS, first match).
@@ -3268,5 +3364,155 @@ mod blocking_phase_tests {
             }
         };
         assert!(err.is_panic());
+    }
+}
+
+#[cfg(test)]
+mod methods_elsewhere_tests {
+    use super::super::tests::path_scoped_ctx;
+    use super::*;
+    use crate::lsp::mock::{MockLspClient, MockLspProvider};
+
+    const SOURCE: &str = "\
+pub struct Foo {
+    x: u32,
+}
+
+pub struct Plain {
+    y: u32,
+}
+
+impl Foo {
+    pub const LIMIT: u32 = 3;
+    pub fn new() -> Self {
+        Self { x: 1 }
+    }
+    fn embed(&self) -> u32 {
+        self.x
+    }
+}
+
+impl Drop for Foo {
+    fn drop(&mut self) {}
+}
+
+pub struct Gen<T>(
+    T,
+);
+
+impl<T> Gen<T> {
+    fn get(&self) {}
+}
+impl Gen<u32> {
+    fn sum(&self) {}
+}
+
+mod inner {
+    pub struct Foo {
+        z: u32,
+    }
+    impl Foo {
+        fn other(&self) {}
+    }
+}
+";
+
+    /// Each match of `name` in `SOURCE` as (symbol, members_hint), and the text an agent reads.
+    async fn search(input: Value) -> (Vec<(String, Option<String>)>, String) {
+        let dir = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        std::fs::create_dir_all(root.join(".codescout")).unwrap();
+        let file = root.join("a.rs");
+        std::fs::write(&file, SOURCE).unwrap();
+        let symbols = crate::ast::extract_symbols(&file).unwrap();
+        let client = MockLspClient::new().with_symbols(&file, symbols);
+        let ctx = path_scoped_ctx(&root, MockLspProvider::with_client(client)).await;
+        let got = Symbols.call(input, &ctx).await.unwrap();
+        let rows = got["symbols"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| {
+                (
+                    m["symbol"].as_str().or(m["name"].as_str()).unwrap().into(),
+                    m["members_hint"].as_str().map(str::to_string),
+                )
+            })
+            .collect();
+        (rows, Symbols.format_compact(&got).unwrap())
+    }
+
+    /// A Rust type holds no methods, so its body alone does not answer "what does it do". The
+    /// answer names them with their lines, and the call that gives one.
+    #[tokio::test]
+    async fn a_type_names_its_methods_and_the_call_for_one() {
+        for body in [json!(true), Value::Null] {
+            let mut input = json!({ "name": "Foo", "path": "a.rs" });
+            if !body.is_null() {
+                input["include_body"] = body.clone();
+            }
+            let (rows, text) = search(input).await;
+            let hint = |symbol: &str| {
+                rows.iter()
+                    .find(|(s, _)| s == symbol)
+                    .and_then(|(_, h)| h.clone())
+                    .unwrap_or_else(|| panic!("no hint on {symbol}: {rows:?}"))
+            };
+            let outer = hint("Foo");
+            assert_eq!(
+                outer,
+                "methods: new 11-13, embed 14-16, drop 20; \
+                 symbols(name=\"Foo/<method>\", include_body=true)"
+            );
+            assert!(
+                hint("inner/Foo")
+                    .starts_with("methods: other 39; symbols(name=\"inner/Foo/<method>\""),
+                "{rows:?}"
+            );
+            assert!(text.contains(&outer), "{text}");
+        }
+        // The named call works as written.
+        let (_, text) =
+            search(json!({ "name": "Foo/embed", "path": "a.rs", "include_body": true })).await;
+        assert!(text.contains("self.x"), "{text}");
+    }
+
+    /// The calls work against the paths of the parser and against those of a language server.
+    #[tokio::test]
+    async fn a_generic_type_names_its_methods_and_calls_that_work() {
+        let (rows, _) =
+            search(json!({ "name": "Gen", "path": "a.rs", "include_body": true })).await;
+        assert_eq!(
+            rows[0].1.as_deref().unwrap(),
+            "methods: get 28, Gen<u32>/sum 31; \
+             symbols(name=\"Gen<T>/<method>\", include_body=true)"
+        );
+        for (call, server_path, body) in [
+            ("Gen<T>/get", "impl<T> Gen<T>/get", "fn get(&self)"),
+            ("Gen<u32>/sum", "impl Gen<u32>/sum", "fn sum(&self)"),
+        ] {
+            let input = json!({ "name": call, "path": "a.rs", "include_body": true });
+            let (_, text) = search(input).await;
+            assert!(text.contains(body), "{text}");
+
+            let mut sym = crate::ast::extract_symbols_from_text("fn x() {}", "a.rs".as_ref())
+                .unwrap()
+                .remove(0);
+            sym.name_path = server_path.into();
+            assert!(
+                crate::symbol::query::symbol_name_matches(&sym, call),
+                "{call}"
+            );
+        }
+    }
+
+    /// Nothing to add: a type with no methods, a method, and a name that only contains the query.
+    #[tokio::test]
+    async fn no_methods_line_where_it_does_not_answer_the_query() {
+        for name in ["Plain", "embed", "Fo"] {
+            let (rows, _) = search(json!({ "name": name, "path": "a.rs" })).await;
+            assert!(!rows.is_empty(), "{name}");
+            assert!(rows.iter().all(|(_, h)| h.is_none()), "{name}: {rows:?}");
+        }
     }
 }
