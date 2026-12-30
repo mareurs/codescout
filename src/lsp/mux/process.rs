@@ -29,6 +29,9 @@ use crate::lsp::transport::{read_message, read_message_returning_reader, write_m
 /// Writer handle shared between tasks. Both server stdin and client streams use this type.
 type SharedWriter = Arc<Mutex<Box<dyn AsyncWrite + Unpin + Send>>>;
 
+/// How long the event loop waits for one client to take one message ([`send_to_client`]).
+const CLIENT_WRITE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
 /// Internal state for the mux event loop.
 struct MuxState {
     clients: HashMap<ClientTag, SharedWriter>,
@@ -682,13 +685,13 @@ async fn handle_server_message(
 
     if has_id && !has_method {
         // Response to a client request
-        handle_server_response(&mut msg, state).await;
+        handle_server_response(&mut msg, state, server_writer).await;
     } else if has_id && has_method {
         // Server-to-client request
         handle_server_request(&msg, state, server_writer).await;
     } else if has_method {
         // Server notification — broadcast to all clients
-        broadcast_to_clients(&msg, state).await;
+        broadcast_to_clients(&msg, state, server_writer).await;
     } else {
         // Neither id nor method: not a valid JSON-RPC message. Silent drop
         // used to hide misbehaving servers — log so it shows up in telemetry.
@@ -699,8 +702,37 @@ async fn handle_server_message(
     }
 }
 
+/// Send a message to a client from the event loop, and hang up on a client that does not take it.
+///
+/// The event loop serves every client, the watchdog and the signals, so one client that stopped
+/// reading (a stopped process, for example) must not hold it. The frame may be half written then,
+/// so the connection is of no more use: the client sees its end and connects again.
+async fn send_to_client(
+    tag: &str,
+    writer: SharedWriter,
+    msg: &Value,
+    state: &Arc<Mutex<MuxState>>,
+    server_writer: &SharedWriter,
+) -> Result<()> {
+    let sent = tokio::time::timeout(CLIENT_WRITE_TIMEOUT, async {
+        write_message(&mut *writer.lock().await, msg).await
+    })
+    .await;
+    match sent {
+        Ok(sent) => sent,
+        Err(_) => {
+            handle_client_disconnect(tag, server_writer, state).await;
+            anyhow::bail!("the client did not read for {CLIENT_WRITE_TIMEOUT:?}, hung up on it")
+        }
+    }
+}
+
 /// Route a server response back to the originating client.
-async fn handle_server_response(msg: &mut Value, state: &Arc<Mutex<MuxState>>) {
+async fn handle_server_response(
+    msg: &mut Value,
+    state: &Arc<Mutex<MuxState>>,
+    server_writer: &SharedWriter,
+) {
     let id = match msg.get("id") {
         Some(id) => id.clone(),
         None => return,
@@ -733,8 +765,7 @@ async fn handle_server_response(msg: &mut Value, state: &Arc<Mutex<MuxState>>) {
     };
 
     if let Some(writer) = writer {
-        let mut w = writer.lock().await;
-        if let Err(e) = write_message(&mut *w, msg).await {
+        if let Err(e) = send_to_client(&tag, writer, msg, state, server_writer).await {
             warn!(tag = %tag, "failed to send response to client: {e}");
         }
     } else {
@@ -789,16 +820,15 @@ async fn handle_server_request(
     match method {
         "workspace/applyEdit" => {
             // Route to the edit lock owner
-            let writer = {
+            let owner = {
                 let st = state.lock().await;
                 st.edit_lock_owner
                     .as_ref()
-                    .and_then(|tag| st.clients.get(tag).cloned())
+                    .and_then(|tag| Some((tag.clone(), st.clients.get(tag)?.clone())))
             };
 
-            if let Some(writer) = writer {
-                let mut w = writer.lock().await;
-                if let Err(e) = write_message(&mut *w, msg).await {
+            if let Some((tag, writer)) = owner {
+                if let Err(e) = send_to_client(&tag, writer, msg, state, server_writer).await {
                     warn!("failed to forward applyEdit to client: {e}");
                     // Auto-respond with failure
                     send_auto_response(&id, server_writer, false).await;
@@ -863,7 +893,11 @@ async fn send_auto_response(id: &Value, server_writer: &SharedWriter, success: b
 }
 
 /// Broadcast a message to all connected clients.
-async fn broadcast_to_clients(msg: &Value, state: &Arc<Mutex<MuxState>>) {
+async fn broadcast_to_clients(
+    msg: &Value,
+    state: &Arc<Mutex<MuxState>>,
+    server_writer: &SharedWriter,
+) {
     let writers: Vec<(ClientTag, SharedWriter)> = {
         let st = state.lock().await;
         st.clients
@@ -873,8 +907,7 @@ async fn broadcast_to_clients(msg: &Value, state: &Arc<Mutex<MuxState>>) {
     };
 
     for (tag, writer) in writers {
-        let mut w = writer.lock().await;
-        if let Err(e) = write_message(&mut *w, msg).await {
+        if let Err(e) = send_to_client(&tag, writer, msg, state, server_writer).await {
             debug!(tag = %tag, "failed to broadcast to client: {e}");
         }
     }
@@ -1933,6 +1966,51 @@ mod tests {
         let mut to_server = Vec::new();
         server_rx.read_to_end(&mut to_server).await.unwrap();
         assert!(to_server.is_empty(), "the server was sent nothing");
+    }
+
+    /// A client that stopped reading fills its socket. The write to it must end, because the event
+    /// loop waits for it: without an end no client gets an answer, and the cap and SIGTERM do nothing.
+    #[tokio::test(start_paused = true)]
+    async fn a_client_that_does_not_read_is_hung_up_and_the_others_get_their_message() {
+        for (what, msg) in [
+            (
+                "notification",
+                json!({"jsonrpc": "2.0", "method": "window/logMessage",
+                       "params": {"message": "x".repeat(100_000)}}),
+            ),
+            (
+                "response",
+                json!({"jsonrpc": "2.0", "id": "a:1", "result": "x".repeat(100_000)}),
+            ),
+            (
+                "applyEdit",
+                json!({"jsonrpc": "2.0", "id": 7, "method": "workspace/applyEdit",
+                       "params": {"label": "x".repeat(100_000)}}),
+            ),
+        ] {
+            let h = client_harness();
+            let (b_tx, b_rx) = tokio::io::duplex(1024 * 1024);
+            {
+                let mut st = h.state.lock().await;
+                st.idle_since = None;
+                st.edit_lock_owner = Some("a".to_string());
+                st.clients
+                    .insert("b".to_string(), Arc::new(Mutex::new(Box::new(b_tx))));
+            }
+            tokio::time::timeout(
+                std::time::Duration::from_secs(60),
+                handle_server_message(msg, &h.state, &h.server_writer),
+            )
+            .await
+            .unwrap_or_else(|_| panic!("{what}: the event loop waits for the client for ever"));
+            let left: Vec<_> = h.state.lock().await.clients.keys().cloned().collect();
+            assert_eq!(left, ["b"], "{what}: only the stuck client is released");
+            if what == "notification" {
+                h.state.lock().await.clients.clear();
+                let got = read_message(&mut BufReader::new(b_rx)).await.unwrap();
+                assert_eq!(got["method"], "window/logMessage");
+            }
+        }
     }
 
     // ---- memory watchdog (classify_memory / read_meminfo_kb) ----
