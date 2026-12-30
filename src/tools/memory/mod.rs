@@ -440,28 +440,48 @@ async fn remove_cross_embedded_memory(
     store.delete(&keys.own, id).await?;
 
     let two_names = crate::workspace::TwoNames::of(&root, &keys.name);
-    // The focused project with one name has no other place.
-    if two_names.is_none() && project_id.is_none() {
+    // With one name there is another place only when each directory has a store of its own.
+    let store_per_directory = matches!(
+        crate::retrieval::code_store::VectorBackend::resolve(),
+        crate::retrieval::code_store::VectorBackend::SqliteVec
+    );
+    if two_names.is_none() && !(project_id.is_some() && store_per_directory) {
         return Ok(None);
     }
     let own_name = two_names.as_ref().map_or(&keys.name, |two| &two.name);
     let dir = root.display();
-    let stays = match ctx.agent.server_at_holds_topic(&root, own_name, topic).await {
+    let (stays, remove) = match ctx
+        .agent
+        .server_at_holds_topic(&root, own_name, topic)
+        .await
+    {
         Ok(false) => return Ok(None),
-        Ok(true) => format!(
-            "a point of '{topic}' stays where a server started in {dir} files it (as `{own_name}`), \
-             so a search from there may still return it"
+        Ok(true) => (
+            format!(
+                "a point of '{topic}' stays where a server started in {dir} files it (as \
+                 `{own_name}`), so a search from there may still return it"
+            ),
+            "Remove it",
         ),
-        Err(e) => format!(
-            "a server started in {dir} files its points as `{own_name}`, and the look for one of \
-             '{topic}' there failed: {e:#}"
+        Err(e) => (
+            format!(
+                "a server started in {dir} files its points as `{own_name}`, and the look for one \
+                 of '{topic}' there failed: {e:#}"
+            ),
+            "If there is one, remove it",
         ),
     };
+    // A pin at the workspace root means the project that is focused there, perhaps another one.
+    let is_workspace_root = call_pin(ctx).await.is_some_and(|workspace| {
+        std::fs::canonicalize(&workspace).ok() == std::fs::canonicalize(&root).ok()
+    });
+    let call = if is_workspace_root {
+        format!("memory(action=\"delete\", topic=\"{topic}\") in a server started in {dir}")
+    } else {
+        format!("memory(action=\"delete\", topic=\"{topic}\", workspace=\"{dir}\")")
+    };
     let edit = two_names.map_or_else(String::new, |two| format!(". For one name, {}", two.edit()));
-    Ok(Some(format!(
-        "{stays}. Remove it with memory(action=\"delete\", topic=\"{topic}\", workspace=\"{dir}\")\
-         {edit}"
-    )))
+    Ok(Some(format!("{stays}. {remove} with {call}{edit}")))
 }
 
 /// The keys the semantic store files this call's memories under: those of the project its

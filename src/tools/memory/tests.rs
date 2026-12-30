@@ -3385,16 +3385,23 @@ mod declared_member_whose_id_is_not_its_name {
             let warnings = answer["warnings"].as_array().unwrap();
             assert_eq!(warnings.len(), 1, "{answer}");
             let warning = warnings[0].as_str().unwrap();
-            let there = format!("workspace=\"{}\"", m.member.display());
+            // The CLI has opened the member itself, by its id, so a pin there finds the id again.
+            let there = match from_cli {
+                true => format!("in a server started in {}", m.member.display()),
+                false => format!("workspace=\"{}\"", m.member.display()),
+            };
             let edit = format!("set `name = \"{ID}\"`");
             for part in [NAME, "gotchas", there.as_str(), edit.as_str()] {
                 assert!(warning.contains(part), "{part}: {warning}");
             }
 
             // The call that the warning names removes the point.
-            let mut pinned = m.server(&m.root).await;
-            pinned.workspace_override = Some(m.member.clone());
-            assert_eq!(call(&pinned, delete()).await, json!("ok"));
+            let mut there = m.server(&m.member).await;
+            if !from_cli {
+                there = m.server(&m.root).await;
+                there.workspace_override = Some(m.member.clone());
+            }
+            assert_eq!(call(&there, delete()).await, json!("ok"));
             assert_eq!((m.points(NAME).await, m.points(ID).await), (0, 0));
         }
     }
@@ -3513,6 +3520,40 @@ mod declared_member_whose_id_is_not_its_name {
             assert_eq!(call(&pinned, delete()).await, json!("ok"));
             assert_eq!(call(&workspace, by_id(delete())).await, json!("ok"));
         }
+    }
+
+    /// A pin at the workspace root means the project that the session is focused on there, so the
+    /// pinned call would delete the member's topic, not the root's.
+    // mutation: print the pinned call for every directory.
+    #[cfg(not(feature = "server-stack"))]
+    #[tokio::test]
+    async fn a_delete_of_the_roots_topic_from_a_focused_member_names_no_pinned_call() {
+        let mut m = Machine::new();
+        m.store = None;
+        call(&m.server(&m.root).await, write("of the root")).await;
+        let ctx = m.server(&m.root).await;
+        let id = ctx
+            .agent
+            .inner
+            .read()
+            .await
+            .default_workspace()
+            .unwrap()
+            .focused
+            .clone();
+        ctx.agent.activate_within_workspace(ID).await.unwrap();
+
+        let mut input = delete();
+        input["project_id"] = json!(id);
+        let answer = call(&ctx, input).await;
+
+        let warning = answer["warnings"][0].as_str().unwrap();
+        assert!(!warning.contains("workspace=\""), "{warning}");
+        assert!(
+            warning.contains(&format!("a server started in {}", m.root.display())),
+            "{warning}"
+        );
+        assert_eq!(call(&m.server(&m.root).await, delete()).await, json!("ok"));
     }
 
     /// A member's database that cannot be read does not keep the point of this call.

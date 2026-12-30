@@ -15,7 +15,7 @@ anchors:
 
 **Decision:** A directory opened as a root keeps the name in its own `project.toml`, also when a workspace above lists it under another id. Where codescout knows both, it says so and names the edit that makes them one; it never picks a key for the user.
 
-**Scope:** Semantic memory points and the code index of workspace members whose id is not their name. Not covered: a directory that two parents list under two ids; a member inside a linked worktree (no note there, because the file to edit is in the main checkout).
+**Scope:** Semantic memory points and the code index of workspace members whose id is not their name. Not covered: a directory that two parents list under two ids; a member inside a linked worktree (no note there, because the file to edit is in the main checkout, so a delete by id there can still answer "ok" while a point stays).
 
 **Context (2026-12-30):** A server started in the member's directory files under the name; the workspace's server, `codescout index`, `migrate-memories` and the dashboard file under the id ([[2026-12-29-a-declared-workspace-member-whose-id-differs-from-its]]). On the measured machine 9 members had two names. The operator chose this on 2026-12-29. The verdict of `docs/issues/archive/2026-10-31-the-cli-index-keys-a-declared-member-by-its-directory-name-not-its-declared-id.md`, that opening a directory does not look for a parent, stays.
 
