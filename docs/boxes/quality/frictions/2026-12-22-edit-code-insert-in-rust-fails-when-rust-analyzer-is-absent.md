@@ -32,6 +32,8 @@ tool: edit_code
 
 **The machine half, fixed 2026-12-24:** `~/.cargo/bin/rust-analyzer` is a symlink to `/usr/bin/rustup`, in a folder that every running server had on PATH. Checked with an `edit_code` rename in a throwaway crate, from a server started before the link.
 
+**Seen again 2026-12-30 on a second machine:** the link is machine state, so a move to another machine loses it: 38 of 46 running servers had no `rust-analyzer` on PATH and `references` on a Rust file failed. Same repair: `ln -s /usr/bin/rustup ~/.cargo/bin/rust-analyzer`; the running servers find it with no restart.
+
 **The code half, fixed 2026-12-24:** `b37058167` (patch-id `416c553a8fcb9e0e8c27a87a92efac71c4ae149c`), on local `experiments`, not in the installed binary yet. Only Kotlin gets the lock advice, and the error prints its whole cause. Test: `the_direct_fallback_refusal_shows_the_cause_and_the_kotlin_lock_for_kotlin_only`; it fails when the cause chain is cut.
 
 **Close when:** after the next `./scripts/rb.sh`, a server with no `rust-analyzer` on PATH answers with the "not found on PATH" hint and no Kotlin text.
