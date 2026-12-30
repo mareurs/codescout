@@ -277,7 +277,10 @@ fn elsewhere(
     split_address(word)?;
     let (typed, entry) = word.rsplit_once('/')?;
     let home = resolve(root, typed).ok()?;
-    let entry = super::promote::quoted(entry);
+    let entry = match verb {
+        "timeline" => format!("--entry {}", super::promote::quoted(entry)),
+        _ => super::promote::quoted(entry),
+    };
     (!collections.contains(&home)).then(|| {
         format!("`{typed}` is not {here}; name its own: codescout box {home} {verb} {entry}")
     })
@@ -445,11 +448,11 @@ fn of_another_collection(root: &Path, a: &Address, verb: &str, args: &[String]) 
 
 /// The entry in `word`, which `supersede` names, when the address in front of it names a collection
 /// of any box that has the entry file.
-fn superseded_elsewhere<'w>(root: &Path, word: &'w str) -> Option<(Address, &'w str)> {
+fn superseded_elsewhere<'w>(root: &Path, word: &'w str) -> Option<&'w str> {
     split_address(word)?;
     let (typed, entry) = word.rsplit_once('/')?;
     let home = resolve(root, typed).ok()?;
-    is_entry_file(root, &home, entry).then_some((home, entry))
+    is_entry_file(root, &home, entry).then_some(entry)
 }
 
 /// `args` with the address removed in front of each entry that `verb` names ([`entry_slots`]) in the
@@ -463,16 +466,15 @@ fn without_address(
     let mut bare = args.to_vec();
     let mut said: Vec<String> = Vec::new();
     for (i, word) in entry_slots(verb, args) {
-        let found = match entry_under(a, word) {
-            Some(entry) => Some((a.clone(), entry)),
-            None if verb == "supersede" => superseded_elsewhere(root, word),
-            None => None,
-        };
-        if let Some((home, entry)) = found {
+        let found = entry_under(a, word).or_else(|| match verb {
+            "supersede" => superseded_elsewhere(root, word),
+            _ => None,
+        });
+        if let Some(entry) = found {
             // The word ends its argument: `--entry=<word>` keeps its flag.
             let flag = args[i].strip_suffix(word).unwrap_or_default();
             bare[i] = format!("{flag}{entry}");
-            said.push(format!("read `{word}` as the entry `{entry}` of {home}"));
+            said.push(format!("read `{word}` as the entry `{entry}`"));
         }
     }
     let note = (!said.is_empty()).then(|| said.join("; "));
@@ -735,6 +737,9 @@ mod tests {
             let own = "is not `q/one`; name its own: codescout box q/two close 2026-11-21-beta\n";
             assert!(out.stdout.contains(own), "{out:?}");
         }
+        let out = one("timeline", &["--entry", "two/2026-11-21-beta"]).unwrap_err();
+        let own = "codescout box q/two timeline --entry 2026-11-21-beta\n";
+        assert!(out.stdout.contains(own), "{out:?}");
         // `decisions` takes no entry, so it ignores the word as before.
         let got = one("decisions", &["two/2026-11-21-beta"]).unwrap();
         assert_eq!(got.args, strings(&["two/2026-11-21-beta"]));

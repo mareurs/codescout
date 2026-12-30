@@ -206,6 +206,17 @@ fn in_project<T>(project: Option<&Path>, run: impl FnOnce() -> T) -> T {
     }
 }
 
+/// [`in_project`] for a call that waits.
+async fn in_project_async<T>(
+    project: Option<&Path>,
+    run: impl std::future::Future<Output = T>,
+) -> T {
+    match project {
+        Some(dir) => CALL_PROJECT.scope(typed_project(dir), run).await,
+        None => run.await,
+    }
+}
+
 /// The answer `out` of a view, with the `--project` of the call in the commands of a refusal and of
 /// the JSON notes. The text of an answer has them already ([`box_command`]). A refusal is read as
 /// codescout's own words: one that repeats a title or a word of the call that quotes a command names
@@ -1432,7 +1443,8 @@ async fn scratch_run_in(
     // and does not record one, so the next box call of the session still prints it.
     let card = !scratch::is_scratch(args) && core::first_box_call(session);
     let root = project_root(args, cwd).ok();
-    let out = scratch::run(args, cwd, session, input).await;
+    let ran = scratch::run(args, cwd, session, input);
+    let out = in_project_async(args.project.as_deref(), ran).await;
     let out = view_with_project(out, args.project.as_deref(), json);
     let reason = refusal_reason(&out.stdout);
     Evaluated {
@@ -1513,10 +1525,7 @@ fn is_meaning(args: &BoxArgs) -> bool {
 /// reads and writes nothing, so it takes no write lock.
 async fn meaning_run(args: &BoxArgs, cwd: &Path, session: &Session) -> Evaluated {
     let ranked = rank_by_meaning(args, cwd, session);
-    match &args.project {
-        Some(dir) => CALL_PROJECT.scope(typed_project(dir), ranked).await,
-        None => ranked.await,
-    }
+    in_project_async(args.project.as_deref(), ranked).await
 }
 
 async fn rank_by_meaning(args: &BoxArgs, cwd: &Path, session: &Session) -> Evaluated {
@@ -1831,10 +1840,7 @@ pub async fn run(args: BoxArgs) -> Result<()> {
         Vec::new()
     } else {
         let promoted = scratch::promote_dead(&args, &cwd, &session);
-        match &args.project {
-            Some(dir) => CALL_PROJECT.scope(typed_project(dir), promoted).await,
-            None => promoted.await,
-        }
+        in_project_async(args.project.as_deref(), promoted).await
     };
     // The entry an editing verb is about to change, read before the verb runs (best effort: `None`
     // leaves the usage row as it was).
@@ -2244,7 +2250,7 @@ mod tests {
                 assert_eq!(out.code, 0, "{call}");
                 let note = match key {
                     "q" => "note: ran in q/two: ".to_string(),
-                    _ => format!("note: read `{entry}` as the entry `2026-11-21-beta` of q/two"),
+                    _ => format!("note: read `{entry}` as the entry `2026-11-21-beta`"),
                 };
                 assert_eq!(out.stdout.matches(&note).count(), 1, "{call}");
                 let text =
