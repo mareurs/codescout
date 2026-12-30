@@ -3577,4 +3577,17 @@ test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out
             );
         }
     }
+
+    /// A page that is cut says so in the record, or the backstop may cut it a second time: when
+    /// lines are left out, and when the only line is clipped.
+    #[test]
+    fn a_page_of_a_read_records_that_it_was_cut() {
+        let record = |stdout: &str| {
+            let page = summarize_read_within(stdout, "", 0, &SummaryBudget::default());
+            page[crate::tools::core::types::CUT_FIELDS_KEY].clone()
+        };
+        assert_eq!(record(&"let x = 1;\n".repeat(5_000)), json!(["stdout"]));
+        assert_eq!(record(&"x".repeat(60_000)), json!(["stdout"]));
+        assert_eq!(record("let x = 1;\n"), Value::Null);
+    }
 }

@@ -4410,28 +4410,82 @@ pub(crate) fn project_source_reads(
     project_root: &Path,
     start: &Path,
 ) -> Vec<PathBuf> {
-    source_files_of_readers(command, project_root, start, |_| true)
+    let Some((cmd_re, ext_re)) = source_reader_patterns() else {
+        return Vec::new();
+    };
+    let mut files: Vec<PathBuf> = Vec::new();
+    for reader in reader_segments(&sequential_runs(command), cmd_re, start) {
+        for file in source_files_of(&reader, ext_re, project_root) {
+            if !files.contains(&file) {
+                files.push(file);
+            }
+        }
+    }
+    files
 }
 
-/// Does `command`, in a shell that starts at `start`, PRINT a source file: is the text on its
-/// stdout the text of the file? In any tree, not only in the project.
+/// Is the long output of `command`, in a shell that starts at `start`, the text of source files?
+/// In any tree, not only in the project. `run_command` then shows its first page; every other long
+/// output shows its head and tail, because the end of a log or a build is what its reader needs.
 ///
-/// Narrower than [`project_source_reads`], which also names the files that a reader command writes
-/// (`cat > a.rs <<E`, `sed -i … a.rs`): what rests on a file matters to the agent that changes it,
-/// but the long output of such a command comes from another part of it.
+/// So one source read is not enough: `sed -n 1,2p a.rs; python3 long.py` is the output of the
+/// script. Each command must be a reader, a search or a quiet one ([`PAGE_COMMANDS`]), and each
+/// file reader that opens a pipeline must name a source file. A reader that writes its text to a
+/// file (`cat > a.rs <<E`, `sed -i`) is quiet. A miss costs the page, never the output.
 pub(crate) fn prints_source(command: &str, start: &Path) -> bool {
     // The top of `start` itself, so a drive prefix is kept.
-    start.ancestors().last().is_some_and(|disk| {
-        !source_files_of_readers(command, disk, start, prints_what_it_reads).is_empty()
-    })
+    let (Some(disk), Some((cmd_re, ext_re))) = (start.ancestors().last(), source_reader_patterns())
+    else {
+        return false;
+    };
+    let runs = sequential_runs(command);
+    let stages: Vec<Vec<String>> = runs
+        .iter()
+        .map(|run| split_outside_quotes(run, SOURCE_GATE_STAGE_SEPARATORS))
+        .collect();
+    let only_page_commands = stages.iter().flatten().all(|seg| {
+        executed_command(shell_tokens(seg))
+            .first()
+            .is_none_or(|head| {
+                SOURCE_ACCESS_COMMANDS.contains(&head.as_str())
+                    || PAGE_COMMANDS.contains(&head.as_str())
+            })
+    });
+    if !only_page_commands {
+        return false;
+    }
+    let mut prints = false;
+    for reader in reader_segments(&runs, cmd_re, start) {
+        // `… | head -300` cuts what the first command of its pipeline prints.
+        let opens = stages[reader.run_idx].first() == Some(&reader.seg);
+        if !opens || !prints_what_it_reads(&reader.seg) {
+            continue;
+        }
+        // The extension ENDS the name: `run.py.log` is a log.
+        let source = source_files_of(&reader, ext_re, disk).iter().any(|f| {
+            f.extension()
+                .is_some_and(|e| ext_re.is_match(&format!(".{}", e.to_string_lossy())))
+        });
+        if !source {
+            return false;
+        }
+        prints = true;
+    }
+    prints
 }
+
+/// Commands that may stand beside a source read in a page: searches, filters and quiet ones.
+const PAGE_COMMANDS: &[&str] = &[
+    "grep", "egrep", "fgrep", "rg", "nl", "cut", "sort", "uniq", "wc", "ls", "cd", "pwd", "echo",
+    "printf", "true",
+];
 
 /// `false` for a reader segment whose text goes to a file: `cat > f`, `cat a.rs >> f`, `sed -i`.
 fn prints_what_it_reads(seg: &str) -> bool {
     let tokens = shell_tokens(seg);
     let to_a_file = tokens
         .iter()
-        .any(|t| t.starts_with('>') || t.starts_with("1>"));
+        .any(|t| t.starts_with('>') || t.starts_with("1>") || t.starts_with("&>"));
     let in_place = tokens.iter().any(|t| t == "sed")
         && tokens.iter().any(|t| {
             t.starts_with("--in-place")
@@ -4443,56 +4497,43 @@ fn prints_what_it_reads(seg: &str) -> bool {
     !to_a_file && !in_place
 }
 
-/// The walk behind [`project_source_reads`] and [`prints_source`], over the reader segments that
-/// `keep` accepts.
-fn source_files_of_readers(
-    command: &str,
-    project_root: &Path,
-    start: &Path,
-    keep: impl Fn(&str) -> bool,
-) -> Vec<PathBuf> {
+/// [`SOURCE_ACCESS_COMMANDS`] and [`SOURCE_EXTENSIONS`], compiled.
+fn source_reader_patterns() -> Option<(&'static Regex, &'static Regex)> {
     static CMD_RE: std::sync::OnceLock<Option<Regex>> = std::sync::OnceLock::new();
     static EXT_RE: std::sync::OnceLock<Option<Regex>> = std::sync::OnceLock::new();
-    let (Some(cmd_re), Some(ext_re)) = (
-        CMD_RE
-            .get_or_init(|| {
-                Regex::new(&format!(r"\b({})\b", SOURCE_ACCESS_COMMANDS.join("|"))).ok()
-            })
-            .as_ref(),
-        EXT_RE
-            .get_or_init(|| Regex::new(SOURCE_EXTENSIONS).ok())
-            .as_ref(),
-    ) else {
+    let cmd_re = CMD_RE
+        .get_or_init(|| Regex::new(&format!(r"\b({})\b", SOURCE_ACCESS_COMMANDS.join("|"))).ok());
+    let ext_re = EXT_RE.get_or_init(|| Regex::new(SOURCE_EXTENSIONS).ok());
+    Some((cmd_re.as_ref()?, ext_re.as_ref()?))
+}
+
+/// The commands of `command` that run in sequence, without heredoc bodies.
+fn sequential_runs(command: &str) -> Vec<String> {
+    split_outside_quotes(&strip_heredoc_bodies(command), &["&&", "||", ";", "\n"])
+}
+
+/// The files under `root` with a source extension that `reader` names, as absolute paths.
+fn source_files_of(reader: &ReaderSegment, ext_re: &Regex, root: &Path) -> Vec<PathBuf> {
+    let Cwd::At(base) = &reader.cwd else {
         return Vec::new();
     };
-    let runs = split_outside_quotes(&strip_heredoc_bodies(command), &["&&", "||", ";", "\n"]);
-    let mut files: Vec<PathBuf> = Vec::new();
-    for reader in reader_segments(&runs, cmd_re, start) {
-        let Cwd::At(base) = &reader.cwd else {
-            continue;
-        };
-        if reader.stdin_fed || !keep(&reader.seg) {
-            continue;
-        }
-        for tok in shell_tokens(&reader.seg) {
-            if tok.starts_with('-') || !ext_re.is_match(&tok) || has_unexpanded_expansion(&tok) {
-                continue;
-            }
-            let path = Path::new(&tok);
-            if path.components().any(|c| matches!(c, Component::ParentDir)) {
-                continue;
-            }
-            let abs = if path.is_absolute() {
-                path.to_path_buf()
-            } else {
-                base.join(path)
-            };
-            if abs.starts_with(project_root) && abs.is_file() && !files.contains(&abs) {
-                files.push(abs);
-            }
-        }
+    if reader.stdin_fed {
+        return Vec::new();
     }
-    files
+    shell_tokens(&reader.seg)
+        .into_iter()
+        .filter(|tok| {
+            !tok.starts_with('-') && ext_re.is_match(tok) && !has_unexpanded_expansion(tok)
+        })
+        .filter(|tok| {
+            !Path::new(tok)
+                .components()
+                .any(|c| matches!(c, Component::ParentDir))
+        })
+        // `join` keeps an absolute path as it is.
+        .map(|tok| base.join(tok))
+        .filter(|abs| abs.starts_with(root) && abs.is_file())
+        .collect()
 }
 
 /// The part of the source gate's refusal that hands back what it did NOT block: the
@@ -7958,11 +7999,14 @@ mod tests {
         let other = tempfile::tempdir().unwrap();
         for root in [dir.path(), other.path()] {
             std::fs::write(root.join("a.rs"), "fn a() {}").unwrap();
+            std::fs::write(root.join("a.rs.log"), "x").unwrap();
         }
         let start = dir.path();
         for cmd in [
             "sed -n 1,9p a.rs",
+            "sed -n 1,9p a.rs 2>&1",
             "cat a.rs | head -300",
+            "cd . && wc -l a.rs; echo ==; cat a.rs | grep -v '^//' | nl",
             "grep -n x a.rs; sed -n -e '/>/p' a.rs 2>/dev/null",
             "cat > note.txt <<'E'\nx\nE\ntail -5 a.rs",
             &format!("cd {} && cat a.rs", other.path().display()),
@@ -7979,6 +8023,14 @@ mod tests {
             "sed --in-place s/a/b/ a.rs",
             "grep -n x a.rs",
             "cat README.md",
+            "cat a.rs &> all.txt",
+            "tail -n 700 a.rs.log",
+            // Another command, or a log, makes the long output: its end is what matters.
+            "sed -n 1,2p a.rs; python3 long.py",
+            "cat a.rs | python3 -",
+            "cat a.rs & seq 1 5000",
+            "sed -n 1,2p a.rs; tail -n 700 a.rs.log",
+            "sed -n 1,2p a.rs; git diff",
         ] {
             assert!(!prints_source(cmd, start), "{cmd}");
         }

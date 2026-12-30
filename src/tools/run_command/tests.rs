@@ -15392,6 +15392,8 @@ async fn long_output_that_is_not_a_source_read_keeps_the_short_summary() {
         // These name a source file and WRITE it: the long output is of another command.
         "cat > src/new.rs <<'E'\nfn f() {}\nE\nseq 1 5000",
         "sed -i s/value/v/ src/big.rs; seq 1 5000",
+        // A short read of source beside a long log: the end of the log is what matters.
+        "sed -n 1,2p src/big.rs; seq 1 5000",
     ] {
         let r = delivered_json(command, &ctx).await;
         assert!(r.get("stdout_shown").is_none(), "{command}: {r:.300}");
@@ -15412,7 +15414,7 @@ async fn long_output_that_is_not_a_source_read_keeps_the_short_summary() {
 async fn a_page_beside_a_long_stderr_stays_inline() {
     let (dir, ctx) = project_ctx().await;
     write_big_source(dir.path());
-    let r = delivered_json("cat src/big.rs; seq 1 3000 >&2", &ctx).await;
+    let r = delivered_json("cat src/big.rs; cat src/big.rs >&2", &ctx).await;
     assert!(r["stdout_shown"].as_u64() > Some(50), "{r:.300}");
     assert!(!r["stderr"].as_str().unwrap().is_empty());
 }

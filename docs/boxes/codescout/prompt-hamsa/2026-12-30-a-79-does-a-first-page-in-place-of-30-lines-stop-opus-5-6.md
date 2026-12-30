@@ -39,12 +39,14 @@ status_since: 2026-12-30
 | shell reads that were cut (old) or paged (page), in all | 5 | 9 | |
 | calls, model turns, USD in a run | 10.8, 5.4, 0.38 | 11.3, 5.4, 0.38 | |
 
-- **Why it is dead.** The pilot had 2 cuts in each run of e1; here 5 of 8 `old` runs of e1 read by `read_file` and had none. The choice of shell or `read_file` in the first read moves the whole run, and two pilot runs did not show how much it moves.
+- **Why it is dead.** The pilot had 2 cuts in 5 of its 6 runs of e1; here 5 of 8 `old` runs of e1 read by `read_file` and had none. The choice of shell or `read_file` in the first read moves the whole run, and two pilot runs did not show how much it moves.
 - **The primary measure was also wrong for the page.** It counts a read as a repeat when its lines were ASKED for before. After a page, the read of the lines that did not fit is the normal next step, and it counts too.
 
 **What the reads show, looked at after the runs (no verdict).** Each cut or paged shell read, with the pilot runs:
 - old, cut: 15 of 15 were followed by a new request for the same lines (scored runs alone: 5 of 5).
-- page: 5 of 9 were followed by one, and each of the 5 asked only for lines that the page had not shown. No line that a page delivered was asked for again. Fisher p = 0.01 with the pilot, 0.22 on the scored runs alone.
+- page: 5 of 9 were followed by one, and each of the 5 asked for lines that its page had not shown (one of them also for line 345, which another page had). On the scored runs alone the difference gives Fisher p = 0.22. With the pilot it gives 0.01, but that number is too good: the pilot had no law 1, and it counts the cuts of one run as independent.
+- One of the 9 was not a read: a script that edits a file, then `sed` and a long `git diff`. The page showed 192 of 238 lines and the agent did not ask for the rest. The review of the code found the same fault, and the page now needs that every part of the command reads or searches.
+- The -0.25 in repeats comes from e6 alone (1.50 to 1.00), which had 2 pages. e1 had 7 pages and has 1.75 in both arms. So the mean does not show an effect of the page.
 - No agent used the named `read_file("@cmd_…")` call: they ran `sed` again on the file from about the right line.
 
-**What decides now.** The change is a correct answer to the read that was asked for, it has tests, and it costs 4% more bytes here. Its effect on agents is not proven. The proof is the field count of the friction, at no cost: "cut, then the same lines read again" was 270 of 559 on 5.6. Count it again 14 days after the release, by lines DELIVERED and not by lines asked.
+**What decides now.** The change is a correct answer to the read that was asked for, it has tests, and no rise in bytes is shown here (+4.0%, p = 0.24). Its effect on agents is not proven. The proof is the field count of the friction, at no cost: "cut, then the same lines read again" was 270 of 559 on 5.6. Count it again 14 days after the release, by lines DELIVERED and not by lines asked.
