@@ -14855,13 +14855,16 @@ async fn a_background_pipe_keeps_the_producers_stream_as_unfiltered_output() {
         .clone()
         .expect("the record names the producer's stream");
     let entry = ctx.output_buffer.get(&handle).expect("the handle resolves");
-    assert_eq!(entry.stdout.lines().count(), 50000);
-    assert!(
-        !entry
-            .stdout
-            .contains(crate::tools::output_buffer::TRUNCATION_SENTINEL_PREFIX),
-        "a stream the filter read to its end is whole, so no marker"
+    // Whole and unmarked. The lines past the producer's last one are compared as text, so a failure
+    // names the extra line and not only a count.
+    let extra: Vec<&str> = entry.stdout.lines().skip(50000).collect();
+    assert_eq!(
+        extra,
+        Vec::<&str>::new(),
+        "lines the producer did not write"
     );
+    assert_eq!(entry.stdout.lines().last(), Some("50000"));
+    assert_eq!(entry.stdout.lines().count(), 50000);
     // A read of the job names the same handle in its `jobs` entry.
     let read = RunCommand
         .call(json!({ "command": format!("tail -1 {bg}") }), &ctx)
@@ -14873,6 +14876,184 @@ async fn a_background_pipe_keeps_the_producers_stream_as_unfiltered_output() {
         "{read}"
     );
     let _ = std::fs::remove_file(&log);
+}
+
+/// A `tee` that copied the whole stream left a whole capture, even when the job's shell has not
+/// collected its stages yet. A finished process that nobody waited for keeps its pid, and a `kill`
+/// of that pid succeeds, so the end of the stream must be `tee`'s own record and not the answer of
+/// that `kill`. The producer stops the job's shell (`$$`) before it closes the pipe, so the shell
+/// collects nothing until the `kill -CONT` one second later, long after the filter has ended.
+/// docs/boxes/quality/bugs/2026-12-30-the-test-a-background-pipe-keeps-the-producers-stream-as.md
+#[cfg(unix)]
+#[tokio::test]
+async fn a_background_capture_is_whole_when_the_shell_has_not_collected_its_tee() {
+    let (_p, _r, ctx) = record_ctx().await;
+    let result = RunCommand
+        .call(
+            json!({
+                "command": "{ seq 1 50000; kill -STOP $$; (sleep 1; kill -CONT $$) >/dev/null 2>&1 & } | grep 4999",
+                "run_in_background": true,
+            }),
+            &ctx,
+        )
+        .await
+        .unwrap();
+    let rec = finished_record(result["record"].as_str().unwrap()).await;
+    assert_eq!(rec.exit_code, Some(0), "{rec:?}");
+    let handle = rec.unfiltered_output.clone().expect("a capture was kept");
+    let entry = ctx.output_buffer.get(&handle).expect("the handle resolves");
+    let extra: Vec<&str> = entry.stdout.lines().skip(50000).collect();
+    assert_eq!(
+        extra,
+        Vec::<&str>::new(),
+        "lines the producer did not write"
+    );
+    assert_eq!(entry.stdout.lines().last(), Some("50000"));
+    if let Some(log) = rec.log_path {
+        let _ = std::fs::remove_file(log);
+    }
+}
+
+/// Runs `<producer> | <filter>` in the `AfterFilter::StopTee` shape, with the directory `dir` in
+/// `$DIR`, the capture in `$DIR/cap` and the `tee` record in `$DIR/record`. Returns the shell's
+/// output, the capture, and what `read_tee_stop` says of it.
+#[cfg(unix)]
+fn run_stop_tee(
+    dir: &std::path::Path,
+    producer: &str,
+    filter: &str,
+) -> (std::process::Output, String, bool) {
+    let cap = dir.join("cap");
+    let record = dir.join("record").to_str().unwrap().to_string();
+    // The server makes the record before it runs the command.
+    std::fs::write(&record, "").unwrap();
+    let text = crate::tools::command_summary::splice_tee(
+        &format!("{producer} | {filter}"),
+        producer.len() + 1,
+        cap.to_str().unwrap(),
+        super::output::CAPTURE_STORE_LIMIT_BYTES,
+        crate::tools::command_summary::AfterFilter::StopTee(&record),
+        None,
+    );
+    let out = std::process::Command::new("sh")
+        .arg("-c")
+        .arg(&text)
+        .env("DIR", dir)
+        .output()
+        .unwrap();
+    // No file when `tee` never started.
+    let capture = std::fs::read_to_string(&cap).unwrap_or_default();
+    let cut = super::output::read_tee_stop(&super::inner::TmpfileGuard(record));
+    (out, capture, cut)
+}
+
+/// A `tee` that a closed pipe ended (SIGPIPE) before the end of the stream left a prefix, although
+/// the filter side then finds nothing to stop. The filter closes its stdin once the capture holds
+/// bytes (`tee` writes its stdout first, so an earlier close leaves an empty capture), then waits
+/// until `tee` is gone and collected, so the `kill` after it always fails.
+#[cfg(unix)]
+#[test]
+fn a_capture_whose_tee_died_of_a_closed_pipe_is_cut() {
+    let dir = tempfile::tempdir().unwrap();
+    let (out, capture, cut) = run_stop_tee(
+        dir.path(),
+        "seq 1 1000000",
+        "until [ -s \"$DIR/cap\" ]; do sleep 0.01; done; p=$(head -n 1 \"$DIR/record\"); \
+         exec 0<&-; while kill -0 \"$p\" 2>/dev/null; do sleep 0.01; done",
+    );
+    assert!(out.status.success(), "{out:?}");
+    assert!(
+        capture.starts_with("1\n2\n") && !capture.ends_with("\n1000000\n"),
+        "the fixture must cut the stream: {} bytes",
+        capture.len()
+    );
+    assert!(cut, "a prefix must be marked");
+
+    // No record at all shows nothing about the end either.
+    let missing = dir.path().join("no-such-record");
+    assert!(super::output::read_tee_stop(&super::inner::TmpfileGuard(
+        missing.to_str().unwrap().to_string()
+    )));
+}
+
+/// The step after the filter has nothing to stop when `tee` ended first, and that must not become
+/// the pipeline's status, also under the caller's `set -e`.
+#[cfg(unix)]
+#[test]
+fn a_finished_tee_leaves_the_filters_status_alone() {
+    for (prefix, filter, code) in [
+        ("", "grep 3", 0),
+        ("set -e; ", "grep 3", 0),
+        ("", "grep 9", 1),
+        ("set -e; ", "grep 9", 1),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let (out, capture, cut) = run_stop_tee(dir.path(), &format!("{prefix}seq 1 5"), filter);
+        assert_eq!(out.status.code(), Some(code), "{prefix}{filter}: {out:?}");
+        assert!(out.stderr.is_empty(), "{prefix}{filter}: {out:?}");
+        assert_eq!(capture, "1\n2\n3\n4\n5\n", "{prefix}{filter}");
+        assert!(!cut, "{prefix}{filter}: the filter read to the end");
+    }
+}
+
+/// The filter side's step runs after the server removed the record too, when a timeout signals the
+/// command, and must leave no new file behind. The record is replaced by a link to a file that does
+/// not exist, once the filter has read to the end and the `tee` stage is therefore done with it: an
+/// append through the link would make that file.
+#[cfg(unix)]
+#[test]
+fn a_removed_tee_record_is_not_made_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let (out, ..) = run_stop_tee(
+        dir.path(),
+        "seq 1 5",
+        "sh -c 'cat >/dev/null; rm \"$DIR/record\"; ln -s \"$DIR/made\" \"$DIR/record\"'",
+    );
+    assert!(out.status.success(), "{out:?}");
+    assert!(!dir.path().join("made").exists());
+}
+
+/// Every way a filter ends lets a quiet producer end too: a filter that is gone before the `tee`
+/// stage recorded its pid (there is nothing to kill yet, so the stage must see the `stop`), one
+/// that fails under the caller's `set -e`, which leaves the filter group at once, and one whose
+/// caller ignores TERM, which `tee` inherits (it waits for the pid, so there is a `tee` to stop).
+/// The slow `sh` first on PATH makes the stage late every time. `tail -f` of an empty file writes
+/// nothing, so only a closed pipe ends it; 137 is `timeout` ending it instead. Linux only: GNU
+/// `tail` and `timeout`.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_quiet_producer_ends_however_its_filter_does() {
+    use std::os::unix::fs::PermissionsExt;
+    for (case, prefix, filter, code) in [
+        ("late stage", "PATH=\"$DIR/slow:$PATH\"; ", "head -n 0", 0),
+        ("set -e", "set -e; ", "sh -c 'exit 7'", 7),
+        (
+            "TERM ignored",
+            "trap '' TERM; ",
+            "sh -c 'until [ -s \"$DIR/record\" ]; do sleep 0.01; done'",
+            0,
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let slow = dir.path().join("slow");
+        std::fs::create_dir(&slow).unwrap();
+        std::fs::write(
+            slow.join("sh"),
+            "#!/bin/sh\nsleep 0.5\nexec /bin/sh \"$@\"\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(slow.join("sh"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::write(dir.path().join("log"), "").unwrap();
+        let producer = format!(
+            "{prefix}{{ timeout -s KILL 10 tail -f \"$DIR/log\" || echo $? > \"$DIR/ended\"; }}"
+        );
+        let (out, capture, cut) = run_stop_tee(dir.path(), &producer, filter);
+        assert_eq!(out.status.code(), Some(code), "{case}: {out:?}");
+        let ended = std::fs::read_to_string(dir.path().join("ended")).unwrap();
+        assert_ne!(ended.trim(), "137", "{case}: the producer had to be killed");
+        assert_eq!(capture, "", "{case}");
+        assert!(cut, "{case}: the stream had not ended");
+    }
 }
 
 /// A background wait (`producer | grep -m1 ready`) ends when its filter does. The foreground splice
@@ -14934,6 +15115,15 @@ async fn a_background_tail_follow_wait_ends_when_its_filter_does() {
         .unwrap();
     let rec = finished_record(result["record"].as_str().unwrap()).await;
     assert_eq!(rec.exit_code, Some(0), "the filter's status: {rec:?}");
+    // The producer never ended, so the capture is a prefix and says so.
+    let handle = rec.unfiltered_output.clone().expect("a prefix was kept");
+    let entry = ctx.output_buffer.get(&handle).expect("the handle resolves");
+    let lines: Vec<&str> = entry.stdout.lines().collect();
+    assert_eq!(lines[..2], ["boot", "ready"], "{lines:?}");
+    assert!(
+        lines[2].starts_with(crate::tools::output_buffer::TRUNCATION_SENTINEL_PREFIX),
+        "{lines:?}"
+    );
     if let Some(log) = rec.log_path {
         let _ = std::fs::remove_file(log);
     }
