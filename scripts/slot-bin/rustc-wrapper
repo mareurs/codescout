@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# The RUSTC_WRAPPER of a leased build (rustc_wrapper_apply in scripts/slot-pool.sh), in place of a bare `sccache`.
+#
+# 1. With CODESCOUT_RUSTC_THREADS above 0 (with-slot.sh sets it) the crate `codescout` compiles with the parallel
+#    frontend. Its type check and borrow check are half of the build and run on one core without it. The flag is
+#    unstable, so this one crate gets RUSTC_BOOTSTRAP=1; gate.sh, rb.sh and CI never do. No sccache there: the crate
+#    differs per checkout, and a hit was not seen.
+# 2. Every other crate goes to sccache without CARGO_TARGET_DIR and CARGO_INCREMENTAL. sccache hashes each CARGO_*
+#    variable, so with them two slots never share a dependency (6 hits in 2208 compiles, 2026-12-30). rustc reads neither.
+if [ "${CODESCOUT_RUSTC_THREADS:-0}" != 0 ]; then
+    prev=""
+    for arg in "$@"; do
+        if [ "$prev" = --crate-name ]; then
+            [ "$arg" != codescout ] || RUSTC_BOOTSTRAP=1 exec "$@" "-Zthreads=$CODESCOUT_RUSTC_THREADS"
+            break
+        fi
+        prev="$arg"
+    done
+fi
+unset CARGO_TARGET_DIR CARGO_INCREMENTAL
+exec sccache "$@"

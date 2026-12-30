@@ -197,7 +197,7 @@ release_built() {
 build_and_exit() {
     warn_uncommitted_rust
     warn_ungated_rust
-    # A machine that builds one thing at a time (CODESCOUT_GATE_ONE_BUILD, gate_turn_take) makes the release build
+    # A machine that bounds its builds (CODESCOUT_GATE_BUILDS, gate_turn_take) makes the release build
     # wait too. The turn ends with the build, not with the reports below, and the build does not inherit the lock: an
     # sccache server that cargo starts would keep it.
     . "$_rb_here/slot-pool.sh" || exit 2
