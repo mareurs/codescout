@@ -66,9 +66,9 @@ fn mux(dir: &Path, n: u32, cap: &str) -> ChildGuard {
             .env("CODESCOUT_LSP_MAX_RUST_SERVERS", cap)
             .arg("mux")
             .arg("--socket")
-            .arg(file(dir, n, "sock"))
+            .arg(sock(dir, n))
             .arg("--lock")
-            .arg(file(dir, n, "lock"))
+            .arg(lock(dir, n))
             .arg("--cwd")
             .arg(dir)
             .args(["--idle-timeout", "60", "--", "python3"])
@@ -84,14 +84,21 @@ fn mux(dir: &Path, n: u32, cap: &str) -> ChildGuard {
     mux
 }
 
-fn file(dir: &Path, n: u32, kind: &str) -> PathBuf {
-    dir.join(format!("codescout-rust-mux-{n:016x}.{kind}"))
+/// The lock file of server `n`, with the name that codescout gives: the cap reads the language in it.
+fn lock(dir: &Path, n: u32) -> PathBuf {
+    dir.join(format!("codescout-rust-mux-{n:016x}.lock"))
+}
+
+/// The socket of server `n`. Its name is short, because a socket path holds 108 bytes at most and the
+/// temp directory of the gate takes many of them.
+fn sock(dir: &Path, n: u32) -> PathBuf {
+    dir.join(format!("{n}.s"))
 }
 
 fn set_last_use(dir: &Path, n: u32, secs_ago: u64) {
     std::fs::File::options()
         .write(true)
-        .open(file(dir, n, "lock"))
+        .open(lock(dir, n))
         .unwrap()
         .set_modified(SystemTime::now() - Duration::from_secs(secs_ago))
         .unwrap();
@@ -117,7 +124,7 @@ fn over_the_cap_the_longest_unused_mux_ends_by_itself() {
     std::fs::write(dir.path().join("fake_lsp.py"), FAKE_LSP).unwrap();
     let mut muxes = [1, 2, 3].map(|n| mux(dir.path(), n, "2"));
     // A client that is connected and idle, as a session is between two calls.
-    let mut client = UnixStream::connect(file(dir.path(), 2, "sock")).unwrap();
+    let mut client = UnixStream::connect(sock(dir.path(), 2)).unwrap();
     set_last_use(dir.path(), 2, 900);
     set_last_use(dir.path(), 1, 300);
 
@@ -131,7 +138,7 @@ fn over_the_cap_the_longest_unused_mux_ends_by_itself() {
     // time would get no answer.
     assert!(muxes[1].0.try_wait().unwrap().is_none(), "it hung up late");
     assert!(
-        !file(dir.path(), 2, "sock").exists(),
+        !sock(dir.path(), 2).exists(),
         "its socket must be gone, so that its clients start a new server"
     );
     wait_for_end(&mut muxes[1]);
@@ -148,13 +155,13 @@ fn a_request_of_a_client_keeps_its_server() {
     std::fs::write(dir.path().join("fake_lsp.py"), FAKE_LSP).unwrap();
     let mut used = mux(dir.path(), 1, "1");
     set_last_use(dir.path(), 1, 900);
-    let mut client = UnixStream::connect(file(dir.path(), 1, "sock")).unwrap();
+    let mut client = UnixStream::connect(sock(dir.path(), 1)).unwrap();
     let body = r#"{"jsonrpc":"2.0","id":1,"method":"textDocument/hover","params":{}}"#;
     write!(client, "Content-Length: {}\r\n\r\n{body}", body.len()).unwrap();
     let deadline = Instant::now() + Duration::from_secs(10);
     let age = || {
-        let lock = std::fs::metadata(file(dir.path(), 1, "lock")).unwrap();
-        lock.modified().unwrap().elapsed().unwrap().as_secs()
+        let file = std::fs::metadata(lock(dir.path(), 1)).unwrap();
+        file.modified().unwrap().elapsed().unwrap().as_secs()
     };
     while age() > 60 {
         assert!(Instant::now() < deadline, "the request left no mark");

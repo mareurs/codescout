@@ -346,7 +346,9 @@ class BuildGitDirtyTests(unittest.TestCase):
             ["cargo", "run", "--offline", "--quiet"], cwd=self.root,
             env=env, capture_output=True, text=True, timeout=60)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.cargo_build_output_mtime = next(target.glob("debug/build/*/output")).stat().st_mtime_ns
+        # What the build script printed: `<package>-<hash>/output`, or `<package>/<hash>/run/stdout` since cargo 1.101.
+        output, = [*target.glob("debug/build/*/output"), *target.glob("debug/build/*/*/run/stdout")]
+        self.cargo_build_output_mtime = output.stat().st_mtime_ns
         return result.stdout.strip()
 
     def check_incremental_metadata(self, linked=False):
