@@ -435,13 +435,15 @@ pub(crate) struct GlobFiles {
     pub(crate) files: Vec<PathBuf>,
     /// The directory that each match of the glob lies in.
     pub(crate) base: PathBuf,
-    /// Entries that the walk could not read and that could hold a match.
+    /// Entries above or below `base` that the walk could not read.
     pub(crate) unread: usize,
 }
 
-/// Whether the entry that `error` could not read can hold a match of a glob whose matches all lie
-/// in `base`. The walk of a glob starts above `base`, so it also fails on entries beside it.
-fn hides_a_match(error: &ignore::Error, base: &Path) -> bool {
+/// Whether the entry that `error` could not read lies above or below `base`, the directory that
+/// each match of a glob lies in. The walk of a glob starts above `base`, so it also fails on
+/// entries beside it, and those hide no match. The rest of the glob is not looked at:
+/// `{src,docs}/*.md` has the root as its base, so there each unread entry counts.
+fn may_hide_a_match(error: &ignore::Error, base: &Path) -> bool {
     match error {
         ignore::Error::WithPath { path, .. } => path.starts_with(base) || base.starts_with(path),
         _ => true,
@@ -462,8 +464,8 @@ pub(crate) async fn resolve_glob_for(
     if !is_glob(path_or_glob) {
         let full = resolve_read_path_for(agent, workspace_override, path_or_glob).await?;
         return Ok(GlobFiles {
-            files: vec![full],
-            base: root,
+            files: vec![full.clone()],
+            base: full,
             unread: 0,
         });
     }
@@ -496,7 +498,7 @@ pub(crate) async fn resolve_glob_for(
                 Ok(entry) => entry,
                 Err(e) => {
                     tracing::warn!(error = %e, "glob: walk entry unreadable");
-                    unread += usize::from(hides_a_match(&e, &walk_base));
+                    unread += usize::from(may_hide_a_match(&e, &walk_base));
                     continue;
                 }
             };
@@ -532,7 +534,8 @@ pub(crate) async fn resolve_glob_for(
             // Here and not in the closure: the sink is a task-local.
             crate::usage::completeness_cause::record(Cause::WalkIncomplete);
             format!(
-                "The walk could not read {unread} entr{} where a match could lie, so a file that matches may exist: check for unreadable directories. {hint}",
+                "The walk under {} could not read {unread} entr{}, so this does not prove that no file matches: check for unreadable directories. {hint}",
+                base.display(),
                 if unread == 1 { "y" } else { "ies" },
             )
         } else {
@@ -997,7 +1000,7 @@ mod tests {
             (Some("/p/docs"), false),
             (None, true),
         ] {
-            let got = hides_a_match(&unread(path), Path::new("/p/src/a"));
+            let got = may_hide_a_match(&unread(path), Path::new("/p/src/a"));
             assert_eq!(got, hides, "{path:?}");
         }
     }

@@ -2252,7 +2252,8 @@ mod walk_audit_tests {
     /// did not. The walk starts at the project root, so what it could not read elsewhere is no
     /// reason to doubt the zero.
     // mutation: in `resolve_glob_for`, drop the count of read errors, count them all, or skip the
-    // note and the cause when no file matched; in `search_files_restricted`, count each file.
+    // note and the cause when no file matched; in `search_files_restricted`, count each file, or
+    // build the warning without a read error.
     #[cfg(unix)]
     #[tokio::test]
     async fn a_glob_search_says_that_a_part_of_its_directory_was_not_read() {
@@ -2277,6 +2278,11 @@ mod walk_audit_tests {
         assert!(got.get("completeness_warning").is_none(), "{got}");
         assert!(got.get("found_elsewhere").is_some(), "{got}");
         assert_eq!(cause, None);
+        // A glob that matches no source file: the zero is true for its files.
+        let (got, cause) = search_alpha(&ctx, "src/*.bin").await;
+        let got = got.unwrap();
+        assert!(got.get("completeness_warning").is_none(), "{got}");
+        assert_eq!(cause, None);
         let (none, cause) = search_alpha(&ctx, "src/**/*.kt").await;
         let none = format!("{:?}", none.unwrap_err());
         assert!(!none.contains("could not read"), "{none}");
@@ -2288,13 +2294,17 @@ mod walk_audit_tests {
             return;
         }
         // `a.bin` matches the second glob, and it is no source file.
-        for glob in ["src/**/*.rs", "src/**/a.*"] {
+        for (glob, walked, found) in [
+            ("src/**/*.rs", root.join("src"), 1),
+            ("src/**/a.*", root.join("src"), 1),
+            ("**/a.rs", root.clone(), 2),
+        ] {
             let (got, cause) = search_alpha(&ctx, glob).await;
             let got = got.unwrap();
             let w = got["completeness_warning"].as_str().unwrap_or_default();
             let named = format!(
-                "under {} could not read 1 entry, and found 1 source file(s)",
-                root.join("src").display()
+                "under {} could not read 1 entry, and found {found} source file(s)",
+                walked.display()
             );
             assert!(w.contains(&named), "{glob}: {got}");
             assert!(got.get("found_elsewhere").is_none(), "{glob}: {got}");
@@ -2316,7 +2326,10 @@ mod walk_audit_tests {
                 .downcast_ref::<RecoverableError>()
                 .and_then(|e| e.hint())
                 .unwrap_or_default();
-            assert!(hint.contains("could not read 1 entry"), "{glob}: {hint}");
+            let walked = root.join(glob).parent().unwrap().display().to_string();
+            let named = format!("under {} could not", walked.trim_end_matches("/**"));
+            assert!(hint.contains(&named), "{glob}: {hint}");
+            assert!(hint.contains("read 1 entry"), "{glob}: {hint}");
             assert!(hint.contains("tree"), "{glob}: the advice stays: {hint}");
             assert_eq!(cause, Some(Cause::WalkIncomplete), "{glob}");
         }
@@ -3091,6 +3104,25 @@ mod blocking_phase_tests {
             });
             assert_eq!(entries, 1, "{input}: the walk went on after the drop");
         }
+    }
+
+    // mutation: list the project whatever the scope is, in `list_overview`.
+    #[tokio::test]
+    async fn a_directory_overview_of_the_libraries_lists_no_project_file() {
+        let (_dir, root) = project();
+        let (_lib_dir, lib_root) = project();
+        let ctx = ctx(&root).await;
+        register_library(&ctx, &lib_root).await;
+        let input = json!({ "path": ".", "scope": "libraries" });
+        let got = Symbols.call(input, &ctx).await.unwrap();
+        let files: Vec<&str> = got["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|f| f["file"].as_str().unwrap())
+            .collect();
+        assert_eq!(files.len(), FILES, "{got}");
+        assert!(files.iter().all(|f| f.starts_with("lib:lib/")), "{got}");
     }
 
     async fn register_library(ctx: &ToolContext, lib_root: &std::path::Path) {

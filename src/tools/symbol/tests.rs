@@ -10605,6 +10605,32 @@ fn each_step_of_the_directory_overview_reads_nothing_after_a_cancel() {
     assert_eq!(run(), (root.to_path_buf(), 0, 0, 0, 0));
 }
 
+/// The full listing keeps source files only. Git ignore rules hold for the project and not for a
+/// library.
+// mutation: in `overview_files`, swap either `git_ignore` value, or drop the language filter.
+#[test]
+fn overview_files_obeys_git_ignore_in_the_project_only() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    std::fs::create_dir(root.join(".git")).unwrap();
+    std::fs::write(root.join(".gitignore"), "skipped.rs\n").unwrap();
+    for name in ["kept.rs", "skipped.rs", "data.bin"] {
+        std::fs::write(root.join(name), "").unwrap();
+    }
+    let shown = |dir, libs: &[(String, PathBuf)]| {
+        let files = overview_files(root, dir, libs, &CancellationToken::new());
+        let mut shown: Vec<String> = files.into_iter().map(|(shown, _)| shown).collect();
+        shown.sort();
+        shown
+    };
+    assert_eq!(shown(Some(root), &[]), ["kept.rs"]);
+    let libs = [("lib".to_string(), root.to_path_buf())];
+    assert_eq!(
+        shown(None, &libs),
+        ["lib:lib/kept.rs", "lib:lib/skipped.rs"]
+    );
+}
+
 /// The overview parses the files of each subdirectory off the async worker, and stops with the
 /// call. Its own test: in `list_overview` the count walks the same tree first.
 // mutation: run `class_overview_rows` inline, or with a token of its own.
