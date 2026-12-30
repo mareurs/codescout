@@ -433,6 +433,7 @@ pub(super) fn say_not_recorded(
         let entry = name.strip_suffix(".md").unwrap_or(name);
         match commit_line(key, verb, entry, &[rel.as_str()]) {
             Ok(line) => {
+                let line = commit_line_here(&line, guard.root());
                 let _ = writeln!(notes, "commit by hand: {line}");
             }
             Err(why) => {
@@ -510,6 +511,14 @@ pub(super) fn commit_line_from(stdout: &str, root: &Path, cwd: &Path, json: bool
         .replace("git add -- ", &format!("{git} add -- "))
         .replace("git ls-files ", &format!("{git} ls-files "))
         .replace(" && git commit -m ", &format!(" && {git} commit -m "))
+}
+
+/// [`commit_line_from`] for a line that does not go through the answer on stdout, where the caller's
+/// directory is applied once: a note on stderr, and the reason of a stuck entry. The directory is
+/// that of the process, as for the remedy of [`BranchGuard`].
+pub(super) fn commit_line_here(text: &str, root: &Path) -> String {
+    let cwd = std::env::current_dir().unwrap_or_default();
+    commit_line_from(text, root, &cwd, false)
 }
 
 #[cfg(all(test, target_os = "linux"))]

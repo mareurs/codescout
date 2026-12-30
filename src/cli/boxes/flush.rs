@@ -360,7 +360,7 @@ pub(super) fn verdict_of(
         (Ok(head), Ok(work)) => match batch::judge(chain, &head, &work, held) {
             Verdict::Eligible if head == Blob::Absent => match missing_readme(path) {
                 Ok(missing) if !missing.is_empty() => {
-                    Verdict::Stuck(uncommitted_readme_refusal(&missing, &[path]))
+                    Verdict::Stuck(uncommitted_readme_refusal(root, &missing, &[path]))
                 }
                 Ok(_) => Verdict::Eligible,
                 Err(why) => Verdict::Stuck(format!(
@@ -1533,7 +1533,10 @@ mod tests {
         assert!(why.contains(readme), "{why}");
         assert!(why.contains("is not committed; commit it first"), "{why}");
         assert!(
-            why.contains(&format!("git add -- {readme} {A} && git commit")),
+            why.contains(&format!(
+                "git -C {root} add -- {readme} {A} && git -C {root} commit",
+                root = t.repo.path().display()
+            )),
             "{why}"
         );
         assert_eq!(head(&t), before, "nothing is committed");
@@ -1835,9 +1838,10 @@ mod tests {
         assert_eq!(report.stuck.len(), 1, "{report:?}");
         assert!(
             report.stuck[0].1.contains(upper)
-                && report.stuck[0]
-                    .1
-                    .contains(&format!("git add -- {upper} {A} && git commit")),
+                && report.stuck[0].1.contains(&format!(
+                    "git -C {root} add -- {upper} {A} && git -C {root} commit",
+                    root = t.repo.path().display()
+                )),
             "{:?}",
             report.stuck[0]
         );

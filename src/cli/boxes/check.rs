@@ -57,6 +57,7 @@ use crate::librarian::lifecycle::timeline::{anchor_reasons, Reason};
 use crate::librarian::tools::create_lifecycle::collection_above;
 use crate::librarian::workspace::{self, WorkspaceConfig};
 use crate::librarian::LibrarianEnv;
+use crate::markdown::frontmatter;
 
 /// The status `promote` writes, and the label of the line that names where the entry went.
 const PROMOTED: &str = "promoted";
@@ -121,6 +122,9 @@ pub struct Findings {
     /// The key of each entry (archived ones included) whose status is `promoted` and whose text has
     /// no `**Promoted to:**` line. The label counts, not its value: a file path is a target too.
     pub promoted_without_target: Vec<String>,
+    /// The key of each open entry whose body is still the `## Entry template` of the readme: an `add`
+    /// with no body files it, and nobody filled it. See [`unfilled_template`].
+    pub unfilled_template: Vec<String>,
     /// What is worth saying and is not a finding: it does not change the exit code.
     pub notes: Vec<String>,
     /// One line for each set of tags that differ only in spelling (case, `-`, `_`, `/` or one
@@ -169,6 +173,7 @@ impl Findings {
             && self.reserved_key.is_none()
             && self.tag_drift.is_empty()
             && self.promoted_without_target.is_empty()
+            && self.unfilled_template.is_empty()
             && self.files.is_empty()
             && self.refs.is_empty()
             && self.layout.is_empty()
@@ -225,6 +230,38 @@ fn promoted_without_target(root: &Path, loaded: &LoadedCollection) -> Vec<String
         .filter(|e| {
             std::fs::read_to_string(root.join(&e.rel_path))
                 .map(|text| !relation_labels(&text).values().any(|l| l == PROMOTED_TO))
+                .unwrap_or(false)
+        })
+        .map(|e| e.key.to_string())
+        .collect()
+}
+
+/// The command that replaces the body of the entry `entry` of the collection `key`.
+pub(super) fn fill_command(key: &str, entry: &str) -> String {
+    format!("codescout box {key} edit {entry} --text body -")
+}
+
+/// The key of each entry of the collection that is live and of an open-class status, and whose body is
+/// still the readme's `## Entry template`. Blank lines around the body and the kind of line end do not
+/// count: the write puts a line break around the template, and a checkout may turn `\n` into `\r\n`.
+/// A file that cannot be read is an `unread` finding, so it is skipped here.
+fn unfilled_template(root: &Path, loaded: &LoadedCollection) -> Vec<String> {
+    let Some(template) = loaded.template.as_deref() else {
+        return Vec::new();
+    };
+    loaded
+        .node()
+        .entries
+        .iter()
+        .filter(|e| !e.archived && class_of(loaded.schema(), &e.meta) == Some(StatusClass::Open))
+        .filter(|e| {
+            std::fs::read_to_string(root.join(&e.rel_path))
+                .ok()
+                .and_then(|text| {
+                    frontmatter::parse(&text)
+                        .ok()
+                        .map(|(_, body)| body.trim().lines().eq(template.lines()))
+                })
                 .unwrap_or(false)
         })
         .map(|e| e.key.to_string())
@@ -579,6 +616,7 @@ fn findings_with(
     let (cross_repo, cross_repo_notes) = cross_repo_findings(root, &loaded, workspace);
     notes.extend(cross_repo_notes);
     let promoted_without_target = promoted_without_target(root, &loaded);
+    let unfilled_template = unfilled_template(root, &loaded);
     let graph_witnesses = graph_findings(graph, &loaded);
     let graph: Vec<String> = graph_witnesses.iter().map(ToString::to_string).collect();
     Ok(Findings {
@@ -602,6 +640,7 @@ fn findings_with(
         readme_bytes,
         reserved_key,
         promoted_without_target,
+        unfilled_template,
         notes,
         tag_drift,
         files: file_report.findings,
@@ -1069,6 +1108,16 @@ fn render_text(f: &Findings, extra: Option<&Addendum>) -> String {
             )
         })
         .collect();
+    let unfilled: Vec<String> = f
+        .unfilled_template
+        .iter()
+        .map(|key| {
+            format!(
+                "{key}: the body is still the unfilled `## Entry template`; `{}` fills it",
+                fill_command(&f.address.to_string(), key)
+            )
+        })
+        .collect();
     let own = [
         ("problems", &f.problems),
         ("log disagreements", &f.log_disagreements),
@@ -1083,6 +1132,7 @@ fn render_text(f: &Findings, extra: Option<&Addendum>) -> String {
         ("reserved key", &reserved),
         ("tag drift", &f.tag_drift),
         ("promoted without a target", &promoted),
+        ("unfilled entry template", &unfilled),
         ("files", &f.files),
         ("refs", &f.refs),
         ("layout", &f.layout),
@@ -1407,6 +1457,7 @@ pub(super) fn check_with(
                 "reserved_key": f.reserved_key,
                 "tag_drift": f.tag_drift,
                 "promoted_without_target": f.promoted_without_target,
+                "unfilled_template": f.unfilled_template,
                 "files": f.files,
                 "refs": f.refs,
                 "layout": f.layout,
@@ -1434,6 +1485,7 @@ pub(super) fn check_with(
                     "reserved_key": f.reserved_key,
                     "tag_drift": f.tag_drift,
                     "promoted_without_target": f.promoted_without_target,
+                    "unfilled_template": f.unfilled_template,
                     "files": f.files,
                     "refs": f.refs,
                     "layout": f.layout,
@@ -2136,6 +2188,83 @@ mod tests {
         assert_eq!(o.code, 1, "{}", o.stdout);
         let v: Value = serde_json::from_str(&o.stdout).unwrap();
         assert_eq!(v["promoted_without_target"], serde_json::json!(["a"]));
+    }
+
+    const TEMPLATED: &str = "Intro.\n\n## Entry template\n\n**What:** <one line>\n\n**Next:** <step>\n\n## Rules\n\nx\n";
+    const PLACEHOLDERS: &str = "**What:** <one line>\n\n**Next:** <step>";
+
+    /// The box `l` with the template of [`TEMPLATED`] and the entry `a`: its status, more frontmatter
+    /// lines and its body.
+    fn templated_entry(status: &str, extra: &str, body: &str) -> Repo {
+        let r = Repo::new();
+        r.body(TEMPLATED);
+        r.write(
+            "docs/boxes/l/l/a.md",
+            &format!(
+                "---\nentry_kind: f\ntitle: t\nstatus: {status}\nstatus_since: 2026-11-10\ncreated: 2026-11-10\n{extra}---\n{body}"
+            ),
+        );
+        r
+    }
+
+    // mutation: compare the body untrimmed, or without the line ends made equal; or drop
+    // `unfilled_template` from `is_empty`, the text or either JSON object.
+    #[test]
+    fn an_open_entry_that_still_holds_the_template_is_a_finding() {
+        for body in [
+            format!("\n{PLACEHOLDERS}\n"),
+            PLACEHOLDERS.to_string(),
+            format!("\n\n{PLACEHOLDERS}\n\n\n"),
+            format!("\n{PLACEHOLDERS}\n").replace('\n', "\r\n"),
+        ] {
+            let r = templated_entry("open", "", &body);
+            let (text, o) = r.check(false);
+            assert_eq!(o.code, 1, "{body:?}: {text}");
+            assert!(
+                text.contains(
+                    "unfilled entry template (1):\n- a: the body is still the unfilled `## Entry template`; `codescout box l/l edit a --text body -` fills it\n"
+                ),
+                "{text}"
+            );
+            let (_, o) = r.check(true);
+            assert_eq!(o.code, 1, "{}", o.stdout);
+            let v: Value = serde_json::from_str(&o.stdout).unwrap();
+            assert_eq!(v["unfilled_template"], serde_json::json!(["a"]), "{v}");
+        }
+    }
+
+    // mutation: drop the status or the `archived` filter, or test `contains` for the equality.
+    #[test]
+    fn a_filled_a_closed_and_an_archived_entry_are_no_unfilled_template() {
+        let same = format!("\n{PLACEHOLDERS}\n");
+        for (status, extra, body) in [
+            ("open", "", format!("{same}\nMore.\n")),
+            ("open", "", same.replace("<one line>", "It broke.")),
+            ("open", "", String::new()),
+            ("fixed", "closed: 2026-11-10\n", same.clone()),
+            (
+                "fixed",
+                "closed: 2026-11-10\narchived: 2026-11-11\n",
+                same.clone(),
+            ),
+            ("open", "archived: 2026-11-11\n", same.clone()),
+        ] {
+            let r = templated_entry(status, extra, &body);
+            let f = findings(&RepoGraph::new(r.0.path()), "l").unwrap();
+            assert!(
+                f.unfilled_template.is_empty(),
+                "{status} {extra:?} {body:?}"
+            );
+        }
+    }
+
+    /// A readme with no `## Entry template` has nothing an entry can still hold.
+    #[test]
+    fn a_box_without_a_template_has_no_unfilled_template() {
+        let r = Repo::new();
+        r.entry("a", "open", &[]);
+        let (text, o) = r.check(false);
+        assert_eq!(o.code, 0, "{text}");
     }
 
     #[test]

@@ -3177,7 +3177,19 @@ fn bugs_and_frictions_share_an_anchor_where_decisions_and_laws_do_not() {
     };
     let filed = |target: &str, more: &[&str]| filed_at(target, "src/a.rs", more);
 
-    let bug = |title: &'static str| ["--severity", "med", "--title", title];
+    // With a body: `check` reports an open entry that still holds the entry template.
+    let body = body_file(&fx, "It broke.\n");
+    let bug = |title: &'static str| {
+        [
+            "--severity",
+            "med",
+            "--title",
+            title,
+            "--text",
+            "body",
+            &body,
+        ]
+    };
     let (first, _) = filed("work/bugs", &bug("Parser drops trailing commas"));
     let (second, shown) = filed("work/bugs", &bug("Window never repaints"));
     assert!(
@@ -4094,6 +4106,156 @@ fn the_printed_commit_line_runs_from_a_subdirectory() {
         !old.status.success(),
         "the old line worked from the subfolder"
     );
+}
+
+/// Run the printed command line `line` with `sh` in `dir`, with the git configuration of the
+/// repository alone.
+#[cfg(unix)]
+fn run_printed(fx: &Fixture, dir: &std::path::Path, line: &str) -> Output {
+    let mut cmd = Command::new("sh");
+    cmd.args(["-c", line])
+        .current_dir(dir)
+        .env("HOME", fx.state.path())
+        .env("XDG_CONFIG_HOME", fx.state.path())
+        .env("GIT_CONFIG_NOSYSTEM", "1");
+    for var in ["GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE", "GIT_PREFIX"] {
+        cmd.env_remove(var);
+    }
+    cmd.output().unwrap()
+}
+
+/// The command in `shown` after `lead`, which ends its line.
+#[cfg(unix)]
+fn command_after<'a>(shown: &'a str, lead: &str) -> &'a str {
+    shown
+        .lines()
+        .find_map(|l| l.split_once(lead))
+        .unwrap_or_else(|| panic!("no {lead:?} in {shown}"))
+        .1
+}
+
+/// The command `line`, printed by a call from `sub`, commits there; the same command without
+/// `-C <root>` fails there (control).
+#[cfg(unix)]
+fn assert_commits_from(fx: &Fixture, sub: &std::path::Path, line: &str) {
+    let at = format!("git -C {} ", fx.root.canonicalize().unwrap().display());
+    assert_eq!(line.matches(&at).count(), 2, "{line}");
+    let bare = run_printed(fx, sub, &line.replace(&at, "git "));
+    assert!(!bare.status.success(), "the bare line worked: {line}");
+    let ran = run_printed(fx, sub, line);
+    assert_eq!(
+        ran.status.code(),
+        Some(0),
+        "{line}\n{}{}",
+        text(&ran.stdout),
+        text(&ran.stderr)
+    );
+}
+
+// The first `add` prints two commands: the refusal of the commit step on stderr and the lines of the
+// skeleton on stdout. Both work in the folder of the call, in either order, and leave nothing behind.
+// mutation: drop `commit_line_here` from `uncommitted_readme_refusal`.
+#[cfg(unix)]
+#[test]
+fn the_commit_lines_of_a_first_add_run_from_a_subdirectory_in_either_order() {
+    const LEAD: &str = "commit them first, with their entries: ";
+    for skeleton_first in [false, true] {
+        let fx = fresh_repository(true);
+        git(&fx.root, &["config", "user.name", "t"]);
+        git(&fx.root, &["config", "user.email", "t@example.com"]);
+        let sub = fx.root.join("src/deep");
+        std::fs::create_dir_all(&sub).unwrap();
+        let out = boxed_at(&fx, &sub, None, &FIRST_ADD);
+        let (shown, said) = (text(&out.stdout), text(&out.stderr));
+        assert_eq!(out.status.code(), Some(0), "{shown}{said}");
+        let refusal = command_after(&said, LEAD);
+        let skeleton: Vec<&str> = skeleton_lines(&shown)
+            .into_iter()
+            .filter_map(|l| l.strip_prefix("skeleton: "))
+            .filter(|l| l.starts_with("git "))
+            .collect();
+        assert_eq!(skeleton.len(), 2, "{shown}");
+        let run_skeleton = || {
+            for line in &skeleton {
+                let ran = run_printed(&fx, &sub, line);
+                assert!(ran.status.success(), "{line}\n{}", text(&ran.stderr));
+            }
+        };
+        if skeleton_first {
+            run_skeleton();
+        }
+        assert_commits_from(&fx, &sub, refusal);
+        if !skeleton_first {
+            run_skeleton();
+        }
+        let left = ["status", "--porcelain", "--", "docs", ".gitignore"];
+        assert_eq!(git(&fx.root, &left), "");
+        git(&fx.root, &["cat-file", "-e", "HEAD:.codescout/harness.md"]);
+    }
+
+    // At the root the line stays short.
+    let fx = fresh_repository(true);
+    let out = boxed(&fx, &FIRST_ADD);
+    let said = text(&out.stderr);
+    let line = command_after(&said, LEAD);
+    assert!(line.starts_with("git add -- docs/boxes/"), "{said}");
+    assert!(line.contains(" && git commit -m "), "{said}");
+}
+
+// mutation: pass another folder than the root to `commit_line_here` in `uncommitted_readme_refusal`.
+#[cfg(unix)]
+#[test]
+fn an_add_into_a_box_with_an_uncommitted_readme_prints_a_line_that_runs_from_a_subdirectory() {
+    let fx = fixture();
+    opt_in(&fx);
+    runtime_box(&fx, &[]);
+    let dir = fx.root.join("docs/boxes/l/l");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("readme.md"),
+        "---\ntitle: L\nlifetime: ledger\nentry_kinds: [f]\nstatuses: {open: open, done: terminal}\ninitial_status: open\ncommit: new-entries\n---\n",
+    )
+    .unwrap();
+    let sub = fx.root.join("src/deep");
+    std::fs::create_dir_all(&sub).unwrap();
+    let body = body_file(&fx, "It broke.\n");
+    let out = boxed_at(
+        &fx,
+        &sub,
+        None,
+        &["l/l", "add", "--title", "One", "--text", "body", &body],
+    );
+    let said = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{}{said}", text(&out.stdout));
+    let line = command_after(&said, "commit it first, with its entries: ");
+    assert_commits_from(&fx, &sub, line);
+    assert_eq!(git(&fx.root, &["status", "--porcelain", "docs"]), "");
+}
+
+// mutation: drop `commit_line_here` from `say_not_recorded`.
+#[cfg(unix)]
+#[test]
+fn the_commit_line_of_an_entry_that_was_not_recorded_runs_from_a_subdirectory() {
+    let fx = flush_fixture();
+    opt_in(&fx);
+    // A file where the folder of the records should be: the record cannot be written.
+    let state = fx.root.join(".codescout/box/state");
+    std::fs::create_dir_all(state.parent().unwrap()).unwrap();
+    std::fs::write(&state, "not a folder\n").unwrap();
+    let sub = fx.root.join("src/deep");
+    std::fs::create_dir_all(&sub).unwrap();
+    let body = body_file(&fx, "It broke.\n");
+    let words = ["bugs", "add", "--title", "One", "--text", "body", &body];
+    let out = boxed_at(&fx, &sub, Some("s1"), &words);
+    let said = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{}{said}", text(&out.stdout));
+    assert!(said.contains("not recorded: "), "{said}");
+    assert_commits_from(&fx, &sub, command_after(&said, "commit by hand: "));
+
+    // At the root the line stays short.
+    let words = ["bugs", "add", "--title", "Two", "--text", "body", &body];
+    let said = text(&boxed_in(&fx, Some("s1"), &words).stderr);
+    assert!(said.contains("commit by hand: git add -- docs/"), "{said}");
 }
 
 /// With `--project` at another repository, from a folder outside it, the printed line names it.
@@ -9951,6 +10113,18 @@ fn box_flush_refuses_entry_of_batched_ledger_with_untracked_readme() {
     );
     assert_eq!(session_records(&fx, "s1"), records, "the record stays");
 
+    // From a subdirectory the line names the root; at the root it stays short.
+    let lead = "commit it first, with its entries: git ";
+    assert!(shown.contains(&format!("{lead}add -- {readme}")), "{shown}");
+    let sub = fx.root.join("src/deep");
+    std::fs::create_dir_all(&sub).unwrap();
+    let below = text(&boxed_at(&fx, &sub, Some("s1"), &["flush"]).stdout);
+    let root = fx.root.canonicalize().unwrap();
+    assert!(
+        below.contains(&format!("{lead}-C {} add -- {readme}", root.display())),
+        "{below}"
+    );
+
     git(&fx.root, &["add", "--", readme]);
     git(
         &fx.root,
@@ -10675,6 +10849,115 @@ fn keyless_add_without_a_topic_files_it_and_says_how_to_give_it_one() {
     assert_eq!(edit.status.code(), Some(0), "{}", text(&edit.stderr));
     let check = text(&boxed(&fx, &["check"]).stdout);
     assert!(!check.contains("entries with no topic"), "{check}");
+}
+
+// mutation: drop `unfilled_template_note` from `write::add`, or `unfilled_template` from the findings
+// of `check`; or report the finding a second time in the root addendum.
+#[test]
+fn an_add_with_no_body_says_so_and_check_reports_it_until_it_is_filled_or_closed() {
+    const NOTE: &str = "no body was given; filed with the unfilled `## Entry template`";
+    let fx = fixture();
+    opt_in(&fx);
+    runtime_box(&fx, &[]);
+    let made = boxed(&fx, &["new", "issues", "bugs/bugs", "--title", "Bugs"]);
+    assert_eq!(made.status.code(), Some(0), "{}", text(&made.stdout));
+    git(&fx.root, &["add", "-A"]);
+    git(&fx.root, &["commit", "-q", "-m", "the box bugs"]);
+
+    // The root ledger through a key-less call, and a box by its key: (the words before the verb, the
+    // address, the words of the add, a terminal status).
+    let cases: [(&[&str], &str, &[&str], &str); 2] = [
+        (
+            &[],
+            "runtime/runtime",
+            &["--kind", "question", "--topics", "t"],
+            "dropped",
+        ),
+        (
+            &["bugs"],
+            "bugs/bugs",
+            &["--kind", "bug", "--severity", "low"],
+            "wontfix",
+        ),
+    ];
+    for (target, address, words, ended) in cases {
+        let run = |verb: &str, rest: &[&str]| {
+            let mut args = target.to_vec();
+            args.push(verb);
+            args.extend_from_slice(rest);
+            let out = boxed(&fx, &args);
+            (out.status.code(), text(&out.stdout))
+        };
+        let add = |title: &str, more: &[&str]| {
+            let mut rest = vec!["--title", title];
+            rest.extend_from_slice(words);
+            rest.extend_from_slice(more);
+            let (code, shown) = run("add", &rest);
+            assert_eq!(code, Some(0), "{shown}");
+            shown
+        };
+
+        // The text answer: the key, then the note with the command that fills the entry.
+        // A key is unique in the repository, so each title names its box.
+        let shown = add(&format!("{address} one"), &[]);
+        let first = shown.lines().next().unwrap().to_string();
+        let notes: Vec<&str> = shown.lines().filter(|l| l.contains(NOTE)).collect();
+        // It names the box in the words of the call.
+        let named = target.first().unwrap_or(&address);
+        let fill = format!("codescout box {named} edit <entry> --text body -");
+        assert_eq!(notes.len(), 1, "{shown}");
+        assert!(notes[0].starts_with("note: "), "{shown}");
+        assert!(notes[0].contains(&fill), "{shown}");
+
+        // The same note is in `notes` of `--json`.
+        let shown = add(&format!("{address} two"), &["--json"]);
+        let v: serde_json::Value = serde_json::from_str(&shown).expect(&shown);
+        let second = v["key"].as_str().unwrap().to_string();
+        let notes = v["notes"].as_array().expect(&shown);
+        assert_eq!(notes.len(), 1, "{v}");
+        assert!(notes[0].as_str().unwrap().contains(NOTE), "{v}");
+
+        // An add with a body has no such note.
+        let body = body_file(&fx, "It broke.\n");
+        let shown = add(&format!("{address} three"), &["--text", "body", &body]);
+        assert!(!shown.contains(NOTE), "{shown}");
+
+        // Both open entries are findings, each once.
+        let (code, shown) = run("check", &[]);
+        assert_eq!(code, Some(1), "{shown}");
+        assert!(shown.contains("unfilled entry template (2):"), "{shown}");
+        for key in [&first, &second] {
+            let line = format!("- {key}: the body is still the unfilled `## Entry template`");
+            assert_eq!(shown.matches(&line).count(), 1, "{shown}");
+            let fill = format!("codescout box {address} edit {key} --text body -");
+            assert!(shown.contains(&fill), "{shown}");
+        }
+        let (code, shown) = run("check", &["--json"]);
+        assert_eq!(code, Some(1), "{shown}");
+        let v: serde_json::Value = serde_json::from_str(&shown).expect(&shown);
+        // The root check puts the ledger's own report under `findings`.
+        let own = if target.is_empty() {
+            &v["findings"]
+        } else {
+            &v
+        };
+        assert_eq!(
+            own["unfilled_template"],
+            serde_json::json!([first, second]),
+            "{v}"
+        );
+
+        // The command of the finding fills one; a close ends the other.
+        let filled = run("edit", &[&first, "--text", "body", &body]);
+        assert_eq!(filled.0, Some(0), "{}", filled.1);
+        let (_, shown) = run("check", &[]);
+        assert!(shown.contains("unfilled entry template (1):"), "{shown}");
+        let closed = run("close", &[&second, ended, "not needed"]);
+        assert_eq!(closed.0, Some(0), "{}", closed.1);
+        let (code, shown) = run("check", &[]);
+        assert_eq!(code, Some(0), "{shown}");
+        assert!(shown.contains("no findings."), "{shown}");
+    }
 }
 
 // mutation: drop `superseded: terminal` from the `runtime` template; the key-less `supersede` then
@@ -13809,8 +14092,11 @@ fn a_project_flag_makes_the_skeleton_in_the_named_repository() {
 fn two_skeleton_calls_at_once_leave_one_valid_skeleton() {
     let fx = repo_fixture();
     opt_in(&fx);
+    // With a body: `check` reports an open entry that still holds the entry template.
+    let body = body_file(&fx, "b\n");
     let add = |title: &'static str| {
-        let args = ["add", "--kind", "note", "--title", title, "--topics", "t"];
+        let given = ["--title", title, "--topics", "t", "--text", "body", &body];
+        let args = [&["add", "--kind", "note"][..], &given].concat();
         box_command(&fx, &fx.root, None, &args).output().unwrap()
     };
     let (a, b) = std::thread::scope(|s| {

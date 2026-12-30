@@ -1449,10 +1449,23 @@ pub async fn add(
             &super::root::root_topics_in_use(root),
         ));
     }
+    // A box with no template refused the call, so a filed entry without a body holds the template.
+    if out.code == 0 && entry.body.trim().is_empty() {
+        parse_notes.push(unfilled_template_note(key));
+    }
     if out.code == 0 && entry.kind.is_none() {
         parse_notes.extend(default_kind_note(root, key));
     }
     Ok(super::read::with_notes(out, &parse_notes, json))
+}
+
+/// The note for an `add` with no body in the collection `key`: the entry holds the placeholders of the
+/// readme's `## Entry template`, and `codescout box <key> check` reports it until it is filled.
+fn unfilled_template_note(key: &str) -> String {
+    format!(
+        "no body was given; filed with the unfilled `## Entry template`; fill it with `{}`",
+        super::check::fill_command(key, "<entry>")
+    )
 }
 
 /// The note for an `add` that named no kind in the collection `key` and was filed as the kind of the
@@ -7679,6 +7692,8 @@ mod tests {
         assert_eq!(out.stdout, "2026-11-21-retry-budget\n");
         let filed = "docs/boxes/k/k/2026-11-21-retry-budget.md";
         let line = commit_line("k", "add", "2026-11-21-retry-budget", &[filed]).unwrap();
+        // The test runs in the folder of the crate, away from the root.
+        let line = line.replace("git ", &format!("git -C {} ", door.root().display()));
         assert!(notes.starts_with("not recorded: "), "{notes}");
         assert!(
             notes.ends_with(&format!("commit by hand: {line}\n")),
