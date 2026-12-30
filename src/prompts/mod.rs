@@ -921,11 +921,11 @@ pub struct WorktreeInfo {
     /// `root` was made from: for a linked worktree of a submodule it is the
     /// superproject, where `path_security::worktree_main_root` answers `None`.
     pub main_repo: Option<std::path::PathBuf>,
-    /// The **git name** — the `<name>` in `gitdir: <main>/.git/worktrees/<name>`
-    /// or `<main>/.git/modules/<name>`. The name of a submodule is a path, and
-    /// this is one segment of an index key, so each `/` in it is `%2F`: `a/x`
-    /// and `b/x` stay two names. A submodule in a linked worktree has the whole
-    /// `worktrees/<wt>/modules/<name>`, because each worktree has its own.
+    /// The **git name** — the `<name>` in `gitdir: <main>/.git/worktrees/<name>`.
+    /// For a submodule it is the whole path below `.git` (`modules/<name>`, and
+    /// `worktrees/<wt>/modules/<name>` in a linked worktree), so no worktree has
+    /// the name of a submodule. This is one segment of an index key, so each `/`
+    /// in it is `%2F`.
     ///
     /// Git guarantees this is unique per repository, which the worktree's
     /// directory basename is not: `/a/wt` and `/b/wt` of the same repo share a
@@ -977,8 +977,7 @@ fn main_repo_and_name(gitdir: &std::path::Path) -> (Option<std::path::PathBuf>, 
             .checked_sub(1)
     });
     let name = match git_dir.map_or(&[][..], |at| &words[at + 1..]) {
-        ["modules", name @ ..] if !name.is_empty() => name.join("%2F"),
-        whole @ ["worktrees", _, "modules", ..] => whole.join("%2F"),
+        below @ (["modules", _, ..] | ["worktrees", _, "modules", ..]) => below.join("%2F"),
         // `<main_repo>/.git/worktrees/<name>`, and a worktree of a bare repository, which takes the
         // folder above the repository.
         _ => return (gitdir.ancestors().nth(3).map(Into::into), last),
@@ -2604,29 +2603,30 @@ mod tests {
                 "superproj/member",
                 "../.git/modules/member",
                 Some("superproj"),
-                "member",
+                "modules%2Fmember",
             ),
             // Only the last `.git` is the one of the superproject.
             (
                 "odd/.git/superproj/deep/member",
                 "../../.git/modules/deep/member",
                 Some("odd/.git/superproj"),
-                "deep%2Fmember",
+                "modules%2Fdeep%2Fmember",
             ),
-            // The name of a submodule is its path, so `a/x` and `b/x` are two names. It is one
-            // segment of an index key, so it holds no `/`.
+            // The name of a submodule is its path, so `a/x` and `b/x` are two names. It starts with
+            // `modules`, so a worktree `member` is a third. It is one segment of an index key, so it
+            // holds no `/`.
             (
                 "superproj/deep/member",
                 "../../.git/modules/deep/member",
                 Some("superproj"),
-                "deep%2Fmember",
+                "modules%2Fdeep%2Fmember",
             ),
             // A submodule of a submodule.
             (
                 "superproj/deep/member/inner",
                 "../../../.git/modules/deep/member/modules/inner",
                 Some("superproj"),
-                "deep%2Fmember%2Fmodules%2Finner",
+                "modules%2Fdeep%2Fmember%2Fmodules%2Finner",
             ),
             // `git worktree add` with `worktree.useRelativePaths`.
             (
@@ -2641,7 +2641,7 @@ mod tests {
                 "subwt",
                 "../superproj/.git/modules/deep/member/worktrees/feat",
                 Some("superproj"),
-                "deep%2Fmember%2Fworktrees%2Ffeat",
+                "modules%2Fdeep%2Fmember%2Fworktrees%2Ffeat",
             ),
             (
                 "superwt/member",
