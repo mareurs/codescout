@@ -114,11 +114,13 @@ pub(super) fn forced_add(add: &str, from_root: bool, root: &Path) -> String {
 /// What the answer says before the reason that a make gave for a root ledger it did not write.
 pub(super) const LEDGER_NOT_MADE: &str = "the root ledger was not made";
 
-/// What the step did: the lines for the answer (what it made and how to commit it), and why the root
-/// ledger was not made (`None` when it was, or when it was there), which the caller says.
+/// What the step did: the lines for the answer (what it made and how to commit it), the files it
+/// made, and why the root ledger was not made (`None` when it was, or when it was there), which the
+/// caller says.
 #[derive(Debug, Default)]
 pub(super) struct Step {
     pub(super) lines: Vec<String>,
+    pub(super) files: Vec<String>,
     pub(super) ledger_refused: Option<String>,
 }
 
@@ -223,28 +225,34 @@ pub(super) async fn before_first_add(
     Ok(ensure(args, cwd).await)
 }
 
-/// The skeleton lines of a call that ended with `code`: a `box new` or a key-less `add` that
-/// succeeded makes what is still missing. Empty for every other call.
-pub(super) async fn after_a_write(args: &BoxArgs, cwd: &Path, code: i32) -> Vec<String> {
+/// The skeleton step of a call that ended with `code`: a `box new` or a key-less `add` that
+/// succeeded makes what is still missing. Empty for every other call. A refused ledger is one of its
+/// lines.
+pub(super) async fn after_a_write(args: &BoxArgs, cwd: &Path, code: i32) -> Step {
     if code != 0 || !(super::is_make(args) || is_root_add(args)) {
-        return Vec::new();
+        return Step::default();
     }
-    let step = ensure(args, cwd).await;
-    let refused = step
-        .ledger_refused
-        .map(|why| format!("skeleton: {LEDGER_NOT_MADE}: {why}"));
-    step.lines.into_iter().chain(refused).collect()
+    let mut step = ensure(args, cwd).await;
+    let refused = step.ledger_refused.take();
+    step.lines
+        .extend(refused.map(|why| format!("skeleton: {LEDGER_NOT_MADE}: {why}")));
+    step
 }
 
-/// Put the lines of the step in the answer of the write: its last lines, or the array `skeleton` of
-/// the object of `--json`.
-pub(super) fn attach(out: &mut Outcome, lines: &[String], json: bool) {
+/// Put the step in the answer of the write: its lines end the answer, or are the array `skeleton` of
+/// the object of `--json`, where `skeleton_files` names the files it made (a script commits or
+/// removes them, and does not read them out of a line).
+pub(super) fn attach(out: &mut Outcome, step: &Step, json: bool) {
+    let lines = &step.lines;
     if lines.is_empty() {
         return;
     }
     if json {
         if let Ok(serde_json::Value::Object(mut map)) = serde_json::from_str(&out.stdout) {
             map.insert("skeleton".into(), serde_json::json!(lines));
+            if !step.files.is_empty() {
+                map.insert("skeleton_files".into(), serde_json::json!(step.files));
+            }
             out.stdout = format!("{}\n", serde_json::Value::Object(map));
             return;
         }
@@ -439,6 +447,7 @@ where
         }
     }
     step.lines.extend(failed);
+    step.files = made;
     step
 }
 
@@ -930,16 +939,19 @@ mod tests {
             super::super::root::root_form(args(Some("check"), None, false)),
             super::super::root::root_form(args(Some("add"), None, true)),
         ] {
-            assert!(after_a_write(&a, &cwd, 0).await.is_empty(), "{a:?}");
+            assert!(after_a_write(&a, &cwd, 0).await.lines.is_empty(), "{a:?}");
         }
         for a in [first_add(), args(Some("new"), Some("adr"), false)] {
             for code in [1, 2] {
-                assert!(after_a_write(&a, &cwd, code).await.is_empty(), "{a:?}");
+                assert!(
+                    after_a_write(&a, &cwd, code).await.lines.is_empty(),
+                    "{a:?}"
+                );
             }
         }
         assert!(!cwd.join(ROOT_INDEX).exists());
         for a in [first_add(), args(Some("new"), Some("adr"), false)] {
-            let lines = after_a_write(&a, &cwd, 0).await;
+            let lines = after_a_write(&a, &cwd, 0).await.lines;
             assert_eq!(lines[0], "skeleton: made .codescout/harness.md", "{a:?}");
             std::fs::remove_file(cwd.join(ROOT_INDEX)).unwrap();
         }
@@ -1221,18 +1233,22 @@ mod tests {
             code: 0,
             stdout: stdout.to_string(),
         };
-        let lines = ["skeleton: made a".to_string()];
+        let step = Step {
+            lines: vec!["skeleton: made a".to_string()],
+            files: vec!["a".to_string()],
+            ..Step::default()
+        };
         let mut text = out("key\npending");
-        attach(&mut text, &lines, false);
+        attach(&mut text, &step, false);
         assert_eq!(text.stdout, "key\npending\nskeleton: made a\n");
         let mut json = out("{\"done\":true}\n");
-        attach(&mut json, &lines, true);
+        attach(&mut json, &step, true);
         assert_eq!(
             json.stdout,
-            "{\"done\":true,\"skeleton\":[\"skeleton: made a\"]}\n"
+            "{\"done\":true,\"skeleton\":[\"skeleton: made a\"],\"skeleton_files\":[\"a\"]}\n"
         );
         let mut none = out("key\n");
-        attach(&mut none, &[], false);
+        attach(&mut none, &Step::default(), false);
         assert_eq!(none.stdout, "key\n");
     }
 

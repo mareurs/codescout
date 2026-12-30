@@ -37,7 +37,7 @@ The ledger is made before the index, and the index only beside a ledger that is 
 
 **`.gitignore`.** The step adds one line, `.hidden/`, when git does not ignore that folder: `make_box` adds it with every first collection, and the lines say so. It never adds a line that un-ignores a made path; it prints that line, or `git add -f`.
 
-**Where the lines go.** They are the last lines of the answer of the write, on stdout. With `--json` they are the array `skeleton` of its object.
+**Where the lines go.** They are the last lines of the answer of the write, on stdout. With `--json` they are the array `skeleton` of its object. The array `skeleton_files` beside it names the files the step made, for a script that commits them or removes them.
 
 ## Intent
 
