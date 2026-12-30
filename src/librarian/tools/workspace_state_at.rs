@@ -1372,10 +1372,10 @@ mod tests {
         );
     }
 
-    // mutation: read only the first member; order by `rel_path` before the repo name; give every
-    // member the session's ids; read the other members at the session's commit (which their
-    // histories do not hold) or at the caller's time when the caller named a commit; drop the
-    // pending member's name or `partial`; wait for it past the deadline.
+    // mutation: read only the first member; order by `rel_path` before the repo name; give an item
+    // an `id`; read the other members at the session's commit (which their histories do not hold)
+    // or at the caller's time when the caller named a commit; drop the pending member's name or
+    // `partial`; wait for it past the deadline.
     #[test]
     fn scope_umbrella_reads_every_member_or_names_the_pending_ones() {
         let tmp = TempDir::new().unwrap();
@@ -1412,7 +1412,7 @@ mod tests {
         assert_eq!(
             artifact(&v, &beta, "docs/a.md")["id"],
             serde_json::Value::Null,
-            "a member's artifact carries its own checkout's old id: {v}"
+            "an item carries no `id`: {v}"
         );
         assert_eq!(v["scope"]["applied"], "umbrella", "{v}");
         assert_eq!(
