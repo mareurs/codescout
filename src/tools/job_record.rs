@@ -423,7 +423,7 @@ fn is_bg_log_name(name: &str) -> bool {
 }
 
 /// `name` is the file name of a side file of a background pipe (`inject_tee_in`): the
-/// capture, the producer's status or `tee`'s pid file.
+/// capture, the producer's status or `tee`'s record.
 fn is_pipe_side_file_name(name: &str) -> bool {
     [
         "codescout-unfiltered-",
@@ -580,7 +580,7 @@ pub(crate) fn sweep_loose_logs(
 ///
 /// The rules are those of [`sweep_loose_logs`] with nothing recorded: a file goes only when it
 /// is at least `min_age` old and no process holds it open. The caller passes a whole record
-/// retention: a running job holds its capture open through `tee`, but neither its pid file
+/// retention: a running job holds its capture open through `tee`, but neither its record
 /// nor its status file, so a shorter age could take them from a job that runs past a day.
 pub(crate) fn sweep_loose_side_files(
     log_dir: &Path,
@@ -1843,7 +1843,7 @@ mod tests {
     const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 
     /// The three side files of a background pipe (`inject_tee_in`): the capture, the
-    /// producer's status and `tee`'s pid file, each last modified `age` ago.
+    /// producer's status and `tee`'s record, each last modified `age` ago.
     fn loose_side_files(dir: &Path, age: Duration) -> [PathBuf; 3] {
         [
             "codescout-unfiltered-aB3xY9",
