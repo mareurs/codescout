@@ -224,6 +224,7 @@ pub(crate) fn dir_name(path: &Path) -> String {
 #[cfg(test)]
 pub(crate) mod held {
     use std::future::Future;
+    use std::pin::Pin;
     use std::sync::mpsc;
 
     use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
@@ -265,10 +266,10 @@ pub(crate) mod held {
     /// leaves no thread waiting), and owns the paused runtime the fan-out runs on. Make it after
     /// the temp dir: its drop then waits for the opens before the directory goes.
     ///
-    /// The runtime has one blocking thread per held root. Its pool runs tasks in the order they
-    /// were spawned, and a thread takes the next one when the one before has completed. So when
-    /// the LAST root of the fan-out is a held one and all the held opens have begun, every member
-    /// that is not held has finished its read.
+    /// The runtime has one blocking thread per held root and one more. Its pool runs tasks in the
+    /// order they were spawned, and a thread takes the next one when the one before has completed.
+    /// So when all the held opens have begun, the work of every other member runs on the one thread
+    /// left, in order, and [`settle`] can wait for it, whatever the order of the roots.
     pub(crate) struct Held {
         roots: Vec<PathBuf>,
         opens: UnboundedReceiver<mpsc::Sender<()>>,
@@ -287,7 +288,7 @@ pub(crate) mod held {
                 runtime: tokio::runtime::Builder::new_current_thread()
                     .enable_all()
                     .start_paused(true)
-                    .max_blocking_threads(roots.len())
+                    .max_blocking_threads(roots.len() + 1)
                     .build()
                     .unwrap(),
                 roots,
@@ -298,10 +299,42 @@ pub(crate) mod held {
             self.runtime.block_on(call)
         }
 
-        /// The answer of `call`, whose fan-out of `budget` ends with a held root. Once the held
-        /// opens have begun, move the clock to just before the deadline and then just past it. An
-        /// answer before the deadline is a panic. So is no answer after it: the opens are still
-        /// held then, and a call that waits for them did not keep its deadline.
+        /// Run `call` until every held open has begun: all of them are in flight at once, unless one
+        /// has already waited [`HELD_MAX_WAIT`]. An answer before that is a panic.
+        fn all_begin<T>(&mut self, mut call: Pin<&mut impl Future<Output = T>>) {
+            let Held {
+                roots,
+                opens,
+                waiting,
+                runtime,
+            } = self;
+            runtime.block_on(async {
+                while waiting.len() < roots.len() {
+                    tokio::select! {
+                        biased;
+                        _ = &mut call => panic!("answered before the held opens began"),
+                        Some(release) = opens.recv() => waiting.push(release),
+                    }
+                }
+            });
+        }
+
+        /// The answer of `call`, whose held opens are released once all of them occupy their
+        /// threads at the same time. A call that waits for one open before it begins the next is
+        /// let go only by [`HELD_MAX_WAIT`], and may then answer: let the opens meet before they
+        /// block, so that such a call fails, and at once.
+        pub(crate) fn answer_after_all_begin<T>(&mut self, call: impl Future<Output = T>) -> T {
+            let mut call = std::pin::pin!(call);
+            self.all_begin(call.as_mut());
+            self.release();
+            self.block_on(call)
+        }
+
+        /// The answer of `call`, whose fan-out has `budget`. Once the held opens have begun and
+        /// every other member has finished ([`settle`]), move the clock to just before the
+        /// deadline and then just past it. An answer before the deadline is a panic. So is no
+        /// answer after it: the opens are still held then, and a call that waits for them did not
+        /// keep its deadline.
         pub(crate) fn answer_at_deadline<T>(
             &mut self,
             budget: Duration,
@@ -317,24 +350,12 @@ pub(crate) mod held {
 
             let margin = Duration::from_millis(100);
             let mut call = std::pin::pin!(call);
-            let Held {
-                roots,
-                opens,
-                waiting,
-                runtime,
-            } = self;
-            runtime.block_on(async {
-                while waiting.len() < roots.len() {
-                    tokio::select! {
-                        biased;
-                        _ = &mut call => panic!("answered before the held opens began"),
-                        Some(release) = opens.recv() => waiting.push(release),
-                    }
-                }
+            self.all_begin(call.as_mut());
+            self.block_on(async {
                 tokio::select! {
                     biased;
                     _ = &mut call => panic!("answered before the deadline, {budget:?}"),
-                    () = pass(budget - margin) => {}
+                    () = async { settle().await; pass(budget - margin).await } => {}
                 }
                 tokio::select! {
                     biased;
@@ -359,6 +380,17 @@ pub(crate) mod held {
         pub(crate) fn finish(&mut self) {
             self.release();
             self.block_on(async { tokio::time::sleep(Duration::from_millis(1)).await });
+        }
+    }
+
+    /// Wait until the members that are not held have finished, once every held open has begun: one
+    /// blocking thread is left then, so an empty task on it ends after all the work queued before
+    /// it. A member may queue its next blocking step when one has ended, so do it for more rounds
+    /// than a member has steps, each with a turn for the call to queue it.
+    async fn settle() {
+        for _ in 0..16 {
+            tokio::task::spawn_blocking(|| ()).await.unwrap();
+            tokio::task::yield_now().await;
         }
     }
 

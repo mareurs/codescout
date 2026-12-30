@@ -873,51 +873,50 @@ impl DocSource {
 
 #[cfg(test)]
 mod plan_tests {
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
 
     use super::*;
+    use crate::librarian::derived::fanout::held::{wait_if_held, Held};
     use crate::librarian::tools::find_derived::find_derived_tests::{
         base_of, in_umbrella, member, umbrella_ctx,
     };
 
-    /// Git is slow for `sib` and quick for every other checkout.
-    fn slow_for_sib(root: &Path) -> Facts {
-        if root.ends_with("sib") {
-            std::thread::sleep(Duration::from_millis(1500));
-        }
+    /// [`git_facts`], after the test released `root` if it holds it.
+    fn facts_unless_held(root: &Path) -> Facts {
+        wait_if_held(root);
         git_facts(root)
     }
 
     /// A member whose git read outlasts the deadline is planned `Late`, and the plan returns at the
-    /// deadline, not when the slow read ends: the report names the member `pending` where the call
-    /// would have timed out (the bug `2026-12-01-doctor-scope-repo-has-no-total-time-bound-the-per-member-git`).
+    /// deadline, not when the slow read ends. A member after it is still read. The report names the
+    /// late member `pending` where the call would have timed out (the bug
+    /// `2026-12-01-doctor-scope-repo-has-no-total-time-bound-the-per-member-git`).
     // mutation: await the reads with no deadline; read the members one after another; plan a late
     // member as `Read`.
-    #[tokio::test]
-    async fn a_member_git_has_not_read_by_the_deadline_is_planned_late() {
+    #[test]
+    fn a_member_git_has_not_read_by_the_deadline_is_planned_late() {
         let tmp = tempfile::tempdir().unwrap();
         let base = base_of(&tmp);
         let alpha = member(&base, "alpha", "alpha", &[]);
         let sib = member(&base, "sib", "sib", &[]);
-        let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &sib]);
+        let zeta = member(&base, "zeta", "zeta", &[]);
+        let ctx = umbrella_ctx(in_umbrella(&alpha), &[&alpha, &sib, &zeta]);
         let cp = ctx.current_project.as_deref().unwrap();
+        let mut held = Held::new(&[&sib]);
 
-        let start = Instant::now();
-        let planned = plan_members(
-            &ctx,
-            cp,
-            Scope::Umbrella,
-            Ok(OptIn::Read),
-            tokio::time::Instant::now() + Duration::from_millis(300),
-            slow_for_sib,
-        )
-        .await;
+        let budget = Duration::from_millis(300);
+        let planned = held.answer_at_deadline(budget, async {
+            plan_members(
+                &ctx,
+                cp,
+                Scope::Umbrella,
+                Ok(OptIn::Read),
+                tokio::time::Instant::now() + budget,
+                facts_unless_held,
+            )
+            .await
+        });
 
-        assert!(
-            start.elapsed() < Duration::from_millis(1200),
-            "the plan waits for the deadline, not for the slow read: {:?}",
-            start.elapsed()
-        );
         let state_of = |dir: &str| {
             planned
                 .iter()
@@ -926,6 +925,10 @@ mod plan_tests {
         };
         assert!(matches!(state_of("alpha").state, OptIn::Read));
         assert!(matches!(state_of("sib").state, OptIn::Late));
+        assert!(
+            matches!(state_of("zeta").state, OptIn::Read),
+            "the read of a member waited for the slow one before it"
+        );
         assert_eq!(
             state_of("sib").repo,
             "sib",
