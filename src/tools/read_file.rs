@@ -1133,9 +1133,26 @@ pub(crate) fn not_found_hint(missing: &std::path::Path) -> String {
     }
 }
 
+/// Whether a file that is not text is an image, by its extension or its first bytes.
+fn is_image(path: &std::path::Path, bytes: &[u8]) -> bool {
+    const EXTENSIONS: &[&str] = &[
+        "png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "tiff", "tif", "heic", "heif", "avif",
+    ];
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| EXTENSIONS.iter().any(|x| e.eq_ignore_ascii_case(x)))
+        || bytes.starts_with(b"\x89PNG\r\n\x1a\n")
+        || bytes.starts_with(b"\xff\xd8\xff")
+        || bytes.starts_with(b"GIF87a")
+        || bytes.starts_with(b"GIF89a")
+        || (bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP"))
+        // `BM` alone is two letters: the reserved field of a bitmap header is zero.
+        || (bytes.starts_with(b"BM") && bytes.get(6..10) == Some(&[0; 4]))
+}
+
 /// Read file contents with user-friendly error messages.
 fn read_file_text(path: &str, resolved: &std::path::PathBuf) -> Result<String> {
-    std::fs::read_to_string(resolved).map_err(|e| match e.kind() {
+    let bytes = std::fs::read(resolved).map_err(|e| match e.kind() {
         std::io::ErrorKind::NotFound => RecoverableError::with_hint(
             format!(
                 "file not found: '{}' (searched {})",
@@ -1145,12 +1162,21 @@ fn read_file_text(path: &str, resolved: &std::path::PathBuf) -> Result<String> {
             not_found_hint(resolved),
         )
         .into(),
-        std::io::ErrorKind::InvalidData => RecoverableError::with_hint(
-            "file contains non-UTF-8 data (binary file?)",
-            "read_file only works with text files. Use tree to check file types.",
-        )
-        .into(),
         _ => anyhow::anyhow!("failed to read {}: {}", resolved.display(), e),
+    })?;
+    String::from_utf8(bytes).map_err(|e| {
+        if is_image(resolved, e.as_bytes()) {
+            RecoverableError::with_hint(
+                "image file: codescout's read_file reads text only",
+                "View it with your harness's native file reader (e.g. Read).",
+            )
+        } else {
+            RecoverableError::with_hint(
+                "file contains non-UTF-8 data (binary file?)",
+                "read_file only works with text files. Use tree to check file types.",
+            )
+        }
+        .into()
     })
 }
 
@@ -2269,6 +2295,81 @@ mod tests {
             hint.contains("workspace="),
             "the hint must name the per-call workspace= pin, got: {hint}"
         );
+    }
+
+    /// The error and the hint `read_file` answers for a file `name` that holds `bytes`.
+    async fn refused_read(name: &str, bytes: &[u8]) -> (String, String) {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join(name);
+        std::fs::write(&file, bytes).unwrap();
+        let err = ReadFile
+            .call(json!({ "path": file.to_str().unwrap() }), &test_ctx().await)
+            .await
+            .expect_err(name);
+        let err = err
+            .downcast_ref::<RecoverableError>()
+            .expect("a file that is not text is a RecoverableError");
+        (err.to_string(), err.hint().unwrap_or_default().to_string())
+    }
+
+    /// An image is named as one, and the hint gives the reader that shows it, whether the name or
+    /// the first bytes tell.
+    #[tokio::test]
+    async fn an_image_is_sent_to_the_harness_reader() {
+        // `\xff` alone is no magic number: these are known by their extension only.
+        for name in ["a.png", "b.JPG", "c.jpeg", "d.heic", "e.tiff"] {
+            let (error, hint) = refused_read(name, b"\xff\x00\x01").await;
+            assert!(error.contains("image"), "{name}: {error}");
+            assert!(hint.contains("harness") && hint.contains("Read"), "{hint}");
+        }
+        for magic in [
+            b"\x89PNG\r\n\x1a\n\x00".as_slice(),
+            b"\xff\xd8\xff\xe0",
+            b"GIF87a\xff",
+            b"GIF89a\xff",
+            b"RIFF\xff\x00\x00\x00WEBPVP8 ",
+            b"BM\xff\x00\x00\x00\x00\x00\x00\x00\x36",
+        ] {
+            let (error, hint) = refused_read("screenshot", magic).await;
+            assert!(error.contains("image"), "{magic:?}: {error}");
+            assert!(hint.contains("harness"), "{magic:?}: {hint}");
+        }
+    }
+
+    #[tokio::test]
+    async fn another_binary_file_keeps_the_generic_hint() {
+        for (name, bytes) in [
+            ("a.bin", b"\x7fELF\xff\x00".as_slice()),
+            ("noext", b"\xff"),
+            // A RIFF that is not WebP, and a `BM` with no bitmap header.
+            ("a.wav", b"RIFF\xff\x00\x00\x00WAVEfmt "),
+            ("b.bin", b"BM\xff\xff\xff\xff\xff\xff\xff\xff"),
+        ] {
+            let (error, hint) = refused_read(name, bytes).await;
+            assert!(error.contains("non-UTF-8"), "{name}: {error}");
+            assert!(hint.contains("tree"), "{name}: {hint}");
+            assert!(!hint.contains("harness"), "{name}: {hint}");
+        }
+    }
+
+    /// Text is read as text whatever its name says: an SVG, and a text file named `.png`.
+    #[tokio::test]
+    async fn a_utf8_file_with_an_image_name_is_read_as_text() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["logo.svg", "note.png"] {
+            let file = dir.path().join(name);
+            std::fs::write(&file, "<svg><title>caf\u{e9}</title></svg>\n").unwrap();
+            let result = ReadFile
+                .call(json!({ "path": file.to_str().unwrap() }), &test_ctx().await)
+                .await
+                .unwrap();
+            assert!(
+                result["content"]
+                    .as_str()
+                    .is_some_and(|c| c.contains("caf\u{e9}")),
+                "{name}: {result}"
+            );
+        }
     }
 
     /// The SILENT half of the workspace-clobber bug. `Agent::activate` clears the

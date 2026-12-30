@@ -90,6 +90,29 @@ fn a_foreground_call_that_the_client_would_cut_is_refused() {
     }
 }
 
+/// The schema and the manual name the cut of each client in the refusal's table, and the 120 s
+/// after which Claude Code moves a call of its main agent to the background (measured 2026-12-30,
+/// 2.1.358: a call of 150 s returned its whole result later). That call is not cut, so nothing
+/// refuses it. A subagent's call stays in the foreground, and no wake reaches a subagent, so the
+/// texts say "main agent".
+#[test]
+fn the_timeout_texts_name_what_each_client_does_to_a_long_call() {
+    let schema = RunCommand.input_schema();
+    let schema = schema["properties"]["timeout_secs"]["description"]
+        .as_str()
+        .unwrap();
+    let manual = include_str!("../../../docs/manual/src/tools/workflow-and-config.md");
+    for (surface, text) in [("schema", schema), ("manual", manual)] {
+        for (client, shown) in [("antigravity", "agy"), ("codex", "Codex")] {
+            let cut = client_cut(Some(client)).unwrap().cut_secs;
+            let part = format!("{shown}: {cut} s");
+            assert!(text.contains(&part), "{surface}: no {part:?}");
+        }
+        assert!(text.contains("Claude Code main agent: 120 s"), "{surface}");
+    }
+    assert!(client_cut(Some("claude-code")).is_none());
+}
+
 #[test]
 fn build_per_project_prompt_contains_project_context() {
     let root_project = crate::workspace::DiscoveredProject {
