@@ -10,7 +10,7 @@ tags:
 anchors:
 - bundled/write_targets.py#static_targets sha256:bc6c4983873c370cc8e1e205108feb7ca32338969f6c9700362a86116ce536c6
 - bundled/write_targets.py#with_targets sha256:9b8833debc09d563f7a9d6e50f6691d24fd2982f4f8122e0c32e30dd77d740b9
-- bundled/file-provenance.py#catalog_targets sha256:597669e350d31eda1aca2aab91a0da3c6496d70542ff5b4b3876ca3fc9527c18
+- bundled/file-provenance.py#catalog_targets sha256:dfcf8fef5be42bb7e36be8100de4f0615de1ea73a8595049c7c891db87d58048
 - bundled/provenance_records.py#Operation sha256:b8521c36c6bb1fcc921b596c8aab0d23b0a97da318ebd45352628de89799a48a
 ---
 
@@ -52,8 +52,9 @@ per history file and stored with the decoded operations. The operator chose this
   fails if it is missing.
 - The cache key covers `_CODE_FILES` in `bundled/history_cache.py`. Any module whose bytes decide a
   stored value must be in that list.
-- `write_targets`' doc-tool branch reads the live catalog (`catalog_paths()`) to turn an artifact id into a
-  path. That part is not a function of the operation and must not be stored.
+- The doc-tool lookup (`catalog_targets`) reads live state to turn an id into a path: an artifact id
+  through the catalog (`catalog_paths()`), a document key through the files of the checkout
+  (`key_target`). That part is not a function of the operation and must not be stored.
 
 ## Approaches
 
@@ -75,9 +76,9 @@ per history file and stored with the decoded operations. The operator chose this
 3. A wrapper fills `targets` with `tuple(static_targets(op.name, op.input))` for every operation of a decoded
    batch. `scan_provenance` applies it inside the cached reader, so stored batches carry targets.
    `_CODE_FILES` gains `write_targets.py`.
-4. `write_targets(name, inp, root)` keeps its signature and output: the static part, then the live catalog
-   lookups for the doc tool. `scan_provenance` uses the stored static part when present
-   (`op.targets is not None`), recomputes it when absent, and always adds the live catalog part after it,
+4. `write_targets(name, inp, root)` keeps its signature and output: the static part, then the live
+   lookups for the doc tool (`catalog_targets`). `scan_provenance` uses the stored static part when present
+   (`op.targets is not None`), recomputes it when absent, and always adds the live part after it,
    so the order of targets is unchanged.
 
 ## Proof the output is identical (what the builder must run)

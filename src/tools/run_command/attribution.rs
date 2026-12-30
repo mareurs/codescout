@@ -747,11 +747,14 @@ pub(crate) async fn wip_author_diagnostic_in(
 
 /// An env whose engine scans an empty transcript history.
 ///
-/// The shipped engine reads every transcript under `$HOME/.claude*` and
-/// `$HOME/.codex*`. On a busy machine that scan takes 16-25 s against a 30 s
-/// ceiling, so a test that needs the engine's answer, not its history,
-/// loses to load. Pointing both roots at an empty directory keeps the same
-/// engine and the same output in about 0.1 s.
+/// The shipped engine reads every transcript under `$HOME/.claude*`,
+/// `$HOME/.codex*` and `$HOME/.gemini/antigravity-cli` (agy). On a busy machine
+/// that scan takes 16-25 s against a 30 s ceiling, so a test that needs the
+/// engine's answer, not its history, loses to load. An empty Claude root and an
+/// empty list of Codex roots keep the same engine and the same output in about
+/// 0.1 s. They cover agy too: a caller that sets either override and not
+/// `FILE_PROVENANCE_AGY_ROOTS_JSON` gets no agy history
+/// (`discover_agy_histories` in `bundled/file-provenance.py`).
 /// See `docs/boxes/quality/bugs/2026-11-22-eight-lib-tests-fail-when-the-suite-runs-on-cores.md`.
 ///
 /// Shared with the tests of `output.rs` and `tests.rs`, which reach the engine through
