@@ -2,111 +2,111 @@
  {
   "name": "plain key cite, exact quote",
   "expect": "OK",
-  "bullet": "- crate waits - [[2026-12-08-the-box-boundary-is-the-versioned-json-contract-not-a-crate]] - \"A separate `cs-box` crate waits until a repository other than codescout uses the box.\""
+  "bullet": "- crate waits - [[2020-01-01-the-lantern-crate-waits-for-a-second-reader]] - \"A separate `lantern` crate waits until a second house reads the drawers.\""
  },
  {
   "name": "key cite followed by a path in parentheses",
   "expect": "OK",
-  "bullet": "- crate waits - [[2026-12-08-the-box-boundary-is-the-versioned-json-contract-not-a-crate]] (docs/boxes/knowledge/adr/2026-12-08-the-box-boundary-is-the-versioned-json-contract-not-a-crate.md) - \"A separate `cs-box` crate waits until a repository other than codescout uses the box.\""
+  "bullet": "- crate waits - [[2020-01-01-the-lantern-crate-waits-for-a-second-reader]] (docs/boxes/sample/notes/2020-01-01-the-lantern-crate-waits-for-a-second-reader.md) - \"A separate `lantern` crate waits until a second house reads the drawers.\""
  },
  {
   "name": "path with the right line",
   "expect": "OK",
-  "bullet": "- crate waits - docs/boxes/knowledge/adr/2026-12-08-the-box-boundary-is-the-versioned-json-contract-not-a-crate.md:19 - \"A separate `cs-box` crate waits until a repository other than codescout uses the box.\""
+  "bullet": "- crate waits - docs/boxes/sample/notes/2020-01-01-the-lantern-crate-waits-for-a-second-reader.md:10 - \"A separate `lantern` crate waits until a second house reads the drawers.\""
  },
  {
-  "name": "path with a line 6 lines away (outside the 3-line window) (right text, wrong line: BAD_LINE since v5)",
+  "name": "path with a line 4 lines away (just outside the 3-line window) (right text, wrong line: BAD_LINE since v5)",
   "expect": "BAD_LINE",
-  "bullet": "- crate waits - docs/boxes/knowledge/adr/2026-12-08-the-box-boundary-is-the-versioned-json-contract-not-a-crate.md:9 - \"A separate `cs-box` crate waits until a repository other than codescout uses the box.\""
+  "bullet": "- crate waits - docs/boxes/sample/notes/2020-01-01-the-lantern-crate-waits-for-a-second-reader.md:6 - \"A separate `lantern` crate waits until a second house reads the drawers.\""
  },
  {
   "name": "quote first, cite after",
   "expect": "OK",
-  "bullet": "- \"A separate `cs-box` crate waits until a repository other than codescout uses the box.\" - [[2026-12-08-the-box-boundary-is-the-versioned-json-contract-not-a-crate]]"
+  "bullet": "- \"A separate `lantern` crate waits until a second house reads the drawers.\" - [[2020-01-01-the-lantern-crate-waits-for-a-second-reader]]"
  },
  {
   "name": "escaped double quotes inside the quote",
   "expect": "OK",
-  "bullet": "- refusal text - src/cli/guide.rs - \"\\\"NOT SHOWN — unknown guide topic '{topic}'; topics: {}\""
+  "bullet": "- refusal text - sample/topics.rs - \"\\\"NOT SHOWN — unknown sample topic '{topic}'; topics: {}\""
  },
  {
   "name": "comment prefix stripped (//! lines joined)",
   "expect": "OK",
-  "bullet": "- exit contract - src/cli/guide.rs - \"It reads no project, no catalog and writes nothing.\""
+  "bullet": "- exit contract - sample/topics.rs - \"It reads no drawer, no shelf and writes nothing.\""
  },
  {
   "name": "invented quote",
   "expect": "BAD",
-  "bullet": "- invented - src/cli/guide.rs - \"The command exits 3 when the topic is unknown and prints nothing.\""
+  "bullet": "- invented - sample/topics.rs - \"The command exits 3 when the topic is unknown and prints nothing.\""
  },
  {
   "name": "cited file does not exist",
   "expect": "UNRESOLVED",
-  "bullet": "- gone - src/cli/nope.rs - \"a line that nobody wrote anywhere\""
+  "bullet": "- gone - sample/nope.rs - \"a line that nobody wrote anywhere\""
  },
  {
   "name": "abbreviated key",
   "expect": "UNRESOLVED",
-  "bullet": "- short key - [[2026-12-08-...]] - \"A separate `cs-box` crate waits until a repository other than codescout uses the box.\""
+  "bullet": "- short key - [[2020-01-01-...]] - \"A separate `lantern` crate waits until a second house reads the drawers.\""
  },
  {
   "name": "no quote at all",
   "expect": "NO_QUOTE",
-  "bullet": "- claim only - src/cli/guide.rs:38"
+  "bullet": "- claim only - sample/topics.rs:7"
  },
  {
   "name": "memory cite",
   "expect": "OK",
-  "bullet": "- glossary - memory:domain-glossary - \"Shared across all 5 language fixture libraries\""
+  "bullet": "- glossary - memory:lantern-glossary - \"shared across all 5 sample shelves\""
  },
  {
   "name": "absolute path of this checkout, right line",
   "expect": "OK",
-  "bullet": "- crate waits - @CWD@/docs/boxes/knowledge/adr/2026-12-08-the-box-boundary-is-the-versioned-json-contract-not-a-crate.md:19 - \"A separate `cs-box` crate waits until a repository other than codescout uses the box.\""
+  "bullet": "- crate waits - @CWD@/docs/boxes/sample/notes/2020-01-01-the-lantern-crate-waits-for-a-second-reader.md:10 - \"A separate `lantern` crate waits until a second house reads the drawers.\""
  },
  {
   "name": "absolute path of this checkout, wrong line (right text, wrong line: BAD_LINE since v5)",
   "expect": "BAD_LINE",
-  "bullet": "- crate waits - @CWD@/docs/boxes/knowledge/adr/2026-12-08-the-box-boundary-is-the-versioned-json-contract-not-a-crate.md:9 - \"A separate `cs-box` crate waits until a repository other than codescout uses the box.\""
+  "bullet": "- crate waits - @CWD@/docs/boxes/sample/notes/2020-01-01-the-lantern-crate-waits-for-a-second-reader.md:6 - \"A separate `lantern` crate waits until a second house reads the drawers.\""
  },
  {
   "name": "ellipsis skips text of the real quote",
   "expect": "OK",
-  "bullet": "- decision - [[2026-11-23-a-write-response-names-the-path-it-wrote]] - \"A write response names the path it wrote: `annotate_write_path` in `call_content` adds `abs_path` ... or `rel_path` ... to the answer of every non-exempt write\""
+  "bullet": "- decision - [[2020-01-02-a-label-names-the-drawer-it-opened]] - \"A label names the drawer it opened: `print_label` in `open_drawer` adds `shelf_name` ... or `drawer_name` ... to the answer of every opened drawer\""
  },
  {
   "name": "unicode ellipsis at the end of the quote",
   "expect": "OK",
-  "bullet": "- decision - [[2026-11-23-a-write-response-names-the-path-it-wrote]] - \"A write response names the path it wrote: `annotate_write_path` in `call_content`…\""
+  "bullet": "- decision - [[2020-01-02-a-label-names-the-drawer-it-opened]] - \"A label names the drawer it opened: `print_label` in `open_drawer`…\""
  },
  {
   "name": "ellipsis with one invented segment",
   "expect": "BAD",
-  "bullet": "- decision - [[2026-11-23-a-write-response-names-the-path-it-wrote]] - \"A write response names the path it wrote ... and it also echoes the whole file back to the caller\""
+  "bullet": "- decision - [[2020-01-02-a-label-names-the-drawer-it-opened]] - \"A label names the drawer it opened ... and it also empties the whole drawer onto the floor\""
  },
  {
   "name": "source literal with escaped quotes, quote with escaped quotes",
   "expect": "OK",
-  "bullet": "- schema - src/tools/grep.rs:186 - \"Restrict to files matching glob(s), e.g. \\\"*.rs\\\" or [\\\"src/**\\\", \\\"*.md\\\"]\""
+  "bullet": "- schema - sample/topics.rs:17 - \"Keep the drawers that match label(s), e.g. \\\"*.box\\\" or [\\\"top/**\\\", \\\"*.tin\\\"]\""
  },
  {
   "name": "backticks of the source are absent from the quote",
   "expect": "OK",
-  "bullet": "- owner - [[2026-11-23-codescout-embed-owns-the-remote-dense-embedding-transport]] - \"codescout-embed is the one owner of the remote dense embedding transport (RemoteEmbedder)\""
+  "bullet": "- owner - [[2020-01-03-pebble-owns-the-drawer-transport]] - \"pebble is the one owner of the drawer transport (DrawerCart)\""
  },
  {
   "name": "quote runs over two source lines and drops the bold marks",
   "expect": "OK",
-  "bullet": "- caveat - src/tools/grep.rs:1183-1184 - \"an absolute pattern outside that root is unsatisfiable by construction\""
+  "bullet": "- caveat - sample/topics.rs:20-21 - \"a label that names another shelf is unreachable by construction\""
  },
  {
   "name": "paraphrase of a real entry",
   "expect": "BAD",
-  "bullet": "- owner - [[2026-11-23-codescout-embed-owns-the-remote-dense-embedding-transport]] - \"remote embedding belongs to the codescout-embed crate and to nothing else\""
+  "bullet": "- owner - [[2020-01-03-pebble-owns-the-drawer-transport]] - \"moving the drawers belongs to the pebble crate and to nothing else\""
  },
  {
   "name": "key cite with an invented quote",
   "expect": "BAD",
-  "bullet": "- status - [[2026-11-23-codescout-embed-owns-the-remote-dense-embedding-transport]] - \"the decision was reversed and the crate was deleted in December\""
+  "bullet": "- status - [[2020-01-03-pebble-owns-the-drawer-transport]] - \"the decision was reversed and the crate was deleted in December\""
  }
 ]

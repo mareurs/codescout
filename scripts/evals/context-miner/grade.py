@@ -4,6 +4,8 @@ Usage (run from the repository root):
     python3 -I <this file> RUNS.json                     grade runs
     python3 -I <this file> --controls CONTROLS.json      check the grader against its controls (exit 1 on a mismatch)
 
+The controls cite the files of the fixtures directory next to CONTROLS.json, and never a live file of the repository.
+
 RUNS.json is a list of {"item", "arm", "brief"}. Stdout is one JSON object per run.
 
 What it grades, per Evidence bullet (a line that starts with "-", "*" or "1." in the Evidence section):
@@ -154,6 +156,7 @@ def grade(run):
 def controls(path):
     with open(path, encoding="utf-8") as fh:
         cases = json.load(fh)
+    os.chdir(os.path.join(os.path.dirname(os.path.abspath(path)), "fixtures"))  # resolve() reads relative to the cwd
     bad = 0
     for case in cases:
         got = grade_bullet(case["bullet"].replace("@CWD@", os.getcwd()))
