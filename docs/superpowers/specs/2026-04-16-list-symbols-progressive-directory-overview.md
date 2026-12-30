@@ -176,12 +176,14 @@ const LIST_SYMBOLS_MAX_SUBDIRS:    usize = 15;
 ### 2. New helper: `count_files_by_subdir`
 
 ```rust
-fn count_files_by_subdir(root: &Path, dir: &Path, stop: &CancellationToken) -> (usize, Vec<(String, usize)>)
+fn count_files_by_subdir(root: &Path, dir: &Path, walks: &Walks) -> (usize, Vec<(String, usize)>)
 ```
 
-- This helper and the two below run off the async worker (`tools::blocking`), and a cancelled
-  `stop` ends their walks: that happens when the call is dropped
-- Calls `find_split_point(dir, stop)` to resolve the meaningful branch directory (collapse
+- This helper and the two below run off the async worker (`tools::blocking`). `Walks` holds the
+  token that ends their walks when the call is dropped, and the entries that they could not read
+- An overview whose walks could not read an entry has a `completeness_warning` with the number of
+  such entries, shown below its header; each entry counts once, and a complete walk adds nothing
+- Calls `find_split_point(dir, walks)` to resolve the meaningful branch directory (collapse
   pass-through single-child dirs with no direct source files)
 - Walks recursively from the split point (no depth limit, respects `.gitignore`, skips hidden)
 - Counts only files where `ast::detect_language` returns `Some(_)`
@@ -189,14 +191,14 @@ fn count_files_by_subdir(root: &Path, dir: &Path, stop: &CancellationToken) -> (
 - Returns `(total, Vec<(display_path, count)>)` sorted descending by count
 - Files directly in the split point are counted in total but not in the subdir vec
 
-Helper `find_split_point(dir: &Path, stop: &CancellationToken) -> PathBuf`:
+Helper `find_split_point(dir: &Path, walks: &Walks) -> PathBuf`:
 - If `dir` has zero direct source files and exactly one immediate subdir → recurse into that subdir
 - Otherwise → return `dir`
 - Max recursion depth: 10 (guard against degenerate trees)
 ### 3. New helper: `ast_class_names_for_dir`
 
 ```rust
-fn ast_class_names_for_dir(dir: &Path, stop: &CancellationToken) -> Vec<String>
+fn ast_class_names_for_dir(dir: &Path, walks: &Walks) -> Vec<String>
 ```
 
 - Walks only `dir` (depth 1 — immediate files only, since this is called per subdir)

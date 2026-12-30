@@ -3,6 +3,8 @@
 //! Implements the file/directory/glob symbol-tree overview that `symbols` falls
 //! back to when no name search (`name`/`query`/`symbol`/`name_path`) is provided.
 
+use std::cell::RefCell;
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
@@ -13,6 +15,7 @@ use crate::error::RecoverableError;
 use crate::tools::blocking::{next_entry, run_blocking_until_dropped};
 use crate::tools::output::{OutputGuard, OverflowInfo};
 use crate::tools::{optional_bool_param, optional_u64_param, parse_bool_param, ToolContext};
+use crate::usage::completeness_cause::Cause;
 use crate::util::fs::{display_path, relative_display_path};
 
 use crate::fs::{
@@ -50,31 +53,71 @@ pub(super) fn flat_symbol_count(symbols: &[Value]) -> usize {
         .sum()
 }
 
-/// The entries of `walker` that can be read, until its end or until `stop` is cancelled. A walk
-/// that begins after that reads nothing. An entry that cannot be read is logged, and the overview
-/// does not mention it.
-fn entries(
-    mut walker: ignore::Walk,
-    stop: &CancellationToken,
-) -> impl Iterator<Item = ignore::DirEntry> + '_ {
-    std::iter::from_fn(move || {
-        if stop.is_cancelled() {
-            return None;
+/// The walks behind one overview: the token that stops them, and the entries they could not read.
+pub(super) struct Walks<'a> {
+    stop: &'a CancellationToken,
+    /// A set, because the steps of one overview read some directories more than once.
+    unread: RefCell<BTreeSet<PathBuf>>,
+}
+
+impl<'a> Walks<'a> {
+    pub(super) fn new(stop: &'a CancellationToken) -> Self {
+        Self {
+            stop,
+            unread: RefCell::default(),
         }
-        next_entry(&mut walker, stop)
-    })
-    .filter_map(|entry| {
-        entry
-            .inspect_err(|e| tracing::warn!(error = %e, "symbols overview: walk entry unreadable"))
-            .ok()
-    })
+    }
+
+    /// The entries of `walker` that can be read, until its end or until `stop` is cancelled. A walk
+    /// that begins after that reads nothing. An entry that cannot be read is logged and kept in
+    /// `unread`.
+    fn entries(&self, mut walker: ignore::Walk) -> impl Iterator<Item = ignore::DirEntry> + '_ {
+        std::iter::from_fn(move || {
+            if self.stop.is_cancelled() {
+                return None;
+            }
+            next_entry(&mut walker, self.stop)
+        })
+        .filter_map(|entry| {
+            entry
+                .inspect_err(|e| {
+                    tracing::warn!(error = %e, "symbols overview: walk entry unreadable");
+                    let path = match e {
+                        ignore::Error::WithPath { path, .. } => path.clone(),
+                        e => PathBuf::from(e.to_string()),
+                    };
+                    self.unread.borrow_mut().insert(path);
+                })
+                .ok()
+        })
+    }
+
+    /// The entries that the walks so far could not read.
+    pub(super) fn into_unread(self) -> BTreeSet<PathBuf> {
+        self.unread.into_inner()
+    }
+}
+
+/// Make the overview `result` say that its walks could not read `unread` entries, and record the
+/// cause. Nothing when they read everything. Call it on the task of the tool call, not in a
+/// blocking closure: the cause goes to a task-local.
+fn warn_of_unread(result: &mut Value, unread: usize) {
+    if unread == 0 {
+        return;
+    }
+    crate::usage::completeness_cause::record(Cause::WalkIncomplete);
+    result["completeness_warning"] = json!(format!(
+        "the walk could not read {unread} entr{}, so this overview may miss files: check for \
+         unreadable directories.",
+        if unread == 1 { "y" } else { "ies" },
+    ));
 }
 
 /// Collapse single-child pass-through directories to find the first meaningful
 /// branch point. A pass-through dir has zero direct source files and exactly one
 /// immediate subdirectory. Stops when multiple children, direct files present,
-/// or max depth (10) reached, and where it is when `stop` is cancelled.
-pub(super) fn find_split_point(dir: &Path, stop: &CancellationToken) -> PathBuf {
+/// or max depth (10) reached, and where it is when `walks` is cancelled.
+pub(super) fn find_split_point(dir: &Path, walks: &Walks) -> PathBuf {
     fn is_code_file(path: &Path) -> bool {
         matches!(
             ast::detect_language(path),
@@ -82,7 +125,7 @@ pub(super) fn find_split_point(dir: &Path, stop: &CancellationToken) -> PathBuf 
         )
     }
 
-    fn inner(dir: &Path, depth: usize, stop: &CancellationToken) -> PathBuf {
+    fn inner(dir: &Path, depth: usize, walks: &Walks) -> PathBuf {
         if depth > 10 {
             return dir.to_path_buf();
         }
@@ -92,7 +135,7 @@ pub(super) fn find_split_point(dir: &Path, stop: &CancellationToken) -> PathBuf 
                 .hidden(true)
                 .git_ignore(true)
                 .build();
-            entries(walker, stop)
+            walks.entries(walker)
         };
         let direct_files = walk()
             .filter(|e| {
@@ -110,25 +153,25 @@ pub(super) fn find_split_point(dir: &Path, stop: &CancellationToken) -> PathBuf 
             .collect();
 
         if subdirs.len() == 1 {
-            inner(&subdirs[0], depth + 1, stop)
+            inner(&subdirs[0], depth + 1, walks)
         } else {
             dir.to_path_buf()
         }
     }
-    inner(dir, 0, stop)
+    inner(dir, 0, walks)
 }
 
 /// Count source files in `dir` recursively, grouped by immediate subdirectory
 /// of the meaningful split point (see `find_split_point`).
 /// Returns `(total, Vec<(display_path, count)>)` sorted descending by count.
 /// Files directly in the split point contribute to total but not to subdirs.
-/// Counts no further once `stop` is cancelled.
+/// Counts no further once `walks` is cancelled.
 pub(super) fn count_files_by_subdir(
     project_root: &Path,
     dir: &Path,
-    stop: &CancellationToken,
+    walks: &Walks,
 ) -> (usize, Vec<(String, usize)>) {
-    let split = find_split_point(dir, stop);
+    let split = find_split_point(dir, walks);
 
     let walker = ignore::WalkBuilder::new(&split)
         .max_depth(None)
@@ -140,7 +183,7 @@ pub(super) fn count_files_by_subdir(
     let mut subdir_counts: std::collections::HashMap<PathBuf, usize> =
         std::collections::HashMap::new();
 
-    for entry in entries(walker, stop) {
+    for entry in walks.entries(walker) {
         if !entry.file_type().map(|t| t.is_file()).unwrap_or(false) {
             continue;
         }
@@ -174,9 +217,9 @@ pub(super) fn count_files_by_subdir(
 /// Extract top-level class-like symbol names from source files directly in `dir`
 /// (depth 1, no recursion). Uses tree-sitter AST only — no LSP.
 /// Kinds included: Class, Struct, Interface, Enum, Object.
-/// Returns sorted, deduplicated names. Takes no other file once `stop` is cancelled; the parse of
+/// Returns sorted, deduplicated names. Takes no other file once `walks` is cancelled; the parse of
 /// one file is not interrupted.
-pub(super) fn ast_class_names_for_dir(dir: &Path, stop: &CancellationToken) -> Vec<String> {
+pub(super) fn ast_class_names_for_dir(dir: &Path, walks: &Walks) -> Vec<String> {
     use crate::symbol_model::SymbolKind;
 
     let walker = ignore::WalkBuilder::new(dir)
@@ -187,7 +230,7 @@ pub(super) fn ast_class_names_for_dir(dir: &Path, stop: &CancellationToken) -> V
 
     let mut names: std::collections::HashSet<String> = std::collections::HashSet::new();
 
-    for entry in entries(walker, stop) {
+    for entry in walks.entries(walker) {
         if !entry.file_type().map(|t| t.is_file()).unwrap_or(false) {
             continue;
         }
@@ -216,22 +259,25 @@ pub(super) fn ast_class_names_for_dir(dir: &Path, stop: &CancellationToken) -> V
 }
 
 /// The rows of a class overview: each subdirectory with its file count and the class names of the
-/// files directly in it. The files are read and parsed off the async worker.
+/// files directly in it, and the entries that could not be read. The files are read and parsed off
+/// the async worker.
 pub(super) async fn class_overview_rows(
     root: PathBuf,
     subdir_counts: Vec<(String, usize)>,
-) -> anyhow::Result<Vec<Value>> {
+) -> anyhow::Result<(Vec<Value>, BTreeSet<PathBuf>)> {
     run_blocking_until_dropped(move |stop| {
-        subdir_counts
+        let walks = Walks::new(stop);
+        let rows = subdir_counts
             .iter()
             .map(|(path, count)| {
                 json!({
                     "path": path,
                     "file_count": count,
-                    "classes": ast_class_names_for_dir(&root.join(path), stop),
+                    "classes": ast_class_names_for_dir(&root.join(path), &walks),
                 })
             })
-            .collect()
+            .collect();
+        (rows, walks.into_unread())
     })
     .await
 }
@@ -242,7 +288,7 @@ pub(super) fn overview_files(
     root: &Path,
     dir: Option<&Path>,
     lib_roots: &[(String, PathBuf)],
-    stop: &CancellationToken,
+    walks: &Walks,
 ) -> Vec<(String, PathBuf)> {
     let source_files = |top: &Path, git_ignore: bool| {
         let walker = ignore::WalkBuilder::new(top)
@@ -250,7 +296,8 @@ pub(super) fn overview_files(
             .hidden(true)
             .git_ignore(git_ignore)
             .build();
-        entries(walker, stop)
+        walks
+            .entries(walker)
             .filter(|e| e.file_type().map(|t| t.is_file()).unwrap_or(false))
             .map(ignore::DirEntry::into_path)
             .filter(|path| ast::detect_language(path).is_some())
@@ -315,9 +362,8 @@ pub(super) async fn list_overview(input: Value, ctx: &ToolContext) -> anyhow::Re
 
     // If the path contains glob metacharacters, expand and aggregate
     if is_glob(rel_path) {
-        let files = resolve_glob_for(&ctx.agent, ctx.workspace_override.as_deref(), rel_path)
-            .await?
-            .files;
+        let crate::fs::GlobFiles { files, unread, .. } =
+            resolve_glob_for(&ctx.agent, ctx.workspace_override.as_deref(), rel_path).await?;
         let mut guard = guard;
         guard.max_files = guard.max_files.min(LIST_SYMBOLS_MAX_FILES);
         let (files, file_overflow) =
@@ -440,6 +486,7 @@ pub(super) async fn list_overview(input: Value, ctx: &ToolContext) -> anyhow::Re
         if let Some(ov) = file_overflow {
             result_json["overflow"] = OutputGuard::overflow_json(&ov);
         }
+        warn_of_unread(&mut result_json, unread);
         return Ok(result_json);
     }
 
@@ -695,9 +742,14 @@ pub(super) async fn list_overview(input: Value, ctx: &ToolContext) -> anyhow::Re
             .require_project_root_for(ctx.workspace_override.as_deref())
             .await?;
         let force_symbols = input["force_mode"].as_str() == Some("symbols");
-        let (total_files, subdir_counts) = {
+        let ((total_files, subdir_counts), mut unread) = {
             let (root, dir) = (root.clone(), full_path.clone());
-            run_blocking_until_dropped(move |stop| count_files_by_subdir(&root, &dir, stop)).await?
+            run_blocking_until_dropped(move |stop| {
+                let walks = Walks::new(stop);
+                let counts = count_files_by_subdir(&root, &dir, &walks);
+                (counts, walks.into_unread())
+            })
+            .await?
         };
 
         let use_symbol_mode = force_symbols
@@ -709,11 +761,15 @@ pub(super) async fn list_overview(input: Value, ctx: &ToolContext) -> anyhow::Re
             let lib_roots =
                 resolve_library_roots(&scope, &ctx.agent, ctx.workspace_override.as_deref())
                     .await?;
-            let dir_files = {
+            // The listing walks again, so what the count could not read is no part of this answer:
+            // `scope` may even leave the project out.
+            let (dir_files, unread) = {
                 let root = root.clone();
                 let dir = scope.includes_project().then_some(full_path);
                 run_blocking_until_dropped(move |stop| {
-                    overview_files(&root, dir.as_deref(), &lib_roots, stop)
+                    let walks = Walks::new(stop);
+                    let files = overview_files(&root, dir.as_deref(), &lib_roots, &walks);
+                    (files, walks.into_unread())
                 })
                 .await?
             };
@@ -795,6 +851,7 @@ pub(super) async fn list_overview(input: Value, ctx: &ToolContext) -> anyhow::Re
             if let Some(ov) = file_overflow {
                 result_json["overflow"] = OutputGuard::overflow_json(&ov);
             }
+            warn_of_unread(&mut result_json, unread.len());
             return Ok(result_json);
         }
 
@@ -808,7 +865,8 @@ pub(super) async fn list_overview(input: Value, ctx: &ToolContext) -> anyhow::Re
         // class_overview mode: 31–80 files, has subdirs
         if total_files <= LIST_SYMBOLS_RECURSE_MEDIUM {
             let directories = subdir_counts.len();
-            let subdirs_json = class_overview_rows(root, subdir_counts).await?;
+            let (subdirs_json, unread_by_rows) = class_overview_rows(root, subdir_counts).await?;
+            unread.extend(unread_by_rows);
             let scan = full_tree
                 .map(|call| format!(", or {call} to scan the full tree"))
                 .unwrap_or_default();
@@ -817,13 +875,15 @@ pub(super) async fn list_overview(input: Value, ctx: &ToolContext) -> anyhow::Re
                  Drill down with symbols(path=\"<subdir>\") for full symbols{scan}.",
                 directories
             );
-            return Ok(json!({
+            let mut result = json!({
                 "directory": rel_path,
                 "mode": "class_overview",
                 "subdirectories": subdirs_json,
                 "total_files": total_files,
                 "hint": hint,
-            }));
+            });
+            warn_of_unread(&mut result, unread.len());
+            return Ok(result);
         }
 
         // directory_map mode: > 80 files
@@ -866,6 +926,7 @@ pub(super) async fn list_overview(input: Value, ctx: &ToolContext) -> anyhow::Re
         if let Some(ov) = overflow {
             result["overflow"] = ov;
         }
+        warn_of_unread(&mut result, unread.len());
         Ok(result)
     } else {
         Err(RecoverableError::with_hint(

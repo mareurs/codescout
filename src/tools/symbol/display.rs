@@ -290,6 +290,16 @@ pub fn format_search_symbols(val: &Value) -> String {
     insert_below_header(out, &head_extra)
 }
 
+/// The lines below the header of a directory or glob overview: that a part of it was not read,
+/// then its overflow.
+fn overview_head(val: &Value) -> String {
+    let warning = val["completeness_warning"]
+        .as_str()
+        .map(|w| format!("warning: {w}\n"))
+        .unwrap_or_default();
+    warning + &overflow_head(val)
+}
+
 pub(super) fn format_overview_symbols(val: &Value) -> String {
     // File mode
     if let Some(file) = val["file"].as_str() {
@@ -341,7 +351,7 @@ pub(super) fn format_overview_symbols(val: &Value) -> String {
             }
         }
 
-        let mut head_extra = overflow_head(val);
+        let mut head_extra = overview_head(val);
         if let Some(hint) = val["hint"].as_str() {
             head_extra.push_str(&format!("{hint}\n"));
         }
@@ -360,7 +370,7 @@ pub(super) fn format_overview_symbols(val: &Value) -> String {
     };
 
     if files.is_empty() {
-        return format!("{dir} — 0 symbols");
+        return insert_below_header(format!("{dir} — 0 symbols"), &overview_head(val));
     }
 
     let mut out = format!("{dir}\n");
@@ -384,7 +394,7 @@ pub(super) fn format_overview_symbols(val: &Value) -> String {
         format_symbol_tree(&mut out, symbols, 4);
     }
 
-    insert_below_header(out, &overflow_head(val))
+    insert_below_header(out, &overview_head(val))
 }
 
 /// What a symbol row carries beyond its name and range, printed under the row: the rest of its
