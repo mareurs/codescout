@@ -3,14 +3,15 @@ kind: entry
 status: landed
 title: Box add passes a Windows verbatim absolute path to the commit step
 anchors:
-- src/cli/boxes/write.rs sha256:bce12da06fe6b9801767c476e7a005a190e4493aeda2fc3e1f7af36b026b9057
+- src/cli/boxes/write.rs sha256:1bfbe6970ee80836131786be09e385707887f7790155d4e955130a53ad3d72e1
 created: 2026-11-28
 entry_kind: bug
 log:
 - '2026-11-28 open created codescout:anonymous'
 - '2026-11-28 open -> landed codescout:anonymous'
+- '2026-12-30 landed confirmed codescout:9bb52739-139c-415c-b94d-93334dcc2d2c'
 severity: med
-status_since: 2026-11-28
+status_since: 2026-12-30
 ---
 
 ## Summary
