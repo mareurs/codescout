@@ -13,7 +13,7 @@ use crate::error::RecoverableError;
 use crate::lsp::LspProvider;
 use crate::tools::blocking::{next_entry, run_blocking_until_dropped};
 use crate::usage::completeness_cause::Cause;
-use crate::util::fs::{display_path, relative_display_path};
+use crate::util::fs::{display_path, relative_display_path, strip_verbatim};
 
 /// Lightweight timer for recording LSP first-response latency.
 /// Start before the LSP call, then call `.record()` on success.
@@ -400,6 +400,16 @@ fn hidden_directory_in_glob_prefix(pattern: &str) -> Option<&str> {
     None
 }
 
+/// `glob` without a leading `./` or `root`: the matcher sees paths relative to the root, so
+/// neither can match there.
+fn glob_below_root<'a>(glob: &'a str, root: &Path) -> &'a str {
+    [root, &strip_verbatim(root), Path::new(".")]
+        .iter()
+        .find_map(|prefix| Path::new(glob).strip_prefix(prefix).ok())
+        .and_then(Path::to_str)
+        .unwrap_or(glob)
+}
+
 /// The directory that each match of `pattern` lies in: what comes before the first glob character,
 /// up to the last `/`. Empty when a match can lie anywhere below the root.
 fn literal_dir(pattern: &str) -> &str {
@@ -470,8 +480,20 @@ pub(crate) async fn resolve_glob_for(
         });
     }
 
+    let below_root = glob_below_root(path_or_glob, &root);
+    if Path::new(below_root).is_absolute() {
+        return Err(RecoverableError::with_hint(
+            format!("no files matched glob pattern: {}", path_or_glob),
+            format!(
+                "The glob is absolute and does not start with the project root `{}`. Give it relative to that root. For another project, pass its root as workspace=<absolute path>.",
+                strip_verbatim(&root).display()
+            ),
+        )
+        .into());
+    }
+
     // Glob expansion
-    let glob = globset::GlobBuilder::new(path_or_glob)
+    let glob = globset::GlobBuilder::new(below_root)
         .literal_separator(false)
         .build()
         .map_err(|e| {
@@ -482,9 +504,9 @@ pub(crate) async fn resolve_glob_for(
         })?;
     let matcher = glob.compile_matcher();
 
-    let worktree = named_hidden_worktree(&root, path_or_glob);
-    // Collected again, so a `./` or a trailing `/` of the join does not reach a message.
-    let base: PathBuf = root.join(literal_dir(path_or_glob)).components().collect();
+    let worktree = named_hidden_worktree(&root, below_root);
+    // Collected again, so the trailing `/` of a join with nothing does not reach a message.
+    let base: PathBuf = root.join(literal_dir(below_root)).components().collect();
     let mut walker = ignore::WalkBuilder::new(worktree.as_deref().unwrap_or(&root))
         .hidden(true)
         .git_ignore(true)
@@ -523,7 +545,7 @@ pub(crate) async fn resolve_glob_for(
                 display_path(worktree.strip_prefix(&root).unwrap_or(&worktree))
             )
         } else {
-            match hidden_directory_in_glob_prefix(path_or_glob) {
+            match hidden_directory_in_glob_prefix(below_root) {
                 Some(dir) => format!(
                     "The glob walk skips hidden (dot) directories and git-ignored entries, and `{dir}` is hidden: its files read by their own path, or list them with tree."
                 ),
@@ -966,6 +988,54 @@ mod tests {
             hint.contains("path"),
             "and say that the file reads by its own path: {hint}"
         );
+    }
+
+    /// The matcher sees paths relative to the root, so `./src/*.rs` and the absolute spelling
+    /// matched nothing, and `symbols(path=".")` itself offers `./**/*`. The temp dir has a dot
+    /// name on Linux: a hidden directory above the root is not one that the walk skips.
+    // mutation: in `glob_below_root`, drop either prefix; in `resolve_glob_for`, drop the refusal of
+    // an absolute glob, or look for the hidden directory in `path_or_glob`.
+    #[tokio::test]
+    async fn a_glob_may_start_with_the_root_or_with_a_dot() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join(".codescout")).unwrap();
+        std::fs::create_dir_all(dir.path().join("src")).unwrap();
+        std::fs::write(dir.path().join("src/a.rs"), "fn a() {}\n").unwrap();
+        let agent = Agent::new(Some(dir.path().to_path_buf())).await.unwrap();
+        let root = agent.require_project_root_for(None).await.unwrap();
+        let plain = crate::util::fs::strip_verbatim(&root);
+        let shown = plain.display();
+
+        for glob in [
+            "src/*.rs".to_string(),
+            "./src/*.rs".to_string(),
+            "././src/*.rs".to_string(),
+            "./**/*".to_string(),
+            format!("{shown}/src/*.rs"),
+            format!("{shown}/./src/*.rs"),
+            format!("{shown}/**/*.rs"),
+        ] {
+            let got = resolve_glob_for(&agent, None, &glob).await;
+            let got = got.unwrap_or_else(|e| panic!("{glob}: {e:?}"));
+            assert_eq!(got.files, [root.join("src/a.rs")], "{glob}");
+        }
+
+        let hint_of = |glob: String| {
+            let agent = &agent;
+            async move {
+                let err = resolve_glob_for(agent, None, &glob).await.unwrap_err();
+                let hint = err.downcast_ref::<RecoverableError>().unwrap().hint();
+                hint.unwrap_or_default().to_string()
+            }
+        };
+        let hint = hint_of(format!("{shown}/src/*.kt")).await;
+        assert!(hint.contains("Try a broader pattern"), "{hint}");
+
+        // A sibling whose name starts with the name of the root is not below the root.
+        let hint = hint_of(format!("{shown}-other/src/*.rs")).await;
+        let named = format!("does not start with the project root `{shown}`");
+        assert!(hint.contains(&named), "{hint}");
+        assert!(!hint.contains("hidden"), "{hint}");
     }
 
     /// The two halves of "could this unread entry hold a match": where the matches of a glob lie,
