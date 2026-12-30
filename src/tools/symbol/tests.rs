@@ -10656,38 +10656,6 @@ fn a_dropped_class_overview_stops_its_walk() {
     assert_eq!(entries, 1, "the walk went on after the drop");
 }
 
-/// Directories that nobody can read until the guard goes, also when the test panics, so the temp
-/// dir can go.
-#[cfg(unix)]
-struct Closed(Vec<PathBuf>);
-
-#[cfg(unix)]
-impl Closed {
-    /// `None` when mode 000 does not bind this process (root, some filesystems).
-    fn new(dirs: Vec<PathBuf>) -> Option<Self> {
-        use std::os::unix::fs::PermissionsExt;
-        let closed = Self(dirs);
-        for dir in &closed.0 {
-            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o000)).unwrap();
-        }
-        if closed.0.iter().any(|dir| std::fs::read_dir(dir).is_ok()) {
-            eprintln!("mode 000 does not bind this process; skipping");
-            return None;
-        }
-        Some(closed)
-    }
-}
-
-#[cfg(unix)]
-impl Drop for Closed {
-    fn drop(&mut self) {
-        use std::os::unix::fs::PermissionsExt;
-        for dir in &self.0 {
-            let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o755));
-        }
-    }
-}
-
 /// The overview that `input` asks for: its JSON, its text, and the cause that the call recorded.
 #[cfg(unix)]
 async fn overview_with_cause(
@@ -10717,6 +10685,7 @@ async fn overview_with_cause(
 #[tokio::test]
 async fn each_form_of_the_overview_says_what_its_walk_could_not_read() {
     use crate::lsp::mock::{MockLspClient, MockLspProvider};
+    use crate::tools::symbol::scan_budget::test_support::lock;
     use crate::usage::completeness_cause::Cause;
 
     let dir = tempdir().unwrap();
@@ -10765,7 +10734,9 @@ async fn each_form_of_the_overview_says_what_its_walk_could_not_read() {
         "map/locked_too",
         "none/locked",
     ];
-    let Some(_closed) = Closed::new(closed.iter().map(|d| root.join(d)).collect()) else {
+    let test = "each_form_of_the_overview_says_what_its_walk_could_not_read";
+    let locks: Option<Vec<_>> = closed.iter().map(|d| lock(&root.join(d), test)).collect();
+    let Some(_locks) = locks else {
         return;
     };
     for (path, mode, unread) in forms {
@@ -10792,11 +10763,14 @@ async fn each_form_of_the_overview_says_what_its_walk_could_not_read() {
 #[cfg(unix)]
 #[tokio::test]
 async fn an_unread_directory_counts_once_in_each_step_of_the_overview() {
+    use crate::tools::symbol::scan_budget::test_support::lock;
+
     let dir = tempdir().unwrap();
     let root = std::fs::canonicalize(dir.path()).unwrap();
     let locked = root.join("only/locked");
     std::fs::create_dir_all(&locked).unwrap();
-    let Some(_closed) = Closed::new(vec![locked.clone()]) else {
+    let test = "an_unread_directory_counts_once_in_each_step_of_the_overview";
+    let Some(_lock) = lock(&locked, test) else {
         return;
     };
     let want = std::collections::BTreeSet::from([locked]);

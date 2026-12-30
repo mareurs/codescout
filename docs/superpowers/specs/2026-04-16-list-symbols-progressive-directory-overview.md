@@ -1,7 +1,7 @@
 ---
 anchors:
-- src/tools/symbol/list_overview.rs#find_split_point sha256:e0995a7c02ada8e7b0f1e7c61a4722ef8af776a09274f9a5dfa5ff2056b800da
-- src/tools/symbol/list_overview.rs#count_files_by_subdir sha256:72f8de5e6e11e4431cca89af7edfc44a7308a2abb0471299d1e53a515eaa41cd
+- src/tools/symbol/list_overview.rs#find_split_point sha256:1d2e23a25af7ad2eedf333a230de53073af4ab60e258d69e43b8cf4fc8f2d43f
+- src/tools/symbol/list_overview.rs#count_files_by_subdir sha256:9a51dc1831d8e05f6f1e3293420a6009c16859d49e7e109960fe31d0400aa5c8
 - src/tools/symbol/list_overview.rs#LIST_SYMBOLS_RECURSE_SMALL sha256:384d0f7fcc269bb352f2931765b66a4dc236db277b913612a14f5e6ee0d573a3
 - src/tools/symbol/list_overview.rs#LIST_SYMBOLS_RECURSE_MEDIUM sha256:33a938213ddce4593a8c540ab2c64e7b7101d979a70df447b54773894ff7f4b4
 - src/tools/symbol/list_overview.rs#LIST_SYMBOLS_MAX_SUBDIRS sha256:17706ea9ec5fca9f7501fe0a279a488bb359faf62818e88db17777c1590dd0a1
@@ -181,8 +181,10 @@ fn count_files_by_subdir(root: &Path, dir: &Path, walks: &Walks) -> (usize, Vec<
 
 - This helper and the two below run off the async worker (`tools::blocking`). `Walks` holds the
   token that ends their walks when the call is dropped, and the entries that they could not read
-- An overview whose walks could not read an entry has a `completeness_warning` with the number of
-  such entries, shown below its header; each entry counts once, and a complete walk adds nothing
+- An overview has a `completeness_warning`, shown below its header, with the number of entries that
+  the walks could not read and that its answer covers. So `scope="libraries"` leaves out the
+  project, and a glob leaves out what lies beside its directory. Each entry counts once, and a
+  complete walk adds nothing
 - Calls `find_split_point(dir, walks)` to resolve the meaningful branch directory (collapse
   pass-through single-child dirs with no direct source files)
 - Walks recursively from the split point (no depth limit, respects `.gitignore`, skips hidden)
@@ -227,7 +229,7 @@ the asymmetric check.
 
 ## What Does Not Change
 
-- Glob path branch — unchanged
+- Glob path branch — unchanged, except for the `completeness_warning`
 - File path branch — unchanged
 - `depth`, `include_docs`, `scope`, `detail_level` params — all still apply in `symbols` mode
 - `cap_files` — still used in `symbols` mode

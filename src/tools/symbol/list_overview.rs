@@ -866,6 +866,8 @@ pub(super) async fn list_overview(input: Value, ctx: &ToolContext) -> anyhow::Re
         if total_files <= LIST_SYMBOLS_RECURSE_MEDIUM {
             let directories = subdir_counts.len();
             let (subdirs_json, unread_by_rows) = class_overview_rows(root, subdir_counts).await?;
+            // The count read each of these directories: this keeps one that failed since then, as
+            // when the process ran out of file descriptors.
             unread.extend(unread_by_rows);
             let scan = full_tree
                 .map(|call| format!(", or {call} to scan the full tree"))
