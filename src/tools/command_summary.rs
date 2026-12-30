@@ -668,7 +668,8 @@ pub(crate) enum AfterFilter<'a> {
 /// the record starts with stop>' … && echo end >> '<record>'` in place of `exec tee`, with stderr
 /// closed because a shell such as dash reports the stopped `tee` there (`Terminated`). The step
 /// after the filter is then the group's EXIT trap and not text after `s=$?`: under the caller's
-/// `set -e` a filter that fails leaves the group before that text.
+/// `set -e` a filter that fails leaves the group before that text. The trap also runs when the
+/// server signals a timed-out command, and must not make the record again once the server removed it.
 ///
 /// With `producer`, `A` is `<head>{ <command>; s=$?; echo $s >| '<path>'; exit $s; }` ([`ProducerStatus`]): the shell
 /// then records the producer's exit status, which a pipeline otherwise loses to its last stage.
@@ -711,10 +712,11 @@ pub(crate) fn splice_tee(
                  [ \"$first\" = stop ] && exit 1; exec tee \"$1\"' '{record}' '{tee_path}' \
                  && echo end >> '{record}'"
             ),
-            // `|| :`: nothing to stop is no failure, also under the caller's `set -e`.
+            // `|| :`: nothing to stop is no failure, also under the caller's `set -e`. KILL: `tee`
+            // inherits a caller's `trap '' TERM`, and it holds nothing that it could still write.
             format!(
-                "trap '{{ echo stop >> \"{record}\"; grep -q end \"{record}\" || \
-                 kill $(head -n 1 \"{record}\"); }} >/dev/null 2>&1 || :' EXIT; "
+                "trap '{{ [ -f \"{record}\" ] && echo stop >> \"{record}\"; grep -q end \"{record}\" || \
+                 kill -KILL $(head -n 1 \"{record}\"); }} >/dev/null 2>&1 || :' EXIT; "
             ),
             String::new(),
         ),
@@ -3384,7 +3386,7 @@ test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out
     }
 
     /// The background shape (`AfterFilter::StopTee`) parses wherever the drain shape does: the two
-    /// differ only in fixed text around `tee` and after the filter, and `tee_splice_point` parse-checks
+    /// differ only in fixed text around `tee` and around the filter, and `tee_splice_point` parse-checks
     /// the drain shape alone. The `tee` stage alone records `end`, and the group's EXIT trap stops `tee`.
     #[test]
     fn splice_tee_stop_tee_shape_parses_and_names_the_record() {
@@ -3404,7 +3406,7 @@ test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out
             stop.contains(
                 "; exec 2>/dev/null; sh -c 'echo $$ >> \"$0\"; read -r first < \"$0\"; \
                  [ \"$first\" = stop ] && exit 1; exec tee \"$1\"' '/rec' '/cap' \
-                 && echo end >> '/rec' ) | { trap '{ echo stop >> \"/rec\"; "
+                 && echo end >> '/rec' ) | { trap '{ [ -f \"/rec\" ] && echo stop >> \"/rec\"; "
             ),
             "{stop}"
         );

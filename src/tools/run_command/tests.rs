@@ -14925,6 +14925,8 @@ fn run_stop_tee(
 ) -> (std::process::Output, String, bool) {
     let cap = dir.join("cap");
     let record = dir.join("record").to_str().unwrap().to_string();
+    // The server makes the record before it runs the command.
+    std::fs::write(&record, "").unwrap();
     let text = crate::tools::command_summary::splice_tee(
         &format!("{producer} | {filter}"),
         producer.len() + 1,
@@ -14994,11 +14996,30 @@ fn a_finished_tee_leaves_the_filters_status_alone() {
     }
 }
 
+/// The filter side's step runs after the server removed the record too, when a timeout signals the
+/// command, and must leave no new file behind. The record is replaced by a link to a file that does
+/// not exist, once the filter has read to the end and the `tee` stage is therefore done with it: an
+/// append through the link would make that file.
+#[cfg(unix)]
+#[test]
+fn a_removed_tee_record_is_not_made_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let (out, ..) = run_stop_tee(
+        dir.path(),
+        "seq 1 5",
+        "sh -c 'cat >/dev/null; rm \"$DIR/record\"; ln -s \"$DIR/made\" \"$DIR/record\"'",
+    );
+    assert!(out.status.success(), "{out:?}");
+    assert!(!dir.path().join("made").exists());
+}
+
 /// Every way a filter ends lets a quiet producer end too: a filter that is gone before the `tee`
-/// stage recorded its pid (there is nothing to kill yet, so the stage must see the `stop`), and one
-/// that fails under the caller's `set -e`, which leaves the filter group at once. The slow `sh`
-/// first on PATH makes the stage late every time. `tail -f` of an empty file writes nothing, so only
-/// a closed pipe ends it; 124 is `timeout` ending it instead. Linux only: GNU `tail` and `timeout`.
+/// stage recorded its pid (there is nothing to kill yet, so the stage must see the `stop`), one
+/// that fails under the caller's `set -e`, which leaves the filter group at once, and one whose
+/// caller ignores TERM, which `tee` inherits (it waits for the pid, so there is a `tee` to stop).
+/// The slow `sh` first on PATH makes the stage late every time. `tail -f` of an empty file writes
+/// nothing, so only a closed pipe ends it; 137 is `timeout` ending it instead. Linux only: GNU
+/// `tail` and `timeout`.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_quiet_producer_ends_however_its_filter_does() {
@@ -15006,6 +15027,12 @@ fn a_quiet_producer_ends_however_its_filter_does() {
     for (case, prefix, filter, code) in [
         ("late stage", "PATH=\"$DIR/slow:$PATH\"; ", "head -n 0", 0),
         ("set -e", "set -e; ", "sh -c 'exit 7'", 7),
+        (
+            "TERM ignored",
+            "trap '' TERM; ",
+            "sh -c 'until [ -s \"$DIR/record\" ]; do sleep 0.01; done'",
+            0,
+        ),
     ] {
         let dir = tempfile::tempdir().unwrap();
         let slow = dir.path().join("slow");
@@ -15017,12 +15044,13 @@ fn a_quiet_producer_ends_however_its_filter_does() {
         .unwrap();
         std::fs::set_permissions(slow.join("sh"), std::fs::Permissions::from_mode(0o755)).unwrap();
         std::fs::write(dir.path().join("log"), "").unwrap();
-        let producer =
-            format!("{prefix}{{ timeout 10 tail -f \"$DIR/log\" || echo $? > \"$DIR/ended\"; }}");
+        let producer = format!(
+            "{prefix}{{ timeout -s KILL 10 tail -f \"$DIR/log\" || echo $? > \"$DIR/ended\"; }}"
+        );
         let (out, capture, cut) = run_stop_tee(dir.path(), &producer, filter);
         assert_eq!(out.status.code(), Some(code), "{case}: {out:?}");
         let ended = std::fs::read_to_string(dir.path().join("ended")).unwrap();
-        assert_ne!(ended.trim(), "124", "{case}: the producer had to be killed");
+        assert_ne!(ended.trim(), "137", "{case}: the producer had to be killed");
         assert_eq!(capture, "", "{case}");
         assert!(cut, "{case}: the stream had not ended");
     }
