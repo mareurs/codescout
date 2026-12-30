@@ -264,9 +264,13 @@ fn foreground_cut_refusal(
 /// `the_default_timeout_is_the_same_in_the_schema_the_text_and_the_parser`.
 const DEFAULT_TIMEOUT_SECS: u64 = 60;
 
+/// The highest `timeout_secs` read as seconds; a higher value is taken for milliseconds.
+// cap-class: NOT_A_CAP — tells seconds from milliseconds in an input; no result is cut
+const MAX_TIMEOUT_SECS: u64 = 86_400;
+
 /// Parse the timeout from run_command input with leniency for:
 /// - wrong key name (`timeout` instead of `timeout_secs`)
-/// - millisecond values passed as `timeout_secs` (value > 86_400)
+/// - millisecond values passed as `timeout_secs` (value > [`MAX_TIMEOUT_SECS`])
 ///
 /// Returns `(resolved_seconds, optional_hint_for_agent)`.
 fn parse_timeout_input(input: &Value) -> (u64, Option<String>) {
@@ -280,7 +284,7 @@ fn parse_timeout_input(input: &Value) -> (u64, Option<String>) {
                 )),
             );
         }
-        if v > 86_400 {
+        if v > MAX_TIMEOUT_SECS {
             let converted = v / 1_000;
             return (
                 converted,

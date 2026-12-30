@@ -278,19 +278,13 @@ pub(super) fn check_half_made_worktree(
     Ok(())
 }
 
-/// The longest foreground call to name to a client that is not in `CLIENT_CUTS`. Claude
-/// Code aborts a call after 1800 s without progress (transcripts of 2.1.358, 2026-12-30:
-/// `timeout_secs` of 1800 to 3600). Any other client is assumed to cut no earlier.
-// cap-class: NOT_A_CAP — a number in a hint; nothing is refused or cut by it
-const UNLISTED_CLIENT_LIMIT_SECS: u64 = 1700;
-
-/// The hint of a command that ran past `timeout_secs`. It names a higher limit only when the client
-/// lets a longer foreground call finish: above that, `foreground_cut_refusal` or the client itself
-/// ends the next call. At the limit it also serves the wait that `subagent_start_hint` names, which
+/// The hint of a command that ran past `timeout_secs`. It names a higher limit only when the next
+/// call may ask for it: `foreground_cut_refusal` refuses more than a client's limit, and the parser
+/// takes more than `MAX_TIMEOUT_SECS` for milliseconds. At the limit it also serves the wait that `subagent_start_hint` names, which
 /// must stay in the foreground.
 pub(super) fn timeout_hint(command: &str, timeout_secs: u64, client: Option<&str>) -> String {
     let limit_secs =
-        super::client_cut(client).map_or(UNLISTED_CLIENT_LIMIT_SECS, |cut| cut.limit_secs);
+        super::client_cut(client).map_or(super::MAX_TIMEOUT_SECS, |cut| cut.limit_secs);
     let next = (timeout_secs < limit_secs)
         .then(|| timeout_secs.saturating_mul(3).max(300).min(limit_secs));
     match (classify_slow_command(command), next) {
@@ -306,13 +300,13 @@ pub(super) fn timeout_hint(command: &str, timeout_secs: u64, client: Option<&str
         (Some(label), None) => format!(
             "Looks like a {label} command (long-running by nature). Re-run with \
              run_in_background: true — returns immediately, output streams to a log file you can \
-             tail/grep. The client can cut a longer foreground call. If this was a wait for a \
+             tail/grep. No longer foreground call is possible here. If this was a wait for a \
              running job, send the same wait again."
         ),
         (None, next) => {
             let slow = match next {
                 Some(next) => format!("pass a higher timeout_secs (try {next}s)."),
-                None => "use it too: the client can cut a longer foreground call. If this was a wait for \
+                None => "use it too: no longer foreground call is possible here. If this was a wait for \
                          a running job, send the same wait again."
                     .to_string(),
             };
@@ -331,29 +325,47 @@ pub(super) fn timeout_hint(command: &str, timeout_secs: u64, client: Option<&str
 /// input names an agent, its Codex intake takes only a root, and agy has no such hook.
 ///
 /// `job_pid` is `None` when a shell cannot wait on the job; the text then offers a timed snapshot
-/// and says so. `limit_secs` is the longest foreground call the client lets finish (`CLIENT_CUTS`,
-/// else [`UNLISTED_CLIENT_LIMIT_SECS`]).
-pub(super) fn subagent_start_hint(ref_id: &str, job_pid: Option<u32>, limit_secs: u64) -> String {
+/// and says so. `limit_secs` is the longest foreground call the client lets finish (`CLIENT_CUTS`).
+/// It is `None` for each client outside that table; in Claude Code, the heartbeat of the call keeps
+/// it alive.
+pub(super) fn subagent_start_hint(
+    ref_id: &str,
+    job_pid: Option<u32>,
+    limit_secs: Option<u64>,
+) -> String {
     // `kill -0` and not `tail --pid`, which only GNU has. The handle in the same command puts the
     // job's state in `jobs`.
     let read = match job_pid {
-        Some(pid) => format!(
-            "When you need its result, wait in the foreground: run_command(\"while kill -0 {pid} \
-             2>/dev/null; do sleep 1; done; tail -50 {ref_id}\", timeout_secs={limit_secs}) returns \
-             the end of its output, and its state in `jobs`. If that wait times out, the job \
-             still runs: send the same wait again."
-        ),
+        Some(pid) => {
+            let timeout = limit_secs.map_or_else(
+                || "<more than the job still needs>".to_string(),
+                |limit| limit.to_string(),
+            );
+            format!(
+                "When you need its result, wait in the foreground: run_command(\"while kill -0 {pid} \
+                 2>/dev/null; do sleep 1; done; tail -50 {ref_id}\", timeout_secs={timeout}) returns \
+                 the end of its output, and its state in `jobs`. If that wait times out, the job \
+                 still runs: send the same wait again."
+            )
+        }
         None => format!(
             "No command here can wait for its end. run_command(\"sleep 45; tail -50 {ref_id}\") \
              returns, after 45 s, the output so far, and its state in `jobs`: repeat it while the \
              state is `running`."
         ),
     };
+    let next = match limit_secs {
+        None => "Next time, run a long command in the foreground with timeout_secs, without \
+                 run_in_background."
+            .to_string(),
+        Some(limit) => format!(
+            "Next time, run a command that needs at most {limit} s in the foreground with \
+             timeout_secs, without run_in_background; this client cuts a longer call."
+        ),
+    };
     format!(
         "Started; outcome not yet observed. No wake message reaches a subagent: do not end your turn \
-         to wait for this job, and do not start it again. {read} Next time, run a command that needs \
-         at most {limit_secs} s in the foreground with timeout_secs, without run_in_background; the \
-         client can cut a longer call."
+         to wait for this job, and do not start it again. {read} {next}"
     )
 }
 
@@ -515,8 +527,7 @@ async fn spawn_background_command(
             &ref_id,
             // Windows: Git Bash's `kill` takes its own process ids, not this one.
             job_pid.filter(|_| cfg!(unix)),
-            super::client_cut(native_subagent)
-                .map_or(UNLISTED_CLIENT_LIMIT_SECS, |cut| cut.limit_secs),
+            super::client_cut(native_subagent).map(|cut| cut.limit_secs),
         )
     } else {
         format!(
@@ -1357,7 +1368,10 @@ pub(crate) async fn run_command_inner(
         fut
     };
 
-    // Heartbeat: send elapsed-seconds progress every 3s while the command runs.
+    // Heartbeat: send the elapsed seconds as MCP progress every 3s while the command runs. It must
+    // be `notifications/progress` and not a log text: Claude Code aborts a call that sends no
+    // progress for 1800 s, and a log text does not count (measured 2026-12-30 on 2.1.358, with the
+    // limit set to 20 s by `CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT`).
     // AbortOnDrop guarantees the task is cancelled even when early `return`s fire.
     let progress_clone = ctx.progress.clone();
     let _heartbeat = AbortOnDrop(tokio::spawn(async move {
@@ -1365,8 +1379,7 @@ pub(crate) async fn run_command_inner(
         loop {
             tokio::time::sleep(std::time::Duration::from_secs(3)).await;
             if let Some(p) = &progress_clone {
-                let elapsed = start.elapsed().as_secs();
-                p.report_text(&format!("{}s elapsed", elapsed)).await;
+                p.report(start.elapsed().as_secs() as u32, None).await;
             }
         }
     }));
