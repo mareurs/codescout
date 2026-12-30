@@ -67,3 +67,122 @@ pub mod peer;
 pub mod rendezvous;
 
 mod trusted_formatter;
+
+/// Synchronous work of a tool call, off the async worker and stopped when the call is dropped.
+pub(crate) mod blocking {
+    use tokio_util::sync::CancellationToken;
+
+    /// Run `work` on a blocking thread and wait for it. When the caller is dropped first (a
+    /// timeout, a cancelled tool call), the token that `work` holds is cancelled. A blocking task
+    /// cannot be aborted, so `work` must look at the token at each step and return early; nobody
+    /// reads what it returns then.
+    ///
+    /// `work` does not run on the caller's task: a `tokio::task_local!` (`completeness_cause`) is
+    /// out of its reach, so record there after this returns.
+    pub(crate) async fn run_blocking_until_dropped<T: Send + 'static>(
+        work: impl FnOnce(&CancellationToken) -> T + Send + 'static,
+    ) -> anyhow::Result<T> {
+        let stop = CancellationToken::new();
+        let _stop_when_dropped = stop.clone().drop_guard();
+        match tokio::task::spawn_blocking(move || work(&stop)).await {
+            Ok(done) => Ok(done),
+            // A panic in `work` reaches the caller as it did when `work` ran inline.
+            Err(e) if e.is_panic() => std::panic::resume_unwind(e.into_panic()),
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    /// The next entry of `walker`, or `None` at its end or once `stop` is cancelled. The walker
+    /// passes over hidden and ignored entries without a look at `stop`.
+    pub(crate) fn next_entry(
+        walker: &mut ignore::Walk,
+        stop: &CancellationToken,
+    ) -> Option<Result<ignore::DirEntry, ignore::Error>> {
+        let entry = walker.next()?;
+        #[cfg(test)]
+        if let Ok(entry) = &entry {
+            held_walk::wait_if_held(entry.path());
+        }
+        (!stop.is_cancelled()).then_some(entry)
+    }
+
+    /// Holds a walk at its first entry, so a test can drop the call while the walk runs. A test
+    /// that passes waits on no clock.
+    #[cfg(test)]
+    pub(crate) mod held_walk {
+        use std::collections::BTreeMap;
+        use std::future::Future;
+        use std::path::{Path, PathBuf};
+        use std::sync::{mpsc, Arc, Mutex, PoisonError};
+        use std::time::Duration;
+
+        use crate::util::long_path::comparable;
+
+        /// Long enough that only a hang reaches it, so a broken build fails instead of hanging.
+        const HANG: Duration = Duration::from_secs(20);
+
+        struct Hold {
+            entered: Arc<tokio::sync::Notify>,
+            released: Mutex<mpsc::Receiver<()>>,
+            entries: Mutex<usize>,
+        }
+
+        /// Keyed by root, and each test has its own temp dir, so parallel tests do not meet.
+        static HOLDS: Mutex<BTreeMap<PathBuf, Arc<Hold>>> = Mutex::new(BTreeMap::new());
+
+        fn holds() -> std::sync::MutexGuard<'static, BTreeMap<PathBuf, Arc<Hold>>> {
+            HOLDS.lock().unwrap_or_else(PoisonError::into_inner)
+        }
+
+        pub(super) fn wait_if_held(entry: &Path) {
+            let hold = holds()
+                .iter()
+                .find(|(root, _)| comparable(entry).starts_with(comparable(root)))
+                .map(|(_, hold)| Arc::clone(hold));
+            let Some(hold) = hold else { return };
+            let first = {
+                let mut entries = hold.entries.lock().unwrap();
+                *entries += 1;
+                *entries == 1
+            };
+            if first {
+                hold.entered.notify_one();
+                let _ = hold.released.lock().unwrap().recv_timeout(HANG);
+            }
+        }
+
+        /// Run `call` and drop it while its walk under `root` is held at the first entry. Release
+        /// the walk and return how many entries it took: 1 when the drop stopped it.
+        ///
+        /// The runtime has one async thread. A walk on that thread keeps the drop away until `HANG`
+        /// has passed and the walk has ended: then the call ends first, and this panics, or the
+        /// count is that of the whole walk. The runtime has one blocking thread, which takes tasks
+        /// in order, so the task after the walk runs when the walk has ended and the count is final.
+        pub(crate) fn entries_after_a_drop<T>(root: &Path, call: impl Future<Output = T>) -> usize {
+            let entered = Arc::new(tokio::sync::Notify::new());
+            let (release, released) = mpsc::channel();
+            let hold = Arc::new(Hold {
+                entered: Arc::clone(&entered),
+                released: Mutex::new(released),
+                entries: Mutex::new(0),
+            });
+            holds().insert(root.to_path_buf(), Arc::clone(&hold));
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .max_blocking_threads(1)
+                .build()
+                .unwrap()
+                .block_on(async {
+                    tokio::select! {
+                        _ = call => panic!("the call ended while its walk was held"),
+                        _ = entered.notified() => {}
+                    }
+                    release.send(()).expect("the walk is held");
+                    tokio::task::spawn_blocking(|| ()).await.unwrap();
+                });
+            holds().remove(root);
+            let entries = *hold.entries.lock().unwrap();
+            entries
+        }
+    }
+}

@@ -1,0 +1,24 @@
+---
+kind: entry
+status: open
+title: The glob walk and the directory overview of symbols still walk on the async worker
+created: 2026-12-30
+direction: code-mode
+entry_kind: residual
+log:
+- '2026-12-30 open created codescout:706a30f4-a40c-400a-a71f-f1c440e28959'
+source: grep-and-symbols-async-walks
+status_since: 2026-12-30
+---
+
+Three synchronous walks of `symbols` still run on the async tokio worker and do not stop when the call is dropped. They were read in the code, not timed one by one:
+
+- `resolve_glob_for` in `src/fs/mod.rs`: walks the whole project for a glob `path`.
+- `count_files_by_subdir` in `src/tools/symbol/list_overview.rs`: walks the directory of an overview.
+- `ast_class_names_for_dir` in the same file: depth 1, but it parses each file.
+
+A walk alone of this repository (10,335 files, `rg -j1 --files`) took 26 to 92 ms on 2026-12-30.
+
+They were left out of 82ffe016f because both files are outside the paths of that branch.
+
+**Next step:** take the entries of each walk from `tools::blocking::next_entry` inside `run_blocking_until_dropped`, and add each call to `a_dropped_search_stops_its_walk`.

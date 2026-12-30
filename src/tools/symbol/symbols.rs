@@ -404,7 +404,7 @@ impl Tool for Symbols {
             search_library_symbols(
                 ctx,
                 &root,
-                name_ok.as_ref(),
+                &name_ok,
                 kind_filter,
                 &scope,
                 include_body,
@@ -608,16 +608,11 @@ async fn search_files_restricted(
             crate::fs::resolve_read_path_for(&ctx.agent, ctx.workspace_override.as_deref(), rel)
                 .await?;
         if full.is_dir() {
-            // Walk directory to find source files
-            let walker = ignore::WalkBuilder::new(&full)
-                .hidden(true)
-                .git_ignore(true)
-                .build();
-            walker
-                .flatten()
-                .filter(|e| e.file_type().map(|t| t.is_file()).unwrap_or(false))
-                .map(|e| e.path().to_path_buf())
-                .collect()
+            // Sorted, so a search cut by its budget covers the same files each time.
+            run_blocking_until_dropped(move |stop| {
+                files_needing_fallback(&walk_source_files(&full, stop).files)
+            })
+            .await?
         } else {
             vec![full]
         }
@@ -1168,27 +1163,13 @@ fn in_tests_fixtures(rel: &std::path::Path) -> bool {
     })
 }
 
+// Here and not at the top: `tests/result_caps.rs` pins a line number above this one.
+use crate::tools::blocking::{next_entry, run_blocking_until_dropped};
+
 /// The name predicate of a search, shared so a blocking phase can own it.
 type NameMatch = Arc<dyn Fn(&SymbolInfo) -> bool + Send + Sync>;
 
-/// Run `work` on a blocking thread and wait for it. When the caller is dropped first (a timeout, a
-/// cancelled tool call), the token that `work` holds is cancelled. A blocking task cannot be
-/// aborted, so `work` must look at the token at each step and return early; nobody reads what it
-/// returns then.
-async fn run_blocking_until_dropped<T: Send + 'static>(
-    work: impl FnOnce(&CancellationToken) -> T + Send + 'static,
-) -> anyhow::Result<T> {
-    let stop = CancellationToken::new();
-    let _stop_when_dropped = stop.clone().drop_guard();
-    match tokio::task::spawn_blocking(move || work(&stop)).await {
-        Ok(done) => Ok(done),
-        // A panic in `work` reaches the caller as it did when `work` ran inline.
-        Err(e) if e.is_panic() => std::panic::resume_unwind(e.into_panic()),
-        Err(e) => Err(e.into()),
-    }
-}
-
-/// What the project walk found.
+/// What a source walk found.
 #[derive(Default)]
 struct SourceWalk {
     /// The source files that the walk accepted.
@@ -1200,26 +1181,22 @@ struct SourceWalk {
     errors: usize,
 }
 
-/// Walk `root` for source files. Once `stop` is cancelled it ends at the next entry that the walk
-/// yields; the walker passes over hidden and ignored entries without a look at `stop`.
+/// Walk `root` for source files, until its end or until `stop` is cancelled ([`next_entry`]).
 fn walk_source_files(root: &std::path::Path, stop: &CancellationToken) -> SourceWalk {
     let mut walk = SourceWalk::default();
-    let walker = ignore::WalkBuilder::new(root)
+    let mut walker = ignore::WalkBuilder::new(root)
         .hidden(true)
         .git_ignore(true)
         .build();
-    for entry in walker {
-        if stop.is_cancelled() {
-            break;
-        }
-        // Counted, never dropped. `.flatten()` here made a partial walk look
+    while let Some(entry) = next_entry(&mut walker, stop) {
+        // Counted, not dropped. For the project search, `.flatten()` here made a partial walk look
         // identical to a complete one, and every LSP match is gated on
         // the accepted files, so a truncated walk zeroes the whole search.
         let entry = match entry {
             Ok(e) => e,
             Err(e) => {
                 walk.errors += 1;
-                tracing::warn!(error = %e, "symbols: project walk entry unreadable");
+                tracing::warn!(error = %e, "symbols: walk entry unreadable");
                 continue;
             }
         };
@@ -1595,6 +1572,87 @@ async fn search_project_symbols(
     Ok(())
 }
 
+/// A library file that tree-sitter gave no symbols for: the language server is asked for them.
+struct Unparsed {
+    path: PathBuf,
+    lang: &'static str,
+    /// `None` when the file could not be read as text.
+    text: Option<String>,
+}
+
+/// The scan of one library root. It runs on a blocking thread and comes back with each file that
+/// needs the language server, so the walk stays lazy and ends at the pool cap.
+struct LibraryScan {
+    walker: ignore::Walk,
+    lib_name: String,
+    lib_root: PathBuf,
+    name_ok: NameMatch,
+    kind_filter: Option<String>,
+    include_body: bool,
+    depth: usize,
+    search_pool_cap: usize,
+    matches: Vec<Value>,
+}
+
+impl LibraryScan {
+    /// Collect matches up to the next file that needs the language server. `None` when the scan
+    /// is over: the library ended, the pool is full or `stop` is cancelled.
+    fn next_unparsed(&mut self, stop: &CancellationToken) -> Option<Unparsed> {
+        while let Some(entry) = next_entry(&mut self.walker, stop) {
+            let Ok(entry) = entry else { continue };
+            if !entry.file_type().map(|t| t.is_file()).unwrap_or(false) {
+                continue;
+            }
+            let path = entry.into_path();
+            let Some(lang) = ast::detect_language(&path) else {
+                continue;
+            };
+            // Tree-sitter first for library files: it's fast and avoids blocking
+            // on slow LSP startup (e.g. JVM-based Kotlin LSP). Only fall back to
+            // LSP document_symbols if tree-sitter returns nothing.
+            let text = std::fs::read_to_string(&path).ok();
+            let symbols = text
+                .as_deref()
+                .and_then(|t| crate::ast::extract_symbols_from_text(t, &path).ok())
+                .unwrap_or_default();
+            if symbols.is_empty() {
+                return Some(Unparsed { path, lang, text });
+            }
+            self.collect(&path, &symbols, text.as_deref());
+            if self.pool_is_full() {
+                return None;
+            }
+        }
+        None
+    }
+
+    /// Collect matching symbols, rewriting file paths to lib: prefix.
+    fn collect(&mut self, path: &std::path::Path, symbols: &[SymbolInfo], text: Option<&str>) {
+        let source = text.filter(|_| self.include_body);
+        for sym in symbols {
+            let kind_ok = self
+                .kind_filter
+                .as_deref()
+                .is_none_or(|f| matches_kind_filter(&sym.kind, f));
+            if !(self.name_ok)(sym) || !kind_ok {
+                continue;
+            }
+            let mut json_val = symbol_to_json(sym, self.include_body, source, self.depth, true);
+            if let Some(obj) = json_val.as_object_mut() {
+                obj.insert(
+                    "file".to_string(),
+                    json!(format_library_path(&self.lib_name, &self.lib_root, path)),
+                );
+            }
+            self.matches.push(json_val);
+        }
+    }
+
+    fn pool_is_full(&self) -> bool {
+        self.matches.len() > self.search_pool_cap * 2
+    }
+}
+
 /// Library-scope search (branch C of `Symbols::call`): walk each resolved
 /// library root (tree-sitter first, LSP `document_symbols` fallback),
 /// rewriting matched paths to the `lib:` prefix.
@@ -1602,7 +1660,7 @@ async fn search_project_symbols(
 async fn search_library_symbols(
     ctx: &ToolContext,
     root: &std::path::Path,
-    name_ok: &(dyn Fn(&SymbolInfo) -> bool + Send + Sync),
+    name_ok: &NameMatch,
     kind_filter: Option<&str>,
     scope: &crate::library::scope::Scope,
     include_body: bool,
@@ -1613,71 +1671,56 @@ async fn search_library_symbols(
     // Search library directories when scope includes them
     let lib_roots =
         resolve_library_roots(scope, &ctx.agent, ctx.workspace_override.as_deref()).await?;
-    for (lib_name, lib_root) in &lib_roots {
+    for (lib_name, lib_root) in lib_roots {
         if !lib_root.exists() {
             continue;
         }
-        // Library directories are external — don't apply the project's
-        // .gitignore (e.g. .venv/ would hide pip-installed packages).
-        let walker = ignore::WalkBuilder::new(lib_root)
-            .hidden(true)
-            .git_ignore(false)
-            .build();
-        for entry in walker.flatten() {
-            if !entry.file_type().map(|t| t.is_file()).unwrap_or(false) {
-                continue;
-            }
-            let path = entry.path();
-            let Some(lang) = ast::detect_language(path) else {
-                continue;
+        let mut scan = LibraryScan {
+            // Library directories are external — don't apply the project's
+            // .gitignore (e.g. .venv/ would hide pip-installed packages).
+            walker: ignore::WalkBuilder::new(&lib_root)
+                .hidden(true)
+                .git_ignore(false)
+                .build(),
+            lib_name,
+            lib_root,
+            name_ok: Arc::clone(name_ok),
+            kind_filter: kind_filter.map(str::to_owned),
+            include_body,
+            depth,
+            search_pool_cap,
+            matches: std::mem::take(matches),
+        };
+        loop {
+            let unparsed;
+            (scan, unparsed) = run_blocking_until_dropped(move |stop| {
+                let unparsed = scan.next_unparsed(stop);
+                (scan, unparsed)
+            })
+            .await?;
+            let Some(Unparsed { path, lang, text }) = unparsed else {
+                break;
             };
-
-            // Tree-sitter first for library files: it's fast and avoids blocking
-            // on slow LSP startup (e.g. JVM-based Kotlin LSP). Only fall back to
-            // LSP document_symbols if tree-sitter returns nothing.
-            let mut symbols = crate::ast::extract_symbols(path).unwrap_or_default();
-            if symbols.is_empty() {
-                // INVARIANT: Always use project root as workspace_root, not the
-                // library root. LspManager caches one client per language; passing
-                // a different root kills and restarts the server.
-                let mux_override = ctx
-                    .agent
-                    .lsp_mux_override(ctx.workspace_override.as_deref(), lang)
-                    .await;
-                if let Ok(client) = ctx.lsp.get_or_start(lang, root, mux_override).await {
-                    let language_id = crate::lsp::servers::lsp_language_id(lang);
-                    symbols = client
-                        .document_symbols(path, language_id)
-                        .await
-                        .unwrap_or_default();
-                }
+            // INVARIANT: Always use project root as workspace_root, not the
+            // library root. LspManager caches one client per language; passing
+            // a different root kills and restarts the server.
+            let mux_override = ctx
+                .agent
+                .lsp_mux_override(ctx.workspace_override.as_deref(), lang)
+                .await;
+            if let Ok(client) = ctx.lsp.get_or_start(lang, root, mux_override).await {
+                let language_id = crate::lsp::servers::lsp_language_id(lang);
+                let symbols = client
+                    .document_symbols(&path, language_id)
+                    .await
+                    .unwrap_or_default();
+                scan.collect(&path, &symbols, text.as_deref());
             }
-
-            let source = if include_body {
-                std::fs::read_to_string(path).ok()
-            } else {
-                None
-            };
-
-            // Collect matching symbols, rewriting file paths to lib: prefix
-            for sym in &symbols {
-                if name_ok(sym) && kind_filter.is_none_or(|f| matches_kind_filter(&sym.kind, f)) {
-                    let mut json_val =
-                        symbol_to_json(sym, include_body, source.as_deref(), depth, true);
-                    if let Some(obj) = json_val.as_object_mut() {
-                        obj.insert(
-                            "file".to_string(),
-                            json!(format_library_path(lib_name, lib_root, path)),
-                        );
-                    }
-                    matches.push(json_val);
-                }
-            }
-
-            if matches.len() > search_pool_cap * 2 {
+            if scan.pool_is_full() {
                 break;
             }
         }
+        *matches = scan.matches;
     }
     Ok(())
 }
@@ -2664,7 +2707,7 @@ mod blocking_phase_tests {
         }
     }
 
-    // mutation: drop the `is_cancelled` look of `walk_source_files`.
+    // mutation: drop the `is_cancelled` look of `next_entry`.
     #[test]
     fn the_project_walk_stops_when_its_token_is_cancelled() {
         let (_dir, root) = project();
@@ -2798,6 +2841,163 @@ mod blocking_phase_tests {
             _ = search => panic!("the run finished in one poll"),
             _ = std::future::ready(()) => {}
         }
+    }
+
+    /// Each walk of a `symbols` search runs off the async worker and ends when the call is dropped.
+    // mutation: walk with a token of its own, or without `run_blocking_until_dropped`, in
+    // `search_project_symbols`, `search_files_restricted` or `search_library_symbols`.
+    #[test]
+    fn a_dropped_search_stops_its_walk() {
+        for (input, walks_library) in [
+            (json!({ "name": "alpha" }), false),
+            (json!({ "name": "alpha", "path": "src" }), false),
+            (json!({ "name": "alpha", "scope": "libraries" }), true),
+        ] {
+            let (_dir, root) = project();
+            let (_lib_dir, lib_root) = project();
+            std::fs::create_dir(root.join("src")).unwrap();
+            for i in 0..FILES {
+                std::fs::write(root.join(format!("src/g{i}.rs")), "fn alpha() {}\n").unwrap();
+            }
+            let walked = if walks_library { &lib_root } else { &root };
+            let entries = crate::tools::blocking::held_walk::entries_after_a_drop(walked, async {
+                let ctx = ctx(&root).await;
+                register_library(&ctx, &lib_root).await;
+                Symbols.call(input.clone(), &ctx).await
+            });
+            assert_eq!(entries, 1, "{input}: the walk went on after the drop");
+        }
+    }
+
+    async fn register_library(ctx: &ToolContext, lib_root: &std::path::Path) {
+        let mut inner = ctx.agent.inner.write().await;
+        let project = inner.active_project_mut().unwrap();
+        project.library_registry.register(
+            "lib".to_string(),
+            lib_root.to_path_buf(),
+            "rust".to_string(),
+            crate::library::registry::DiscoveryMethod::Manual,
+            true,
+        );
+    }
+
+    async fn library_search(ctx: &ToolContext, root: &std::path::Path, cap: usize) -> Vec<Value> {
+        let name_ok: NameMatch = Arc::new(|s: &SymbolInfo| s.name == "alpha");
+        let scope = crate::library::scope::Scope::Libraries;
+        let mut matches = Vec::new();
+        search_library_symbols(
+            ctx,
+            root,
+            &name_ok,
+            None,
+            &scope,
+            true,
+            0,
+            cap,
+            &mut matches,
+        )
+        .await
+        .unwrap();
+        matches
+    }
+
+    /// The scan leaves the blocking thread at each file that needs the language server and goes on
+    /// after it, so files of both kinds are found, whatever order the walk has.
+    // mutation: end the loop of `search_library_symbols` after the first file of the server, or
+    // drop its `scan.collect`.
+    #[tokio::test]
+    async fn a_library_search_goes_on_after_a_file_that_needs_the_language_server() {
+        let (_dir, root) = project();
+        let (_lib_dir, lib_root) = project();
+        let mut mock = MockLspClient::new();
+        for i in 0..FILES {
+            let css = lib_root.join(format!("s{i}.css"));
+            std::fs::write(&css, "alpha {}\n").unwrap();
+            mock = mock.with_symbols(css.clone(), alpha_in(&css));
+        }
+        let ctx = path_scoped_ctx(&root, MockLspProvider::with_client(mock)).await;
+        register_library(&ctx, &lib_root).await;
+
+        let found = library_search(&ctx, &root, 50).await;
+        let got: BTreeSet<(&str, &str)> = found
+            .iter()
+            .map(|m| (m["file"].as_str().unwrap(), m["body"].as_str().unwrap()))
+            .collect();
+        let want: Vec<(String, &str)> = (0..FILES)
+            .flat_map(|i| {
+                [
+                    (format!("lib:lib/f{i}.rs"), "fn alpha() {}"),
+                    (format!("lib:lib/s{i}.css"), "alpha {}"),
+                ]
+            })
+            .collect();
+        let want: BTreeSet<(&str, &str)> = want.iter().map(|(f, b)| (f.as_str(), *b)).collect();
+        assert_eq!(got, want);
+        assert_eq!(found.len(), 2 * FILES, "no file is searched twice");
+    }
+
+    /// The scan ends once the pool holds more than twice the cap. The two kinds of file are counted
+    /// at two places, so each has a library of its own.
+    // mutation: drop either look at `pool_is_full`.
+    #[tokio::test]
+    async fn a_library_search_ends_when_the_pool_is_full() {
+        let (_dir, root) = project();
+        for ext in ["rs", "css"] {
+            let lib_dir = tempfile::tempdir().unwrap();
+            let lib_root = std::fs::canonicalize(lib_dir.path()).unwrap();
+            let mut mock = MockLspClient::new();
+            for i in 0..FILES {
+                let file = lib_root.join(format!("f{i}.{ext}"));
+                std::fs::write(&file, "fn alpha() {}\n").unwrap();
+                mock = mock.with_symbols(file.clone(), alpha_in(&file));
+            }
+            let ctx = path_scoped_ctx(&root, MockLspProvider::with_client(mock)).await;
+            register_library(&ctx, &lib_root).await;
+            assert_eq!(library_search(&ctx, &root, 1).await.len(), 3, "{ext}");
+        }
+    }
+
+    /// The files come out of a hash set, so without a sort the one file that a spent budget still
+    /// searches is a chance pick, a new one each time: 1 in 5 per round.
+    // mutation: collect the files of the walk without a sort in `search_files_restricted`.
+    #[tokio::test]
+    async fn a_directory_search_takes_its_files_in_sorted_order() {
+        let (_dir, root) = project();
+        let mut mock = MockLspClient::new();
+        for i in 0..FILES {
+            let file = root.join(format!("f{i}.rs"));
+            mock = mock.with_symbols(file.clone(), alpha_in(&file));
+        }
+        let ctx = path_scoped_ctx(&root, MockLspProvider::with_client(mock)).await;
+        for _ in 0..20 {
+            let mut matches = Vec::new();
+            let outcome = search_files_restricted(
+                root.to_str().unwrap(),
+                &ctx,
+                &root,
+                &|_: &SymbolInfo| true,
+                None,
+                false,
+                0,
+                None,
+                Duration::ZERO,
+                &mut matches,
+            )
+            .await
+            .unwrap();
+            assert!(outcome.cut.is_some());
+            assert_eq!(matches.len(), 1);
+            let file = matches[0]["file"].as_str().unwrap();
+            assert!(file.ends_with("f0.rs"), "{file}");
+        }
+    }
+
+    /// What a language server answers for a `file` that holds one function `alpha`.
+    fn alpha_in(file: &std::path::Path) -> Vec<SymbolInfo> {
+        let mut syms =
+            crate::ast::extract_symbols_from_text("fn alpha() {}", "x.rs".as_ref()).unwrap();
+        syms[0].file = file.to_path_buf();
+        syms
     }
 
     // mutation: turn a panic of `work` into an `Err`, which `found_elsewhere` would swallow.
