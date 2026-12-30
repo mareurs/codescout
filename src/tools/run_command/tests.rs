@@ -14914,42 +14914,50 @@ async fn a_background_capture_is_whole_when_the_shell_has_not_collected_its_tee(
     }
 }
 
-/// Runs `producer | filter` in the `AfterFilter::StopTee` shape, with the pid file's path in
-/// `$PIDFILE`. Returns the shell's output, the capture, and what `read_tee_stop` says of it.
+/// Runs `<producer> | <filter>` in the `AfterFilter::StopTee` shape, with the directory `dir` in
+/// `$DIR`, the capture in `$DIR/cap` and the `tee` record in `$DIR/record`. Returns the shell's
+/// output, the capture, and what `read_tee_stop` says of it.
 #[cfg(unix)]
-fn run_stop_tee(producer: &str, filter: &str) -> (std::process::Output, String, bool) {
-    let dir = tempfile::tempdir().unwrap();
-    let cap = dir.path().join("cap");
-    let pid = dir.path().join("pid").to_str().unwrap().to_string();
+fn run_stop_tee(
+    dir: &std::path::Path,
+    producer: &str,
+    filter: &str,
+) -> (std::process::Output, String, bool) {
+    let cap = dir.join("cap");
+    let record = dir.join("record").to_str().unwrap().to_string();
     let text = crate::tools::command_summary::splice_tee(
         &format!("{producer} | {filter}"),
         producer.len() + 1,
         cap.to_str().unwrap(),
         super::output::CAPTURE_STORE_LIMIT_BYTES,
-        crate::tools::command_summary::AfterFilter::StopTee(&pid),
+        crate::tools::command_summary::AfterFilter::StopTee(&record),
         None,
     );
     let out = std::process::Command::new("sh")
         .arg("-c")
         .arg(&text)
-        .env("PIDFILE", &pid)
+        .env("DIR", dir)
         .output()
         .unwrap();
-    let capture = std::fs::read_to_string(&cap).unwrap();
-    let cut = super::output::read_tee_stop(&super::inner::TmpfileGuard(pid));
+    // No file when `tee` never started.
+    let capture = std::fs::read_to_string(&cap).unwrap_or_default();
+    let cut = super::output::read_tee_stop(&super::inner::TmpfileGuard(record));
     (out, capture, cut)
 }
 
 /// A `tee` that a closed pipe ended (SIGPIPE) before the end of the stream left a prefix, although
-/// the filter side then finds nothing to stop. The filter closes its stdin and waits until `tee` is
-/// gone and collected, so the `kill` after it always fails.
+/// the filter side then finds nothing to stop. The filter closes its stdin once the capture holds
+/// bytes (`tee` writes its stdout first, so an earlier close leaves an empty capture), then waits
+/// until `tee` is gone and collected, so the `kill` after it always fails.
 #[cfg(unix)]
 #[test]
 fn a_capture_whose_tee_died_of_a_closed_pipe_is_cut() {
+    let dir = tempfile::tempdir().unwrap();
     let (out, capture, cut) = run_stop_tee(
+        dir.path(),
         "seq 1 1000000",
-        "until [ -s \"$PIDFILE\" ]; do sleep 0.01; done; p=$(cat \"$PIDFILE\"); exec 0<&-; \
-         while kill -0 \"$p\" 2>/dev/null; do sleep 0.01; done",
+        "until [ -s \"$DIR/cap\" ]; do sleep 0.01; done; p=$(head -n 1 \"$DIR/record\"); \
+         exec 0<&-; while kill -0 \"$p\" 2>/dev/null; do sleep 0.01; done",
     );
     assert!(out.status.success(), "{out:?}");
     assert!(
@@ -14960,7 +14968,7 @@ fn a_capture_whose_tee_died_of_a_closed_pipe_is_cut() {
     assert!(cut, "a prefix must be marked");
 
     // No record at all shows nothing about the end either.
-    let missing = std::env::temp_dir().join("codescout-no-such-tee-record");
+    let missing = dir.path().join("no-such-record");
     assert!(super::output::read_tee_stop(&super::inner::TmpfileGuard(
         missing.to_str().unwrap().to_string()
     )));
@@ -14975,12 +14983,48 @@ fn a_finished_tee_leaves_the_filters_status_alone() {
         ("", "grep 3", 0),
         ("set -e; ", "grep 3", 0),
         ("", "grep 9", 1),
+        ("set -e; ", "grep 9", 1),
     ] {
-        let (out, capture, cut) = run_stop_tee(&format!("{prefix}seq 1 5"), filter);
+        let dir = tempfile::tempdir().unwrap();
+        let (out, capture, cut) = run_stop_tee(dir.path(), &format!("{prefix}seq 1 5"), filter);
         assert_eq!(out.status.code(), Some(code), "{prefix}{filter}: {out:?}");
         assert!(out.stderr.is_empty(), "{prefix}{filter}: {out:?}");
         assert_eq!(capture, "1\n2\n3\n4\n5\n", "{prefix}{filter}");
         assert!(!cut, "{prefix}{filter}: the filter read to the end");
+    }
+}
+
+/// Every way a filter ends lets a quiet producer end too: a filter that is gone before the `tee`
+/// stage recorded its pid (there is nothing to kill yet, so the stage must see the `stop`), and one
+/// that fails under the caller's `set -e`, which leaves the filter group at once. The slow `sh`
+/// first on PATH makes the stage late every time. `tail -f` of an empty file writes nothing, so only
+/// a closed pipe ends it; 124 is `timeout` ending it instead. Linux only: GNU `tail` and `timeout`.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_quiet_producer_ends_however_its_filter_does() {
+    use std::os::unix::fs::PermissionsExt;
+    for (case, prefix, filter, code) in [
+        ("late stage", "PATH=\"$DIR/slow:$PATH\"; ", "head -n 0", 0),
+        ("set -e", "set -e; ", "sh -c 'exit 7'", 7),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let slow = dir.path().join("slow");
+        std::fs::create_dir(&slow).unwrap();
+        std::fs::write(
+            slow.join("sh"),
+            "#!/bin/sh\nsleep 0.5\nexec /bin/sh \"$@\"\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(slow.join("sh"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::write(dir.path().join("log"), "").unwrap();
+        let producer =
+            format!("{prefix}{{ timeout 10 tail -f \"$DIR/log\" || echo $? > \"$DIR/ended\"; }}");
+        let (out, capture, cut) = run_stop_tee(dir.path(), &producer, filter);
+        assert_eq!(out.status.code(), Some(code), "{case}: {out:?}");
+        let ended = std::fs::read_to_string(dir.path().join("ended")).unwrap();
+        assert_ne!(ended.trim(), "124", "{case}: the producer had to be killed");
+        assert_eq!(capture, "", "{case}");
+        assert!(cut, "{case}: the stream had not ended");
     }
 }
 

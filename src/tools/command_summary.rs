@@ -640,13 +640,17 @@ pub(crate) enum AfterFilter<'a> {
     /// end: an early-exit filter (`head -N`) still leaves the whole stream in the capture. The
     /// foreground passes the store limit; its timeout ends a drain behind a slow endless producer.
     Drain(usize),
-    /// Stop `tee` through the pid it wrote to this file. A background job has no timeout, and a
+    /// Stop `tee` through this file, its record. A background job has no timeout, and a
     /// reader of the producer's pipe keeps a quiet producer that polls its stdout
     /// (`tail -f log | grep -m1 ready`) alive after the filter ends; stopped, `tee` frees it as the
-    /// plain pipeline would. The `tee` stage writes `end` over the pid when `tee` exits 0, which is
-    /// after it copied the whole stream; without `end` the capture is a prefix
-    /// (`output::read_tee_stop`). The filter side records nothing: its `kill` also succeeds on a
-    /// `tee` that has ended and that its shell has not waited for yet.
+    /// plain pipeline would.
+    ///
+    /// Both sides append lines to the record, so they agree on their order: the `tee` stage its pid
+    /// and, when `tee` exits 0, which is after it copied the whole stream, `end`; the filter side
+    /// `stop`. A `stop` before the pid tells the stage not to start `tee`; after it, the filter side
+    /// kills the pid. Without `end` nothing shows that the capture is whole
+    /// (`output::read_tee_stop`). The success of that `kill` shows nothing either: it also succeeds
+    /// on a `tee` that has ended and that its shell has not waited for yet.
     StopTee(&'a str),
 }
 
@@ -660,10 +664,11 @@ pub(crate) enum AfterFilter<'a> {
 /// would otherwise swallow the closing brace.
 ///
 /// `after` is what the group does once the filter exits ([`AfterFilter`]). With
-/// [`AfterFilter::StopTee`] the `tee` stage is `exec 2>/dev/null; sh -c '<write $$ to the pid file;
-/// exec tee>' … && echo end >| '<pid file>'` in place of `exec tee`: the inner `sh` writes the pid
-/// BEFORE `tee` copies a byte, so a filter that ends on its first line finds it, and the stage's
-/// stderr is closed because a shell such as dash reports the stopped `tee` there (`Terminated`).
+/// [`AfterFilter::StopTee`] the `tee` stage is `exec 2>/dev/null; sh -c '<record $$; exec tee unless
+/// the record starts with stop>' … && echo end >> '<record>'` in place of `exec tee`, with stderr
+/// closed because a shell such as dash reports the stopped `tee` there (`Terminated`). The step
+/// after the filter is then the group's EXIT trap and not text after `s=$?`: under the caller's
+/// `set -e` a filter that fails leaves the group before that text.
 ///
 /// With `producer`, `A` is `<head>{ <command>; s=$?; echo $s >| '<path>'; exit $s; }` ([`ProducerStatus`]): the shell
 /// then records the producer's exit status, which a pipeline otherwise loses to its last stage.
@@ -694,25 +699,32 @@ pub(crate) fn splice_tee(
         }
         None => before.to_string(),
     };
-    let (tee, after) = match after {
+    let (tee, trap, after) = match after {
         AfterFilter::Drain(limit) => (
             format!("exec tee '{tee_path}' 2>/dev/null"),
-            format!("head -c {limit} >/dev/null"),
+            String::new(),
+            format!("head -c {limit} >/dev/null; "),
         ),
-        AfterFilter::StopTee(pid) => (
+        AfterFilter::StopTee(record) => (
             format!(
-                "exec 2>/dev/null; sh -c 'echo $$ >| \"$0\"; exec tee \"$1\"' '{pid}' '{tee_path}' \
-                 && echo end >| '{pid}'"
+                "exec 2>/dev/null; sh -c 'echo $$ >> \"$0\"; read -r first < \"$0\"; \
+                 [ \"$first\" = stop ] && exit 1; exec tee \"$1\"' '{record}' '{tee_path}' \
+                 && echo end >> '{record}'"
             ),
             // `|| :`: nothing to stop is no failure, also under the caller's `set -e`.
-            format!("kill $(cat '{pid}' 2>/dev/null) 2>/dev/null || :"),
+            format!(
+                "trap '{{ echo stop >> \"{record}\"; grep -q end \"{record}\" || \
+                 kill $(head -n 1 \"{record}\"); }} >/dev/null 2>&1 || :' EXIT; "
+            ),
+            String::new(),
         ),
     };
     format!(
-        "{} | ( trap '' XFSZ; ulimit -f {} 2>/dev/null; {} ) | {{ {}\ns=$?; {}; exit $s; }}",
+        "{} | ( trap '' XFSZ; ulimit -f {} 2>/dev/null; {} ) | {{ {}{}\ns=$?; {}exit $s; }}",
         producer_side,
         capture_file_blocks(store_limit),
         tee,
+        trap,
         cmd[pipe_pos + 1..].trim_start(),
         after
     )
@@ -3373,10 +3385,9 @@ test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out
 
     /// The background shape (`AfterFilter::StopTee`) parses wherever the drain shape does: the two
     /// differ only in fixed text around `tee` and after the filter, and `tee_splice_point` parse-checks
-    /// the drain shape alone. `tee` writes its pid to the file, its own stage alone records `end` there,
-    /// and the group only stops it.
+    /// the drain shape alone. The `tee` stage alone records `end`, and the group's EXIT trap stops `tee`.
     #[test]
-    fn splice_tee_stop_tee_shape_parses_and_names_the_pid_file() {
+    fn splice_tee_stop_tee_shape_parses_and_names_the_record() {
         let cmd = "cd /tmp && tail -f log | grep -m1 ready # done";
         let pipe = cmd.find("| grep").unwrap();
         let start = cmd.find("tail").unwrap();
@@ -3385,18 +3396,22 @@ test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out
             pipe,
             "/cap",
             0,
-            AfterFilter::StopTee("/pid"),
+            AfterFilter::StopTee("/rec"),
             Some(ProducerStatus { start, path: "/st" }),
         );
         assert!(shell_parses(&stop), "{stop}");
         assert!(
             stop.contains(
-                "; exec 2>/dev/null; sh -c 'echo $$ >| \"$0\"; exec tee \"$1\"' '/pid' '/cap' && echo end >| '/pid' ) | {"
+                "; exec 2>/dev/null; sh -c 'echo $$ >> \"$0\"; read -r first < \"$0\"; \
+                 [ \"$first\" = stop ] && exit 1; exec tee \"$1\"' '/rec' '/cap' \
+                 && echo end >> '/rec' ) | { trap '{ echo stop >> \"/rec\"; "
             ),
             "{stop}"
         );
         assert!(
-            stop.contains("s=$?; kill $(cat '/pid' 2>/dev/null) 2>/dev/null || :; exit $s; }"),
+            stop.ends_with(
+                "; } >/dev/null 2>&1 || :' EXIT; grep -m1 ready # done\ns=$?; exit $s; }"
+            ),
             "{stop}"
         );
         assert!(!stop.contains("head -c"), "{stop}");

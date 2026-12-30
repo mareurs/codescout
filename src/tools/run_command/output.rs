@@ -1270,15 +1270,16 @@ pub(super) fn read_producer_status(file: &TmpfileGuard) -> Option<i32> {
 }
 
 /// Whether the `tee` of an `AfterFilter::StopTee` splice stopped before the stream's end, so that the
-/// capture is a prefix. Its stage writes `end` over the pid in `file` once `tee` has copied the whole
-/// stream; anything else there means that it did not: the filter side stopped it, a closed pipe or
-/// the timeout ended it, or a write failed. Call it once the command has ended. `true` also when the
-/// file cannot be read, because then nothing shows that the capture is whole.
+/// capture may be a prefix. Its stage appends `end` to the record in `file` once `tee` has copied the
+/// whole stream. Without that line nothing shows that the capture is whole: the filter side stopped
+/// `tee`, a closed pipe or the timeout ended it, or a write failed. Call it once the command has
+/// ended. `true` also when the file cannot be read.
 pub(super) fn read_tee_stop(file: &TmpfileGuard) -> bool {
     use std::io::Read;
     let mut text = String::new();
-    let read = std::fs::File::open(&file.0).and_then(|f| f.take(16).read_to_string(&mut text));
-    read.is_err() || text.trim() != "end"
+    // Three short lines at most: a pid, `stop`, `end`.
+    let read = std::fs::File::open(&file.0).and_then(|f| f.take(64).read_to_string(&mut text));
+    read.is_err() || !text.lines().any(|line| line == "end")
 }
 
 /// What [`read_capture`] read of a capture file.
