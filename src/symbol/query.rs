@@ -652,11 +652,62 @@ pub fn find_matching_symbol(
 /// either side contains backticks, both are stripped before comparing so
 /// that a user query copied from `symbols()` resolves correctly in `edit_code`.
 pub fn symbol_name_matches(sym: &SymbolInfo, query: &str) -> bool {
-    if sym.name_path == query || sym.name == query {
+    if symbol_names_match(&sym.name, &sym.name_path, query) {
+        return true;
+    }
+    if [sym.name.as_str(), sym.name_path.as_str(), query]
+        .iter()
+        .any(|s| has_multiline_type_whitespace(s))
+    {
+        return symbol_names_match(
+            &collapse_type_whitespace(&sym.name),
+            &collapse_type_whitespace(&sym.name_path),
+            &collapse_type_whitespace(query),
+        );
+    }
+    false
+}
+
+fn has_multiline_type_whitespace(s: &str) -> bool {
+    s.contains(['\n', '\r', '\t']) || s.contains("  ")
+}
+
+/// Collapse multi-line whitespace in a type header or `name_path` onto one line
+/// (`Multi<\n A,\n B,\n>` -> `Multi<A, B>`), matching how a single-line header and
+/// `rust-analyzer` spell it.
+pub(crate) fn collapse_type_whitespace(s: &str) -> String {
+    if !has_multiline_type_whitespace(s) {
+        return s.to_string();
+    }
+    let mut out = String::with_capacity(s.len());
+    let mut pending_space = false;
+    for c in s.chars() {
+        if c.is_whitespace() {
+            pending_space = !out.is_empty();
+            continue;
+        }
+        if c == '>' && out.ends_with(',') {
+            out.pop();
+        }
+        if pending_space
+            && !out.ends_with(['<', '(', '[', '/'])
+            && !out.ends_with("::")
+            && !matches!(c, '>' | ')' | ']' | ',' | '/' | ':')
+        {
+            out.push(' ');
+        }
+        pending_space = false;
+        out.push(c);
+    }
+    out
+}
+
+fn symbol_names_match(name: &str, name_path: &str, query: &str) -> bool {
+    if name_path == query || name == query {
         return true;
     }
     // Generic prefix: "Foo<T>" matches query "Foo" when followed by '<', '(', or ' '
-    for candidate in [sym.name.as_str(), sym.name_path.as_str()] {
+    for candidate in [name, name_path] {
         if candidate.starts_with(query) {
             if let Some(&next) = candidate.as_bytes().get(query.len()) {
                 if matches!(next, b'<' | b'(' | b' ') {
@@ -669,7 +720,7 @@ pub fn symbol_name_matches(sym: &SymbolInfo, query: &str) -> bool {
     // matching "impl Tool for SemanticSearch/call" (boundary = space),
     // "Book/method" matching "impl Trait for crate::Book/method" (boundary = ':'),
     // or "Inner/method" matching "Outer/Inner/method" (boundary = '/').
-    for candidate in [sym.name.as_str(), sym.name_path.as_str()] {
+    for candidate in [name, name_path] {
         if candidate.len() > query.len() && candidate.ends_with(query) {
             let boundary = candidate.as_bytes()[candidate.len() - query.len() - 1];
             if matches!(boundary, b' ' | b'/' | b':') {
@@ -678,18 +729,18 @@ pub fn symbol_name_matches(sym: &SymbolInfo, query: &str) -> bool {
         }
     }
     // Segment-wise, for a qualifier elided somewhere other than the front.
-    if segments_match_eliding_qualifiers(&sym.name_path, query) {
+    if segments_match_eliding_qualifiers(name_path, query) {
         return true;
     }
     // `Type/method` against `impl Type<…>/method`.
-    if matches_without_impl_generics(&sym.name_path, query) {
+    if matches_without_impl_generics(name_path, query) {
         return true;
     }
     // Kotlin backtick normalization: strip backtick delimiters and retry exact
     // match. Only pays the allocation cost when backticks are actually present.
-    if query.contains('`') || sym.name.contains('`') || sym.name_path.contains('`') {
+    if query.contains('`') || name.contains('`') || name_path.contains('`') {
         let q_norm = query.replace('`', "");
-        for candidate in [sym.name.as_str(), sym.name_path.as_str()] {
+        for candidate in [name, name_path] {
             if candidate.replace('`', "") == q_norm {
                 return true;
             }

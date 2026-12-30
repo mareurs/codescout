@@ -2203,16 +2203,17 @@ fn methods_outside_the_body(
         let (first, last) = lines(s);
         s.name == name && first <= end && last >= start
     })?;
-    let mut call_owner: Option<&str> = None;
+    let mut call_owner: Option<String> = None;
     let mut methods: Vec<String> = Vec::new();
     for sym in &all {
         let owner = sym
             .name_path
             .strip_suffix(&sym.name)
             .and_then(|p| p.strip_suffix('/'))
+            .map(crate::symbol::query::collapse_type_whitespace)
             .filter(|p| {
                 // `impl inner::Foo` beside `mod inner` is an impl of `inner/Foo`.
-                let bare = p.split('<').next().unwrap_or(p);
+                let bare = p.split('<').next().unwrap_or(p).trim();
                 bare.replace("::", "/") == ty.name_path
             });
         let (Some(owner), SymbolKind::Method | SymbolKind::Function) = (owner, &sym.kind) else {
@@ -2222,17 +2223,19 @@ fn methods_outside_the_body(
             continue;
         }
         // An `impl Gen<u32>` beside `impl<T> Gen<T>`: its methods need their own owner.
-        let label = if *call_owner.get_or_insert(owner) == owner {
-            &sym.name
+        let qualified;
+        let label = if *call_owner.get_or_insert_with(|| owner.clone()) == owner {
+            sym.name.as_str()
         } else {
-            &sym.name_path
+            qualified = format!("{owner}/{}", sym.name);
+            &qualified
         };
         methods.push(match lines(sym) {
             (first, last) if first == last => format!("{label} {first}"),
             (first, last) => format!("{label} {first}-{last}"),
         });
     }
-    Some((methods.join(", "), call_owner?.to_string()))
+    Some((methods.join(", "), call_owner?))
 }
 
 /// Find a symbol by name anywhere in an extracted symbol tree (DFS, first match).
@@ -3570,6 +3573,94 @@ impl inner::Foo {
             let (rows, _) = search(json!({ "name": name, "path": "a.rs" })).await;
             assert!(!rows.is_empty(), "{name}");
             assert!(rows.iter().all(|(_, h)| h.is_none()), "{name}: {rows:?}");
+        }
+    }
+
+    /// Regression for quality/bugs/2026-12-30-symbols-an-impl-header-over-several-lines-puts-raw-newlines:
+    /// a multi-line `impl<A, B> Multi<\n A,\n B,\n>` header collapses its whitespace onto one line,
+    /// and the named calls find each method against both the AST and a language server.
+    #[tokio::test]
+    async fn a_multiline_impl_header_keeps_its_methods_line_on_one_line_and_its_calls_work() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        std::fs::create_dir_all(root.join(".codescout")).unwrap();
+        let file = root.join("multi.rs");
+        let src = "\
+pub struct Multi<A, B>(A, B);
+
+impl<
+    A,
+    B,
+>
+    Multi<
+        A,
+        B,
+    >
+{
+    fn build(&self) -> u32 {
+        1
+    }
+}
+
+impl Multi<
+    u32,
+    u32,
+> {
+    fn sum(&self) -> u32 {
+        2
+    }
+}
+";
+        std::fs::write(&file, src).unwrap();
+        let symbols = crate::ast::extract_symbols(&file).unwrap();
+        let client = MockLspClient::new().with_symbols(&file, symbols);
+        let ctx = path_scoped_ctx(&root, MockLspProvider::with_client(client)).await;
+
+        let got = Symbols
+            .call(
+                json!({ "name": "Multi", "path": "multi.rs", "include_body": true }),
+                &ctx,
+            )
+            .await
+            .unwrap();
+        let hint = got["symbols"][0]["members_hint"].as_str().unwrap();
+        assert!(!hint.contains('\n'), "raw newline in hint: {hint:?}");
+        assert_eq!(
+            hint,
+            "methods in this file: build 12-14, Multi<u32, u32>/sum 21-23; \
+             symbols(name=\"Multi<A, B>/<method>\", path=\"multi.rs\", include_body=true)"
+        );
+
+        for (call, server_path, body) in [
+            (
+                "Multi<A, B>/build",
+                "impl<A, B> Multi<A, B>/build",
+                "fn build(&self)",
+            ),
+            (
+                "Multi<u32, u32>/sum",
+                "impl Multi<u32, u32>/sum",
+                "fn sum(&self)",
+            ),
+        ] {
+            let method = Symbols
+                .call(
+                    json!({ "name": call, "path": "multi.rs", "include_body": true }),
+                    &ctx,
+                )
+                .await
+                .unwrap();
+            let text = Symbols.format_compact(&method).unwrap();
+            assert!(text.contains(body), "{call}: {text}");
+
+            let mut sym = crate::ast::extract_symbols_from_text("fn x() {}", "multi.rs".as_ref())
+                .unwrap()
+                .remove(0);
+            sym.name_path = server_path.into();
+            assert!(
+                crate::symbol::query::symbol_name_matches(&sym, call),
+                "{call} vs {server_path}"
+            );
         }
     }
 }

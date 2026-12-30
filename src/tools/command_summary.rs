@@ -1532,15 +1532,21 @@ pub(crate) fn truncate_lines_and_bytes(
         let needed = json_escaped_len(line) + separator;
         if escaped + needed > max_bytes {
             by_bytes = true;
-            if !has_text {
+            if !has_text
+                && (shown == 0 || !line.trim().is_empty())
+                && escaped + separator < max_bytes
+            {
                 // Only blank lines so far: clip this one into what they left, beside them.
-                let room = max_bytes.saturating_sub(escaped + separator);
-                if shown > 0 {
-                    result.push('\n');
+                let room = max_bytes - (escaped + separator);
+                let clipped = clip_wide_line(line, room, wide_line_remedy);
+                if !clipped.is_empty() {
+                    if shown > 0 {
+                        result.push('\n');
+                    }
+                    result.push_str(&clipped);
+                    shown += 1;
+                    clipped_wide = true;
                 }
-                result.push_str(&clip_wide_line(line, room, wide_line_remedy));
-                shown += 1;
-                clipped_wide = true;
             }
             break;
         }
@@ -3624,5 +3630,24 @@ test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out
         assert_eq!(record(&"let x = 1;\n".repeat(5_000)), json!(["stdout"]));
         assert_eq!(record(&"x".repeat(60_000)), json!(["stdout"]));
         assert_eq!(record("let x = 1;\n"), Value::Null);
+    }
+
+    #[test]
+    fn truncate_lines_and_bytes_never_exceeds_budget_after_thousands_of_blank_lines() {
+        let blanks_and_wide = format!("{}{}\n", "\n".repeat(5_000), "w".repeat(60_000));
+        let blanks_and_short = format!("{}let x = 1;\n", "\n".repeat(5_000));
+        for text in [&blanks_and_wide, &blanks_and_short] {
+            for budget in 9_800..=9_805 {
+                let cut = truncate_lines_and_bytes(text, usize::MAX, budget, "R");
+                let escaped = crate::util::text::json_escaped_len(&cut.text);
+                assert!(
+                    escaped <= budget,
+                    "escaped {escaped} > budget {budget} (shown={}, clipped_wide={})",
+                    cut.shown,
+                    cut.clipped_wide
+                );
+                assert!(!cut.text.is_empty());
+            }
+        }
     }
 }
