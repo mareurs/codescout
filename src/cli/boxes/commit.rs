@@ -600,7 +600,10 @@ fn commit_with(
         // One line commits the readme(s) with the entries they block: an agent that wrote the
         // readme by hand has no commit line of `codescout box new` to run.
         let entry_paths: Vec<&str> = paths.iter().map(String::as_str).collect();
-        return no(uncommitted_readme_refusal(&missing, &entry_paths), &paths);
+        return no(
+            uncommitted_readme_refusal(git.root, &missing, &entry_paths),
+            &paths,
+        );
     }
 
     // The private index lives in a folder of its own outside the repository, so git creates it.
@@ -753,8 +756,14 @@ pub(super) fn disk_readme(root: &Path, folder: &str) -> Option<String> {
 }
 
 /// The refusal line when `missing` (one or more collection/box readmes) are not in `HEAD` yet:
-/// names one command that commits every missing readme together with the `paths` they block.
-pub(super) fn uncommitted_readme_refusal(missing: &[String], paths: &[&str]) -> String {
+/// names one command that commits every missing readme together with the `paths` they block. The
+/// paths are relative to `root`, so away from it the command carries `git -C <root>`
+/// ([`commit_line_here`](super::record::commit_line_here)).
+pub(super) fn uncommitted_readme_refusal(
+    root: &Path,
+    missing: &[String],
+    paths: &[&str],
+) -> String {
     let files = missing
         .iter()
         .map(String::as_str)
@@ -764,14 +773,14 @@ pub(super) fn uncommitted_readme_refusal(missing: &[String], paths: &[&str]) -> 
         .join(" ");
     let first = missing.first().map(String::as_str).unwrap_or_default();
     let message = super::promote::quoted(&format!("docs: {first}"));
+    let command = super::record::commit_line_here(
+        &format!("git add -- {files} && git commit -m {message} -- {files}"),
+        root,
+    );
     match missing {
-        [one] => format!(
-            "{one} is not committed; commit it first, with its entries: \
-             git add -- {files} && git commit -m {message} -- {files}"
-        ),
+        [one] => format!("{one} is not committed; commit it first, with its entries: {command}"),
         many => format!(
-            "{} are not committed; commit them first, with their entries: \
-             git add -- {files} && git commit -m {message} -- {files}",
+            "{} are not committed; commit them first, with their entries: {command}",
             many.join(", ")
         ),
     }
@@ -1976,6 +1985,13 @@ pub(super) mod tests {
         assert_eq!(t.state(), before);
     }
 
+    /// The start of the command that commits `paths`, as a run away from the root prints it: the tests
+    /// run in the folder of the crate, not in the repository of `t`.
+    fn add_line(t: &T, paths: &[&str]) -> String {
+        let git = format!("git -C {}", t.repo.path().display());
+        format!("{git} add -- {} && {git} commit", paths.join(" "))
+    }
+
     // An agent that wrote the readme by hand has no commit line of `codescout box new` to run. The
     // refusal names the one line that commits the readme with the entry it blocks.
     // docs/boxes/quality/frictions/2026-12-13-box-add-into-a-collection-whose-readme-is-not-committed.md
@@ -1988,7 +2004,7 @@ pub(super) mod tests {
         let entry = new_entry(&t, "n.md");
         let reason = not_committed(t.commit(&[&entry], &[]));
         assert!(
-            reason.contains(&format!("git add -- {readme} {entry} && git commit")),
+            reason.contains(&add_line(&t, &[&readme, &entry])),
             "the reason must print the line to run: {reason}"
         );
         assert!(
@@ -2024,9 +2040,7 @@ pub(super) mod tests {
             "{reason}"
         );
         assert!(
-            reason.contains(&format!(
-                "git add -- {box_readme} {coll_readme} {entry} && git commit"
-            )),
+            reason.contains(&add_line(&t, &[box_readme, &coll_readme, &entry])),
             "{reason}"
         );
         assert!(
@@ -2048,7 +2062,7 @@ pub(super) mod tests {
         let reason = not_committed(t.commit(&[&entry], &[]));
         assert!(reason.contains(&upper), "{reason}");
         assert!(
-            reason.contains(&format!("git add -- {upper} {entry} && git commit")),
+            reason.contains(&add_line(&t, &[&upper, &entry])),
             "{reason}"
         );
 
