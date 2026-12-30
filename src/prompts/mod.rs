@@ -3691,11 +3691,14 @@ mod tests {
     /// are one "Read before" list, and the box search before a change and the friction rule are in
     /// the session-start text of `codescout-companion`, which every project with boxes gets.
     ///
+    /// **Raised 5_900 to 6_150 on 2026-12-30, by operator instruction.** `wc -c CLAUDE.md` is 6100: the
+    /// one rule for a full gate on a loaded machine stands in that file and nowhere else.
+    ///
     /// The decision lives in [`claude_md_budget_verdict`] so the boundary and the refusal text are
     /// tested against sizes chosen to discriminate, not only against a file that is within budget
     /// today.
     // cap-class: NOT_A_CAP — test-only ratchet asserting a document's size; it bounds no runtime path
-    const CLAUDE_MD_BYTE_BUDGET: usize = 5_900;
+    const CLAUDE_MD_BYTE_BUDGET: usize = 6_150;
 
     /// Whether the `CLAUDE.md` at `path` is within `budget` bytes, and what to do when it is not.
     /// It measures the file itself, so the live test and the synthetic ones share one measurement

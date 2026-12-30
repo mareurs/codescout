@@ -24,7 +24,7 @@ status_since: 2026-12-27
 
 ## The pre-commit gate — `./scripts/gate.sh`
 
-Before completing a task, run the targeted tests (`scripts/with-slot.sh cargo test …`); the full `./scripts/gate.sh` runs once per release (`docs/RELEASE.md`). A docs-only change runs just the tests that name the file (`git grep -l <file> -- src tests`). CLAUDE.md § Development Commands has the commands and their order, and the order is load-bearing. In a linked worktree `gate.sh` exits 2 on a branch's own work (`CODESCOUT_GATE_BRANCH=1` runs it anyway). How the script behaves, its options, why each Cargo command has its wide form and the linked-worktree rule: `codescout box knowledge/reference show the-pre-commit-gate-how-gate-sh-runs-and-why-the-order-of`. The evidence: `docs/conventions/gate-ordering.md`.
+CLAUDE.md § Development Commands says which tests run for a task, when the full `./scripts/gate.sh` runs and when a loaded machine skips it, and has the commands in their order, which is load-bearing. In a linked worktree `gate.sh` exits 2 on a branch's own work (`CODESCOUT_GATE_BRANCH=1` runs it anyway). How the script behaves, its options, why each Cargo command has its wide form and the linked-worktree rule: `codescout box knowledge/reference show the-pre-commit-gate-how-gate-sh-runs-and-why-the-order-of`. The evidence: `docs/conventions/gate-ordering.md`.
 
 ## codescout (main MCP server) — builds
 

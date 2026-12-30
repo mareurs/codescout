@@ -17,7 +17,7 @@ anchors:
 
 **Decision:** The full gate (`./scripts/gate.sh`) runs once per release, on `experiments`, before `./scripts/rb.sh`; it does not run once per branch. A branch merges into `experiments` after the targeted checks of its own change: the targeted tests (`scripts/with-slot.sh cargo test …`) for Rust, and the suite that names a changed script, document or shell test. Operator, 2026-12-20, "for now".
 
-**Scope:** When the full gate runs. Unchanged from the decision this one replaces: a commit in a linked worktree is checked by the targeted tests. `docs/conventions/gate-ordering.md` § *A linked worktree gates once, at integration* marks the old rule superseded "for the timing only".
+**Scope:** When the full gate runs. Unchanged from the decision this one replaces: a commit in a linked worktree is checked by the targeted tests. `docs/conventions/gate-ordering.md` § *A linked worktree gates once, at integration* marks the old rule superseded "for the timing only". **Amended 2026-12-30 (operator):** on a loaded machine the gate that is due is skipped, also before `./scripts/rb.sh`, and only the tests of the change run. The check stands only in CLAUDE.md § Development Commands; its load threshold is a proposal the operator accepted, not a measurement.
 
 **Context:** 2026-12-20. The gate needs about 65 GB of disk for two cold builds and 9 to 13 minutes of CPU, and the laptop has neither to spare (`docs/RELEASE.md` § *The gate runs once per release*). Built in `8b21ace67`.
 
