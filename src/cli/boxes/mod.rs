@@ -207,7 +207,9 @@ fn in_project<T>(project: Option<&Path>, run: impl FnOnce() -> T) -> T {
 }
 
 /// The answer `out` of a view, with the `--project` of the call in the commands of a refusal and of
-/// the JSON notes. The text of an answer has them already ([`box_command`]).
+/// the JSON notes. The text of an answer has them already ([`box_command`]). A refusal is read as
+/// codescout's own words: one that repeats a title or a word of the call that quotes a command names
+/// the project there too, because a command without its project works on another repository.
 fn view_with_project(out: Outcome, project: Option<&Path>, json: bool) -> Outcome {
     let refused = ["NOT DONE", "NOT SHOWN"]
         .iter()
@@ -220,6 +222,7 @@ fn view_with_project(out: Outcome, project: Option<&Path>, json: bool) -> Outcom
 
 /// `NOT DONE — <reason>` on stdout, exit 2: the dispatcher refused to act.
 fn not_done(json: bool, reason: &str) -> Outcome {
+    let reason = naming_project(reason);
     let stdout = if json {
         format!("{}\n", json!({"done": false, "not_done": reason}))
     } else {
@@ -817,7 +820,7 @@ fn read_over(
     let shared_dag = (verb == "list" && read::asks_ready(&args.args)).then(|| graph.work_dag());
     on_box::over_each(key, collections, json, |address| {
         let target = address.to_string();
-        match verb {
+        let out = match verb {
             "list" => read::list_with_dag(root, &target, &args.args, json, shared_dag),
             "check" => check::check_box(
                 exe,
@@ -829,7 +832,8 @@ fn read_over(
             ),
             "decisions" => timeline::decisions(&graph, Some(&target), &args.args, json),
             _ => timeline::timeline(&graph, Some(&target), &args.args, json),
-        }
+        };
+        out.map(|out| view_with_project(out, args.project.as_deref(), json))
     })
 }
 
@@ -1429,6 +1433,7 @@ async fn scratch_run_in(
     let card = !scratch::is_scratch(args) && core::first_box_call(session);
     let root = project_root(args, cwd).ok();
     let out = scratch::run(args, cwd, session, input).await;
+    let out = view_with_project(out, args.project.as_deref(), json);
     let reason = refusal_reason(&out.stdout);
     Evaluated {
         outcome: with_core(out, Answer::Whole, card, json),
@@ -1765,6 +1770,7 @@ pub async fn run(args: BoxArgs) -> Result<()> {
     let typed_runs_on_it = runs_on_the_old_layout(&args);
     let (args, reading) = moved(args, &cwd);
     if let Some(out) = old_layout_refusal(&args, &cwd, typed_runs_on_it) {
+        let out = view_with_project(out, args.project.as_deref(), wants_json(&args));
         let mut stdout = std::io::stdout();
         let _ = stdout.write_all(out.stdout.as_bytes());
         let _ = stdout.flush();
@@ -1788,6 +1794,7 @@ pub async fn run(args: BoxArgs) -> Result<()> {
                     skeleton::first_write(root)
                 ),
             );
+            let out = view_with_project(out, args.project.as_deref(), true);
             let mut stdout = std::io::stdout();
             let _ = stdout.write_all(out.stdout.as_bytes());
             let _ = stdout.flush();
@@ -2168,11 +2175,22 @@ mod tests {
     // docs/boxes/quality/frictions/2026-12-30-box-measures-show-collection-key-is-refused-while-box-show.md
     #[tokio::test]
     async fn every_entry_verb_takes_an_entry_written_with_its_collection() {
-        let calls: [(&str, &[&str]); 12] = [
+        let calls: [(&str, &[&str]); 13] = [
             ("show", &["@", "--full"]),
             ("timeline", &["--entry", "@"]),
             ("timeline", &["--entry=@"]),
             ("now", &["@", "Next."]),
+            (
+                "edit",
+                &[
+                    "--rel",
+                    "depends_on",
+                    "2026-11-20-alpha",
+                    "--title",
+                    "New.",
+                    "@",
+                ],
+            ),
             ("edit", &["--old", "The text.", "--new", "New.", "@"]),
             ("reaffirm", &["@", "--text", "reason", "body.md"]),
             ("close", &["@", "done", "Over."]),
@@ -2249,6 +2267,18 @@ mod tests {
         }
     }
 
+    // mutation: leave the address of another collection in front of the entry that `supersede` names.
+    #[tokio::test]
+    async fn supersede_replaces_a_decision_of_another_collection_by_its_address() {
+        let (_tmp, root) = box_of_two();
+        let rest = ["q/two/2026-11-21-beta", "--title", "Next"];
+        let out = drive(&root, "q/one", "supersede", &rest).await;
+        assert_eq!(out.code, 0, "{out:?}");
+        let text =
+            std::fs::read_to_string(root.join("docs/boxes/q/two/2026-11-21-beta.md")).unwrap();
+        assert!(text.contains("status: superseded"), "{text}");
+    }
+
     // mutation: remove the address from every word of the call, not only from its entry.
     #[tokio::test]
     async fn a_reason_that_is_the_address_of_an_entry_stays_as_typed() {
@@ -2294,10 +2324,17 @@ mod tests {
             "docs/boxes/g/one/2026-11-01-a.md",
             &entry("decision", QUOTES, ""),
         );
-        r.write("docs/boxes/g/two/readme.md", &readme("note", ""));
+        r.write(
+            "docs/boxes/g/two/readme.md",
+            &readme("task", "fields:\n  case:\n    type: ref\n    to: nowhere\n"),
+        );
+        // A relation to no entry, and a citation that could be a relation.
         r.write(
             "docs/boxes/g/two/2026-11-01-b.md",
-            &entry("note", QUOTES, ""),
+            &format!(
+                "{}It implements [[2026-11-01-a]].\n\n**Depends on:** [[2026-11-01-gone]]\n",
+                entry("task", QUOTES, "")
+            ),
         );
         r.write("docs/boxes/g/two/2026-11-02-bad.md", "no frontmatter\n");
         r.write("docs/boxes/dup/dup/readme.md", &readme("note", ""));
@@ -2321,7 +2358,7 @@ mod tests {
                 .stdout
         };
         const NAMED: &str = " --project 'a b'";
-        let calls: [(Option<&str>, Option<&str>, &[&str]); 17] = [
+        let calls: [(Option<&str>, Option<&str>, &[&str]); 21] = [
             (None, None, &[]),
             (Some("g"), None, &[]),
             (Some("g/one"), None, &[]),
@@ -2337,6 +2374,11 @@ mod tests {
             (Some("nobox"), Some("list"), &[]),
             (Some("check"), None, &[]),
             (Some("g/two"), Some("check"), &[]),
+            (Some("check"), None, &["--garden"]),
+            (Some("list"), None, &["--ready", "--nope", "x"]),
+            (Some("g"), Some("check"), &["--garden"]),
+            // A refusal of each collection, inside one answer.
+            (Some("g"), Some("decisions"), &["--at", "bad"]),
             (Some("decisions"), None, &[]),
             (Some("timeline"), None, &[]),
         ];
@@ -2364,6 +2406,11 @@ mod tests {
             "open one: codescout box --project 'a b' g/<collection>",
             "does not parse: codescout box --project 'a b' g/two check",
             "move it: codescout box --project 'a b' mv dup/dup",
+            "(`codescout box --project 'a b' <key> list --ready`)",
+            "in the readme at an existing collection, as `codescout box --project 'a b'` lists them",
+            "codescout box --project 'a b' g/two edit 2026-11-01-b --unrel",
+            "codescout box --project 'a b' g/two edit 2026-11-01-b --rel",
+            "usage: codescout box --project 'a b' [<key>] decisions",
             "list them with `codescout box --project 'a b' g/two list --all`",
         ] {
             assert!(all.contains(pointer), "{pointer}\n{all}");

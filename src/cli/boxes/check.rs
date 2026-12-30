@@ -608,7 +608,10 @@ fn findings_with(
     let mut notes = Vec::new();
     let file_report = file_report(root, &loaded);
     notes.extend(file_report.notes);
-    let refs = ref_findings(root, &loaded, readme_path.as_deref().unwrap_or(""));
+    let refs: Vec<String> = ref_findings(root, &loaded, readme_path.as_deref().unwrap_or(""))
+        .iter()
+        .map(|finding| super::naming_project(finding))
+        .collect();
     if let Some(name) = missing_template {
         notes.push(format!(
             "template {name} not found; the readme is read as written"
@@ -670,7 +673,7 @@ fn findings_with(
 }
 
 /// Evaluate the stratified Knowledge Graph Datalog rules across `root` and return the witnesses
-/// involving `loaded`'s entries.
+/// involving `loaded`'s entries, each remedy with the `--project` of the call.
 fn graph_findings(
     graph: &RepoGraph,
     loaded: &LoadedCollection,
@@ -691,6 +694,10 @@ fn graph_findings(
         .iter()
         .filter(|w| w.involves_any(&collection_keys))
         .cloned()
+        .map(|mut w| {
+            w.remedy = super::naming_project(&w.remedy);
+            w
+        })
         .collect()
 }
 
@@ -1257,6 +1264,28 @@ fn garden_report_json(report: &crate::librarian::kg::garden::GardenReport) -> se
     })
 }
 
+/// The gardening report of `scope`, each command with the `--project` of the call.
+fn garden_report(
+    root: &Path,
+    scope: &crate::librarian::kg::garden::GardenScope,
+    opts: crate::librarian::kg::garden::GardenOptions,
+) -> crate::librarian::kg::garden::GardenReport {
+    let mut report = crate::librarian::kg::garden::run_garden(root, scope, opts);
+    let edges = report
+        .typed_edge_upgrades
+        .iter_mut()
+        .map(|u| &mut u.command);
+    let anchors = report.missing_anchors.iter_mut().map(|m| &mut m.command);
+    let conflicts = report
+        .latent_conflicts
+        .iter_mut()
+        .flat_map(|c| [&mut c.distinct_command, &mut c.conflict_command]);
+    for command in edges.chain(anchors).chain(conflicts) {
+        *command = super::naming_project(command);
+    }
+    report
+}
+
 /// Propose-only `codescout box check --garden` across all live collections of `root`.
 pub fn garden_root(
     root: &Path,
@@ -1276,7 +1305,7 @@ pub fn garden_root(
         ));
     }
     let scope = crate::librarian::kg::garden::GardenScope::all_boxes();
-    let report = crate::librarian::kg::garden::run_garden(root, &scope, opts);
+    let report = garden_report(root, &scope, opts);
     if json {
         let stdout = format!("{}\n", garden_report_json(&report));
         Ok(super::read::with_notes(
@@ -1323,7 +1352,7 @@ pub fn garden_in_box(
         label: format!("box {box_key}"),
         collections: Some(set),
     };
-    let report = crate::librarian::kg::garden::run_garden(root, &scope, opts);
+    let report = garden_report(root, &scope, opts);
     let stdout = if json {
         format!("{}\n", garden_report_json(&report))
     } else {
@@ -1355,7 +1384,7 @@ fn garden_collection(
         label: addr_str.clone(),
         collections: Some(std::collections::BTreeSet::from([addr_str])),
     };
-    let report = crate::librarian::kg::garden::run_garden(root, &scope, opts);
+    let report = garden_report(root, &scope, opts);
     if json {
         let stdout = format!("{}\n", garden_report_json(&report));
         Ok(super::read::with_notes(
