@@ -72,13 +72,14 @@ if [ -z "$_identity_dir" ] || ! . "$_identity_dir/publish-identity.sh" 2>/dev/nu
     echo "  so the caller's session identity cannot be resolved." >&2
     exit 2
 fi
-# Prints the principal (bare id for Claude, codex:<id> for Codex), nothing when no identity is
-# set, and exits 2 with its own reason on stderr for a conflict or an invalid id.
+# Prints the principal (bare id for Claude, codex:<id> for Codex, agy:<id> for agy), nothing when
+# no identity is set, and exits 2 with its own reason on stderr for a conflict or an invalid id.
 me="$(publish_identity)" || exit 2
 if [ -z "$me" ]; then
     cat >&2 <<'EOF'
-git-safe-reset.sh: no session identity was found (neither CLAUDE_CODE_SESSION_ID nor
-CODEX_SESSION_ID resolves to one); run this from inside a Claude Code or Codex session.
+git-safe-reset.sh: no session identity was found (none of CLAUDE_CODE_SESSION_ID, CODEX_SESSION_ID
+or ANTIGRAVITY_CONVERSATION_ID resolves to one); run this from inside a Claude Code, Codex
+or agy (Antigravity CLI) session.
 Without one this script cannot attribute a peer's staged work, so it refuses. For reference,
 the forms of the raw command are:
 

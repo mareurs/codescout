@@ -82,8 +82,8 @@
 # `git diff --cached --name-only`, read in its own call before you commit, remains the
 # check that answers the question directly and depends on none of this.
 #
-# With no usable session identity (no CLAUDE_CODE_SESSION_ID or CODEX_SESSION_ID, or the two
-# in conflict) this exits silently rather than refusing. A commit
+# With no usable session identity (no CLAUDE_CODE_SESSION_ID, CODEX_SESSION_ID or
+# ANTIGRAVITY_CONVERSATION_ID, or two of them in conflict) this exits silently rather than refusing. A commit
 # from a plain terminal is a deliberate human act, and this guard has no id to
 # discriminate with — blocking it would be a false alarm, and a guard that fires on
 # ordinary work teaches `--no-verify`, which disarms the quiet one that works.
@@ -109,7 +109,7 @@ classify=0
 
 _identity_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)"
 # A git hook must never fail the user's command because identity could not be resolved: a missing
-# helper reads as no identity, and a failing publish_identity (Claude and Codex variables both set,
+# helper reads as no identity, and a failing publish_identity (two native session variables both set,
 # an invalid id, or a missing/broken python3) reads as no identity PLUS one stderr line saying why.
 me=""
 _identity_failed=0
@@ -140,7 +140,7 @@ if [ -z "$me" ]; then
         echo "pre-commit-foreign-index: identity not resolved ($_identity_why), so treated as no identity" >&2
         ((classify)) && exit 2
     fi
-    ((classify)) && { echo "classify: no usable session identity (none of CLAUDE_CODE_SESSION_ID, CODEX_SESSION_ID or CODESCOUT_CONTEXT_FILE resolved), so no owner to classify for" >&2; exit 2; }
+    ((classify)) && { echo "classify: no usable session identity (none of CLAUDE_CODE_SESSION_ID, CODEX_SESSION_ID, ANTIGRAVITY_CONVERSATION_ID or CODESCOUT_CONTEXT_FILE resolved), so no owner to classify for" >&2; exit 2; }
     exit 0
 fi
 
@@ -561,8 +561,8 @@ explain_unrecorded() {
                 ;;
             id-unset)
                 echo "            • no session id — whoever staged these had no"
-                echo "              usable session identity (no Claude or Codex id,"
-                echo "              or the two conflicted), so there was none to"
+                echo "              usable session identity (no Claude, Codex or agy"
+                echo "              id, or two of them conflicted), so there was none to"
                 echo "              record. A terminal commit is the usual cause."
                 ;;
             pre-route)

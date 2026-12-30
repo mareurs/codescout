@@ -47,12 +47,13 @@ if [ -z "$_identity_dir" ] || ! . "$_identity_dir/publish-identity.sh" 2>/dev/nu
     echo "  caller's session identity cannot be resolved." >&2
     exit 2
 fi
-# publish_identity prints the principal (bare id for Claude, codex:<id> for Codex), nothing when
-# no identity is set, and exits 2 with its own reason on stderr for a conflict or invalid id.
+# publish_identity prints the principal (bare id for Claude, codex:<id> for Codex, agy:<id> for
+# agy), nothing when no identity is set, and exits 2 with its own reason on stderr for a conflict or invalid id.
 me="$(publish_identity)" || exit 2
 if [ -z "$me" ]; then
-    echo "commit-mine: no session identity was found (neither CLAUDE_CODE_SESSION_ID nor" >&2
-    echo "  CODEX_SESSION_ID resolves to one); run this from inside a Claude Code or Codex session." >&2
+    echo "commit-mine: no session identity was found (none of CLAUDE_CODE_SESSION_ID, CODEX_SESSION_ID" >&2
+    echo "  or ANTIGRAVITY_CONVERSATION_ID resolves to one); run this from inside a Claude Code, Codex" >&2
+    echo "  or agy (Antigravity CLI) session." >&2
     echo "  This helper will not guess whose staged paths are whose." >&2
     exit 2
 fi
