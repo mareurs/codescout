@@ -4429,9 +4429,10 @@ pub(crate) fn project_source_reads(
 /// output shows its head and tail, because the end of a log or a build is what its reader needs.
 ///
 /// So one source read is not enough: `sed -n 1,2p a.rs; python3 long.py` is the output of the
-/// script. Each command must be a reader, a search or a quiet one ([`PAGE_COMMANDS`]), and each
-/// file reader that opens a pipeline must name a source file. A reader that writes its text to a
-/// file (`cat > a.rs <<E`, `sed -i`) is quiet. A miss costs the page, never the output.
+/// script. Each command must be a reader, a search or a quiet one ([`PAGE_COMMANDS`]), with no
+/// substitution and nothing in the background, and each file reader that opens a pipeline must
+/// name source files and no other file. A reader that writes its text to a file (`cat > a.rs <<E`,
+/// `sed -i`) is quiet. A miss costs the page, never the output.
 pub(crate) fn prints_source(command: &str, start: &Path) -> bool {
     // The top of `start` itself, so a drive prefix is kept.
     let (Some(disk), Some((cmd_re, ext_re))) = (start.ancestors().last(), source_reader_patterns())
@@ -4439,6 +4440,13 @@ pub(crate) fn prints_source(command: &str, start: &Path) -> bool {
         return false;
     };
     let runs = sequential_runs(command);
+    let runs_something_else = |run: &String| {
+        ["$(", "`", "<("].iter().any(|sub| run.contains(sub))
+            || split_outside_quotes(run, &["&"]).len() > 1
+    };
+    if runs.iter().any(runs_something_else) {
+        return false;
+    }
     let stages: Vec<Vec<String>> = runs
         .iter()
         .map(|run| split_outside_quotes(run, SOURCE_GATE_STAGE_SEPARATORS))
@@ -4447,7 +4455,8 @@ pub(crate) fn prints_source(command: &str, start: &Path) -> bool {
         executed_command(shell_tokens(seg))
             .first()
             .is_none_or(|head| {
-                SOURCE_ACCESS_COMMANDS.contains(&head.as_str())
+                head.starts_with('#') // a comment line
+                    || SOURCE_ACCESS_COMMANDS.contains(&head.as_str())
                     || PAGE_COMMANDS.contains(&head.as_str())
             })
     });
@@ -4462,11 +4471,15 @@ pub(crate) fn prints_source(command: &str, start: &Path) -> bool {
             continue;
         }
         // The extension ENDS the name: `run.py.log` is a log.
-        let source = source_files_of(&reader, ext_re, disk).iter().any(|f| {
+        let is_source = |f: &Path| {
             f.extension()
                 .is_some_and(|e| ext_re.is_match(&format!(".{}", e.to_string_lossy())))
+        };
+        let names_another_file = shell_tokens(&reader.seg).iter().any(|tok| {
+            matches!(&reader.cwd, Cwd::At(base) if base.join(tok).is_file())
+                && !is_source(Path::new(tok))
         });
-        if !source {
+        if names_another_file || source_files_of(&reader, ext_re, disk).is_empty() {
             return false;
         }
         prints = true;
@@ -4476,8 +4489,8 @@ pub(crate) fn prints_source(command: &str, start: &Path) -> bool {
 
 /// Commands that may stand beside a source read in a page: searches, filters and quiet ones.
 const PAGE_COMMANDS: &[&str] = &[
-    "grep", "egrep", "fgrep", "rg", "nl", "cut", "sort", "uniq", "wc", "ls", "cd", "pwd", "echo",
-    "printf", "true",
+    "grep", "egrep", "fgrep", "rg", "nl", "cut", "tr", "sort", "uniq", "wc", "ls", "cd", "pwd",
+    "echo", "printf", "true", "test", "[",
 ];
 
 /// `false` for a reader segment whose text goes to a file: `cat > f`, `cat a.rs >> f`, `sed -i`.
@@ -8007,6 +8020,8 @@ mod tests {
             "sed -n 1,9p a.rs 2>&1",
             "cat a.rs | head -300",
             "cd . && wc -l a.rs; echo ==; cat a.rs | grep -v '^//' | nl",
+            "# the whole file\ncat a.rs",
+            "[ -f a.rs ] && cat a.rs | tr -d x",
             "grep -n x a.rs; sed -n -e '/>/p' a.rs 2>/dev/null",
             "cat > note.txt <<'E'\nx\nE\ntail -5 a.rs",
             &format!("cd {} && cat a.rs", other.path().display()),
@@ -8031,6 +8046,11 @@ mod tests {
             "cat a.rs & seq 1 5000",
             "sed -n 1,2p a.rs; tail -n 700 a.rs.log",
             "sed -n 1,2p a.rs; git diff",
+            "tail -n 700 a.rs a.rs.log",
+            "sed -n 1,2p a.rs; echo \"$(python3 long.py)\"",
+            "sed -n 1,2p a.rs; echo `python3 long.py`",
+            "cat a.rs <(python3 long.py)",
+            "cat a.rs & tail -n 700 a.rs.log",
         ] {
             assert!(!prints_source(cmd, start), "{cmd}");
         }

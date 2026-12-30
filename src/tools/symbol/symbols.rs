@@ -2143,14 +2143,12 @@ pub(crate) fn focus_single_symbol(matches: &mut [Value], root: &std::path::Path)
 /// nothing about them: agents then read the file by line ranges (friction
 /// `2026-12-30-symbols-on-a-type-name-returns-the-struct-body-and-does-not`). Only the methods in
 /// the file of the type are known here. A class that holds its methods gets no line: its body or
-/// its `children` show them.
+/// its `children` show them. The call names the file: without it the search takes seconds, and a
+/// type of the same name elsewhere answers too.
 fn name_methods_outside_the_body(matches: &mut [Value], pattern: &str, root: &std::path::Path) {
     let wanted = pattern.rsplit('/').next().unwrap_or(pattern);
     for item in matches.iter_mut() {
-        let is_type = matches!(
-            item["kind"].as_str(),
-            Some("Struct" | "Enum" | "Class" | "Object")
-        );
+        let is_type = matches!(item["kind"].as_str(), Some("Struct" | "Enum"));
         let (Some(name), Some(file), Some(start), Some(end)) = (
             item["name"].as_str(),
             item["file"].as_str(),
@@ -2159,16 +2157,22 @@ fn name_methods_outside_the_body(matches: &mut [Value], pattern: &str, root: &st
         ) else {
             continue;
         };
-        if !is_type || name != wanted || file.starts_with("lib:") {
+        if !is_type || name != wanted {
             continue;
         }
         // `join` keeps an absolute path as it is.
         let Ok(syms) = crate::ast::extract_symbols(&root.join(file)) else {
             continue;
         };
-        let Some(mut hint) = methods_outside_the_body(&syms, name, start, end) else {
+        let Some((methods, owner)) = methods_outside_the_body(&syms, name, start, end) else {
             continue;
         };
+        let path = std::path::Path::new(file);
+        let path = path.strip_prefix(root).unwrap_or(path).display();
+        let mut hint = format!(
+            "methods in this file: {methods}; \
+             symbols(name=\"{owner}/<method>\", path=\"{path}\", include_body=true)"
+        );
         if let Some(members) = item["members_hint"].as_str() {
             hint = format!("{members} {hint}");
         }
@@ -2177,17 +2181,17 @@ fn name_methods_outside_the_body(matches: &mut [Value], pattern: &str, root: &st
 }
 
 /// The methods that `syms` has for the type `name`, declared on the 1-based lines `start..=end`,
-/// outside its declaration, and the call that reads one. The lines tell two types of one name
-/// apart.
+/// outside its declaration, as `name first-last, …`, and their owner for the call that reads one.
+/// The lines tell two types of one name apart.
 ///
-/// The owner in the call is written as its `impl` writes it (`Gen<T>`): that form matches the path
-/// of the parser and of a language server, and `Gen/get` matches only the second.
+/// The owner is written as its `impl` writes it (`Gen<T>`): that form matches the path of the
+/// parser and of a language server, and `Gen/get` matches only the second.
 fn methods_outside_the_body(
     syms: &[SymbolInfo],
     name: &str,
     start: u64,
     end: u64,
-) -> Option<String> {
+) -> Option<(String, String)> {
     let mut all: Vec<&SymbolInfo> = Vec::new();
     let mut open: Vec<&SymbolInfo> = syms.iter().rev().collect();
     while let Some(sym) = open.pop() {
@@ -2206,7 +2210,11 @@ fn methods_outside_the_body(
             .name_path
             .strip_suffix(&sym.name)
             .and_then(|p| p.strip_suffix('/'))
-            .filter(|p| p.split('<').next() == Some(ty.name_path.as_str()));
+            .filter(|p| {
+                // `impl inner::Foo` beside `mod inner` is an impl of `inner/Foo`.
+                let bare = p.split('<').next().unwrap_or(p);
+                bare.replace("::", "/") == ty.name_path
+            });
         let (Some(owner), SymbolKind::Method | SymbolKind::Function) = (owner, &sym.kind) else {
             continue;
         };
@@ -2224,11 +2232,7 @@ fn methods_outside_the_body(
             (first, last) => format!("{label} {first}-{last}"),
         });
     }
-    Some(format!(
-        "methods: {}; symbols(name=\"{}/<method>\", include_body=true)",
-        methods.join(", "),
-        call_owner?
-    ))
+    Some((methods.join(", "), call_owner?.to_string()))
 }
 
 /// Find a symbol by name anywhere in an extracted symbol tree (DFS, first match).
@@ -3415,6 +3419,10 @@ mod inner {
         fn other(&self) {}
     }
 }
+
+impl inner::Foo {
+    fn more(&self) {}
+}
 ";
 
     /// Each match of `name` in `SOURCE` as (symbol, members_hint), and the text an agent reads.
@@ -3461,12 +3469,12 @@ mod inner {
             let outer = hint("Foo");
             assert_eq!(
                 outer,
-                "methods: new 11-13, embed 14-16, drop 20; \
-                 symbols(name=\"Foo/<method>\", include_body=true)"
+                "methods in this file: new 11-13, embed 14-16, drop 20; \
+                 symbols(name=\"Foo/<method>\", path=\"a.rs\", include_body=true)"
             );
             assert!(
                 hint("inner/Foo")
-                    .starts_with("methods: other 39; symbols(name=\"inner/Foo/<method>\""),
+                    .starts_with("methods in this file: other 39, inner::Foo/more 44; symbols(name=\"inner/Foo/<method>\""),
                 "{rows:?}"
             );
             assert!(text.contains(&outer), "{text}");
@@ -3484,8 +3492,8 @@ mod inner {
             search(json!({ "name": "Gen", "path": "a.rs", "include_body": true })).await;
         assert_eq!(
             rows[0].1.as_deref().unwrap(),
-            "methods: get 28, Gen<u32>/sum 31; \
-             symbols(name=\"Gen<T>/<method>\", include_body=true)"
+            "methods in this file: get 28, Gen<u32>/sum 31; \
+             symbols(name=\"Gen<T>/<method>\", path=\"a.rs\", include_body=true)"
         );
         for (call, server_path, body) in [
             ("Gen<T>/get", "impl<T> Gen<T>/get", "fn get(&self)"),
@@ -3504,6 +3512,36 @@ mod inner {
                 "{call}"
             );
         }
+    }
+
+    /// An enum too long to inline shows its variants; the line about its methods joins that hint.
+    /// A Java enum holds its methods, so its body answers and there is no line.
+    #[test]
+    fn a_long_enum_keeps_its_hint_and_a_type_that_holds_its_methods_gets_no_line() {
+        let dir = tempfile::tempdir().unwrap();
+        let variants: String = (0..90).map(|i| format!("    V{i},\n")).collect();
+        let rust = format!("enum Big {{\n{variants}}}\nimpl Big {{\n    fn go(&self) {{}}\n}}\n");
+        std::fs::write(dir.path().join("big.rs"), rust).unwrap();
+        let java = "enum Held {\n    A;\n    void go() {}\n}\n";
+        std::fs::write(dir.path().join("Held.java"), java).unwrap();
+        let line = |file: &str, name: &str, end: u64| {
+            let mut found = vec![json!({
+                "name": name, "symbol": name, "kind": "Enum",
+                "file": file, "start_line": 1, "end_line": end,
+            })];
+            focus_single_symbol(&mut found, dir.path());
+            name_methods_outside_the_body(&mut found, name, dir.path());
+            found[0]["members_hint"].as_str().map(str::to_string)
+        };
+        let big = line("big.rs", "Big", 92).unwrap();
+        assert!(big.contains("90 direct members"), "{big}");
+        assert!(big.contains("methods in this file: go 94; "), "{big}");
+        let held = crate::ast::extract_symbols(&dir.path().join("Held.java")).unwrap();
+        assert!(
+            !held[0].children.is_empty(),
+            "the parser sees the method: {held:?}"
+        );
+        assert_eq!(line("Held.java", "Held", 4), None);
     }
 
     /// Nothing to add: a type with no methods, a method, and a name that only contains the query.
