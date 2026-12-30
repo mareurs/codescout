@@ -133,5 +133,35 @@
   "name": "quote at the end of a cited range",
   "expect": "OK",
   "bullet": "- schema - sample/topics.rs:7-17 - \"Keep the drawers that match label(s)\""
+ },
+ {
+  "name": "quote runs over two # lines",
+  "expect": "OK",
+  "bullet": "- north - sample/markers.txt - \"The first drawer holds the pebbles of the north shore.\""
+ },
+ {
+  "name": "quote runs over two * lines",
+  "expect": "OK",
+  "bullet": "- south - sample/markers.txt - \"The second drawer holds the pebbles of the south shore.\""
+ },
+ {
+  "name": "quote runs over two -- lines",
+  "expect": "OK",
+  "bullet": "- east - sample/markers.txt - \"The third drawer holds the pebbles of the east shore.\""
+ },
+ {
+  "name": "a quote of 9 characters is too short to check",
+  "expect": "NO_QUOTE",
+  "bullet": "- short - sample/markers.txt - \"The first\""
+ },
+ {
+  "name": "a quote of 10 characters is checked",
+  "expect": "BAD",
+  "bullet": "- short - sample/markers.txt - \"The fourth\""
+ },
+ {
+  "name": "two cites, one quote from each",
+  "expect": "OK",
+  "bullet": "- both - sample/markers.txt and [[2020-01-03-pebble-owns-the-drawer-transport]] - \"The first drawer holds the\" and \"the one owner of the drawer transport\""
  }
 ]

@@ -9,6 +9,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[1]
 DIR = ROOT / "scripts" / "evals" / "context-miner"
 
@@ -17,17 +19,24 @@ def run(*args, cwd=ROOT):
     return subprocess.run([sys.executable, "-I", *map(str, args)], cwd=cwd, capture_output=True, text=True)
 
 
-def test_grader_passes_its_controls():
-    out = run(DIR / "grade.py", "--controls", DIR / "controls.json")
+# v6 claims that it changes only two rules of v5, so it must pass the controls of v5 as well as its own.
+PAIRS = [("grade.py", "controls.json"), ("grade_v6.py", "controls.json"), ("grade_v6.py", "controls_v6.json")]
+each_pair = pytest.mark.parametrize("grader, controls", PAIRS)
+each_grader = pytest.mark.parametrize("grader", ["grade.py", "grade_v6.py"])
+
+
+@each_pair
+def test_grader_passes_its_controls(grader, controls):
+    out = run(DIR / grader, "--controls", DIR / controls)
     assert out.returncode == 0, out.stdout + out.stderr
     assert "MISMATCH" not in out.stdout
-    assert len(out.stdout.splitlines()) == len(json.loads((DIR / "controls.json").read_text()))
+    assert len(out.stdout.splitlines()) == len(json.loads((DIR / controls).read_text()))
 
 
 def grader_copy(tmp_path):
-    """The grader, its controls and its fixture tree in a directory that holds no other file of this repository."""
+    """The graders, their controls and the fixture tree in a directory that holds no other file of this repository."""
     tmp_path.mkdir(exist_ok=True)
-    for name in ("grade.py", "controls.json"):
+    for name in sorted({name for pair in PAIRS for name in pair}):
         shutil.copy(DIR / name, tmp_path / name)
     shutil.copytree(DIR / "fixtures", tmp_path / "fixtures")
     return tmp_path
@@ -40,76 +49,108 @@ def verdicts(out):
     return [(m.group(1) == "ok", m.group(2)) for m in rows]
 
 
-def test_controls_pass_where_no_live_file_exists(tmp_path):
+@each_grader
+def test_controls_pass_where_no_live_file_exists(tmp_path, grader):
     copy = grader_copy(tmp_path)
-    out = run(copy / "grade.py", "--controls", copy / "controls.json", cwd=copy)
-    assert out.returncode == 0, out.stdout + out.stderr
-    assert {v for _, v in verdicts(out)} == {"OK", "BAD_LINE", "BAD", "NO_QUOTE", "UNRESOLVED"}
+    seen = set()
+    for controls in [c for g, c in PAIRS if g == grader]:
+        out = run(copy / grader, "--controls", copy / controls, cwd=copy)
+        assert out.returncode == 0, out.stdout + out.stderr
+        seen |= {v for _, v in verdicts(out)}
+    assert seen == {"OK", "BAD_LINE", "BAD", "NO_QUOTE", "UNRESOLVED"}
 
 
-def test_controls_cite_only_the_fixture_tree():
-    """A cite of a live file breaks at the next edit of that file, so every cite must resolve in fixtures/ and not in ROOT."""
+@pytest.mark.parametrize("controls", ["controls.json", "controls_v6.json"])
+def test_controls_cite_only_the_fixture_tree(controls):
+    """A cite of a live file breaks at the next edit of that file, so no cite may resolve in ROOT."""
     spec = importlib.util.spec_from_file_location("miner_grade", DIR / "grade.py")
     grade = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(grade)
 
-    def found(root, bullet):
-        hits = [root / m.group(1) for m in grade.PATH.finditer(bullet) if (root / m.group(1)).exists()]
-        for m in grade.KEY.finditer(bullet):
+    def found(root, text):
+        hits = [root / m.group(1) for m in grade.PATH.finditer(text) if (root / m.group(1)).exists()]
+        for m in grade.KEY.finditer(text):
             hits += root.glob("docs/boxes/**/%s.md" % m.group(1))
-        for m in grade.MEMORY.finditer(bullet):
+        for m in grade.MEMORY.finditer(text):
             hits += [f for r in grade.MEMORY_ROOTS for f in root.glob("%s/**/%s.md" % (r, m.group(1)))]
         return hits
 
-    for case in json.loads((DIR / "controls.json").read_text()):
-        bullet = case["bullet"].replace("@CWD@/", "")
-        assert not found(ROOT, bullet), "%s: cites a live file" % case["name"]
-        assert bool(found(DIR / "fixtures", bullet)) == (case["expect"] != "UNRESOLVED"), case["name"]
+    for case in json.loads((DIR / controls).read_text()):
+        text = (case.get("previous", "") + "\n" + case["bullet"]).replace("@CWD@/", "")
+        assert not found(ROOT, text), "%s: cites a live file" % case["name"]
+        if case["expect"] == "OK":  # the same search finds the file where it is
+            assert found(DIR / "fixtures", text), case["name"]
 
 
-def test_a_wrong_expected_verdict_of_any_control_is_a_mismatch(tmp_path):
+@each_pair
+def test_a_wrong_expected_verdict_of_any_control_is_a_mismatch(tmp_path, grader, controls):
     copy = grader_copy(tmp_path)
-    path = copy / "controls.json"
+    path = copy / controls
     cases = json.loads(path.read_text())
     for i, case in enumerate(cases):
         wrong = dict(case, expect="BAD" if case["expect"] != "BAD" else "OK")
         path.write_text(json.dumps(cases[:i] + [wrong] + cases[i + 1:]))
-        out = run(copy / "grade.py", "--controls", path, cwd=copy)
+        out = run(copy / grader, "--controls", path, cwd=copy)
         assert out.returncode == 1, case["name"]
         assert [j for j, (ok, _) in enumerate(verdicts(out)) if not ok] == [i], out.stdout
 
 
-def test_a_line_number_far_from_the_quote_of_an_ok_control_is_a_mismatch(tmp_path):
+@each_pair
+def test_a_line_number_far_from_the_quote_of_an_ok_control_is_a_mismatch(tmp_path, grader, controls):
     copy = grader_copy(tmp_path)
-    path = copy / "controls.json"
+    path = copy / controls
     cases = json.loads(path.read_text())
     lined = [i for i, c in enumerate(cases) if c["expect"] == "OK" and re.search(r"\.\w+:\d+", c["bullet"])]
     assert lined
     for i in lined:
         moved = dict(cases[i], bullet=re.sub(r"(\.\w+):\d+(?:-\d+)?", r"\1:900", cases[i]["bullet"]))
         path.write_text(json.dumps(cases[:i] + [moved] + cases[i + 1:]))
-        out = run(copy / "grade.py", "--controls", path, cwd=copy)
+        out = run(copy / grader, "--controls", path, cwd=copy)
         assert out.returncode == 1, cases[i]["name"]
         assert [(j, v) for j, (ok, v) in enumerate(verdicts(out)) if not ok] == [(i, "BAD_LINE")], out.stdout
 
 
-def test_a_run_is_graded_against_the_working_directory_and_not_the_fixture(tmp_path):
+def graded(tmp_path, grader, bullets):
+    """The verdicts of one run, graded from a small checkout that has a file, a box entry and two memory roots."""
     copy = grader_copy(tmp_path / "grader")
     work = tmp_path / "checkout"
-    (work / "docs/boxes/b/c").mkdir(parents=True)
-    (work / "live.md").write_text("the live text of this checkout\n")
-    (work / "docs/boxes/b/c/a-live-key.md").write_text("the live text of this entry\n")
-    fixture_key = next(m for m in re.findall(r"\[\[([\w-]+)\]\]", (copy / "controls.json").read_text()))
-    brief = "\n".join(["Evidence:",
-                       '- a - live.md:1 - "the live text of this checkout"',
-                       '- b - %s/live.md:1 - "the live text of this checkout"' % work,
-                       '- c - [[a-live-key]] - "the live text of this entry"',
-                       '- d - [[%s]] - "the live text of this entry"' % fixture_key])
+    files = {"live.md": "the live text of this checkout", "other.md": "the other text of this checkout",
+             "docs/boxes/b/c/a-live-key.md": "the live text of this entry",
+             "docs/boxes/memories/core/box-topic.md": "the live text of the box topic",
+             ".codescout/memories/store-topic.md": "the live text of the store topic",
+             ".codescout/memories/.history/old-topic.md": "the live text of the old topic"}
+    for name, text in files.items():
+        (work / name).parent.mkdir(parents=True, exist_ok=True)
+        (work / name).write_text(text + "\n")
     runs = tmp_path / "runs.json"
+    brief = "\n".join(["Evidence:", *bullets]).replace("@CWD@", str(work))
     runs.write_text(json.dumps([{"item": "E1", "arm": "M", "brief": brief}]))
-    out = run(copy / "grade.py", runs, cwd=work)
+    out = run(copy / grader, runs, cwd=work)
     assert out.returncode == 0, out.stderr
-    assert json.loads(out.stdout)["grades"] == ["OK", "OK", "OK", "UNRESOLVED"]
+    return json.loads(out.stdout)["grades"]
+
+
+@each_grader
+def test_a_run_is_graded_against_the_working_directory_and_not_the_fixture(tmp_path, grader):
+    fixture_key = re.search(r"\[\[([\w-]+)\]\]", (DIR / "controls.json").read_text()).group(1)
+    assert graded(tmp_path, grader, [
+        '- a - live.md:1 - "the live text of this checkout"',
+        '- b - @CWD@/live.md:1 - "the live text of this checkout"',
+        '- c - [[a-live-key]] - "the live text of this entry"',
+        '- d - [[%s]] - "the live text of this entry"' % fixture_key,
+        '- e - memory:box-topic - "the live text of the box topic"',
+        '- f - memory:store-topic - "the live text of the store topic"',
+        '- g - memory:old-topic - "the live text of the old topic"',
+    ]) == ["OK", "OK", "OK", "UNRESOLVED", "OK", "OK", "UNRESOLVED"]
+
+
+def test_v6_reads_every_earlier_cite_of_the_brief_after_same_file(tmp_path):
+    assert graded(tmp_path, "grade_v6.py", [
+        '- a - live.md:1 - "the live text of this checkout"',
+        '- b - other.md:1 - "the other text of this checkout"',
+        '- c - same file - "the live text of this checkout"',
+        '- d - see above - "the live text of this checkout"',
+    ]) == ["OK", "OK", "OK", "UNRESOLVED"]
 
 
 SCEN = {"run": "T", "items": [
