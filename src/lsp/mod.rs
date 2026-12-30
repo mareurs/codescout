@@ -366,7 +366,40 @@ mod prewarm_tests {
         assert_eq!(starts_after("rust", |c| fail(c, "rust", 3)).await, 0);
     }
 
-    /// A warm-up that nobody asked for must not stop a server that another session used.
+    /// The same through the public door, with this machine's own cap: as many servers as it allows
+    /// "run" (this process holds their locks in the test's own mux directory).
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn the_pre_warm_asks_the_cap_of_the_machine() {
+        use fs4::fs_std::FileExt;
+        let Some(cap) = mux::cap::server_cap("rust") else {
+            return; // no `/proc/meminfo`: no cap on this machine
+        };
+        let locks: Vec<_> = (0..cap)
+            .map(|n| {
+                let root = std::path::PathBuf::from(format!("/no/such/root/{n}"));
+                let path = mux::lock_path_for_workspace("rust", &root).unwrap();
+                let file = std::fs::File::create(path).unwrap();
+                file.lock_exclusive().unwrap();
+                (root, file)
+            })
+            .collect();
+        let warm = |root: std::path::PathBuf| async move {
+            let calls = Arc::new(AtomicUsize::new(0));
+            let lsp: Arc<dyn LspProvider> = Arc::new(FailingStart {
+                calls: calls.clone(),
+            });
+            for task in prewarm_lsp_background(lsp, root, &["rust".to_string()]) {
+                task.await.unwrap();
+            }
+            calls.load(Ordering::SeqCst)
+        };
+        let new = tempfile::tempdir().unwrap();
+        assert_eq!(warm(new.path().to_path_buf()).await, 0, "at the cap");
+        assert_eq!(warm(locks[0].0.clone()).await, 1, "that server runs");
+    }
+
+    /// A warm-up that nobody asked for must not end a server that another session used.
     #[tokio::test]
     async fn nothing_is_pre_warmed_at_the_cap() {
         assert_eq!(starts_where("rust", |_| {}, |_, _| false).await, 0);

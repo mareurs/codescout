@@ -1,12 +1,13 @@
 //! Mux process — multiplexes LSP messages between multiple clients and a single LSP server.
 //!
 //! Lifecycle:
-//! 1. Acquire exclusive flock on a lock file, and stop an unused mux at the cap ([`super::cap`])
+//! 1. Acquire exclusive flock on a lock file
 //! 2. Spawn the LSP server child process
 //! 3. Perform the LSP initialize handshake
 //! 4. Bind a Unix socket and signal "ready" to the parent
 //! 5. Route messages between connected clients and the server
-//! 6. Shut down on idle timeout or server death
+//! 6. Shut down on idle timeout, on server death, or when the machine is over its cap of servers
+//!    and this one is among the longest unused ([`super::cap`])
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -41,8 +42,8 @@ struct MuxState {
     edit_lock_owner: Option<ClientTag>,
     next_tag: u32,
     idle_since: Option<Instant>,
-    /// The mux's lock file. Its mtime is the time of the last client message, which another mux
-    /// reads when it looks for a server to stop ([`super::cap`]).
+    /// The mux's lock file. Its mtime is the time of the last client message, which every mux
+    /// compares when the machine is over its cap ([`super::cap`]).
     last_use: Option<std::fs::File>,
 }
 
@@ -136,7 +137,6 @@ pub async fn run(
     // Write PID for diagnostics
     use std::io::Write;
     writeln!(&lock_file, "{}", std::process::id())?;
-    super::cap::make_room(lock_path);
 
     // Install SIGTERM/SIGINT handlers via the POSIX self-pipe BEFORE spawning the LSP child,
     // so any SIGTERM/SIGINT arriving during handshake, socket bind, or the event loop is caught
@@ -348,15 +348,24 @@ pub async fn run(
         let mut state = MuxState::new(init_result);
         state.last_use = lock_file.try_clone().ok();
         let state = Arc::new(Mutex::new(state));
-        event_loop(
+        let ended = event_loop(
             &listener,
             &mut server_reader,
             &server_writer,
             &state,
+            lock_path,
             idle_timeout_secs,
             &mut signals,
         )
-        .await
+        .await;
+        // Hang up before the slow stop of the server. A client that is still connected sees at once
+        // that its server is gone, instead of sending a request that nobody answers, and a new one
+        // finds no socket. Its handle on the lock file goes too: the client tasks keep the state.
+        std::fs::remove_file(socket_path).ok();
+        let mut state = state.lock().await;
+        state.clients.clear();
+        state.last_use = None;
+        ended
     }
     .await;
 
@@ -431,6 +440,7 @@ async fn event_loop(
     server_reader: &mut BufReader<tokio::process::ChildStdout>,
     server_writer: &SharedWriter,
     state: &Arc<Mutex<MuxState>>,
+    lock_path: &Path,
     idle_timeout_secs: u64,
     signals: &mut crate::util::signals::ShutdownSignals,
 ) -> Result<()> {
@@ -523,6 +533,10 @@ async fn event_loop(
                         info!("idle timeout reached ({idle_timeout_secs}s), shutting down");
                         break;
                     }
+                }
+                if super::cap::is_surplus(lock_path) {
+                    info!("over the cap of servers on this machine and unused, shutting down");
+                    break;
                 }
             }
 
@@ -1629,15 +1643,7 @@ mod tests {
         }
     }
 
-    /// The mux is shared: one client saying `shutdown` ends ITS session, not the server's. It
-    /// was forwarded verbatim, so every `mcp call` (and every codescout that exited cleanly)
-    /// stopped the language server under all the others — measured 2026-10-17, the kotlin-lsp
-    /// JVM and its mux were gone within 3 s of the first call's return, despite the 300 s idle
-    /// timeout, and the next call paid a cold start (or saw `Mux connection lost`). The client
-    /// is answered by the mux, as the server would have answered.
-    /// docs/issues/2026-10-17-symbols-name-lookup-on-kotlin-lsp-says-0-matches-for-a-symbol-that-exists.md
-    /// The mtime of the lock file says when the server was last used: another mux reads it to choose
-    /// the server that it stops (`super::cap`).
+    /// The mtime of the lock file says when the server was last used (`super::cap` reads it).
     #[tokio::test]
     async fn a_client_message_marks_the_server_as_used() {
         let long_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(900);
@@ -1664,6 +1670,13 @@ mod tests {
         assert!(age() < 60, "still {} s old", age());
     }
 
+    /// The mux is shared: one client saying `shutdown` ends ITS session, not the server's. It
+    /// was forwarded verbatim, so every `mcp call` (and every codescout that exited cleanly)
+    /// stopped the language server under all the others — measured 2026-10-17, the kotlin-lsp
+    /// JVM and its mux were gone within 3 s of the first call's return, despite the 300 s idle
+    /// timeout, and the next call paid a cold start (or saw `Mux connection lost`). The client
+    /// is answered by the mux, as the server would have answered.
+    /// docs/issues/2026-10-17-symbols-name-lookup-on-kotlin-lsp-says-0-matches-for-a-symbol-that-exists.md
     #[tokio::test]
     async fn a_clients_shutdown_request_is_answered_by_the_mux_not_forwarded_to_the_server() {
         let h = client_harness();

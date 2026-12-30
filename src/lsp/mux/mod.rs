@@ -117,11 +117,10 @@ fn test_mux_base() -> Result<PathBuf, crate::socket_discovery::RuntimeDirError> 
 
 /// Remove scratch dirs whose owning test process has exited.
 ///
-/// This is the one place that reads the runtime directory, and it is deliberately
-/// NOT discovery: it resolves nothing and no caller depends on what it finds. A
-/// future blast-radius scout greps for `read_dir` to check whether anything locates
-/// mux files by scanning (see docs/trackers/reconnaissance-patterns.md R-45) — this
-/// hit is cleanup, so relocating the directory again stays safe.
+/// This reads the runtime directory and is deliberately NOT discovery: it resolves
+/// nothing and no caller depends on what it finds. The one place that finds muxes by a
+/// scan is [`cap`], which looks beside the lock file it is given, so relocating the
+/// directory again stays safe (see docs/trackers/reconnaissance-patterns.md R-45).
 ///
 /// Only dirs matching `TEST_MUX_PREFIX` + a parseable PID that is neither ours nor
 /// alive are removed, so a concurrent `cargo test` is never disturbed. PID reuse

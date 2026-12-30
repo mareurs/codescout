@@ -1,9 +1,10 @@
-//! The cap on language servers of the whole machine, with real `codescout mux` processes: a mux that
-//! starts at the cap ends the one that was unused for longest, and that one shuts down cleanly.
+//! The cap on language servers of the whole machine, with real `codescout mux` processes: over the
+//! cap, the longest unused one ends by itself and shuts down cleanly.
 #![cfg(unix)]
 
-use std::io::{BufRead, BufReader};
-use std::path::Path;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::os::unix::net::UnixStream;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant, SystemTime};
@@ -60,15 +61,14 @@ fn first_stdout_line(child: &mut Child, deadline: Duration) -> Result<String, St
 /// Start the mux of server `n` in `dir`, with the file names that codescout gives, and wait until it
 /// is ready. `cap` is the setting that replaces the cap of the machine.
 fn mux(dir: &Path, n: u32, cap: &str) -> ChildGuard {
-    let name = format!("codescout-rust-mux-{n:016x}");
     let mut mux = ChildGuard(
         Command::new(env!("CARGO_BIN_EXE_codescout"))
             .env("CODESCOUT_LSP_MAX_RUST_SERVERS", cap)
             .arg("mux")
             .arg("--socket")
-            .arg(dir.join(format!("{name}.sock")))
+            .arg(file(dir, n, "sock"))
             .arg("--lock")
-            .arg(dir.join(format!("{name}.lock")))
+            .arg(file(dir, n, "lock"))
             .arg("--cwd")
             .arg(dir)
             .args(["--idle-timeout", "60", "--", "python3"])
@@ -84,44 +84,82 @@ fn mux(dir: &Path, n: u32, cap: &str) -> ChildGuard {
     mux
 }
 
-fn set_last_use(dir: &Path, n: u32, ago: Duration) {
+fn file(dir: &Path, n: u32, kind: &str) -> PathBuf {
+    dir.join(format!("codescout-rust-mux-{n:016x}.{kind}"))
+}
+
+fn set_last_use(dir: &Path, n: u32, secs_ago: u64) {
     std::fs::File::options()
         .write(true)
-        .open(dir.join(format!("codescout-rust-mux-{n:016x}.lock")))
+        .open(file(dir, n, "lock"))
         .unwrap()
-        .set_modified(SystemTime::now() - ago)
+        .set_modified(SystemTime::now() - Duration::from_secs(secs_ago))
         .unwrap();
 }
 
-#[test]
-fn a_mux_that_starts_at_the_cap_ends_the_longest_unused_one() {
-    let dir = tempfile::tempdir().unwrap();
-    std::fs::write(dir.path().join("fake_lsp.py"), FAKE_LSP).unwrap();
-
-    let mut first = mux(dir.path(), 1, "2");
-    let mut second = mux(dir.path(), 2, "2");
-    set_last_use(dir.path(), 1, Duration::from_secs(300));
-    set_last_use(dir.path(), 2, Duration::from_secs(900));
-    let mut third = mux(dir.path(), 3, "2");
-
-    let deadline = Instant::now() + Duration::from_secs(15);
+/// Wait until `mux` ends. The mux looks at the cap every 10 s.
+fn wait_for_end(mux: &mut ChildGuard) {
+    let deadline = Instant::now() + Duration::from_secs(25);
     let status = loop {
-        if let Some(status) = second.0.try_wait().unwrap() {
+        if let Some(status) = mux.0.try_wait().unwrap() {
             break status;
         }
-        assert!(
-            Instant::now() < deadline,
-            "the longest unused mux still runs"
-        );
+        assert!(Instant::now() < deadline, "the unused mux still runs");
         std::thread::sleep(Duration::from_millis(50));
     };
     assert!(status.success(), "it must shut down, not crash: {status:?}");
+}
+
+/// No mux starts after the first three: a burst of servers comes back to the cap by itself.
+#[test]
+fn over_the_cap_the_longest_unused_mux_ends_by_itself() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("fake_lsp.py"), FAKE_LSP).unwrap();
+    let mut muxes = [1, 2, 3].map(|n| mux(dir.path(), n, "2"));
+    // A client that is connected and idle, as a session is between two calls.
+    let mut client = UnixStream::connect(file(dir.path(), 2, "sock")).unwrap();
+    set_last_use(dir.path(), 2, 900);
+    set_last_use(dir.path(), 1, 300);
+
+    wait_for_end(&mut muxes[1]);
     assert!(
-        !dir.path()
-            .join("codescout-rust-mux-0000000000000002.sock")
-            .exists(),
+        !file(dir.path(), 2, "sock").exists(),
         "its socket must be gone, so that its clients start a new server"
     );
-    assert!(first.0.try_wait().unwrap().is_none(), "the cap holds two");
-    assert!(third.0.try_wait().unwrap().is_none());
+    client
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    client
+        .read_to_end(&mut Vec::new())
+        .expect("the client must see the end of the connection");
+    // One more look at the cap: two servers are left, and the cap allows two.
+    std::thread::sleep(Duration::from_secs(11));
+    assert!(muxes[0].0.try_wait().unwrap().is_none(), "the cap holds 2");
+    assert!(muxes[2].0.try_wait().unwrap().is_none());
+}
+
+// mutation: remove the line that gives `MuxState::last_use` its file in `mux::process::run`.
+#[test]
+fn a_request_of_a_client_keeps_its_server() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("fake_lsp.py"), FAKE_LSP).unwrap();
+    let mut used = mux(dir.path(), 1, "1");
+    set_last_use(dir.path(), 1, 900);
+    let mut client = UnixStream::connect(file(dir.path(), 1, "sock")).unwrap();
+    let body = r#"{"jsonrpc":"2.0","id":1,"method":"textDocument/hover","params":{}}"#;
+    write!(client, "Content-Length: {}\r\n\r\n{body}", body.len()).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let age = || {
+        let lock = std::fs::metadata(file(dir.path(), 1, "lock")).unwrap();
+        lock.modified().unwrap().elapsed().unwrap().as_secs()
+    };
+    while age() > 60 {
+        assert!(Instant::now() < deadline, "the request left no mark");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    let mut unused = mux(dir.path(), 2, "1");
+    set_last_use(dir.path(), 2, 300);
+    wait_for_end(&mut unused);
+    assert!(used.0.try_wait().unwrap().is_none(), "it was just used");
 }

@@ -597,7 +597,7 @@ pub(crate) async fn get_lsp_client(
 /// Returns `true` for transient LSP-mux infrastructure errors that warrant
 /// a single retry with a freshly-spawned client.
 ///
-/// Covers two failure modes:
+/// Covers three failure modes:
 /// 1. mux process gone — "Mux connection lost" / "Failed to spawn mux process"
 /// 2. server-side disconnect — "LSP server disconnected" from
 ///    `LspClient::drain_pending_disconnect`, surfaced when a request was
@@ -605,11 +605,14 @@ pub(crate) async fn get_lsp_client(
 ///    eviction cycle). The bug file this used to cite was pruned as a
 ///    duplicate in `c6184884`; the codescout memory `gotchas` (LSP section) is
 ///    the canonical account of the concurrent-instance failures, per CLAUDE.md.
+/// 3. the client died between `get_or_start` and the request, which was never sent —
+///    "LSP server is not running"
 pub(crate) fn is_mux_disconnect(e: &anyhow::Error) -> bool {
     let s = e.to_string();
     s.contains("Mux connection lost")
         || s.contains("Failed to spawn mux process")
         || s.contains("LSP server disconnected")
+        || s.contains("LSP server is not running")
 }
 
 /// Run an LSP operation; on a transient mux disconnect, refetch a fresh
@@ -768,6 +771,12 @@ mod tests {
     #[test]
     fn is_mux_disconnect_matches_mux_lost() {
         let e = anyhow::anyhow!("Mux connection lost while sending textDocument/rename");
+        assert!(is_mux_disconnect(&e));
+    }
+
+    #[test]
+    fn is_mux_disconnect_matches_a_client_that_died_before_the_request() {
+        let e = anyhow::anyhow!("LSP server is not running");
         assert!(is_mux_disconnect(&e));
     }
 
