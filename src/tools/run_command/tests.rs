@@ -15661,3 +15661,40 @@ async fn a_page_gives_up_the_room_of_the_refresh_lines_in_front_of_it() {
         "{len} bytes with {shown} lines"
     );
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_source_file_starting_with_five_thousand_blank_lines_is_paged_not_rebuffered() {
+    let (dir, ctx) = project_ctx().await;
+    std::fs::create_dir_all(dir.path().join("src")).unwrap();
+    for (name, body, total) in [
+        (
+            "src/blank_5003.rs",
+            format!(
+                "{}let x = \"{}\";\n",
+                "\n".repeat(5_003),
+                "w".repeat(60_000)
+            ),
+            5_004u64,
+        ),
+        (
+            "src/blank_spaces_5000.rs",
+            format!("{}let x = 1;\n", " \n".repeat(5_000)),
+            5_001u64,
+        ),
+        (
+            "src/blank_5500.rs",
+            format!("{}let x = 1;\n", "\n".repeat(5_500)),
+            5_501u64,
+        ),
+    ] {
+        std::fs::write(dir.path().join(name), &body).unwrap();
+        let r = delivered_json(&format!("cat {name}"), &ctx).await;
+        let shown = r["stdout_shown"].as_u64().expect("stdout_shown");
+        assert!(
+            shown > 0 && shown < total,
+            "{name}: shown={shown} total={total}"
+        );
+        assert_eq!(r["stdout_total"], total, "{name}");
+    }
+}
