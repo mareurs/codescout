@@ -698,11 +698,12 @@ pub struct TwoNames {
 
 impl TwoNames {
     /// `None` when `root` calls itself `id` too, when its `project.toml` gives no name (the loader
-    /// refuses such a file), and in a linked worktree: a note there would name the wrong file.
+    /// refuses such a file), and at the root of a linked worktree, which takes its name from the
+    /// main checkout. A member below that root takes it from its own directory in the worktree.
     pub fn of(root: &Path, id: &str) -> Option<Self> {
         // `--project .` has no name of its own.
         let root = std::fs::canonicalize(root).ok()?;
-        if crate::memory::checkout::main_twin(&root).is_some() {
+        if crate::memory::checkout::main_twin(&root).is_some_and(|twin| twin.is_root) {
             return None;
         }
         let name = if Self::file(&root).exists() {
@@ -729,9 +730,15 @@ impl TwoNames {
         let file = Self::file(root);
         let verb = if file.exists() { "set" } else { "create" };
         let file = file.display();
+        // In the shared code store, an index built in a member of a linked worktree is refused while
+        // the main checkout's member has the name, and else takes the name from it.
+        let index = match crate::memory::checkout::main_twin(root) {
+            Some(_) => "",
+            None => " and `codescout index`",
+        };
         format!(
             "{verb} `name = \"{id}\"` under `[project]` in {file}, then run `codescout \
-             migrate-memories --in-place` and `codescout index` there. What is filed under `{name}` \
+             migrate-memories --in-place`{index} there. What is filed under `{name}` \
              stays and is not read there again: topics come back from their files, a remembered fact \
              must be remembered again."
         )
@@ -744,7 +751,9 @@ impl TwoNames {
         format!(
             "this project has two names: its workspace calls it `{id}`, and a server started in its \
              directory calls it `{name}`. Memory points and the code index are filed under a name, so \
-             each side misses what the other one filed. For one name, {edit}"
+             each side misses what the other one filed. For one name, {edit} With sqlite-vec and no \
+             shared `CODESCOUT_SQLITE_DIR`, each directory also has its own store of memory points, and \
+             one name does not join those."
         )
     }
 }
@@ -1236,9 +1245,9 @@ mod two_names_tests {
         }
     }
 
-    // mutation: drop the `main_twin` check of `TwoNames::of`.
+    // mutation: drop the `main_twin` check of `TwoNames::of`, or its `is_root`.
     #[test]
-    fn a_linked_worktree_has_no_second_name() {
+    fn the_root_of_a_linked_worktree_has_no_second_name_and_a_member_in_it_can_have_one() {
         let (dir, root) = member(None);
         let meta = dir.path().join("main/.git/worktrees/member");
         std::fs::create_dir_all(&meta).unwrap();
@@ -1247,6 +1256,27 @@ mod two_names_tests {
         assert!(crate::memory::checkout::main_twin(&root).is_some());
 
         assert_eq!(TwoNames::of(&root, "id"), None);
+
+        let inside = root.join("inside");
+        std::fs::create_dir_all(inside.join(".codescout")).unwrap();
+        std::fs::write(
+            inside.join(".codescout/project.toml"),
+            "[project]\nname = \"own\"\n",
+        )
+        .unwrap();
+        assert_eq!(TwoNames::of(&inside, "own"), None);
+        let two = TwoNames::of(&inside, "id").unwrap();
+        assert_eq!((&two.root, two.name.as_str()), (&inside, "own"));
+        assert!(!two.edit().contains("codescout index"), "{}", two.edit());
+
+        // Git does not carry an ignored `project.toml` into the worktree, and main's is not read.
+        let in_main = dir.path().join("main/inside/.codescout");
+        std::fs::create_dir_all(&in_main).unwrap();
+        std::fs::write(in_main.join("project.toml"), "[project]\nname = \"id\"\n").unwrap();
+        std::fs::remove_file(inside.join(".codescout/project.toml")).unwrap();
+        let two = TwoNames::of(&inside, "id").unwrap();
+        assert_eq!(two.name, "inside");
+        assert!(two.edit().starts_with("create `name = \"id\"`"));
     }
 
     #[test]
@@ -1267,6 +1297,7 @@ mod two_names_tests {
                 "codescout migrate-memories --in-place",
                 "codescout index",
                 &format!("under `{}`", two.name),
+                "one name does not join those",
             ] {
                 assert!(note.contains(part), "{part}: {note}");
             }

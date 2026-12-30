@@ -3463,6 +3463,61 @@ mod declared_member_whose_id_is_not_its_name {
         assert_eq!((m.points(NAME).await, m.points(ID).await), (1, 0));
     }
 
+    /// The workspace is a linked worktree and the member is a part of it: both keys end in `@wt`,
+    /// which is no difference between the names.
+    // mutation: return `None` for every path of a linked worktree in `TwoNames::of`.
+    #[tokio::test]
+    async fn a_member_in_a_linked_worktree_is_told_of_its_two_names_only() {
+        for name in [NAME, ID] {
+            let m = Machine::new();
+            std::fs::remove_dir_all(m.member.join(".git")).unwrap();
+            std::fs::write(m.member.join(".codescout/project.toml"), project_toml(name)).unwrap();
+            let main = tempdir().unwrap();
+            make_linked_worktree_of(&m.root, main.path());
+            // Main's copy is not in the way: a server in the member does not read it.
+            let main_topics = main.path().join("addon/.codescout/memories");
+            seed(&main_topics, "gotchas", "# main");
+            let own_key = format!("{name}@wt");
+            call(&m.server(&m.member).await, write("text")).await;
+            assert_eq!(m.points(&own_key).await, 1, "the control: a worktree's key");
+
+            let answer = call(&m.cli(&m.member).await, delete()).await;
+            if name == ID {
+                assert_eq!(answer, json!("ok"));
+                assert_eq!(m.points(&own_key).await, 0);
+                continue;
+            }
+            assert_eq!(answer["warnings"].as_array().unwrap().len(), 1, "{answer}");
+            let warning = answer["warnings"][0].as_str().unwrap();
+            let file = m.member.join(".codescout/project.toml");
+            for part in [
+                format!("as `{NAME}`"),
+                format!("in a server started in {}", m.member.display()),
+                format!("`name = \"{ID}\"` under `[project]` in {}", file.display()),
+            ] {
+                assert!(warning.contains(&part), "{part}: {warning}");
+            }
+            assert_eq!(m.points(&own_key).await, 1);
+
+            // The call that the warning names removes the point.
+            let there = m.server(&m.member).await;
+            assert_eq!(call(&there, delete()).await, json!("ok"));
+            assert_eq!(m.points(&own_key).await, 0);
+
+            // Git does not carry an ignored `workspace.toml` into the worktree. The workspace's
+            // server reads main's, so it warns there too.
+            call(&there, write("again")).await;
+            std::fs::remove_file(m.file()).unwrap();
+            std::fs::remove_dir_all(&main_topics).unwrap();
+            let config = crate::config::workspace::workspace_config_path;
+            std::fs::create_dir_all(main.path().join(".codescout")).unwrap();
+            std::fs::rename(config(&m.root), config(main.path())).unwrap();
+            let answer = call(&m.server(&m.root).await, by_id(delete())).await;
+            let warning = answer["warnings"][0].as_str().unwrap_or_default();
+            assert!(warning.contains(&format!("as `{NAME}`")), "{answer}");
+        }
+    }
+
     /// Another directory owns `NAME`, so its point is not this member's, and a server here files
     /// under a key of its own.
     // mutation: look under the bare name in `Agent::server_at_holds_topic`.
@@ -3618,6 +3673,16 @@ mod declared_member_whose_id_is_not_its_name {
 
         let report = verify(m.cli(&m.root).await).await;
         assert!(report.get("two_names").is_none(), "{report}");
+
+        // In a linked worktree too, and there also not when the names agree.
+        std::fs::remove_dir_all(m.member.join(".git")).unwrap();
+        let main = tempdir().unwrap();
+        make_linked_worktree_of(&m.root, main.path());
+        for (name, told) in [(NAME, true), (ID, false)] {
+            std::fs::write(m.member.join(".codescout/project.toml"), project_toml(name)).unwrap();
+            let report = verify(m.cli(&m.member).await).await;
+            assert_eq!(report.get("two_names").is_some(), told, "{report}");
+        }
     }
 }
 
