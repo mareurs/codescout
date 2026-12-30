@@ -26,6 +26,6 @@ On 5.6 the cut rate is 303 of 467 for reads of more than 200 lines and 256 of 2,
 
 **Why it matters more on 5.6:** it reads source by shell in about 80% of the cases from the first read of a session, because it puts a `grep` and several `sed -n` in one call. That saves turns, and it is not a loss by itself. The loss is the cut.
 
-**In a pilot** (Opus 5.6, no law 1, 11 runs, 5.04 USD, the instrument of [[codescout/prompt-hamsa/2026-12-30-a-78-does-iron-law-1-make-opus-5-6-read-by-symbols-on-edit]] with the tools loaded at the start or a first step in the shell): 17 shell reads, 10 cut, and all 10 were read again.
+**In a pilot** (Opus 5.6, no law 1, 12 runs, 5.54 USD, the instrument of [[codescout/prompt-hamsa/2026-12-30-a-78-does-iron-law-1-make-opus-5-6-read-by-symbols-on-edit]] with the tools loaded at the start or a first step in the shell): 17 shell reads, 10 cut, and all 10 were read again.
 
 **Fix to try:** when every segment of the command only reads (`sed -n`, `cat`, `head`, `tail`, `grep`), show the first page up to the inline limit and name the lines that are left, as `read_file` does. Keep the short summary for builds and tests. Done when, on the same field count, "read again after a cut" falls well under 48%.
