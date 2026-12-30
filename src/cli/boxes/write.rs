@@ -1460,11 +1460,12 @@ pub async fn add(
 }
 
 /// The note for an `add` with no body in the collection `key`: the entry holds the placeholders of the
-/// readme's `## Entry template`, and `codescout box <key> check` reports it until it is filled.
+/// readme's `## Entry template`, and while its status is open `codescout box <key> check` reports it
+/// until it is filled.
 fn unfilled_template_note(key: &str) -> String {
     format!(
-        "no body was given; filed with the unfilled `## Entry template`; fill it with `{}`",
-        super::check::fill_command(key, "<entry>")
+        "no body was given; filed with the unfilled `## Entry template`; {}",
+        super::check::fill_hint(key, "<entry>")
     )
 }
 

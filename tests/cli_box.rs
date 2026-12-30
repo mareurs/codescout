@@ -10910,7 +10910,11 @@ fn an_add_with_no_body_says_so_and_check_reports_it_until_it_is_filled_or_closed
         assert!(notes[0].contains(&fill), "{shown}");
 
         // The same note is in `notes` of `--json`.
-        let shown = add(&format!("{address} two"), &["--json"]);
+        // A relation goes under the template and does not hide it from `check`.
+        let shown = add(
+            &format!("{address} two"),
+            &["--json", "--relates-to", &first],
+        );
         let v: serde_json::Value = serde_json::from_str(&shown).expect(&shown);
         let second = v["key"].as_str().unwrap().to_string();
         let notes = v["notes"].as_array().expect(&shown);

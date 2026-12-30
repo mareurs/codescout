@@ -54,6 +54,8 @@ use crate::librarian::lifecycle::relations::relation_labels;
 use crate::librarian::lifecycle::schema::{CollectionSchema, FieldType, StatusClass};
 use crate::librarian::lifecycle::timeline::load::hash_in_worktree;
 use crate::librarian::lifecycle::timeline::{anchor_reasons, Reason};
+use crate::librarian::lifecycle::write::{split_sections, Sections};
+use crate::librarian::text::link_text::RELATIONS_HEADING;
 use crate::librarian::tools::create_lifecycle::collection_above;
 use crate::librarian::workspace::{self, WorkspaceConfig};
 use crate::librarian::LibrarianEnv;
@@ -236,33 +238,44 @@ fn promoted_without_target(root: &Path, loaded: &LoadedCollection) -> Vec<String
         .collect()
 }
 
-/// The command that replaces the body of the entry `entry` of the collection `key`.
-pub(super) fn fill_command(key: &str, entry: &str) -> String {
-    format!("codescout box {key} edit {entry} --text body -")
+/// The command that fills the entry `entry` of the collection `key`, and what it also takes away: an
+/// `edit` of the body writes the text it is given and nothing else.
+pub(super) fn fill_hint(key: &str, entry: &str) -> String {
+    format!(
+        "`codescout box {key} edit {entry} --text body -` replaces the whole body, a `## Relations` section too"
+    )
 }
 
-/// The key of each entry of the collection that is live and of an open-class status, and whose body is
-/// still the readme's `## Entry template`. Blank lines around the body and the kind of line end do not
-/// count: the write puts a line break around the template, and a checkout may turn `\n` into `\r\n`.
-/// A file that cannot be read is an `unread` finding, so it is skipped here.
+/// `body` cut in its sections without `## Relations`, which an `add` with a relation puts after the
+/// template. The cut drops the blank lines around a section and the kind of line end: the write puts
+/// a line break around the template, and a checkout may turn `\n` into `\r\n`.
+fn without_relations(body: &str) -> Sections {
+    let mut cut = split_sections(body.trim());
+    cut.sections
+        .retain(|s| s.heading_line.trim_end() != RELATIONS_HEADING);
+    cut
+}
+
+/// The key of each entry of the collection that is live and of an open-class status, and whose body,
+/// its relations left out ([`without_relations`]), is still the readme's `## Entry template`. A file
+/// that cannot be read is an `unread` finding, so it is skipped here.
 fn unfilled_template(root: &Path, loaded: &LoadedCollection) -> Vec<String> {
-    let Some(template) = loaded.template.as_deref() else {
+    let Some(template) = loaded.template.as_deref().map(without_relations) else {
         return Vec::new();
+    };
+    let holds_template = |rel_path: &str| {
+        std::fs::read_to_string(root.join(rel_path)).is_ok_and(|text| {
+            frontmatter::parse(&text).is_ok_and(|(_, body)| without_relations(body) == template)
+        })
     };
     loaded
         .node()
         .entries
         .iter()
-        .filter(|e| !e.archived && class_of(loaded.schema(), &e.meta) == Some(StatusClass::Open))
         .filter(|e| {
-            std::fs::read_to_string(root.join(&e.rel_path))
-                .ok()
-                .and_then(|text| {
-                    frontmatter::parse(&text)
-                        .ok()
-                        .map(|(_, body)| body.trim().lines().eq(template.lines()))
-                })
-                .unwrap_or(false)
+            !e.archived
+                && class_of(loaded.schema(), &e.meta) == Some(StatusClass::Open)
+                && holds_template(&e.rel_path)
         })
         .map(|e| e.key.to_string())
         .collect()
@@ -1113,8 +1126,8 @@ fn render_text(f: &Findings, extra: Option<&Addendum>) -> String {
         .iter()
         .map(|key| {
             format!(
-                "{key}: the body is still the unfilled `## Entry template`; `{}` fills it",
-                fill_command(&f.address.to_string(), key)
+                "{key}: the body is still the unfilled `## Entry template`; {}",
+                fill_hint(&f.address.to_string(), key)
             )
         })
         .collect();
@@ -2207,7 +2220,7 @@ mod tests {
         r
     }
 
-    // mutation: compare the body untrimmed, or without the line ends made equal; or drop
+    // mutation: compare the body untrimmed, without the line ends made equal or with its relations; or drop
     // `unfilled_template` from `is_empty`, the text or either JSON object.
     #[test]
     fn an_open_entry_that_still_holds_the_template_is_a_finding() {
@@ -2216,13 +2229,14 @@ mod tests {
             PLACEHOLDERS.to_string(),
             format!("\n\n{PLACEHOLDERS}\n\n\n"),
             format!("\n{PLACEHOLDERS}\n").replace('\n', "\r\n"),
+            format!("\n{PLACEHOLDERS}\n\n## Relations\n\n**Relates to:** [[b]]\n"),
         ] {
             let r = templated_entry("open", "", &body);
             let (text, o) = r.check(false);
             assert_eq!(o.code, 1, "{body:?}: {text}");
             assert!(
                 text.contains(
-                    "unfilled entry template (1):\n- a: the body is still the unfilled `## Entry template`; `codescout box l/l edit a --text body -` fills it\n"
+                    "unfilled entry template (1):\n- a: the body is still the unfilled `## Entry template`; `codescout box l/l edit a --text body -` replaces the whole body, a `## Relations` section too\n"
                 ),
                 "{text}"
             );
@@ -2239,6 +2253,7 @@ mod tests {
         let same = format!("\n{PLACEHOLDERS}\n");
         for (status, extra, body) in [
             ("open", "", format!("{same}\nMore.\n")),
+            ("open", "", format!("{same}\n## Evidence\n\nA log.\n")),
             ("open", "", same.replace("<one line>", "It broke.")),
             ("open", "", String::new()),
             ("fixed", "closed: 2026-11-10\n", same.clone()),
