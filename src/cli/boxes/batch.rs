@@ -506,16 +506,14 @@ pub fn judge(chain: &Chain, head: &Blob, work: &Blob, held: &dyn Fn(&str) -> boo
         return Verdict::Stuck(format!("{what}{}", advice(head)));
     }
     if *work != last.post {
-        return Verdict::Stuck(match (work, &last.post) {
+        let what = match (work, &last.post) {
             (Blob::Absent, Blob::Id(post)) => format!(
-                "{path} was deleted after its last record; commit the deletion by hand to settle \
-                 it, or restore the file with `git cat-file -p {post} > {path}`"
+                "the file was deleted after its last record (`git cat-file -p {post} > {}` restores it)",
+                super::promote::quoted(path)
             ),
-            _ => format!(
-                "the working file changed after its last record{}",
-                advice(&last.post)
-            ),
-        });
+            _ => "the working file changed after its last record".to_string(),
+        };
+        return Verdict::Stuck(format!("{what}{}", advice(&last.post)));
     }
     Verdict::Eligible
 }
@@ -1079,12 +1077,28 @@ mod tests {
     fn an_existing_entry_deleted_by_hand_is_stuck_and_names_the_file_and_the_way_back() {
         let c = chain(vec![rec("d/a.md", id("v1"), id("v2"), "s1", &at(1))]);
         let reason = stuck(judge(&c, &id("v1"), &Blob::Absent, &never));
-        assert!(reason.contains("d/a.md was deleted"), "{reason}");
+        assert!(reason.contains("the file was deleted"), "{reason}");
         assert!(
-            reason.contains("git cat-file -p v2 > d/a.md"),
+            reason.contains("`git cat-file -p v2 > d/a.md`"),
             "the restore names the post and the path: {reason}"
         );
-        assert!(reason.contains("commit the deletion by hand"), "{reason}");
+        assert!(
+            reason.ends_with(&commit_by_hand("d/a.md", true)),
+            "{reason}"
+        );
+    }
+
+    // mutation: print the path of the restore command as it is, so `> d/my a.md` empties `d/my`.
+    #[test]
+    fn the_restore_of_a_deleted_file_quotes_its_path() {
+        let c = chain(vec![rec("d/my a.md", id("v1"), id("v2"), "s1", &at(1))]);
+        let reason = stuck(judge(&c, &id("v1"), &Blob::Absent, &never));
+        let file = crate::cli::boxes::promote::quoted("d/my a.md");
+        assert_ne!(file, "d/my a.md", "control: the path needs quotes");
+        assert!(
+            reason.contains(&format!("`git cat-file -p v2 > {file}`")),
+            "{reason}"
+        );
     }
 
     #[test]
