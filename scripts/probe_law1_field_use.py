@@ -24,16 +24,19 @@ the `shell` row in the same direction: it confounds that row, so read `whole` an
 
 It prints three tables: the sessions of the main checkout, those of the linked worktrees
 (`.worktrees/<name>`, which have their own transcript folders), and both. A replayed call counts once,
-in the main table when it is there. A heredoc body is not read as commands, and a reader whose stdout
-goes to a file (`>`, `>>`, `1>`, `&>`) or a `sed -i` is a write and does not count. Numbers taken before
-2026-12-31 counted those writes, and only the main checkout.
+in the main table when it is there. A heredoc body, a quoted string and a comment are not read as
+commands, and a reader whose stdout goes to a file (`>`, `>>`, `>|`, `1>`, `&>`, also `/dev/null`) or a
+`sed -i` is a write and does not count. Numbers taken before 2026-12-31 counted those writes, and only
+the main checkout.
 
 WHAT IT DOES NOT SHOW. A call is not a need. The sessions are those of the people who build
 codescout; they know the rules by heart. A worktree outside `.worktrees/` is not read, and neither
-is a session started in a subdirectory or a scratchpad. The regex for a shell read is shallow: a
-source file read through a variable or a `$(...)` is missed, a redirect of a whole `{ ...; }` group
-or of a later pipe stage is not seen, and a `cat` of a file with a source extension that is not
-source (a fixture) is counted. Read the numbers as a rate over many sessions, not as a call-by-call truth.
+is a session started in a subdirectory of the main checkout or in a scratchpad. A table follows the
+folder of the transcript, not the directory a call ran in. The reading of a shell command is shallow:
+a source file read through a variable or a `$(...)` is missed, as is a command in the body of
+`bash <<EOF`; a redirect of a whole `{ ...; }` group or of a later pipe stage is not seen; and a `cat`
+of a file with a source extension that is not source (a fixture) is counted. Read the numbers as a rate
+over many sessions, not as a call-by-call truth.
 """
 import argparse, collections, datetime, glob, json, os, re
 
@@ -56,36 +59,62 @@ since = (
 SRC = r"\.(?:rs|py|ts|tsx|js|jsx|go|java|kt|c|cc|cpp|h|hpp|rb|sh)"
 SRC_PATH = re.compile(SRC + r"$")
 SHELL_SEGMENT = re.compile(r"^\s*(?:sudo\s+)?(sed\s+-n|cat|head|tail|awk)\b")
-TOKEN_SRC = re.compile(r"(?:^|\s)[^\s'\"|;&<>]*" + SRC + r"(?=['\"\s]|$)")
-SPLIT = re.compile(r"\|\||&&|[|;\n]")
+TOKEN_SRC = re.compile(r"(?:^|\s)['\"]?[^\s'\"|;&<>]*" + SRC + r"(?=['\"\s]|$)")
 RANGE_KEYS = ("start_line", "end_line", "offset", "limit")
 SHELL_TOOLS = ("run_command", "Bash")
 
 
-# A heredoc body is data, not commands. `<<<` and `1<<2` are not heredocs.
-HEREDOC = re.compile(
-    r"(?<!<)<<(?!<)-?\s*\\?(['\"]?)([A-Za-z_]\w*)\1([^\n]*)\n.*?(?:\n[ \t]*\2[ \t]*(?=\n|$)|\Z)", re.S
+# One pass over a command: what is quoted, a comment or a heredoc body is not command text.
+LEX = re.compile(
+    r"""(?P<arith>\$\(\(.*?\)\))
+      | (?P<escape>\\.)
+      | (?P<quoted>'[^']*'|"(?:\\.|[^"\\])*")
+      | (?P<comment>(?<![^\s;|&(])\#[^\n]*)
+      | (?P<heredoc><<-?[\ \t]*\\?(?P<q>['"]?)(?P<end>[A-Za-z_][\w-]*)(?P=q))
+      | (?P<sep>\|\||&&|(?<!>)\||;|\n)
+      | (?P<other><<<|.)""",
+    re.X | re.S,
 )
-QUOTED = re.compile(r"'[^']*'|\"[^\"]*\"")
 # group 1: the descriptor in front of `>`, group 2: a descriptor after it (`2>&1` copies, it writes no file)
-REDIRECT = re.compile(r"(?:(?<!\S)(\d+)|&)?>>?(&[\d-])?")
+REDIRECT = re.compile(r"(?:(?<!\S)(\d+)|&)?>>?\|?(?![ \t]*/dev/std)(&[\d-])?")
 IN_PLACE = re.compile(r"(?<!\S)(?:-[a-zA-Z]*i\S*|--in-place\S*)")
 
 
-def writes(seg, verb):
+def segments(cmd):
+    """The simple commands of `cmd`, each as (text, text with its quoted strings blanked)."""
+    text, bare, ends, pos = [], [], [], 0
+    while pos < len(cmd):
+        m = LEX.match(cmd, pos)
+        pos = m.end()
+        if m.lastgroup == "sep":
+            yield "".join(text), "".join(bare)
+            text, bare = [], []
+            if m[0] == "\n":
+                for end in ends:  # skip the bodies of the heredocs opened on this line
+                    last = re.compile(rf"^[ \t]*{re.escape(end)}[ \t]*$", re.M).search(cmd, pos)
+                    pos = last.end() + 1 if last else len(cmd)
+                ends = []
+        elif m.lastgroup != "comment":
+            text.append(m[0])
+            bare.append("''" if m.lastgroup == "quoted" else m[0])
+            if m.lastgroup == "heredoc":
+                ends.append(m["end"])
+    yield "".join(text), "".join(bare)
+
+
+def writes(bare, verb):
     """Does this segment send its text to a file, or edit the file in place?"""
-    bare = QUOTED.sub("''", seg)
     if verb == "sed" and IN_PLACE.search(bare):
         return True
     return any(m.group(1) in (None, "1") and not m.group(2) for m in REDIRECT.finditer(bare))
 
 
 def shell_reads(cmd):
-    for seg in SPLIT.split(HEREDOC.sub(r"<<\2\3", cmd)):
+    for seg, bare in segments(cmd):
         m = SHELL_SEGMENT.match(seg)
         if m and TOKEN_SRC.search(seg):
             verb = m.group(1).split()[0]
-            if not writes(seg, verb):
+            if not writes(bare, verb):
                 yield verb
 
 

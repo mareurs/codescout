@@ -118,6 +118,50 @@ class Law1(ProbeCase):
             9,
         )
 
+    def test_quotes_comments_and_heredoc_marks_hide_no_read(self):
+        self.assertEqual(
+            self.shell_calls(
+                "sed -n '1,5p;20,30p' src/lib.rs",
+                "awk 'NR>5 && NR<9 || NR==1' src/lib.rs",
+                "cat > src/__init__.py <<'EOF'\nEOF\ncat src/lib.rs",
+                "grep -c '<<EOF' notes.md\ncat src/lib.rs",
+                "echo $((x<<y))\ncat src/lib.rs",
+                "grep -q x <<<word\ncat src/lib.rs",
+                "# don't stop\ncat src/lib.rs # a -> b, it's fine",
+                "cat src/lib.rs > /dev/stdout",
+                "cat src/lib.rs >&2",
+                'cat "src/lib.rs"',
+            ),
+            10,
+        )
+
+    def test_quoted_and_heredoc_text_is_not_a_command(self):
+        self.assertEqual(
+            self.shell_calls(
+                "cat <<'END-OF'\ncat fake.rs\nEND-OF",
+                "cat <<-EOF\n\tcat fake.rs\n\tEOF",
+                "python3 <<EOF\ncat fake.rs",
+                'python3 -c "x\ncat fake.rs"',
+                'cat src/a.rs > "out file.txt"',
+                "cat src/a.rs >| out.txt",
+            ),
+            0,
+        )
+
+    def test_the_sed_row_the_window_and_every_profile_and_worktree(self):
+        early = shell("early", "cat src/lib.rs")
+        early["timestamp"] = "2025-12-31T12:00:00Z"
+        self.transcript(MAIN, "a", early, shell("1", "sed -n 1p src/lib.rs"), shell("2", "cat src/lib.rs"))
+        profiles = (".claude", ".claude-kat", ".claude-stef", ".claude-albert", ".claude-sdd", ".claude-codemode")
+        for i, profile in enumerate(profiles):
+            self.transcript(f"{MAIN}--worktrees-w{i}", "s", shell(f"w{i}", "cat src/lib.rs"), profile=profile)
+        t = self.probe()
+        self.assertEqual(self.calls(t["main checkout"], "shell"), 2)
+        self.assertEqual(self.calls(t["main checkout"], "shell: sed -n"), 1)
+        self.assertEqual(self.calls(t["linked worktrees"], "shell"), 6)
+        both = [line for line in t["main + linked worktrees"] if line.startswith(f"{'shell':16} ")][0].split()
+        self.assertEqual(both[1:4], ["8", "7", "100%"])
+
     def test_a_replayed_call_counts_once_and_stays_with_the_main_checkout(self):
         record = shell("same", "cat src/lib.rs")
         self.transcript(MAIN, "a", record)
@@ -167,6 +211,31 @@ class Law45(ProbeCase):
     def test_a_markdown_call_with_no_route_is_skipped(self):
         self.transcript(MAIN, "a", use("1", "mcp__codescout__symbols", path="a.md"))
         self.assertEqual(self.calls(self.probe()["main checkout"], "native"), 0)
+
+    def test_only_markdown_counts_and_each_route_keeps_its_name(self):
+        replay = use("1", "mcp__codescout__read_file", path="a.md", start_line=1)
+        early = use("0", "Read", file_path="a.md")
+        early["timestamp"] = "2025-12-31T12:00:00Z"
+        self.transcript(
+            MAIN,
+            "a",
+            early,
+            replay,
+            use("2", "mcp__codescout__read_file", path="a.rs", force=True),
+            use("3", "mcp__codescout__edit_file", path="a.md", insert="append", new_string="x"),
+            use("4", "mcp__codescout__edit_file", path="a.md", old_string="a", new_string="b"),
+        )
+        self.transcript(WORKTREE, "moved", replay)
+        t = self.probe()
+        main, linked, both = (t[name] for name in TABLES)
+        self.assertEqual(self.calls(main, "read range"), 1)
+        self.assertEqual(self.calls(main, "read force"), 0)
+        self.assertEqual(self.calls(main, "native"), 0)
+        self.assertEqual(self.calls(main, "edit insert"), 1)
+        self.assertNotIn("%", [line for line in main if line.startswith("edit insert")][0])
+        self.assertIn("markdown reads (read_file): 1; markdown edits (edit_file): 1", main)
+        self.assertEqual(self.calls(linked, "read range"), 0)
+        self.assertEqual(self.calls(both, "read range"), 1)
 
 
 if __name__ == "__main__":

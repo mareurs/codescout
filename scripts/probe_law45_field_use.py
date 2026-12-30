@@ -14,6 +14,7 @@ on a `.md` path, by route, deduplicated by `tool_use` id:
   edit heading     `edit_file` with `heading` (law 5)
   edit old_string  `edit_file` with `old_string`
   edit edits[]     `edit_file` with `edits` and no `old_string` and no `heading` at the top level
+  edit insert      `edit_file` with `insert`; outside the edit shares, as in the baseline of A-69
   native           `Read` or `Edit` of a `.md` file; `native Read` and `native Edit` are its two parts
 
 It prints three tables: the sessions of the main checkout, those of the linked worktrees
@@ -28,7 +29,8 @@ whether agents open whole markdown files when the law is gone.
 WHAT IT DOES NOT SHOW. A call is not a need. The sessions are those of the people who build
 codescout. A `read range` or `read force` call may read 10 lines or 3,000: the probe does not
 see the size. A markdown file is not always read to learn from it. A worktree outside `.worktrees/`,
-a session started in a subdirectory or a scratchpad, and markdown read through the shell are not read.
+a session started in a subdirectory of the main checkout or in a scratchpad, and markdown read through
+the shell is not read.
 """
 import argparse, collections, datetime, glob, json, os
 
@@ -107,6 +109,8 @@ def scan(folder):
                         kind = "edit old_string"
                     elif i.get("edits"):
                         kind = "edit edits[]"
+                    elif i.get("insert"):
+                        kind = "edit insert"
                 elif name in ("Read", "Edit"):
                     kind = "native " + name
                 if kind:
@@ -126,8 +130,8 @@ def report(name, calls, sessions, active):
     print(f"\n== {name} ==   sessions with a tool call: {n}")
     print(f"{'route':16} {'calls':>7} {'sessions':>9} {'share':>8}")
     for k in ["read heading", "read bare", "read range", "read force", "edit heading", "edit old_string", "edit edits[]",
-              "native", "native Read", "native Edit"]:
-        base = reads if k.startswith("read") else edits if k.startswith("edit") else 0
+              "edit insert", "native", "native Read", "native Edit"]:
+        base = reads if k.startswith("read") else edits if k.startswith("edit") and k != "edit insert" else 0
         share = f"{100 * calls[k] / base:7.1f}%" if base else f"{'':>8}"
         print(f"{k:16} {calls[k]:7d} {len(sessions[k]):9d} {share}")
     print(f"markdown reads (read_file): {reads}; markdown edits (edit_file): {edits}")
