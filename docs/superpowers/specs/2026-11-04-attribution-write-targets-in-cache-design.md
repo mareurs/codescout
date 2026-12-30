@@ -52,8 +52,9 @@ per history file and stored with the decoded operations. The operator chose this
   fails if it is missing.
 - The cache key covers `_CODE_FILES` in `bundled/history_cache.py`. Any module whose bytes decide a
   stored value must be in that list.
-- `write_targets`' doc-tool branch reads the live catalog (`catalog_paths()`) to turn an artifact id into a
-  path. That part is not a function of the operation and must not be stored.
+- The doc-tool lookup (`catalog_targets`) reads live state to turn an id into a path: an artifact id
+  through the catalog (`catalog_paths()`), a document key through the files of the checkout
+  (`key_target`). That part is not a function of the operation and must not be stored.
 
 ## Approaches
 
@@ -75,9 +76,9 @@ per history file and stored with the decoded operations. The operator chose this
 3. A wrapper fills `targets` with `tuple(static_targets(op.name, op.input))` for every operation of a decoded
    batch. `scan_provenance` applies it inside the cached reader, so stored batches carry targets.
    `_CODE_FILES` gains `write_targets.py`.
-4. `write_targets(name, inp, root)` keeps its signature and output: the static part, then the live catalog
-   lookups for the doc tool. `scan_provenance` uses the stored static part when present
-   (`op.targets is not None`), recomputes it when absent, and always adds the live catalog part after it,
+4. `write_targets(name, inp, root)` keeps its signature and output: the static part, then the live
+   lookups for the doc tool (`catalog_targets`). `scan_provenance` uses the stored static part when present
+   (`op.targets is not None`), recomputes it when absent, and always adds the live part after it,
    so the order of targets is unchanged.
 
 ## Proof the output is identical (what the builder must run)

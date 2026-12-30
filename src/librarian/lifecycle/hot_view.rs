@@ -333,7 +333,7 @@ pub fn render_markdown(view: &HotView) -> String {
         let _ = write!(out, "- [[{}]] {}: ", e.row.key, cell(&e.row.title));
         match e.reason {
             HotReason::Open => {
-                let _ = write!(out, "open since {}", e.row.status_since);
+                let _ = write!(out, "{} since {}", e.row.status, e.row.status_since);
                 if e.stale {
                     let _ = write!(out, ", STALE {}d", e.idle_days);
                 }
@@ -808,6 +808,30 @@ hot view: l (docs/boxes/l/l): 1 of 1 hot, 1 live. Scope: this collection, and th
 - [[new]] t: open since 2026-11-10
 "
         );
+    }
+
+    /// An open entry prints the name of its own status: `marked` is a status of the `open` role in
+    /// a sheet collection, and "open since" would tell the reader that the sheet still needs marks.
+    #[test]
+    fn an_open_entry_prints_the_name_of_its_own_status() {
+        let v = view(
+            &readme("stale_after: 30d\n").replace("open: open,", "open: open, marked: open,"),
+            &[
+                ("old", entry("marked", "2026-09-01", "2026-09-01", "")),
+                ("sheet", entry("marked", "2026-11-01", "2026-11-05", "")),
+            ],
+        );
+        assert!(v.entries.iter().all(|e| e.reason == HotReason::Open));
+        let md = render_markdown(&v);
+        assert!(
+            md.contains("- [[old]] t: marked since 2026-09-01, STALE 71d\n"),
+            "{md}"
+        );
+        assert!(
+            md.contains("- [[sheet]] t: marked since 2026-11-05\n"),
+            "{md}"
+        );
+        assert!(!md.contains("open since"), "{md}");
     }
 
     #[test]
