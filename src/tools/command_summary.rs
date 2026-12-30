@@ -1372,6 +1372,42 @@ pub(crate) fn summarize_generic_within(
     result
 }
 
+/// The summary of a shell READ of source (`sed -n 1,400p src/a.rs`): its first page, as `read_file`
+/// gives it, in place of the head and tail of [`summarize_generic`].
+///
+/// The end of a log is what its reader needs, and thirty lines of a build are enough. A read asked
+/// for the lines themselves: an agent that got 30 of 400 asked for the same lines again in 48% of
+/// the cuts (friction `2026-12-30-run-command-cuts-a-sed-read-of-source-to-30-lines-and-the`).
+///
+/// The page has no ceiling of its own: it takes the room that [`fit_summary`] finds in the response.
+/// `stdout_shown` and `stdout_total` say what it holds, and `rebuild_buffered_summary` turns them
+/// into the call for the rest.
+pub(crate) fn summarize_read_within(
+    stdout: &str,
+    stderr: &str,
+    exit_code: i32,
+    budget: &SummaryBudget,
+) -> Value {
+    let mut result = summarize_generic_within("", stderr, exit_code, budget);
+    let page = truncate_lines_and_bytes(
+        stdout,
+        usize::MAX,
+        ceiling(crate::tools::INLINE_MAX_RESPONSE_LEN, budget.stdout),
+        "all of it: output_id",
+    );
+    if page.shown < page.total {
+        result["stdout_shown"] = json!(page.shown);
+        result["stdout_total"] = json!(page.total);
+    }
+    if !page.text.is_empty() {
+        result["stdout"] = Value::String(page.text);
+        if page.shown < page.total || page.clipped_wide {
+            crate::tools::record_cut(&mut result, "stdout");
+        }
+    }
+    result
+}
+
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------

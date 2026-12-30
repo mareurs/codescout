@@ -15278,3 +15278,178 @@ async fn a_record_write_failure_is_reported_not_fatal() {
         result["hint"]
     );
 }
+
+// --- A shell read of source that is over the inline limit is answered with a PAGE ---
+//
+// Friction quality/frictions/2026-12-30-run-command-cuts-a-sed-read-of-source-to-30-lines-and-the.
+
+/// `src/big.rs` in the project: 600 numbered lines of about 50 bytes, far over the inline limit.
+#[cfg(unix)]
+fn write_big_source(root: &std::path::Path) -> Vec<String> {
+    let lines: Vec<String> = (1..=600)
+        .map(|i| format!("let value_{i:04} = compute(\"argument {i:04}\", {i:04});"))
+        .collect();
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::write(root.join("src/big.rs"), lines.join("\n") + "\n").unwrap();
+    lines
+}
+
+#[cfg(unix)]
+async fn delivered_json(command: &str, ctx: &ToolContext) -> Value {
+    let content = RunCommand
+        .call_content(
+            // The strict guard refuses a shell read of source before it runs; the permissive one,
+            // and this flag, let it run.
+            json!({ "command": command, "timeout_secs": 20, "acknowledge_risk": true }),
+            ctx,
+        )
+        .await
+        .unwrap();
+    let text = content[0].as_text().map(|t| t.text.as_str()).unwrap_or("");
+    let r: Value =
+        serde_json::from_str(text).unwrap_or_else(|e| panic!("not JSON ({e}): {text:.200}"));
+    assert!(
+        r["output_id"].as_str().unwrap().starts_with("@cmd_") && r.get("buffered_bytes").is_none(),
+        "the response was buffered a second time: {r:.300}"
+    );
+    r
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_long_shell_read_of_source_shows_its_first_page_and_the_call_for_the_rest() {
+    let (dir, ctx) = project_ctx().await;
+    let lines = write_big_source(dir.path());
+    let r = delivered_json("sed -n '101,500p' src/big.rs", &ctx).await;
+
+    let shown = r["stdout_shown"].as_u64().expect("stdout_shown") as usize;
+    assert_eq!(r["stdout_total"], 400);
+    assert_eq!(
+        r["stdout"].as_str().unwrap(),
+        lines[100..100 + shown].join("\n"),
+        "the page is the first lines of the read, whole and in order"
+    );
+    assert!(
+        r["stdout"].as_str().unwrap().len() > 7_000,
+        "the page fills the response as read_file does, not a 2,000 byte preview: {shown} lines"
+    );
+
+    // The hint is a call that works as written and starts at the first line not shown.
+    let id = r["output_id"].as_str().unwrap();
+    let next = format!(
+        "read_file(\"{id}\", start_line={}, end_line=400)",
+        shown + 1
+    );
+    let hint = r["hint"].as_str().expect("a hint");
+    assert!(hint.contains(&next), "{hint} lacks {next}");
+    let rest = crate::tools::read_file::ReadFile
+        .call(
+            json!({ "path": id, "start_line": shown + 1, "end_line": 400 }),
+            &ctx,
+        )
+        .await
+        .unwrap();
+    assert!(
+        rest.to_string()
+            .contains(&format!("value_{:04}", 100 + shown + 1)),
+        "the named call gives the next line: {rest}"
+    );
+}
+
+/// Several ranges beside a `grep`, the common shape of the field, and a `cd` into another tree.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_compound_shell_read_and_a_read_in_another_tree_are_paged_too() {
+    let (dir, ctx) = project_ctx().await;
+    write_big_source(dir.path());
+    let other = tempfile::tempdir().unwrap();
+    write_big_source(other.path());
+    for command in [
+        "grep -c value src/big.rs; sed -n 1,200p src/big.rs; echo ===; sed -n 300,500p src/big.rs"
+            .to_string(),
+        "cat src/big.rs".to_string(),
+        format!("cd {} && sed -n 1,400p src/big.rs", other.path().display()),
+    ] {
+        let r = delivered_json(&command, &ctx).await;
+        assert!(
+            r["stdout_shown"].as_u64() > Some(100),
+            "{command}: {r:.300}"
+        );
+    }
+}
+
+/// The page is for a READ. Every other long output keeps the short head and tail, whose end is
+/// what a reader of a log needs, and a test run keeps its own summary.
+#[cfg(unix)]
+#[tokio::test]
+async fn long_output_that_is_not_a_source_read_keeps_the_short_summary() {
+    let (dir, ctx) = project_ctx().await;
+    let lines = write_big_source(dir.path());
+    std::fs::write(dir.path().join("run.log"), lines.join("\n")).unwrap();
+    for command in [
+        "cat run.log",
+        "seq 1 5000",
+        // These name a source file and WRITE it: the long output is of another command.
+        "cat > src/new.rs <<'E'\nfn f() {}\nE\nseq 1 5000",
+        "sed -i s/value/v/ src/big.rs; seq 1 5000",
+    ] {
+        let r = delivered_json(command, &ctx).await;
+        assert!(r.get("stdout_shown").is_none(), "{command}: {r:.300}");
+        assert!(
+            r["stdout"].as_str().unwrap().contains("lines omitted"),
+            "{command}: {r:.300}"
+        );
+    }
+    // Only `detect_command_type` types this run as a test, so no cargo starts.
+    let r = delivered_json("cat src/big.rs; echo cargo test", &ctx).await;
+    assert_eq!(r["type"], "test", "{r:.300}");
+    assert!(r.get("stdout_shown").is_none(), "{r:.300}");
+}
+
+/// A long stderr beside the page shares the room; the response stays inline and both arrive.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_page_beside_a_long_stderr_stays_inline() {
+    let (dir, ctx) = project_ctx().await;
+    write_big_source(dir.path());
+    let r = delivered_json("cat src/big.rs; seq 1 3000 >&2", &ctx).await;
+    assert!(r["stdout_shown"].as_u64() > Some(50), "{r:.300}");
+    assert!(!r["stderr"].as_str().unwrap().is_empty());
+}
+
+/// The refresh lines go into `stdout` in front of the page: the page gives up their room, so the
+/// response stays within the limit the backstop applies.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_page_gives_up_the_room_of_the_refresh_lines_in_front_of_it() {
+    let (dir, ctx) = project_ctx().await;
+    let lines = write_big_source(dir.path());
+    let prefix = "refreshed @file_x\n".repeat(60);
+    let r = super::output::handle_successful_output_with(
+        "cat src/big.rs",
+        lines.join("\n"),
+        String::new(),
+        0,
+        false,
+        None,
+        dir.path(),
+        &ctx,
+        super::output::LateKeys {
+            stdout_prefix: prefix.clone(),
+            ..Default::default()
+        },
+        None,
+    )
+    .await
+    .unwrap();
+    let shown = r["stdout_shown"].as_u64().unwrap() as usize;
+    assert_eq!(
+        r["stdout"].as_str().unwrap(),
+        format!("{prefix}{}", lines[..shown].join("\n"))
+    );
+    let len = crate::tools::delivered_len(&r);
+    assert!(
+        len <= crate::tools::INLINE_MAX_RESPONSE_LEN,
+        "{len} bytes with {shown} lines"
+    );
+}

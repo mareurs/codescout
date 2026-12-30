@@ -4410,6 +4410,47 @@ pub(crate) fn project_source_reads(
     project_root: &Path,
     start: &Path,
 ) -> Vec<PathBuf> {
+    source_files_of_readers(command, project_root, start, |_| true)
+}
+
+/// Does `command`, in a shell that starts at `start`, PRINT a source file: is the text on its
+/// stdout the text of the file? In any tree, not only in the project.
+///
+/// Narrower than [`project_source_reads`], which also names the files that a reader command writes
+/// (`cat > a.rs <<E`, `sed -i … a.rs`): what rests on a file matters to the agent that changes it,
+/// but the long output of such a command comes from another part of it.
+pub(crate) fn prints_source(command: &str, start: &Path) -> bool {
+    // The top of `start` itself, so a drive prefix is kept.
+    start.ancestors().last().is_some_and(|disk| {
+        !source_files_of_readers(command, disk, start, prints_what_it_reads).is_empty()
+    })
+}
+
+/// `false` for a reader segment whose text goes to a file: `cat > f`, `cat a.rs >> f`, `sed -i`.
+fn prints_what_it_reads(seg: &str) -> bool {
+    let tokens = shell_tokens(seg);
+    let to_a_file = tokens
+        .iter()
+        .any(|t| t.starts_with('>') || t.starts_with("1>"));
+    let in_place = tokens.iter().any(|t| t == "sed")
+        && tokens.iter().any(|t| {
+            t.starts_with("--in-place")
+                || t.strip_prefix('-').is_some_and(|f| {
+                    f.trim_start_matches(['n', 'E', 'r', 's', 'u', 'z'])
+                        .starts_with('i')
+                })
+        });
+    !to_a_file && !in_place
+}
+
+/// The walk behind [`project_source_reads`] and [`prints_source`], over the reader segments that
+/// `keep` accepts.
+fn source_files_of_readers(
+    command: &str,
+    project_root: &Path,
+    start: &Path,
+    keep: impl Fn(&str) -> bool,
+) -> Vec<PathBuf> {
     static CMD_RE: std::sync::OnceLock<Option<Regex>> = std::sync::OnceLock::new();
     static EXT_RE: std::sync::OnceLock<Option<Regex>> = std::sync::OnceLock::new();
     let (Some(cmd_re), Some(ext_re)) = (
@@ -4430,7 +4471,7 @@ pub(crate) fn project_source_reads(
         let Cwd::At(base) = &reader.cwd else {
             continue;
         };
-        if reader.stdin_fed {
+        if reader.stdin_fed || !keep(&reader.seg) {
             continue;
         }
         for tok in shell_tokens(&reader.seg) {
@@ -7909,6 +7950,38 @@ mod tests {
             project_source_reads("cat c.rs", &root, &root.join("sub")),
             [root.join("sub/c.rs")]
         );
+    }
+
+    #[test]
+    fn prints_source_is_true_for_a_read_in_any_tree_and_false_for_a_write() {
+        let dir = tempfile::tempdir().unwrap();
+        let other = tempfile::tempdir().unwrap();
+        for root in [dir.path(), other.path()] {
+            std::fs::write(root.join("a.rs"), "fn a() {}").unwrap();
+        }
+        let start = dir.path();
+        for cmd in [
+            "sed -n 1,9p a.rs",
+            "cat a.rs | head -300",
+            "grep -n x a.rs; sed -n -e '/>/p' a.rs 2>/dev/null",
+            "cat > note.txt <<'E'\nx\nE\ntail -5 a.rs",
+            &format!("cd {} && cat a.rs", other.path().display()),
+            &format!("cat {}/a.rs", other.path().display()),
+        ] {
+            assert!(prints_source(cmd, start), "{cmd}");
+        }
+        for cmd in [
+            "cat > a.rs <<'E'\nx\nE",
+            "cat >a.rs",
+            "cat a.rs >> all.txt",
+            "sed -i s/a/b/ a.rs",
+            "sed -Ei.bak s/a/b/ a.rs",
+            "sed --in-place s/a/b/ a.rs",
+            "grep -n x a.rs",
+            "cat README.md",
+        ] {
+            assert!(!prints_source(cmd, start), "{cmd}");
+        }
     }
 
     /// Like `sudo`, both joined the shared head rule, so IL-3 sees through them too.
