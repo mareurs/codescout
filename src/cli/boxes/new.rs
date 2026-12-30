@@ -1266,7 +1266,7 @@ pub(super) async fn make_box(args: &BoxArgs, cwd: &Path) -> Result<Made, Refusal
     if let Some((_, _, box_input)) = &new_box {
         if let Err(reason) = through_the_door(&root, box_input).await {
             // A make that ran at the same time wrote the box readme first (the skeleton step of two
-            // bare calls at once): the box is there, as this make meant, and this make did not
+            // first writes at once): the box is there, as this make meant, and this make did not
             // write it. Any other refusal undoes the copies.
             if !has_readme(&root.join(BOXES_DIR).join(box_key)) {
                 let left = copied.undo();

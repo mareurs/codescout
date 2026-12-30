@@ -5,10 +5,37 @@ anchors:
 - src/cli/boxes/skeleton.rs#ensure_with sha256:ebe9bf0517e95f7f285bef64143eb5ca351fa6bedde2967c3910c8960e010fd5
 ---
 
-# The box skeleton is made by the first `codescout box` call
+# The box skeleton is made by the first box write
 
-Date: 2026-11-24. Status: proposed, waits for the operator's approval.
+Date: 2026-11-24. Status: built, and amended on 2026-12-30: the trigger is the first write, not the first bare call. The section "Amendment 2026-12-30" is what holds; where the text below it differs, that text is history.
 Bug: `docs/boxes/quality/bugs/2026-11-24-release-gap-a-repository-that-adopts-boxes-cannot-get.md`.
+
+## Amendment 2026-12-30: the first write makes the skeleton
+
+Decided by the operator on 2026-12-30 (Option B). Reason: `docs/boxes/quality/frictions/2026-12-29-a-bare-codescout-box-call-writes-files-into-a-repository.md`. Agents that were told to change nothing ran a bare `codescout box` to look for notes, and the call wrote files into the repository.
+
+**A read makes nothing.** A bare `codescout box`, as text or with `--json`, writes no `.codescout/harness.md`, no `docs/boxes/` and no line of `.gitignore`. The text view names what is missing and the command that makes it. In a repository with neither `docs/boxes/` nor `.codescout/`, `--json` keeps its `not_shown` object and exit 2, a contract of its readers (`tests/oss_boundary_contracts.rs`), and its reason names the same commands. The `changes` baseline is taken only where `docs/boxes/` exists, so a call in a fresh repository leaves no file at all.
+
+**The first write makes what is missing, in the same call.** Two calls count: a key-less `codescout box add`, and `codescout box new`.
+
+- `add` files in the root ledger, so the skeleton is made before the entry is filed (`before_first_add`).
+- `box new`, and an `add` that lacks only the index, make the skeleton after they succeed (`after_a_write`). So `codescout box new runtime` makes its own ledger, and the step then adds the index only.
+
+**A refused call leaves nothing.** The core card says of exit 2: "refused, 0 written". So the checks of a first `add` come before the make, in this order:
+
+1. A linked worktree is refused, with the same `add` for the main checkout (`--project <main>`).
+2. A checkout that has not opted in to the derived index is refused, with the line to commit.
+3. The entry is read and rendered against the schema that the ledger will have (`first_add_refusal`). The root ledger has no default kind, so an `add` with no `--kind` is refused here.
+
+What only a live ledger can judge (`--rel`, `distinct_from`, `--anchor`) is refused after the make. The answer then holds the refusal and the `skeleton:` lines with their commit commands.
+
+The ledger is made before the index, and the index only beside a ledger that is there. A make that fails gives `NOT DONE — the root ledger was not made: <reason>` and leaves no index. When it wrote the box readme first, the exit code is 1 and the lines name that file.
+
+**A linked worktree.** `box new` works there, for a box of the branch. It makes no skeleton. One line names `codescout box --project <main> new runtime --title Runtime` when neither checkout has the ledger; there is no line for a missing index, which the next write in the main checkout makes.
+
+**`.gitignore`.** The step adds one line, `.hidden/`, when git does not ignore that folder: `make_box` adds it with every first collection, and the lines say so. It never adds a line that un-ignores a made path; it prints that line, or `git add -f`.
+
+**Where the lines go.** They are the last lines of the answer of the write, on stdout. With `--json` they are the array `skeleton` of its object.
 
 ## Intent
 

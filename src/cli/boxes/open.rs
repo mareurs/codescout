@@ -1736,8 +1736,9 @@ fn scratch_json(line: &ScratchLine) -> Value {
     v
 }
 
-/// The part of the text view before the box lines: the head of the index and the root ledger.
-fn root_head(f: &RootFacts) -> String {
+/// The part of the text view before the box lines: the head of the index and the root ledger. What is
+/// missing is named with the write that makes it: the view itself makes nothing.
+fn root_head(f: &RootFacts, root: &Path) -> String {
     let mut head_text = String::new();
     match &f.index {
         Some(body) => {
@@ -1754,7 +1755,13 @@ fn root_head(f: &RootFacts) -> String {
             }
         }
         None => {
-            let _ = writeln!(head_text, "The root index {ROOT_INDEX} is missing.");
+            // With no root ledger, its line below names the write that makes both.
+            let made_by = if matches!(f.runtime, Runtime::Missing) {
+                "."
+            } else {
+                "; the next codescout box add or codescout box new makes it."
+            };
+            let _ = writeln!(head_text, "The root index {ROOT_INDEX} is missing{made_by}");
         }
     }
     match &f.runtime {
@@ -1781,7 +1788,8 @@ fn root_head(f: &RootFacts) -> String {
         Runtime::Missing => {
             let _ = writeln!(
                 head_text,
-                "{ROOT_LEDGER_NAME}: none; make it with: codescout box new {ROOT_LEDGER_NAME} --title Runtime"
+                "{ROOT_LEDGER_NAME}: none; the first write makes the root ledger: {}, or codescout box new <template> <box>/<collection> --title \"<title>\"",
+                super::skeleton::add_command(root)
             );
         }
         Runtime::Broken(why) => {
@@ -1870,7 +1878,7 @@ fn root_tail(f: &RootFacts, root: &Path) -> String {
 
 /// The text view, bounded by [`ROOT_VIEW_CAP`].
 fn root_text(f: &RootFacts, root: &Path) -> String {
-    let head_text = root_head(f);
+    let head_text = root_head(f, root);
     // The box lines, then the folders without a box.
     let lines = box_list(root, &f.cols);
     let warnings = missing_lines(&f.missing);
@@ -3715,7 +3723,7 @@ mod tests {
         let d = checkout(&[("docs/boxes/s/s/readme.md", STREAM_README.as_bytes())]);
         let text = root_text(&d);
         assert!(
-            text.contains("runtime: none; make it with: codescout box new runtime --title Runtime"),
+            text.contains("runtime: none; the first write makes the root ledger: codescout box add --kind note --title \"<title>\" --text body -, or codescout box new <template> <box>/<collection> --title \"<title>\"\n"),
             "{text}"
         );
     }

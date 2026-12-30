@@ -1,8 +1,13 @@
-//! The skeleton step: the first bare `codescout box` call of a repository makes the root index
-//! (`.codescout/harness.md`) and the root ledger (`runtime/runtime`) when they are missing, and says so in
-//! lines that follow the view.
+//! The skeleton step: the first box write of a repository, a key-less `codescout box add` or a
+//! `codescout box new`, makes the root index (`.codescout/harness.md`) and the root ledger
+//! (`runtime/runtime`) when they are missing, and says so in lines that follow its answer. A read, the
+//! bare `codescout box` included, makes neither.
+//!
+//! `add` files in the root ledger, so its step runs before the entry is filed ([`before_first_add`]),
+//! after every check that can refuse the call. `box new`, and an `add` that lacks only the index, run
+//! the step after they succeed ([`after_a_write`]): a refused call leaves nothing written.
 
-use std::io::Write as _;
+use std::io::{Read, Write as _};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -12,7 +17,11 @@ use super::new::{
     ROOT_LEDGER_NAME,
 };
 use super::open::{git, root_ledger_is_missing, ROOT_INDEX};
+use super::write::Refusal as WriteRefusal;
 use super::BoxArgs;
+use crate::cli::hot_view::Outcome;
+use crate::librarian::lifecycle::schema::{parse_schema, CollectionSchema};
+use crate::markdown::frontmatter::Frontmatter;
 use crate::util::path_security::{is_linked_worktree, worktree_main_root};
 
 /// The text of a new root index. Short and generic: the long reference is in the card
@@ -23,7 +32,7 @@ const INDEX_TEXT: &str = include_str!("skeleton/root-index.md");
 const COMMIT_MESSAGE: &str = "docs: the box skeleton";
 
 /// Whether the call is the root view: no key, no verb, no `--help`, and not `--json`.
-/// JSON reads are strictly side-effect-free and never auto-initialize the skeleton.
+/// It writes no skeleton; the promote step of `scratch.rs` runs on it, and on no other call.
 pub(super) fn is_bare_view(args: &BoxArgs) -> bool {
     args.key.is_none() && args.verb.is_none() && !args.help && !super::wants_json(args)
 }
@@ -55,8 +64,9 @@ fn make_index(root: &Path) -> std::io::Result<bool> {
 
 /// One line for each of `paths` (relative to `root`) that git ignores: the path and the way out.
 /// A path in a folder that is ignored itself cannot be un-ignored by a `!/<path>` line, so its line
-/// gives `git add -f`; any other gives the line to add to `.gitignore`. The step does not edit
-/// `.gitignore`; it is the user's file.
+/// gives `git add -f`; any other gives the line to add to `.gitignore`. The step adds no such line: what
+/// the repository ignores of its own is the user's choice. The one line it does add is `.hidden/`, with
+/// the first collection ([`make_box`], through [`super::files::ignore_hidden`]).
 fn ignored_lines(root: &Path, paths: &[String]) -> Vec<String> {
     paths
         .iter()
@@ -101,22 +111,147 @@ pub(super) fn forced_add(add: &str, from_root: bool, root: &Path) -> String {
     }
 }
 
-/// Whether the root index and the root ledger both exist at `root`.
-fn index_and_ledger_exist(root: &Path) -> bool {
-    root.join(ROOT_INDEX).exists() && !root_ledger_is_missing(root)
+/// What the answer says before the reason that a make gave for a root ledger it did not write.
+pub(super) const LEDGER_NOT_MADE: &str = "the root ledger was not made";
+
+/// What the step did: the lines for the answer (what it made and how to commit it), and why the root
+/// ledger was not made (`None` when it was, or when it was there), which the caller says.
+#[derive(Debug, Default)]
+pub(super) struct Step {
+    pub(super) lines: Vec<String>,
+    pub(super) ledger_refused: Option<String>,
 }
 
-/// Make what the root box lacks and return the lines for the answer. Empty when the call is not the
-/// root view, when nothing is missing, or when the repository cannot be resolved (the view says why).
-/// In a linked worktree it makes nothing: one line names the call to make in the main checkout, and
-/// no line when the main checkout has both parts.
-pub(super) async fn ensure(args: &BoxArgs, cwd: &Path) -> Vec<String> {
+/// Whether the call is a key-less `add`, which files in the root ledger.
+fn is_root_add(args: &BoxArgs) -> bool {
+    args.root_form && args.verb.as_deref() == Some("add") && !super::asks_for_help(args)
+}
+
+/// Whether the call is an `add` that must make the root ledger it files in. An `add` that the key of
+/// a live box stands in the way of is left to [`super::root::refusal`].
+pub(super) fn makes_the_ledger(args: &BoxArgs, root: &Path) -> bool {
+    is_root_add(args) && !super::names::names_a_box(root, "add") && root_ledger_is_missing(root)
+}
+
+/// The command that files the first entry of a repository with no root ledger, and makes the ledger.
+/// In a linked worktree the first `add` makes nothing, so the command is for the main checkout.
+pub(super) fn add_command(root: &Path) -> String {
+    let project = is_linked_worktree(root)
+        .then(|| worktree_main_root(root))
+        .flatten()
+        .map(|main| format!(" --project {}", quoted_root(&main)))
+        .unwrap_or_default();
+    format!("codescout box{project} add --kind note --title \"<title>\" --text body -")
+}
+
+/// The refusal of a first `add` in a checkout where the step may not write, before anything is read
+/// or written: a linked worktree, whose main checkout holds the skeleton of the repository, or a
+/// checkout that has not opted in to the derived index, where the `doc` door refuses every write.
+fn checkout_refusal(root: &Path) -> Option<String> {
+    if is_linked_worktree(root) {
+        return Some(match worktree_main_root(root) {
+            Some(_) => format!(
+                "this linked worktree has no root ledger, and an add makes none here; add in the main checkout: {}",
+                add_command(root)
+            ),
+            None => "this linked worktree has no root ledger, and an add makes none here; run it in the main checkout"
+                .to_string(),
+        });
+    }
+    match crate::librarian::derived::guard::opted_in(root) {
+        Ok(true) => None,
+        Ok(false) => Some(format!(
+            "this checkout has not opted in to the derived index, and the root ledger goes through it; {}, then repeat the call",
+            crate::librarian::tools::opt_in_remedy()
+        )),
+        Err(e) => Some(on_one_line(&format!("{e:#}"))),
+    }
+}
+
+/// The schema of the root ledger that the make will write: the template `runtime` of the repository,
+/// else the built-in one. `None` when it does not read; the make then says why.
+fn ledger_schema(root: &Path) -> Option<CollectionSchema> {
+    let template = super::templates::load(root)
+        .templates
+        .into_iter()
+        .find(|t| t.name == ROOT_LEDGER_NAME)?;
+    parse_schema(&Frontmatter {
+        title: Some("Runtime".to_string()),
+        extra: template.extra,
+        ..Default::default()
+    })
+    .ok()
+}
+
+/// The skeleton of a first `add` ([`makes_the_ledger`]), made before its entry is filed: `words` are
+/// the arguments after the verb, without `--json`, and `stdin` is what the call reads. `Err` is a
+/// refusal that wrote nothing. The checks come first (the checkout, then the entry against the schema
+/// the ledger will have), so an `add` that would be refused makes no ledger. A ledger that the make
+/// itself could not write is in [`Step::ledger_refused`].
+pub(super) async fn before_first_add(
+    args: &BoxArgs,
+    root: &Path,
+    cwd: &Path,
+    words: &[String],
+    stdin: &mut dyn Read,
+) -> Result<Step, WriteRefusal> {
+    if let Some(reason) = checkout_refusal(root) {
+        return Err(WriteRefusal::new(reason));
+    }
+    if let Some(schema) = ledger_schema(root) {
+        if let Some(refused) = super::write::first_add_refusal(root, words, &schema, stdin) {
+            return Err(refused);
+        }
+    }
+    Ok(ensure(args, cwd).await)
+}
+
+/// The skeleton lines of a call that ended with `code`: a `box new` or a key-less `add` that
+/// succeeded makes what is still missing. Empty for every other call.
+pub(super) async fn after_a_write(args: &BoxArgs, cwd: &Path, code: i32) -> Vec<String> {
+    if code != 0 || !(super::is_make(args) || is_root_add(args)) {
+        return Vec::new();
+    }
+    let step = ensure(args, cwd).await;
+    let refused = step
+        .ledger_refused
+        .map(|why| format!("skeleton: {LEDGER_NOT_MADE}: {why}"));
+    step.lines.into_iter().chain(refused).collect()
+}
+
+/// Put the lines of the step in the answer of the write: its last lines, or the array `skeleton` of
+/// the object of `--json`.
+pub(super) fn attach(out: &mut Outcome, lines: &[String], json: bool) {
+    if lines.is_empty() {
+        return;
+    }
+    if json {
+        if let Ok(serde_json::Value::Object(mut map)) = serde_json::from_str(&out.stdout) {
+            map.insert("skeleton".into(), serde_json::json!(lines));
+            out.stdout = format!("{}\n", serde_json::Value::Object(map));
+            return;
+        }
+    }
+    if !out.stdout.is_empty() && !out.stdout.ends_with('\n') {
+        out.stdout.push('\n');
+    }
+    for line in lines {
+        out.stdout.push_str(line);
+        out.stdout.push('\n');
+    }
+}
+
+/// Make what the root box lacks. Nothing when nothing is missing, or when the repository cannot be
+/// resolved (the call itself says why). A linked worktree gets nothing: one line names the call to
+/// make in the main checkout when neither checkout has the root ledger, and no line otherwise (the
+/// next write in the main checkout makes a missing index).
+async fn ensure(args: &BoxArgs, cwd: &Path) -> Step {
     ensure_with(args, cwd, |a, c| async move { make_box(&a, &c).await }).await
 }
 
 /// [`ensure`] with the make of the ledger given: a test passes a fake, because the real make goes
 /// through the `doc` door into the shared catalog.
-async fn ensure_with<F, Fut>(args: &BoxArgs, cwd: &Path, make: F) -> Vec<String>
+async fn ensure_with<F, Fut>(args: &BoxArgs, cwd: &Path, make: F) -> Step
 where
     F: FnOnce(BoxArgs, PathBuf) -> Fut,
     Fut: std::future::Future<Output = Result<Made, Refusal>>,
@@ -158,53 +293,43 @@ async fn ledger_appears_within(root: &Path, budget: Duration) -> bool {
 }
 
 /// [`ensure_with`] with the time to wait for the other call given: a test passes a short one.
-async fn ensure_waiting<F, Fut>(args: &BoxArgs, cwd: &Path, make: F, wait: Duration) -> Vec<String>
+///
+/// The ledger is made first and the index only beside a ledger that is there, so a make that fails
+/// leaves no index behind.
+async fn ensure_waiting<F, Fut>(args: &BoxArgs, cwd: &Path, make: F, wait: Duration) -> Step
 where
     F: FnOnce(BoxArgs, PathBuf) -> Fut,
     Fut: std::future::Future<Output = Result<Made, Refusal>>,
 {
-    if !is_bare_view(args) {
-        return Vec::new();
-    }
+    let mut step = Step::default();
     let Ok(root) = super::project_root(args, cwd) else {
-        return Vec::new();
+        return step;
     };
     let index_missing = !root.join(ROOT_INDEX).exists();
     let ledger_missing = root_ledger_is_missing(&root);
     if !index_missing && !ledger_missing {
-        return Vec::new();
+        return step;
     }
     if is_linked_worktree(&root) {
-        // The main checkout holds the skeleton of the repository: say something only when it
-        // lacks a part.
-        return match worktree_main_root(&root) {
-            Some(main) if index_and_ledger_exist(&main) => Vec::new(),
-            Some(main) => vec![format!(
-                "skeleton: this is a linked worktree, where the skeleton step makes nothing; make the missing parts with: codescout box --project {}",
-                quoted_root(&main)
-            )],
-            None => vec![
-                "skeleton: this is a linked worktree, where the skeleton step makes nothing; run codescout box in the main checkout to make the missing parts"
-                    .to_string(),
-            ],
-        };
+        let main = worktree_main_root(&root);
+        if ledger_missing && main.as_deref().is_none_or(root_ledger_is_missing) {
+            step.lines.push(match main {
+                Some(main) => format!(
+                    "skeleton: this is a linked worktree, where the skeleton step makes nothing; make the missing parts with: codescout box --project {} new {ROOT_LEDGER_NAME} --title Runtime",
+                    quoted_root(&main)
+                ),
+                None => format!(
+                    "skeleton: this is a linked worktree, where the skeleton step makes nothing; in the main checkout, codescout box new {ROOT_LEDGER_NAME} --title Runtime makes the missing parts"
+                ),
+            });
+        }
+        return step;
     }
     let guard = BranchGuard::new(&root);
     guard.before_write();
-    let mut lines = Vec::new();
     let mut made: Vec<String> = Vec::new();
     let mut also_commit: Vec<String> = Vec::new();
     let mut hidden_notes: Vec<String> = Vec::new();
-    if index_missing {
-        match make_index(&root) {
-            Ok(true) => made.push(ROOT_INDEX.to_string()),
-            Ok(false) => {}
-            Err(e) => lines.push(format!(
-                "skeleton: the index {ROOT_INDEX} was not made: {}",
-                on_one_line(&e.to_string())
-            )),
-        }
-    }
     if ledger_missing {
         let ledger = BoxArgs {
             key: Some("new".to_string()),
@@ -227,29 +352,38 @@ where
                 // the make are not forwarded.
                 hidden_notes = m.hidden_note.into_iter().collect();
             }
-            // Two calls at once: the other one made it, and the view shows it. What this make wrote
-            // before its refusal (the box readme, when it won that one) is this call's to commit.
-            Err(refusal) if !root_ledger_is_missing(&root) => made.extend(refusal.wrote),
-            // The same, a moment later: the other call holds the write lock while it makes the
-            // ledger, and that lock is what refused this make. Wait for the ledger before saying
-            // that none was made.
-            Err(refusal)
-                if is_write_lock_refusal(&refusal.reason)
-                    && ledger_appears_within(&root, wait).await =>
-            {
-                made.extend(refusal.wrote)
-            }
             Err(refusal) => {
-                let mut line = format!(
-                    "skeleton: the root ledger was not made: {}",
-                    on_one_line(&refusal.reason)
-                );
-                // The remedy that `box new` prints under its refusal.
-                if refusal.key_space_hint {
-                    line.push_str("; ");
-                    line.push_str(KEY_SPACE_HINT);
+                // Two calls at once: the other one made it, or holds the write lock while it makes
+                // it, and that lock is what refused this make. Wait for the ledger before saying
+                // that none was made.
+                let there = !root_ledger_is_missing(&root)
+                    || (is_write_lock_refusal(&refusal.reason)
+                        && ledger_appears_within(&root, wait).await);
+                if !there {
+                    let mut why = on_one_line(&refusal.reason);
+                    // The remedy that `box new` prints under its refusal.
+                    if refusal.key_space_hint {
+                        why.push_str("; ");
+                        why.push_str(KEY_SPACE_HINT);
+                    }
+                    step.ledger_refused = Some(why);
                 }
-                lines.push(line);
+                // What this make wrote before its refusal (the box readme) is this call's to commit.
+                made.extend(refusal.wrote);
+            }
+        }
+    }
+    let mut failed = None;
+    if index_missing && step.ledger_refused.is_none() {
+        match make_index(&root) {
+            // The index is said first: it is the entry point.
+            Ok(true) => made.insert(0, ROOT_INDEX.to_string()),
+            Ok(false) => {}
+            Err(e) => {
+                failed = Some(format!(
+                    "skeleton: the index {ROOT_INDEX} was not made: {}",
+                    on_one_line(&e.to_string())
+                ))
             }
         }
     }
@@ -266,9 +400,11 @@ where
         }
         // The ignored-path lines come before the add and the commit: those fail until the way out
         // of the ignore is taken.
-        let mut head = vec![format!("skeleton: made {}", made.join(", "))];
-        head.extend(ignored_lines(&root, &made));
-        head.extend(hidden_notes.iter().map(|n| format!("skeleton: {n}")));
+        step.lines
+            .push(format!("skeleton: made {}", made.join(", ")));
+        step.lines.extend(ignored_lines(&root, &made));
+        step.lines
+            .extend(hidden_notes.iter().map(|n| format!("skeleton: {n}")));
         guard.wrote(&made);
         for rel in &also_commit {
             guard.carries(rel);
@@ -276,16 +412,17 @@ where
         match guard.refusal() {
             Some(why) => {
                 let why = format!("no commit line: {why}");
-                head.extend(why.lines().map(|l| format!("skeleton: {l}")));
+                step.lines
+                    .extend(why.lines().map(|l| format!("skeleton: {l}")));
             }
             None => {
-                head.push(format!("skeleton: {add}"));
-                head.push(format!("skeleton: {commit}"));
+                step.lines.push(format!("skeleton: {add}"));
+                step.lines.push(format!("skeleton: {commit}"));
             }
         }
-        lines.splice(0..0, head);
     }
-    lines
+    step.lines.extend(failed);
+    step
 }
 
 #[cfg(test)]
@@ -303,6 +440,11 @@ mod tests {
             help,
             root_form: false,
         }
+    }
+
+    /// A key-less `add`, as `moved` hands it to the dispatch.
+    fn first_add() -> BoxArgs {
+        super::super::root::root_form(args(Some("add"), None, false))
     }
 
     /// An empty git repository: `.git` and nothing else.
@@ -424,7 +566,7 @@ mod tests {
     async fn ensure_makes_the_index_says_so_and_a_second_call_is_silent() {
         let t = repo_with_a_ledger();
         let cwd = std::fs::canonicalize(t.repo.path()).unwrap();
-        let lines = ensure(&args(None, None, false), &cwd).await;
+        let lines = ensure(&first_add(), &cwd).await.lines;
         assert_eq!(
             lines,
             [
@@ -437,14 +579,14 @@ mod tests {
             std::fs::read_to_string(cwd.join(ROOT_INDEX)).unwrap(),
             INDEX_TEXT
         );
-        assert!(ensure(&args(None, None, false), &cwd).await.is_empty());
+        assert!(ensure(&first_add(), &cwd).await.lines.is_empty());
     }
 
     #[tokio::test]
     async fn ensure_from_a_subfolder_prints_git_dash_c() {
         let t = repo_with_a_ledger();
         let root = std::fs::canonicalize(t.repo.path()).unwrap();
-        let lines = ensure(&args(None, None, false), &root.join("docs")).await;
+        let lines = ensure(&first_add(), &root.join("docs")).await.lines;
         let git = format!("git -C {}", quoted_root(&root));
         assert_eq!(
             lines[1],
@@ -463,7 +605,7 @@ mod tests {
         let t = repo_with_a_ledger();
         t.write(ROOT_INDEX, "mine\n");
         let cwd = std::fs::canonicalize(t.repo.path()).unwrap();
-        assert!(ensure(&args(None, None, false), &cwd).await.is_empty());
+        assert!(ensure(&first_add(), &cwd).await.lines.is_empty());
         assert_eq!(
             std::fs::read_to_string(cwd.join(ROOT_INDEX)).unwrap(),
             "mine\n"
@@ -502,22 +644,24 @@ mod tests {
         }
     }
 
-    /// A refusal of the make says so on one line, and the index that was made is still said.
+    /// A refusal of the make is one line, and no index is made beside a ledger that is not there: the
+    /// call wrote nothing.
+    // mutation: make the index before the ledger, or drop `step.ledger_refused.is_none()`.
     #[tokio::test]
     async fn ensure_says_in_one_line_why_the_ledger_was_not_made() {
         let t = repo_with_readme("---\ntitle: L\n---\n");
         let cwd = std::fs::canonicalize(t.repo.path()).unwrap();
-        let lines = ensure_with(&args(None, None, false), &cwd, |_, _| async {
+        let step = ensure_with(&first_add(), &cwd, |_, _| async {
             Err(Refusal::from("the folder holds\na file"))
         })
         .await;
-        assert_eq!(lines.len(), 4, "{lines:?}");
-        assert_eq!(lines[0], "skeleton: made .codescout/harness.md");
+        assert!(step.lines.is_empty(), "{step:?}");
         assert_eq!(
-            lines[3],
-            "skeleton: the root ledger was not made: the folder holds a file"
+            step.ledger_refused.as_deref(),
+            Some("the folder holds a file")
         );
         assert!(root_ledger_is_missing(&cwd));
+        assert!(!cwd.join(ROOT_INDEX).exists());
     }
 
     /// A refusal that carries the key-space remedy says it too, as `box new` does: the agent that
@@ -527,7 +671,7 @@ mod tests {
     async fn ensure_says_the_key_space_remedy_when_the_refusal_carries_it() {
         let t = repo_with_readme("---\ntitle: L\n---\n");
         let cwd = std::fs::canonicalize(t.repo.path()).unwrap();
-        let lines = ensure_with(&args(None, None, false), &cwd, |_, _| async {
+        let step = ensure_with(&first_add(), &cwd, |_, _| async {
             Err(Refusal {
                 reason: "the key of .codescout/box/templates/runtime/readme.md is taken".into(),
                 key_space_hint: true,
@@ -535,11 +679,10 @@ mod tests {
             })
         })
         .await;
-        let line = lines.last().expect("a line");
         assert_eq!(
-            line,
-            &format!(
-                "skeleton: the root ledger was not made: the key of .codescout/box/templates/runtime/readme.md is taken; {}",
+            step.ledger_refused.expect("a reason"),
+            format!(
+                "the key of .codescout/box/templates/runtime/readme.md is taken; {}",
                 super::super::new::KEY_SPACE_HINT
             )
         );
@@ -552,11 +695,12 @@ mod tests {
         t.write(ROOT_INDEX, "mine\n");
         let cwd = std::fs::canonicalize(t.repo.path()).unwrap();
         let root = cwd.clone();
-        let lines = ensure_with(&args(None, None, false), &cwd, move |_, _| async move {
+        let lines = ensure_with(&first_add(), &cwd, move |_, _| async move {
             write_ledger(&root);
             Err(Refusal::from("the box runtime exists"))
         })
-        .await;
+        .await
+        .lines;
         assert!(lines.is_empty(), "{lines:?}");
     }
 
@@ -570,7 +714,7 @@ mod tests {
         t.write(ROOT_INDEX, "mine\n");
         let cwd = std::fs::canonicalize(t.repo.path()).unwrap();
         let root = cwd.clone();
-        let lines = ensure_with(&args(None, None, false), &cwd, move |_, _| async move {
+        let lines = ensure_with(&first_add(), &cwd, move |_, _| async move {
             // The other call ends its ledger a little after this refusal.
             std::thread::spawn(move || {
                 std::thread::sleep(Duration::from_millis(300));
@@ -580,7 +724,8 @@ mod tests {
                 "write lock held by codescout-cli call doc.create",
             ))
         })
-        .await;
+        .await
+        .lines;
         assert!(lines.is_empty(), "{lines:?}");
     }
 
@@ -592,8 +737,8 @@ mod tests {
         let t = repo_with_readme("---\ntitle: L\n---\n");
         t.write(ROOT_INDEX, "mine\n");
         let cwd = std::fs::canonicalize(t.repo.path()).unwrap();
-        let lines = ensure_waiting(
-            &args(None, None, false),
+        let step = ensure_waiting(
+            &first_add(),
             &cwd,
             |_, _| async {
                 Err(Refusal::from(
@@ -604,8 +749,8 @@ mod tests {
         )
         .await;
         assert_eq!(
-            lines.last().map(String::as_str),
-            Some("skeleton: the root ledger was not made: write lock held by codescout:sid-a edit_file")
+            step.ledger_refused.as_deref(),
+            Some("write lock held by codescout:sid-a edit_file")
         );
     }
 
@@ -663,7 +808,7 @@ mod tests {
         t.write(ROOT_INDEX, "mine\n");
         let cwd = std::fs::canonicalize(t.repo.path()).unwrap();
         let root = cwd.clone();
-        let lines = ensure_with(&args(None, None, false), &cwd, move |_, _| async move {
+        let lines = ensure_with(&first_add(), &cwd, move |_, _| async move {
             // This make's box readme, then the other call's ledger, then this make's refusal.
             std::fs::create_dir_all(root.join("docs/boxes/runtime")).unwrap();
             std::fs::write(
@@ -678,7 +823,8 @@ mod tests {
                 wrote: vec!["docs/boxes/runtime/readme.md".to_string()],
             })
         })
-        .await;
+        .await
+        .lines;
         assert_eq!(
             lines,
             [
@@ -696,7 +842,7 @@ mod tests {
         let t = repo_with_readme("---\ntitle: L\n---\n");
         let cwd = std::fs::canonicalize(t.repo.path()).unwrap();
         let root = cwd.clone();
-        let lines = ensure_with(&args(None, None, false), &cwd, move |a, _| async move {
+        let lines = ensure_with(&first_add(), &cwd, move |a, _| async move {
             assert_eq!(a.key.as_deref(), Some("new"));
             assert_eq!(a.verb.as_deref(), Some("runtime"));
             assert_eq!(a.args, ["--title", "Runtime"]);
@@ -709,7 +855,8 @@ mod tests {
             m.also_commit.push(".codescout/key-space.toml".to_string());
             Ok(m)
         })
-        .await;
+        .await
+        .lines;
         // `key-space.toml` is committed with the rest, but the step did not write it. The box
         // readme the make wrote comes before the ledger.
         assert_eq!(
@@ -734,14 +881,15 @@ mod tests {
         let t = repo_with_readme("---\ntitle: L\n---\n");
         let cwd = std::fs::canonicalize(t.repo.path()).unwrap();
         let root = cwd.clone();
-        let lines = ensure_with(&args(None, None, false), &cwd, move |_, _| async move {
+        let lines = ensure_with(&first_add(), &cwd, move |_, _| async move {
             write_ledger(&root);
             let mut m = made(&root);
             m.notes = vec!["not copied, neither a verb nor a test: .hidden/x".to_string()];
             m.hidden_note = Some("the gitignore line is in the commit".to_string());
             Ok(m)
         })
-        .await;
+        .await
+        .lines;
         assert!(
             lines.contains(&"skeleton: the gitignore line is in the commit".to_string()),
             "{lines:?}"
@@ -749,21 +897,131 @@ mod tests {
         assert!(!lines.iter().any(|l| l.contains("not copied")), "{lines:?}");
     }
 
+    /// Only a `box new` or a key-less `add` that succeeded completes the skeleton.
+    // mutation: drop `code != 0`, or drop the test of the call, from `after_a_write`.
     #[tokio::test]
-    async fn ensure_makes_nothing_for_any_call_but_the_bare_view() {
-        let t = repo_with_readme("---\ntitle: L\n---\n");
+    async fn after_a_write_makes_nothing_for_a_refused_write_or_any_other_call() {
+        let t = repo_with_a_ledger();
         let cwd = std::fs::canonicalize(t.repo.path()).unwrap();
         for a in [
+            args(None, None, false),
+            args(None, None, true),
             args(Some("help"), None, false),
             args(Some("new"), None, false),
-            args(None, Some("add"), false),
-            args(None, Some("check"), false),
-            args(None, None, true),
+            args(Some("frictions"), Some("add"), false),
+            super::super::root::root_form(args(Some("check"), None, false)),
+            super::super::root::root_form(args(Some("add"), None, true)),
         ] {
-            assert!(ensure(&a, &cwd).await.is_empty(), "{a:?}");
+            assert!(after_a_write(&a, &cwd, 0).await.is_empty(), "{a:?}");
+        }
+        for a in [first_add(), args(Some("new"), Some("adr"), false)] {
+            for code in [1, 2] {
+                assert!(after_a_write(&a, &cwd, code).await.is_empty(), "{a:?}");
+            }
         }
         assert!(!cwd.join(ROOT_INDEX).exists());
-        assert!(root_ledger_is_missing(&cwd));
+        for a in [first_add(), args(Some("new"), Some("adr"), false)] {
+            let lines = after_a_write(&a, &cwd, 0).await;
+            assert_eq!(lines[0], "skeleton: made .codescout/harness.md", "{a:?}");
+            std::fs::remove_file(cwd.join(ROOT_INDEX)).unwrap();
+        }
+    }
+
+    /// A first `add` that the root ledger would refuse is refused before the ledger is made. Each case
+    /// is one the ledger refuses once it is there.
+    // mutation: drop the call of `first_add_refusal`, or one of its checks.
+    #[tokio::test]
+    async fn a_first_add_that_the_ledger_would_refuse_writes_nothing() {
+        let (_tmp, root) = crate::librarian::derived::testkit::opted_in(&[]);
+        for (words, stdin, why) in [
+            (&["--kind", "note"][..], "", "no entry was given"),
+            (&["--title", "T"], "", "no entry kind was given"),
+            (
+                &["--title", "T", "--kind", "bug"],
+                "",
+                "`bug` is no entry kind of the root ledger",
+            ),
+            (
+                &["--title", "T", "--kind", "note", "--status", "wip"],
+                "",
+                "status \"wip\" is not declared",
+            ),
+            (
+                &["--title", "!!!", "--kind", "note"],
+                "",
+                "title \"!!!\" is not a one-line title",
+            ),
+            (
+                &["--title", "T", "--kind", "note", "--status", "blocked"],
+                "",
+                "needs a revisit_by date",
+            ),
+            (&["-"], "{\"title\":", "stdin"),
+            (
+                &["-"],
+                "{\"title\":\"T\",\"kind\":\"note\",\"fields\":{\"foo\":\"x\"}}",
+                "field \"foo\"",
+            ),
+            (
+                &["--title", "T", "--kind", "note", "--attach", "no-such-file"],
+                "",
+                "no-such-file",
+            ),
+        ] {
+            let words: Vec<String> = words.iter().map(|w| w.to_string()).collect();
+            let mut input = stdin.as_bytes();
+            let refused = before_first_add(&first_add(), &root, &root, &words, &mut input)
+                .await
+                .expect_err(&format!("{words:?}"));
+            assert!(refused.reason.contains(why), "{words:?}: {refused:?}");
+        }
+        assert!(!root.join(".codescout").exists());
+        assert!(!root.join("docs").exists());
+    }
+
+    /// The check of a first `add` is not stricter than the ledger: each of these is an entry that the
+    /// ledger files (a kind it is taught, a blocked entry with its date, a declared field).
+    // mutation: drop the `memory` exception, or leave `revisit_by` among the fields.
+    #[test]
+    fn the_check_of_a_first_add_passes_what_the_ledger_takes() {
+        let d = empty_repo();
+        let schema = ledger_schema(d.path()).expect("the built-in template reads");
+        for json in [
+            r#"{"title":"T","kind":"note"}"#,
+            r#"{"title":"T","kind":"note","body":"b","topics":["x"],"tags":["y"]}"#,
+            r#"{"title":"T","kind":"memory","body":"b"}"#,
+            r#"{"title":"T","kind":"residual","status":"blocked","fields":{"revisit_by":"2099-01-01"}}"#,
+            r#"{"title":"T","kind":"residual","status":"blocked","revisit_when":"the release"}"#,
+            r#"{"title":"T","kind":"decision","status":"done"}"#,
+        ] {
+            let words = [json.to_string()];
+            let refused = super::super::write::first_add_refusal(
+                d.path(),
+                &words,
+                &schema,
+                &mut std::io::empty(),
+            );
+            assert_eq!(refused, None, "{json}");
+        }
+    }
+
+    /// A checkout that has not opted in is refused with the line to commit, and gets no file.
+    // mutation: drop the `opted_in` arm of `checkout_refusal`.
+    #[tokio::test]
+    async fn a_first_add_without_the_opt_in_is_refused_before_anything_is_written() {
+        let t = repo_with_readme("---\ntitle: L\n---\n");
+        let root = std::fs::canonicalize(t.repo.path()).unwrap();
+        let words = ["--title", "T", "--kind", "note"].map(String::from);
+        let refused = before_first_add(&first_add(), &root, &root, &words, &mut std::io::empty())
+            .await
+            .expect_err("no opt-in");
+        assert!(refused.reason.contains("has not opted in"), "{refused:?}");
+        assert!(
+            refused.reason.contains("/.codescout/derived.db*"),
+            "{refused:?}"
+        );
+        assert!(!root.join(ROOT_INDEX).exists());
+        assert!(root_ledger_is_missing(&root));
     }
 
     #[tokio::test]
@@ -772,11 +1030,14 @@ mod tests {
         let wt = t.repo.path().join("wt");
         t.g(&["worktree", "add", "-q", wt.to_str().unwrap(), "-b", "side"]);
         let cwd = std::fs::canonicalize(&wt).unwrap();
-        let lines = ensure(&args(None, None, false), &cwd).await;
+        let lines = ensure(&first_add(), &cwd).await.lines;
         assert_eq!(lines.len(), 1, "{lines:?}");
         let main = std::fs::canonicalize(t.repo.path()).unwrap();
         assert!(
-            lines[0].ends_with(&format!("codescout box --project {}", main.display())),
+            lines[0].ends_with(&format!(
+                "codescout box --project {} new runtime --title Runtime",
+                main.display()
+            )),
             "{lines:?}"
         );
         assert!(
@@ -786,6 +1047,18 @@ mod tests {
         assert!(!cwd.join(ROOT_INDEX).exists());
         assert!(root_ledger_is_missing(&cwd));
         assert!(!main.join(ROOT_INDEX).exists());
+        // A first `add` there is refused, with the same add for the main checkout.
+        let refused = before_first_add(&first_add(), &cwd, &cwd, &[], &mut std::io::empty())
+            .await
+            .expect_err("a linked worktree");
+        assert_eq!(
+            refused.reason,
+            format!(
+                "this linked worktree has no root ledger, and an add makes none here; add in the main checkout: codescout box --project {} add --kind note --title \"<title>\" --text body -",
+                main.display()
+            )
+        );
+        assert!(!cwd.join(ROOT_INDEX).exists() && root_ledger_is_missing(&cwd));
     }
 
     /// The main checkout has both parts: a worktree call has nothing to say and makes nothing.
@@ -796,7 +1069,7 @@ mod tests {
         let wt = t.repo.path().join("wt");
         t.g(&["worktree", "add", "-q", wt.to_str().unwrap(), "-b", "side"]);
         let cwd = std::fs::canonicalize(&wt).unwrap();
-        assert!(ensure(&args(None, None, false), &cwd).await.is_empty());
+        assert!(ensure(&first_add(), &cwd).await.lines.is_empty());
         assert!(!cwd.join(ROOT_INDEX).exists());
         assert!(root_ledger_is_missing(&cwd));
     }
@@ -808,7 +1081,7 @@ mod tests {
         let t = repo_with_a_ledger();
         t.write(".gitignore", ".codescout/\n");
         let cwd = std::fs::canonicalize(t.repo.path()).unwrap();
-        let lines = ensure(&args(None, None, false), &cwd).await;
+        let lines = ensure(&first_add(), &cwd).await.lines;
         assert_eq!(
             lines,
             [
@@ -835,10 +1108,10 @@ mod tests {
         assert_eq!(forced_add("something else", true, root), "something else");
     }
 
-    /// The main checkout has one of the two parts only: the worktree call still names the call that
-    /// makes the other one (`&&` to `||` in `index_and_ledger_exist` would stay silent here).
+    /// The main checkout has one of the two parts only: the worktree call speaks when the ledger is the
+    /// missing part, and is silent for the index, which the next write in the main checkout makes.
     #[tokio::test]
-    async fn ensure_in_a_linked_worktree_speaks_when_the_main_checkout_has_one_part_only() {
+    async fn ensure_in_a_linked_worktree_speaks_when_the_main_checkout_lacks_the_ledger() {
         for index_only in [true, false] {
             let t = if index_only {
                 let t = repo_with_readme("---\ntitle: L\n---\n");
@@ -850,13 +1123,34 @@ mod tests {
             let wt = t.repo.path().join("wt");
             t.g(&["worktree", "add", "-q", wt.to_str().unwrap(), "-b", "side"]);
             let cwd = std::fs::canonicalize(&wt).unwrap();
-            let lines = ensure(&args(None, None, false), &cwd).await;
-            assert_eq!(lines.len(), 1, "index_only={index_only}: {lines:?}");
-            assert!(
-                lines[0].contains("codescout box --project"),
+            let lines = ensure(&first_add(), &cwd).await.lines;
+            assert_eq!(
+                lines.len(),
+                usize::from(index_only),
                 "index_only={index_only}: {lines:?}"
             );
         }
+    }
+
+    #[test]
+    fn attach_puts_the_lines_last_in_text_and_in_the_object_of_json() {
+        let out = |stdout: &str| Outcome {
+            code: 0,
+            stdout: stdout.to_string(),
+        };
+        let lines = ["skeleton: made a".to_string()];
+        let mut text = out("key\npending");
+        attach(&mut text, &lines, false);
+        assert_eq!(text.stdout, "key\npending\nskeleton: made a\n");
+        let mut json = out("{\"done\":true}\n");
+        attach(&mut json, &lines, true);
+        assert_eq!(
+            json.stdout,
+            "{\"done\":true,\"skeleton\":[\"skeleton: made a\"]}\n"
+        );
+        let mut none = out("key\n");
+        attach(&mut none, &[], false);
+        assert_eq!(none.stdout, "key\n");
     }
 
     #[tokio::test]
@@ -864,7 +1158,7 @@ mod tests {
         let t = repo_with_a_ledger();
         t.write(".gitignore", "/.codescout/*\n");
         let cwd = std::fs::canonicalize(t.repo.path()).unwrap();
-        let lines = ensure(&args(None, None, false), &cwd).await;
+        let lines = ensure(&first_add(), &cwd).await.lines;
         // The way out of the ignore comes before the add and the commit that need it.
         assert_eq!(
             lines,

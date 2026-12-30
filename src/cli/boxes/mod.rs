@@ -40,7 +40,8 @@
 //! dispatch reads it. A live box key wins over a root script of its name; a core verb name is a
 //! reserved key ([`root::is_reserved_key`]), and a key-less core verb that a live box has as its key
 //! is refused in one line ([`root::refusal`]). Their usage row has a `null` key. A
-//! repository with no root ledger refuses a moved core verb with the command that makes it.
+//! repository with no root ledger refuses a moved core verb with the command that makes it, except
+//! `add`, which makes it.
 //!
 //! A natural verb of a typed collection, such as `fix` or `block`, is `close` or `edit` of its target
 //! status, rewritten in `moved` too ([`natural::apply`]); its answer says what it was read as, and its
@@ -52,8 +53,9 @@
 //! writes the readme of the collection from it (and the box readme when the box has none) and
 //! prints the commit line. The collection owns the copies from then on.
 //!
-//! The first bare `codescout box` call of a repository makes the root index and the root ledger
-//! when they are missing ([`skeleton::ensure`]) and prints the commit line; no other call does.
+//! The first box write of a repository, a key-less `codescout box add` or a `codescout box new`, makes
+//! the root index and the root ledger when they are missing and prints the commit line
+//! ([`skeleton`]); no other call does. A read makes neither: the root view says what is missing.
 //!
 //! Exit codes: `0` shown, `2` not shown (a `NOT SHOWN — <reason>` line, as on `codescout
 //! hot-view`) or a refusal (a `NOT DONE — <reason>` line). A verb's own exit code passes through.
@@ -982,6 +984,12 @@ pub(super) fn is_read_only_json(args: &BoxArgs) -> bool {
     )
 }
 
+/// Whether the repository has the folder of the boxes.
+fn has_boxes(root: &Path) -> bool {
+    root.join(crate::librarian::lifecycle::layout::BOXES_DIR)
+        .exists()
+}
+
 /// Whether `args` reads box/collection contents under `--json` in an uninitialized repository
 /// (neither `docs/boxes/` nor `.codescout/` exists). Calls that do not require an initialized
 /// repository (such as `help`, `new`, `target`, `umbrella`) return `false`.
@@ -989,9 +997,7 @@ fn is_uninitialized_box_read(args: &BoxArgs, root: &Path) -> bool {
     if !is_read_only_json(args)
         || args.help
         || asks_for_help(args)
-        || root
-            .join(crate::librarian::lifecycle::layout::BOXES_DIR)
-            .exists()
+        || has_boxes(root)
         || root.join(".codescout").exists()
     {
         return false;
@@ -1300,8 +1306,10 @@ async fn make_run(args: &BoxArgs, cwd: &Path, session: &Session) -> Evaluated {
     let json = wants_json(args);
     let card = core::first_box_call(session);
     let root = project_root(args, cwd).ok();
-    let out = new::create(args, cwd).await;
+    let mut out = new::create(args, cwd).await;
     let reason = refusal_reason(&out.stdout);
+    let made = skeleton::after_a_write(args, cwd, out.code).await;
+    skeleton::attach(&mut out, &made, json);
     Evaluated {
         outcome: with_core(out, Answer::Whole, card, json),
         root,
@@ -1379,9 +1387,10 @@ async fn write_run(args: &BoxArgs, cwd: &Path, session: &Session) -> Evaluated {
     let card = core::first_box_call(session);
     let mut ran_reason = String::new();
     let rec = record::Recorder::of(session);
-    let (out, root) = match project_root(args, cwd) {
+    let mut made = Vec::new();
+    let (mut out, root) = match project_root(args, cwd) {
         Ok(root) => {
-            let mut out = write(args, &root, json, &mut ran_reason, &rec)
+            let mut out = write(args, &root, cwd, json, &mut ran_reason, &rec, &mut made)
                 .await
                 .unwrap_or_else(|e| not_done(json, &one_line(&e)));
             out.stdout = record::commit_line_from(&out.stdout, &root, cwd, json);
@@ -1394,6 +1403,8 @@ async fn write_run(args: &BoxArgs, cwd: &Path, session: &Session) -> Evaluated {
     } else {
         ran_reason
     };
+    made.extend(skeleton::after_a_write(args, cwd, out.code).await);
+    skeleton::attach(&mut out, &made, json);
     Evaluated {
         outcome: with_core(out, Answer::Whole, card, json),
         root,
@@ -1460,22 +1471,59 @@ async fn meaning_run(args: &BoxArgs, cwd: &Path, session: &Session) -> Evaluated
 }
 
 /// Run the write verb of `args` in `root` with this process's stdin. A terminal stdin is read as
-/// empty, so a call that sends nothing is refused instead of waiting for typing.
+/// empty, so a call that sends nothing is refused instead of waiting for typing. `made` gets the lines
+/// of the skeleton that a first `add` makes before it files ([`skeleton::before_first_add`]).
 async fn write(
     args: &BoxArgs,
     root: &Path,
+    cwd: &Path,
     json: bool,
     reason: &mut String,
     rec: &record::Recorder,
+    made: &mut Vec<String>,
 ) -> Result<Outcome> {
     use std::io::IsTerminal;
     let (Some(key), Some(verb)) = (args.key.as_deref(), args.verb.as_deref()) else {
         return Ok(not_done(json, "a write needs a box key and a verb"));
     };
+    let (rest, _) = read::without_json(&args.args, json);
+    let stdin = std::io::stdin();
+    let mut empty = std::io::empty();
+    let mut locked;
+    let input: &mut dyn std::io::Read = if stdin.is_terminal() {
+        &mut empty
+    } else {
+        locked = stdin.lock();
+        &mut locked
+    };
+    let (rec, mut input) = rec.clone().of_call(&rest, input);
+    // The first `add` of a repository makes the root ledger it files in. Its checks read the input, so
+    // what they read is kept and the add reads it again.
+    let mut read = Vec::new();
+    if skeleton::makes_the_ledger(args, root) {
+        let mut kept = Kept {
+            inner: &mut input,
+            read: &mut read,
+        };
+        let step = match skeleton::before_first_add(args, root, cwd, &rest, &mut kept).await {
+            Ok(step) => step,
+            Err(refused) => return Ok(write::refused(json, &refused)),
+        };
+        *made = step.lines;
+        if let Some(why) = step.ledger_refused {
+            let mut out = not_done(json, &format!("{}: {why}", skeleton::LEDGER_NOT_MADE));
+            // Exit 2 says that nothing was written: a make that failed half way names its files.
+            if !made.is_empty() {
+                out.code = 1;
+            }
+            return Ok(out);
+        }
+    }
+    let mut input = std::io::Read::chain(std::io::Cursor::new(read), input);
+    let input: &mut dyn std::io::Read = &mut input;
     if let Some(refused) = root::refusal(args, root, false) {
         return Ok(not_done(json, &refused));
     }
-    let (rest, _) = read::without_json(&args.args, json);
     // A box of several collections: `add` files by its kind (`write::add`); every other write goes
     // to the one collection its entry is in, or is refused naming each collection.
     let mut note = None;
@@ -1498,17 +1546,6 @@ async fn write(
             on_box::Routed::Done(out) => return Ok(out),
         },
     };
-    let stdin = std::io::stdin();
-    let mut empty = std::io::empty();
-    let mut locked;
-    let input: &mut dyn std::io::Read = if stdin.is_terminal() {
-        &mut empty
-    } else {
-        locked = stdin.lock();
-        &mut locked
-    };
-    let (rec, mut input) = rec.clone().of_call(&rest, input);
-    let input: &mut dyn std::io::Read = &mut input;
     let out = match verb {
         "add" => write::add(root, key, &rest, json, input, reason, &rec).await,
         "now" => write::now(root, key, &rest, json, input, reason, &rec).await,
@@ -1535,6 +1572,20 @@ async fn write(
         Some(note) => read::with_notes(out, &[note], json),
         None => out,
     })
+}
+
+/// A reader that keeps a copy of every byte it gives.
+struct Kept<'a, R> {
+    inner: &'a mut R,
+    read: &'a mut Vec<u8>,
+}
+
+impl<R: std::io::Read> std::io::Read for Kept<'_, R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = self.inner.read(buf)?;
+        self.read.extend_from_slice(&buf[..n]);
+        Ok(n)
+    }
 }
 
 /// What a write `verb` says about a stdin it left unread; `None` for a verb that says nothing.
@@ -1641,7 +1692,13 @@ pub async fn run(args: BoxArgs) -> Result<()> {
     let resolved_root = project_root(&args, &cwd).ok();
     if let Some(root) = resolved_root.as_deref() {
         if is_uninitialized_box_read(&args, root) {
-            let out = not_shown(true, "no boxes in this repository");
+            let out = not_shown(
+                true,
+                &format!(
+                    "no boxes in this repository; the first {}, or codescout box new, makes the root ledger",
+                    skeleton::add_command(root)
+                ),
+            );
             let mut stdout = std::io::stdout();
             let _ = stdout.write_all(out.stdout.as_bytes());
             let _ = stdout.flush();
@@ -1656,17 +1713,16 @@ pub async fn run(args: BoxArgs) -> Result<()> {
     let exe_ref = exe.as_deref().map_err(|e| e.to_string());
     let started_at = crate::usage::db::now_timestamp();
     let timer = std::time::Instant::now();
-    // Before the call, so a view shows what is left; the lines go with the answer below. The
-    // skeleton comes first: the sweep and the view then see what it made.
-    let skeleton_lines = skeleton::ensure(&args, &cwd).await;
     // The first box call of a session takes its `changes` baseline here, before the call acts, so
     // what the call writes shows in the next `changes`. Read-only `--json` calls skip baseline
-    // writes, batched-box sweeps, and dead-scratch promotion so they never mutate git or disk state.
+    // writes, batched-box sweeps, and dead-scratch promotion so they never mutate git or disk state. A
+    // repository with no box has nothing to compare, and a call there leaves no file of its own.
     if !read_only_json {
-        if let Some(root) = resolved_root.as_deref() {
+        if let Some(root) = resolved_root.as_deref().filter(|r| has_boxes(r)) {
             changes::ensure_baseline(&args, root, &session);
         }
     }
+    // Before the call, so a view shows what is left; the lines go with the answer below.
     let sweep_lines = if read_only_json {
         Vec::new()
     } else {
@@ -1718,7 +1774,6 @@ pub async fn run(args: BoxArgs) -> Result<()> {
         done.outcome = with_foreign_pending(done.outcome, foreign.as_deref(), wants_json(&args));
     }
     pending::attach(&args, &mut done.outcome, &sweep_lines);
-    pending::attach_lines(&args, &mut done.outcome, "skeleton", &skeleton_lines);
     pending::attach_lines(
         &args,
         &mut done.outcome,
@@ -5509,18 +5564,15 @@ mod tests {
 
         // The call in `run` is process-level; this pins that it is there and where.
         #[test]
-        fn run_takes_the_baseline_after_the_skeleton_and_before_any_verb_runs() {
+        fn run_takes_the_baseline_before_any_verb_runs() {
             let source = include_str!("mod.rs");
             let run = &source[source.find("pub async fn run(").unwrap()..];
             let run = &run[..run.find("#[cfg(test)]").unwrap()];
-            let skeleton = run
-                .find("skeleton::ensure(")
-                .expect("run makes the skeleton");
             let baseline = run
                 .find("changes::ensure_baseline(")
                 .expect("run takes the baseline");
             let first_verb = run.find("let mut done = ").expect("run dispatches");
-            assert!(skeleton < baseline && baseline < first_verb);
+            assert!(baseline < first_verb);
         }
     }
 

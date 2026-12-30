@@ -22,7 +22,7 @@ use serde_json::{json, Value};
 
 use super::commit;
 use super::liveness::Liveness;
-use super::new::{commit_commands, is_at_root, ROOT_LEDGER};
+use super::new::{commit_commands, is_at_root, ROOT_LEDGER, ROOT_LEDGER_NAME};
 use super::read::{self, resolve, rows};
 use super::record::Recorder;
 use super::templates;
@@ -683,7 +683,8 @@ const PROMOTE_THERE: &str = "codescout box scratch --session <id> promote <entry
 
 /// Why the checkout `root` has no default target for `kind`, in one line: `Some` only for a kind
 /// of [`PROMOTE_TARGETS`] whose target ([`target_of`] with no `--to`) names no collection that loads.
-/// It says what to do: promote with `--to`, by the words `promote`, or set the role.
+/// It says what to do: make the root ledger, promote with `--to`, by the words `promote`, or set the
+/// role.
 fn no_target_text(root: &Path, kind: &str, promote: &str) -> Option<String> {
     let (_, role) = PROMOTE_TARGETS.iter().find(|(k, _)| *k == kind)?;
     let found = target_of(root, kind, None)
@@ -691,7 +692,8 @@ fn no_target_text(root: &Path, kind: &str, promote: &str) -> Option<String> {
         .and_then(|to| target_collections(root, &to));
     found.is_none().then(|| {
         if role.contains('/') {
-            format!("no target for {kind} here: {role} is missing; {promote} --to <box>/<collection>")
+            // The one address of [`PROMOTE_TARGETS`] is the root ledger.
+            format!("no target for {kind} here: {role} is missing; make it with: codescout box new {ROOT_LEDGER_NAME} --title Runtime (the first codescout box add makes it too), or {promote} --to <box>/<collection>")
         } else {
             format!(
                 "no target for {kind} here: {promote} --to <box>/<collection>, or set [roles] {role} = \"<box>/<collection>\" in .codescout/box/roles.toml"
@@ -10085,7 +10087,7 @@ mod promote_dead_tests {
             p.promote(None, &dead, &Recorder::none()).await,
             [
                 "scratch: gone-1: promoted 0, left open 1 (no target for kind question)",
-                "scratch: no target for question here: runtime/runtime is missing; codescout box scratch --session <id> promote <entry> --to <box>/<collection>",
+                "scratch: no target for question here: runtime/runtime is missing; make it with: codescout box new runtime --title Runtime (the first codescout box add makes it too), or codescout box scratch --session <id> promote <entry> --to <box>/<collection>",
             ]
         );
     }

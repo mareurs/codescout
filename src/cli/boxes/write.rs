@@ -1138,6 +1138,74 @@ fn parse(
     Ok(entry)
 }
 
+/// Why an `add` of `args` and `stdin` would be refused by a root ledger with the schema `schema`, asked
+/// before the ledger exists ([`super::skeleton::before_first_add`]): the input is read as [`add`] reads
+/// it, and the entry is rendered as the lifecycle writer renders it, with no file written. It is never
+/// stricter than the add. A `memory` and a `proposed` entry are left to the add, which completes them
+/// first, and so is what only a live box can judge (`--rel`, `distinct_from`, `--anchor`).
+pub(super) fn first_add_refusal(
+    root: &Path,
+    args: &[String],
+    schema: &CollectionSchema,
+    stdin: &mut dyn Read,
+) -> Option<Refusal> {
+    use crate::librarian::lifecycle::write::{new_entry_with_stem, NewEntry};
+    let entry = match parse(root, args, &schema.fields, stdin, &mut Vec::new()) {
+        Ok(entry) => entry,
+        Err(refused) => return Some(refused),
+    };
+    let kinds = schema.entry_kinds.join(", ");
+    let Some(kind) = entry.kind.as_deref().or_else(|| schema.default_kind()) else {
+        return Some(Refusal::new(format!(
+            "no entry kind was given; name one with `--kind`; the root ledger takes: {kinds}"
+        )));
+    };
+    if kind == "memory" || entry.status.as_deref() == Some("proposed") {
+        return None;
+    }
+    if !schema.entry_kinds.iter().any(|k| k == kind) {
+        return Some(Refusal::new(format!(
+            "`{kind}` is no entry kind of the root ledger; it takes: {kinds}"
+        )));
+    }
+    let mut fields: BTreeMap<String, Value> = entry
+        .fields
+        .and_then(|v| v.as_object().cloned())
+        .unwrap_or_default()
+        .into_iter()
+        .collect();
+    // Keys of the entry itself, which the door takes out of `fields` before it renders.
+    let mut own = |name: &str| {
+        fields
+            .remove(name)
+            .and_then(|v| v.as_str().map(str::to_string))
+    };
+    let (valid, revisit_when, stem) = (own("valid"), own("revisit_when"), own("fixed_stem"));
+    let revisit_by = own("revisit_by").and_then(|d| d.parse().ok());
+    let input = NewEntry {
+        entry_kind: kind,
+        title: &entry.title,
+        status: entry
+            .status
+            .as_deref()
+            .map(|raw| schema.status_named(raw).map_or(raw, |(target, _)| target)),
+        tags: entry.tags,
+        valid: valid.as_deref(),
+        revisit_by,
+        revisit_when: revisit_when.as_deref(),
+        fields,
+        body: Some(&entry.body),
+    };
+    let today = chrono::Utc::now().date_naive();
+    let dir = super::new::ROOT_LEDGER;
+    let problems = new_entry_with_stem(schema, dir, None, &input, today, "-", stem).err()?;
+    let problems: Vec<String> = problems.iter().map(ToString::to_string).collect();
+    Some(Refusal::new(format!(
+        "the entry cannot be created: {}",
+        problems.join("; ")
+    )))
+}
+
 /// The refusal of a write on a box that cannot be found: a key that is no key, a key no folder holds
 /// a readme for, or one that two folders hold. It is the first refusal of every write verb, before
 /// the input is read, so the caller learns what is wrong with the box first and not that the body of

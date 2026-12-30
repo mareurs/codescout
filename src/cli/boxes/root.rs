@@ -136,7 +136,8 @@ pub fn root_form(args: BoxArgs) -> BoxArgs {
 /// The refusal of a moved call ([`root_form`]), or `None` when it may run. A core verb that is also
 /// the key of a live box is refused whatever the call asks: the reserved name wins, as `help` does,
 /// but the line says so instead of acting on the root ledger. Otherwise a call that is not a help
-/// request (`asks_for_help`) is refused when the root ledger is not a live collection, except
+/// request (`asks_for_help`) is refused when the root ledger is not a live collection (a first `add`
+/// has made it by then, or was refused by [`super::skeleton::before_first_add`]), except
 /// calls that do not require the root ledger to exist: `find` (its `--meaning` form ranks over
 /// every box, `meaning_run`), `list --ready`, filtered `list`, `check --garden`, `list`/`check`
 /// naming a target box or collection, and `show` aimed at a collection or entry. The refusal of
