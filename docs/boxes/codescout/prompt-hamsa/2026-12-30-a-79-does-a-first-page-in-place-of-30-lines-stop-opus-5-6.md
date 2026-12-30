@@ -1,11 +1,13 @@
 ---
 kind: entry
-status: open
+status: unobserved
 title: 'A-79: does a first page in place of 30 lines stop Opus 5.6 from reading source twice? run_command, old against page'
+closed: 2026-12-30
 created: 2026-12-30
 entry_kind: audit
 log:
 - '2026-12-30 open created codescout:891cf4ff-63ff-4a84-a63b-ab3c2fe013f2'
+- '2026-12-30 open -> unobserved codescout:891cf4ff-63ff-4a84-a63b-ab3c2fe013f2'
 status_since: 2026-12-30
 ---
 
@@ -50,3 +52,7 @@ status_since: 2026-12-30
 - No agent used the named `read_file("@cmd_…")` call: they ran `sed` again on the file from about the right line.
 
 **What decides now.** The change is a correct answer to the read that was asked for, it has tests, and no rise in bytes is shown here (+4.0%, p = 0.24). Its effect on agents is not proven. The proof is the field count of the friction, at no cost: "cut, then the same lines read again" was 270 of 559 on 5.6. Count it again 14 days after the release, by lines DELIVERED and not by lines asked.
+
+## Closed
+
+Dead instrument: 5 cut reads in the old arm, 8 needed. The prediction was not tested. The field count of the friction decides, 14 days after the release.

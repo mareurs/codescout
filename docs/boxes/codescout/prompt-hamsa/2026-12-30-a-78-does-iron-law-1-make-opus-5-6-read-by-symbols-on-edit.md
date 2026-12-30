@@ -1,11 +1,13 @@
 ---
 kind: entry
-status: open
+status: failed
 title: 'A-78: does Iron Law 1 make Opus 5.6 read by symbols on edit tasks? The A-77 instrument on four edits with room'
+closed: 2026-12-30
 created: 2026-12-30
 entry_kind: audit
 log:
 - '2026-12-30 open created codescout:891cf4ff-63ff-4a84-a63b-ab3c2fe013f2'
+- '2026-12-30 open -> failed codescout:891cf4ff-63ff-4a84-a63b-ab3c2fe013f2'
 status_since: 2026-12-30
 ---
 
@@ -75,3 +77,7 @@ So the row measures the law where it can still help, not the average edit.
 **Recommendation to the operator (replaces the pre-registered one).** Do not decide on law 1 from this row. The rule text says "take the bytes out again" on NO MEASURED EFFECT, but the measure behind it did not count a loss. Law 1 stays. Next: (1) reproduce the shell loss in the instrument, else no prompt text can be tested against it; (2) make the answer for a type name the `impl` blocks and the `Type/method` call (class A), and measure whether agents then ask for the method.
 
 **Limits:** 5.6 only, four tasks on one crate; a removal would reach every model. The classes were made after the runs, so they are for finding causes, not a test. `score_ab.py` also misses a real read after a here-string or an empty heredoc; no score here changes.
+
+## Closed
+
+The prediction failed: no measured effect of law 1 on edit tasks (18 and 19 of 36 runs). Law 1 stays; the losses are classified in the entry.
