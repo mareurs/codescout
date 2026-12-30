@@ -505,9 +505,11 @@ fn of_another_collection(
             false => format!("`{typed}` is not `{a}`; {own}"),
         }
     };
-    Some(match entry_home(root, typed, &scope, verb, args) {
-        // Another `--entry` of the call is in `a`.
-        Ok((home, _)) if home == a => return None,
+    let call = match verb {
+        "timeline" => format!("--entry={word}"),
+        _ => word.to_string(),
+    };
+    Some(match entry_home(root, typed, &scope, verb, &[call]) {
         Ok((home, why)) if verb == "show" && home.box_key == a.box_key => Ok((home.clone(), why)),
         Ok((home, _)) => Err(refused(home)),
         // The address holds no such entry, and a title elsewhere has the words: `a` says that it has
@@ -858,14 +860,16 @@ mod tests {
                 ("q/one", strings(&[entry]))
             );
         }
-        // So does a call that names an entry of the collection beside one that no collection has.
-        // `timeline` reads the last one.
-        for both in [
-            ["--entry", "q/2026-11-21-beta", "--entry", "alpha"],
-            ["--entry", "2026-11-20-alpha", "--entry", "q/nope"],
-        ] {
-            assert_eq!(one("timeline", &both).unwrap().target, "q/one");
-        }
+        // `timeline` reads the last one, whatever the others name.
+        let both = |last: &str| {
+            one(
+                "timeline",
+                &["--entry", "q/2026-11-21-beta", "--entry", last],
+            )
+        };
+        assert_eq!(both("alpha").unwrap().target, "q/one");
+        let out = both("q/nope").unwrap_err();
+        assert!(out.stdout.contains("holds an entry \"q/nope\""), "{out:?}");
         // A write, or another verb than `show`, names the command.
         for (verb, args, command) in [
             (

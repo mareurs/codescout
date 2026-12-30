@@ -94,10 +94,10 @@ pub(super) fn show_aim(
     }
     let (collection, entry) = split_entry_address(root, word)?;
     match on_box::titled(root, word).as_slice() {
-        [] => Some((collection, with_entry(entry, rest))),
         [one] => Some((one.to_string(), with_entry(word.to_string(), rest))),
-        // The `show` without a box key ranks them.
-        _ => None,
+        // The `show` without a box key takes the best fit, or names each collection.
+        [_, _, ..] if root_form => None,
+        _ => Some((collection, with_entry(entry, rest))),
     }
 }
 

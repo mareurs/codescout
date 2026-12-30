@@ -2973,6 +2973,13 @@ mod tests {
         let out = drive(&root, "show", "two/halves", &[]).await;
         let both = "fits entries of several collections: q/one, r/three";
         assert!(out.code == 2 && out.stdout.contains(both), "{}", out.stdout);
+        // The key slot keeps the address then.
+        let out = drive(&root, "two/halves", "show", &[]).await;
+        assert!(
+            out.stdout.contains("no entry matches \"halves\""),
+            "{}",
+            out.stdout
+        );
         std::fs::remove_file(twin).unwrap();
         // Controls: an address that holds the entry is read as before, and one that no reading fits
         // is refused by the collection it names.
