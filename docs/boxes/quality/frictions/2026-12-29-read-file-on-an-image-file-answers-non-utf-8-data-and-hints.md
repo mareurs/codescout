@@ -14,3 +14,7 @@ tool: read_file
 ---
 
 A session asked read_file for a PNG screenshot (2026-12-29). The answer: "file contains non-UTF-8 data (binary file?)", hint "read_file only works with text files. Use tree to check file types." Neither names a way to view the image, so the call cost one turn before the session used the harness's native Read.
+
+## Now
+
+**Fixed on `experiments` (`d6c87375f`, branch `tool-hints-image-and-timeout`, commits `a77d588bc`, `9a12f7fbb`, `ea39232bd`), awaiting live install verification:** `read_file` now reports `"image file: codescout's read_file reads text only"`; `.png`, `.jpg`, `.jpeg`, `.gif`, and `.webp` point to the harness's native reader (e.g. `Read`), while formats `Read` refuses (`.bmp`, `.ico`, `.tiff`, `.tif`, `.heic`, `.heif`, `.avif`) and extensionless magic-byte images advise creating a `.png` copy first so the companion guard does not loop. UTF-8 `.svg` still reads as text.

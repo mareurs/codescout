@@ -17,3 +17,7 @@ tool: run_command
 **Now (2026-12-29, 7d5635f57):** `src/tools/run_command/mod.rs:459` says "A client may cut a foreground call earlier (agy: 180 s, Codex: 300 s): for longer work use run_in_background." The Claude Code figure is not there, so an agent there picks foreground for a wait that its client will not hold.
 
 **Fix:** name it: "Claude Code: 120 s, then it goes on in the background". Measure the figure again on the current client first; it was seen once.
+
+## Now
+
+**Fixed on `experiments` (`d6c87375f`, branch `tool-hints-image-and-timeout`, commits `a77d588bc`, `9a12f7fbb`, `ea39232bd`), awaiting live install verification:** Measured live on Claude Code `2.1.358` (and 21 days of transcripts): only the Claude Code **main agent** moves foreground calls to background at 120 s (subagents and `claude -p` return in-place past 125 s, and wakes do not reach subagents). Updated `run_command`'s `timeout_secs` description to scope `"background it (Claude Code main agent: 120 s)"` alongside `agy: 180 s, Codex: 300 s`, and documented the 1800 s no-progress abort in `docs/manual/src/tools/workflow-and-config.md`.
