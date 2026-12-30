@@ -25,6 +25,8 @@ artifact(action="get", id="52451519052d207c", entry_filter={})
 
 **Fix idea:** treat `{}` as the identity filter and return the whole collection, or refuse it with a hint that names the tautology workaround. The first is better: an empty AST node has one sensible meaning, and the filter engine already reports `entry_total` for the unfiltered set.
 
+**Fix (2026-12-31):** `{}` matches every entry: `260197430` on the branch `filter-implicit-and`, not merged yet. Close this entry after the merge.
+
 **Status:** open.
 
 ---
