@@ -1,0 +1,10 @@
+Fixture of `controls.json`. The controls cite this file: do not edit it.
+
+# The first drawer holds the
+# pebbles of the north shore.
+
+* The second drawer holds the
+* pebbles of the south shore.
+
+-- The third drawer holds the
+-- pebbles of the east shore.

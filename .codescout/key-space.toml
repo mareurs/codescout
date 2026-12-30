@@ -14,11 +14,9 @@
 # those files and every future sibling would otherwise be refused at commit time. Narrow an
 # entry only where the names are ours. A problem left in scope is a real document the
 # migration renames, not something to hide here. Re-check an entry by dropping it and running
-# `codescout key-gate` in full mode: each entry below except `.claude` and
-# `scripts/evals/context-miner/fixtures`, removed alone, adds a key problem (an invalid key, a
-# new duplicate-key group) or enlarges an existing group.
-# `.claude` holds one tracked SKILL.md (and a tracked symlink to another skill) today and is
-# listed on the principle, for the second skill.
+# `codescout key-gate` in full mode: most entries, removed alone, add a key problem (an invalid
+# key, a new duplicate-key group) or enlarge an existing group. An entry that adds none stays on
+# the principle above, for the next file of its subtree.
 exclude = [
     # Names dictated by the tool that reads them: pi's AGENTS.md and README.md, a systemd
     # unit's README.md. Example integration files for other tools, not repository documents.
