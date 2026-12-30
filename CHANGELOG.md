@@ -11,6 +11,11 @@ All notable changes to codescout are documented here.
 - **The setting.** `CODESCOUT_LSP_MAX_RUST_SERVERS=<n>` replaces the cap, and `0` turns it off.
 - **Known limits.** Linux only without the setting. The count passes the cap while more servers are in use. A server that an older codescout started counts, but does not end itself for the cap.
 
+### Fixed — the `filter` of `doc` keeps the MongoDB rules it names
+
+- **The defects.** `and`, `or` or `not` beside a field dropped one of the two in silence. `eq` on `tags` or `owners` compared the whole list, so it found nothing. Two fields in one object, a plain value and `{}` were refused.
+- **The fix.** Several fields in one object mean `and`, `{field: value}` means `eq`, `{}` matches everything, and `eq` on a list matches an item of it. The same holds for `entry_filter`. The refusal of an unknown field names `codescout box <key> list --<field> V`, which reads the fields of box entries.
+
 ### Fixed — `codescout doc event list` no longer aborts on a long payload with non-ASCII text
 
 - **The defect.** The table cuts a payload over 80 bytes at byte 79. When that byte was inside a character such as `—` or `ă`, the command aborted.
