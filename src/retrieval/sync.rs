@@ -1192,11 +1192,11 @@ impl crate::retrieval::client::RetrievalClient {
             None => crate::retrieval::index_lock::acquire(project_id)?,
         };
 
-        // A project sync on the shared Qdrant store claims its name for this repository, or refuses
-        // when another repository holds it: the delete pass below removes every chunk of
+        // A project sync on a store that other projects can use claims its name for this repository,
+        // or refuses when another repository holds it: the delete pass below removes every chunk of
         // `project_id` that this tree does not hold, including the other repository's. A library
-        // sync is not a repository, and a sqlite-vec store belongs to its checkout.
-        if opts.record_index_state && !self.lite {
+        // sync is not a repository.
+        if opts.record_index_state {
             if let Some(dir) = self.index_owner_dir.as_deref() {
                 crate::retrieval::index_owner::claim(dir, project_id, root)?;
             }
@@ -3537,8 +3537,15 @@ mod tests {
     /// Two repositories that carry one `[project]` name share one set of chunks in the store, and the delete
     /// pass of the second removes the first's. The second is refused before it reads or writes the store;
     /// the first may sync again, and a library sync under the same id is not a repository.
+    // mutation: skip the claim, or `other_index_owner`, for a `lite` client.
     #[tokio::test]
     async fn sync_project_refuses_a_second_repository_with_the_same_project_name() {
+        for lite in [false, true] {
+            refuses_a_second_repository_on(lite).await;
+        }
+    }
+
+    async fn refuses_a_second_repository_on(lite: bool) {
         let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let (locks, owners) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         write_sources(a.path(), 2);
@@ -3548,6 +3555,7 @@ mod tests {
         let embedder: Arc<dyn CodeEmbedder> = Arc::new(CeilingEmbedder { dim: 4, limit: 500 });
         let mut client = test_retrieval_client_with_embedder(store, embedder);
         client.index_owner_dir = Some(owners.path().to_path_buf());
+        client.lite = lite;
         let opts = || SyncOpts {
             record_index_state: true,
             index_lock_dir: Some(locks.path().to_path_buf()),
@@ -3580,6 +3588,11 @@ mod tests {
         assert!(
             recording.deleted.lock().unwrap().is_empty(),
             "the refused sync deleted from the store"
+        );
+        assert_eq!(client.other_index_owner("widgetsvc", a.path()), None);
+        assert_eq!(
+            client.other_index_owner("widgetsvc", b.path()),
+            Some(std::fs::canonicalize(a.path()).unwrap())
         );
 
         client

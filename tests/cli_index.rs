@@ -639,6 +639,34 @@ fn cli_box_write_spawns_detached_sync_that_persists_markers_and_handles_relative
     embeddings.assert();
 }
 
+/// `<sandbox>/ws` with the members `a/app` and `b/app`; the workspace calls the second `b-app`.
+#[cfg(feature = "remote-embed")]
+fn workspace_of_two_apps() -> (tempfile::TempDir, std::path::PathBuf) {
+    let sandbox = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(sandbox.path().join("home")).unwrap();
+    std::fs::write(sandbox.path().join("empty.env"), "").unwrap();
+    std::fs::write(sandbox.path().join("workspace.toml"), "").unwrap();
+    let workspace = std::fs::canonicalize(sandbox.path()).unwrap().join("ws");
+    std::fs::create_dir_all(workspace.join(".codescout")).unwrap();
+    std::fs::write(
+        workspace.join(".codescout/workspace.toml"),
+        "[workspace]\nname = \"ws\"\n",
+    )
+    .unwrap();
+    write_two_apps(&workspace);
+    (sandbox, workspace)
+}
+
+#[cfg(feature = "remote-embed")]
+fn write_two_apps(checkout: &Path) {
+    for member in ["a/app", "b/app"] {
+        let root = checkout.join(member);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("go.mod"), "module m\n").unwrap();
+        std::fs::write(root.join("hello.go"), "package m\n\nfunc Hello() {}\n").unwrap();
+    }
+}
+
 /// Two members of one workspace have the directory name `app`, so the workspace calls the second
 /// `b-app` and `codescout index` stores it under that id, while a search from its directory asks
 /// for `app`. Both answers name the edit that joins the two, and after it the search finds the
@@ -651,22 +679,9 @@ fn an_index_and_an_empty_search_of_a_member_with_two_names_name_the_edit() {
     let mut server = mockito::Server::new();
     let _embeddings = embeddings_mock(&mut server).create();
     let url = format!("{}/v1", server.url());
-    let sandbox = tempfile::tempdir().unwrap();
-    std::fs::create_dir_all(sandbox.path().join("home")).unwrap();
-    std::fs::write(sandbox.path().join("empty.env"), "").unwrap();
-    std::fs::write(sandbox.path().join("workspace.toml"), "").unwrap();
-    let workspace = std::fs::canonicalize(sandbox.path()).unwrap().join("ws");
-    std::fs::create_dir_all(workspace.join(".codescout")).unwrap();
-    std::fs::write(
-        workspace.join(".codescout/workspace.toml"),
-        "[workspace]\nname = \"ws\"\n",
-    )
-    .unwrap();
+    let (sandbox, workspace) = workspace_of_two_apps();
     for member in ["a/app", "b/app"] {
-        let root = workspace.join(member);
-        std::fs::create_dir_all(root.join(".git")).unwrap();
-        std::fs::write(root.join("go.mod"), "module m\n").unwrap();
-        std::fs::write(root.join("hello.go"), "package m\n\nfunc Hello() {}\n").unwrap();
+        std::fs::create_dir_all(workspace.join(member).join(".git")).unwrap();
     }
     let run = |member: &str, args: &[&str]| {
         isolated_codescout(sandbox.path(), &url)
@@ -711,4 +726,155 @@ fn an_index_and_an_empty_search_of_a_member_with_two_names_name_the_edit() {
     assert!(found["total"].as_u64() > Some(0), "{found}");
     let indexed = index("b/app");
     assert!(!indexed.contains("two names"), "{indexed}");
+}
+
+/// One `CODESCOUT_SQLITE_DIR` for the members `a/app` and `b/app`, and a linked worktree without a
+/// `workspace.toml`. The search from `b/app` asks for `app`, whose index is that of `a/app`: it
+/// answers with no file and names the edit. In the worktree the commands know the id that the
+/// workspace gives the member, and the refusal to index it names the main checkout, not a new name.
+// mutation: make `dir_of_sqlite` answer `None`, or `has_workspace_config` ask `dir` only.
+#[cfg(feature = "remote-embed")]
+#[test]
+fn in_a_shared_sqlite_directory_a_member_reads_no_other_index_and_a_worktree_knows_its_id() {
+    let mut server = mockito::Server::new();
+    let _embeddings = embeddings_mock(&mut server).create();
+    let url = format!("{}/v1", server.url());
+    let (sandbox, workspace) = workspace_of_two_apps();
+    let worktree = workspace.with_file_name("feat");
+    let meta = workspace.join(".git/worktrees/feat");
+    std::fs::create_dir_all(&meta).unwrap();
+    std::fs::write(meta.join("HEAD"), "ref: refs/heads/feat\n").unwrap();
+    write_two_apps(&worktree);
+    std::fs::write(
+        worktree.join(".git"),
+        format!("gitdir: {}\n", meta.display()),
+    )
+    .unwrap();
+
+    let shared = sandbox.path().join("shared");
+    let run = |root: std::path::PathBuf, args: &[&str]| {
+        isolated_codescout(sandbox.path(), &url)
+            .env("CODESCOUT_SQLITE_DIR", &shared)
+            .args(args)
+            .arg("--project")
+            .arg(root)
+            .output()
+            .unwrap()
+    };
+    let search = |root: std::path::PathBuf| {
+        let query = r#"{"query":"hello"}"#;
+        stdout_json(&run(root, &["call", "search_by_description", query]))
+    };
+    let index = |root: std::path::PathBuf| run(root, &["index", "--yes"]);
+    let edit = "name = \"b-app\"";
+
+    let out = index(workspace.join("a/app"));
+    assert!(out.status.success(), "{out:?}");
+    assert!(search(workspace.join("a/app"))["total"].as_u64() > Some(0));
+    assert!(shared.join("index-owners").is_dir());
+    let found = search(workspace.join("b/app"));
+    assert_eq!(found["total"], 0, "{found}");
+    assert!(found["hint"].as_str().unwrap().contains(edit), "{found}");
+
+    let out = index(workspace.join("b/app"));
+    assert!(out.status.success(), "{out:?}");
+    let found = search(workspace.join("b/app"));
+    assert_eq!(found["total"], 0, "{found}");
+    let hint = found["hint"].as_str().unwrap();
+    assert!(hint.contains("pass `b-app` as project_id"), "{found}");
+
+    let member = || worktree.join("b/app");
+    let refused = index(member());
+    assert!(!refused.status.success(), "{refused:?}");
+    let refusal = String::from_utf8_lossy(&refused.stderr).into_owned();
+    assert!(refusal.contains("'b-app'"), "{refusal}");
+    assert!(refusal.contains("main checkout owns"), "{refusal}");
+    assert!(!refusal.contains("project.toml"), "{refusal}");
+
+    let here = std::fs::canonicalize(member()).unwrap();
+    let here = here.join(".codescout/project.toml").display().to_string();
+    let verify = stdout_json(&run(member(), &["index", "--verify"]));
+    assert_eq!(verify["project_id"], "b-app", "{verify}");
+    let migrate = ["migrate-memories", "--in-place", "--dry-run"];
+    let migrate = stdout_json(&run(member(), &migrate));
+    for report in [verify, migrate] {
+        let note = report["two_names"].as_str().unwrap_or_default();
+        assert!(note.contains(edit) && note.contains(&here), "{report}");
+    }
+}
+
+/// The project whose code index is in a shared sqlite-vec directory keeps the memory name too: a
+/// namesake that writes its memories first gets a key of its own.
+// mutation: give `NameOwners::of_store_for` the records of Qdrant for sqlite-vec.
+#[cfg(feature = "remote-embed")]
+#[test]
+fn in_a_shared_sqlite_directory_the_owner_of_the_index_keeps_the_memory_name() {
+    let mut server = mockito::Server::new();
+    let _embeddings = embeddings_mock(&mut server).create();
+    let url = format!("{}/v1", server.url());
+    let (sandbox, workspace) = workspace_of_two_apps();
+    let shared = sandbox.path().join("shared");
+    let run = |root: &Path, args: &[&str]| {
+        let out = isolated_codescout(sandbox.path(), &url)
+            .env("CODESCOUT_SQLITE_DIR", &shared)
+            .args(args)
+            .arg("--project")
+            .arg(root)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+    };
+    run(&workspace.join("a/app"), &["index", "--yes"]);
+    let namesake = workspace.with_file_name("elsewhere").join("app");
+    std::fs::create_dir_all(&namesake).unwrap();
+    run(&namesake, &["migrate-memories", "--in-place"]);
+
+    let keys: Vec<String> = std::fs::read_dir(shared.join("memory-owners"))
+        .unwrap()
+        .map(|record| record.unwrap().path())
+        .filter(|path| path.extension().is_some_and(|e| e == "owner"))
+        .map(|path| std::fs::read_to_string(path).unwrap())
+        .map(|text| text.lines().next().unwrap().to_string())
+        .collect();
+    assert!(
+        matches!(&keys[..], [key] if key.starts_with("app~")),
+        "{keys:?}"
+    );
+}
+
+/// The default sqlite-vec store lies in the checkout, so a copy of an indexed project takes its
+/// index with it and has no other owner.
+// mutation: drop the `private` check of `dir_of_sqlite`.
+#[cfg(all(feature = "remote-embed", unix))]
+#[test]
+fn a_copy_of_a_project_with_its_own_sqlite_store_indexes_and_searches() {
+    let mut server = mockito::Server::new();
+    let _embeddings = embeddings_mock(&mut server).create();
+    let url = format!("{}/v1", server.url());
+    let (sandbox, workspace) = workspace_of_two_apps();
+    let original = workspace.join("a/app");
+    let run = |root: &Path, args: &[&str]| {
+        let out = isolated_codescout(sandbox.path(), &url)
+            .args(args)
+            .arg("--project")
+            .arg(root)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        out
+    };
+    run(&original, &["index", "--yes"]);
+    let copy = workspace.with_file_name("elsewhere").join("app");
+    std::fs::create_dir_all(copy.parent().unwrap()).unwrap();
+    let copied = Command::new("cp")
+        .arg("-r")
+        .args([&original, &copy])
+        .status();
+    assert!(copied.unwrap().success());
+
+    let query = ["call", "search_by_description", r#"{"query":"hello"}"#];
+    let search = || stdout_json(&run(&copy, &query));
+    assert!(search()["total"].as_u64() > Some(0));
+    run(&copy, &["index", "--yes"]);
+    assert!(search()["total"].as_u64() > Some(0));
 }

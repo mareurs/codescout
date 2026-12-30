@@ -743,6 +743,8 @@ struct Members {
     dir: tempfile::TempDir,
     root: PathBuf,
     store: Arc<SqliteVecCodeStore>,
+    /// The client is that of the sqlite-vec backend.
+    lite: bool,
 }
 
 const MEMBER_FILES: [&str; 5] = [
@@ -778,7 +780,12 @@ async fn members(index_the_root: bool) -> Members {
             seed(&store, file, "python").await;
         }
     }
-    Members { dir, root, store }
+    Members {
+        dir,
+        root,
+        store,
+        lite: false,
+    }
 }
 
 impl Members {
@@ -786,6 +793,7 @@ impl Members {
         let mut client =
             client_with_store_and_embedder(self.store.clone(), Arc::new(ConstEmbedder), Some(3));
         client.index_owner_dir = Some(self.owners());
+        client.lite = self.lite;
         client
     }
 
@@ -951,6 +959,117 @@ async fn a_project_does_not_read_the_index_of_another_repository_with_its_name()
         .search_at_the_root(json!({ "project_id": "third" }))
         .await;
     assert_eq!(files(&out), vec!["theirs.py"], "{out}");
+}
+
+/// Two members of one workspace have the directory name `app`: the workspace calls the second one
+/// `b-app`. `a/app` is indexed, so a server started in `b/app` asks for a name that is not its own.
+/// A shared sqlite-vec store and Qdrant give one answer.
+// mutation: drop the `two.name == key` branch of `other_repository_hint`, its look at the chunks, or
+// the `member_id` of a directory that is itself the root.
+#[tokio::test]
+async fn a_member_with_two_names_is_told_the_edit_and_never_to_choose_a_name() {
+    let edit = "name = \"b-app\"";
+    for lite in [false, true] {
+        let mut ws = members(false).await;
+        let toml = |body: &str| std::fs::write(ws.root.join(".codescout/workspace.toml"), body);
+        toml("[workspace]\nname = \"proj\"\n").unwrap();
+        for member in ["a/app", "b/app"] {
+            std::fs::create_dir_all(ws.root.join(member)).unwrap();
+            std::fs::write(ws.root.join(member).join("go.mod"), "").unwrap();
+        }
+        let (a, b) = (ws.root.join("a/app"), ws.root.join("b/app"));
+        let claim = crate::retrieval::index_owner::claim;
+        claim(&ws.owners(), "app", &a).unwrap();
+        let at_query = || vec![1.0, 0.0, 0.0];
+        seed_project(&ws.store, "app", "theirs.py", "python", at_query()).await;
+        ws.lite = lite;
+        let hint_in = |out: &Value| {
+            assert!(files(out).is_empty(), "{out}");
+            out["hint"]
+                .as_str()
+                .unwrap_or_else(|| panic!("{out}"))
+                .to_string()
+        };
+
+        let hint = hint_in(&ws.search(&ctx_for(&b).await, json!({})).await);
+        assert!(hint.contains(&a.display().to_string()), "{hint}");
+        assert!(hint.contains(edit), "{hint}");
+        assert!(!hint.contains("its own name"), "{hint}");
+        assert!(
+            !hint.contains("as project_id"),
+            "nothing to pass yet: {hint}"
+        );
+        // The control: `a/app` has one name, and reads its index.
+        let out = ws.search(&ctx_for(&a).await, json!({})).await;
+        assert_eq!(files(&out), ["theirs.py"], "{out}");
+
+        // With an index under the id, the answer names the id that reads it now.
+        claim(&ws.owners(), "b-app", &b).unwrap();
+        seed_project(&ws.store, "b-app", "mine.py", "python", at_query()).await;
+        let ctx = ctx_for(&b).await;
+        let hint = hint_in(&ws.search(&ctx, json!({})).await);
+        assert!(hint.contains(edit), "{hint}");
+        assert!(hint.contains("pass `b-app` as project_id"), "{hint}");
+        let out = ws.search(&ctx, json!({ "project_id": "b-app" })).await;
+        assert_eq!(files(&out), ["mine.py"], "{out}");
+    }
+}
+
+/// The name that a workspace gives a member is no name to change: another repository that holds it
+/// sends the member to the index of the workspace root, and two names are said beside that.
+// mutation: drop the `member_id.is_some()` branch, or `also`.
+#[tokio::test]
+async fn a_member_whose_id_another_repository_holds_is_sent_to_the_workspace_root() {
+    let ws = members(false).await;
+    std::fs::write(
+        ws.root.join(".codescout/workspace.toml"),
+        "[workspace]\nname = \"proj\"\n\n[[project]]\nid = \"declared\"\nroot = \"addon\"\n",
+    )
+    .unwrap();
+    std::fs::create_dir_all(ws.root.join("addon")).unwrap();
+    ws.index_another_repository("elsewhere/worker", "worker")
+        .await;
+    ws.index_another_repository("elsewhere/addon", "declared")
+        .await;
+
+    // Opened by its directory, with one name.
+    let ctx = ctx_for(&ws.root.join("worker")).await;
+    let out = ws.search(&ctx, json!({})).await;
+    assert!(files(&out).is_empty(), "{out}");
+    let hint = out["hint"].as_str().unwrap_or_else(|| panic!("{out}"));
+    assert!(hint.contains("root of the workspace above"), "{hint}");
+    assert!(!hint.contains("[project]"), "{hint}");
+
+    // From the workspace, with two names.
+    let out = ws
+        .search_at_the_root(json!({ "project_id": "declared" }))
+        .await;
+    assert!(files(&out).is_empty(), "{out}");
+    let hint = out["hint"].as_str().unwrap_or_else(|| panic!("{out}"));
+    let root = format!("in the workspace root {}", ws.root.display());
+    assert!(hint.contains(&root), "{hint}");
+    assert!(hint.contains("name = \"declared\""), "{hint}");
+}
+
+/// An index that was built in a member of a linked worktree is not the main checkout's to read, and
+/// the member has the same name in both.
+// mutation: drop `other_checkout_remedy` from `other_repository_hint`.
+#[tokio::test]
+async fn a_member_whose_twin_in_a_worktree_holds_the_name_is_not_told_to_choose_another() {
+    let ws = members(false).await;
+    let twin = ws.dir.path().join("feat");
+    let meta = ws.root.join(".git/worktrees/feat");
+    std::fs::create_dir_all(&meta).unwrap();
+    std::fs::create_dir_all(twin.join("worker")).unwrap();
+    std::fs::write(twin.join(".git"), format!("gitdir: {}\n", meta.display())).unwrap();
+    crate::retrieval::index_owner::claim(&ws.owners(), "worker", &twin.join("worker")).unwrap();
+
+    let out = ws
+        .search(&ctx_for(&ws.root.join("worker")).await, json!({}))
+        .await;
+    let hint = out["hint"].as_str().unwrap_or_else(|| panic!("{out}"));
+    assert!(hint.contains("linked worktree"), "{hint}");
+    assert!(!hint.contains("[project]"), "{hint}");
 }
 
 #[tokio::test]

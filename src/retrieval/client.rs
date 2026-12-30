@@ -101,9 +101,10 @@ pub struct RetrievalClient {
     /// True for the daemon-free lite stack (sqlite-vec backend): dense-only, no
     /// reranker server. Gates the rerank step in `search_in`.
     pub(crate) lite: bool,
-    /// Directory of the index-owner records (see `retrieval::index_owner`), read by `sync_project`
-    /// and by every reader of a project's index. `None` turns the check off: a test names a
-    /// directory only when it exercises the check.
+    /// Directory of the index-owner records of this store (see `retrieval::index_owner`), read by
+    /// `sync_project` and by every reader of a project's index. `None` turns the check off: a
+    /// sqlite-vec store inside its own checkout has no other owner, and a test names a directory
+    /// only when it exercises the check.
     pub(crate) index_owner_dir: Option<std::path::PathBuf>,
 }
 
@@ -377,6 +378,12 @@ impl RetrievalClient {
         let embedder = Self::build_embedder(&config, lite).await?;
         #[cfg(feature = "remote-embed")]
         let reranker = RerankerHttp::new(&config.reranker_url);
+        let index_owner_dir = match backend {
+            VectorBackend::SqliteVec => {
+                crate::retrieval::index_owner::dir_of_sqlite(&config.code_sqlite_dir, root)
+            }
+            VectorBackend::Qdrant => crate::retrieval::index_owner::default_dir(),
+        };
         Ok(Self {
             code_store,
             embedder,
@@ -384,20 +391,17 @@ impl RetrievalClient {
             reranker,
             config,
             lite,
-            index_owner_dir: crate::retrieval::index_owner::default_dir(),
+            index_owner_dir,
         })
     }
 
     /// The other repository whose chunks the store holds under `project_id`, when that is not the
-    /// project at `root`. A sqlite-vec store belongs to its checkout, so it has no other owner.
+    /// project at `root`.
     pub(crate) fn other_index_owner(
         &self,
         project_id: &str,
         root: &std::path::Path,
     ) -> Option<std::path::PathBuf> {
-        if self.lite {
-            return None;
-        }
         crate::retrieval::index_owner::other_owner(
             self.index_owner_dir.as_deref()?,
             project_id,

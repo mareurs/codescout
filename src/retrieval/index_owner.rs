@@ -1,6 +1,7 @@
 //! Which repository owns a `project_id` in the shared vector store.
 //!
-//! The Qdrant store keys every chunk on `[project] name` alone. Two checkouts that carry the same name
+//! A store that several projects use keys every chunk on the project's name alone: Qdrant, and a
+//! sqlite-vec directory outside the checkout (`CODESCOUT_SQLITE_DIR`). Two checkouts with the same name
 //! (a copied fixture, a clone) share one set of chunks, so indexing one deletes the other's. This record
 //! lets `sync_project` see the second repository before it writes, and refuse.
 //!
@@ -11,10 +12,11 @@
 //! A reader asks [`other_owner`] first: a search, a status or a probe that finds chunks under its name
 //! has found another repository's when the record says so.
 //!
-//! The record sits in the per-user data directory, not in the runtime directory that `index_lock` uses: a
-//! reboot clears that one, and an owner forgotten at a reboot is an owner nobody checks. It sits outside
-//! any repository, for the reason `index_lock` gives. It covers one machine. A store shared by several
-//! machines is not covered.
+//! The record for Qdrant sits in the per-user data directory, not in the runtime directory that
+//! `index_lock` uses: a reboot clears that one, and an owner forgotten at a reboot is an owner nobody
+//! checks. It sits outside any repository, for the reason `index_lock` gives. It covers one machine. A
+//! store shared by several machines is not covered. The record for a shared sqlite-vec directory sits
+//! in that directory ([`dir_of_sqlite`]).
 //!
 //! The semantic memory points have the same kind of record in a directory of their own
 //! ([`memory_dir`]), because a project can have memories and no index. There a second checkout is not
@@ -24,8 +26,8 @@ use anyhow::Result;
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 
-/// Where the records live in production. `None` in test builds, so a test that does not name a directory
-/// writes nothing into the real one (the same stance as `ambient_exe_deleted` in `retrieval::sync`).
+/// Where the records for Qdrant live in production. `None` in test builds, so a test that does not
+/// name a directory writes nothing into the real one (the same stance as `ambient_exe_deleted` in `retrieval::sync`).
 pub fn default_dir() -> Option<PathBuf> {
     if cfg!(test) {
         return None;
@@ -37,6 +39,32 @@ pub fn default_dir() -> Option<PathBuf> {
 /// [`default_dir`].
 pub fn memory_dir() -> Option<PathBuf> {
     Some(default_dir()?.with_file_name("memory-owners"))
+}
+
+/// Where the records of the sqlite-vec code store in `store` live, for a client opened at `root`.
+/// `None` when the store lies in the `.codescout` of that checkout, or of its main checkout: no other
+/// project uses it, and a record there would go with a copy of the checkout and name the original.
+pub(crate) fn dir_of_sqlite(store: &Path, root: Option<&Path>) -> Option<PathBuf> {
+    let main = root
+        .and_then(crate::prompts::detect_worktree_info)
+        .and_then(|info| info.main_repo);
+    let at = resolved(store);
+    let private = root
+        .into_iter()
+        .chain(main.as_deref())
+        .any(|checkout| at.starts_with(resolved(&checkout.join(".codescout"))));
+    (!private).then(|| store.join("index-owners"))
+}
+
+/// `path` as an absolute path without links, also when its last directories do not exist yet.
+fn resolved(path: &Path) -> PathBuf {
+    let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    path.ancestors()
+        .find_map(|dir| {
+            let below = path.strip_prefix(dir).ok()?;
+            Some(std::fs::canonicalize(dir).ok()?.join(below))
+        })
+        .unwrap_or_else(|| path.clone())
 }
 
 /// The repository a checkout belongs to: the main checkout for a linked worktree, else the root itself.
@@ -127,6 +155,18 @@ pub fn claim(dir: &Path, project_id: &str, root: &Path) -> Result<()> {
     let Some(owner) = take(dir, project_id, &me) else {
         return Ok(());
     };
+    if let Some(remedy) = other_checkout_remedy(dir, project_id, root, &owner) {
+        return Err(crate::error::RecoverableError::with_hint(
+            format!(
+                "the index of project '{project_id}' belongs to the same directory in another checkout \
+                 of this repository, {}. Indexing {} would delete its chunks. Nothing was changed.",
+                owner.display(),
+                me.display()
+            ),
+            remedy,
+        )
+        .into());
+    }
     let path = record_path(dir, project_id);
     Err(crate::error::RecoverableError::with_hint(
         format!(
@@ -138,7 +178,8 @@ pub fn claim(dir: &Path, project_id: &str, root: &Path) -> Result<()> {
         ),
         format!(
             "Give this checkout its own name: set `name` under [project] in {}/.codescout/project.toml, \
-             then index again. If {} no longer needs the index, delete {} and index again.",
+             then index again. If a workspace lists it as a member, keep the name and run `codescout \
+             index` in the workspace root. If {} no longer needs the index, delete {} and index again.",
             root.display(),
             owner.display(),
             path.display()
@@ -171,10 +212,41 @@ fn in_main_checkout(root: &Path) -> Option<PathBuf> {
     Some(std::fs::canonicalize(&twin).unwrap_or(twin))
 }
 
-/// What every reader says when it finds another repository's index under its own name.
+/// What to do when `owner` holds `project_id` and is the directory `root` in another checkout of the
+/// same repository. `None` for any other owner. A new name is no answer here: it would give one
+/// workspace member two names.
+/// docs/boxes/knowledge/adr/2026-12-30-a-workspace-member-keeps-the-name-in-its-own-project-toml.md
+pub(crate) fn other_checkout_remedy(
+    dir: &Path,
+    project_id: &str,
+    root: &Path,
+    owner: &Path,
+) -> Option<String> {
+    let main = in_main_checkout(root).unwrap_or_else(|| identity_of(root));
+    if in_main_checkout(owner).as_deref().unwrap_or(owner) != main {
+        return None;
+    }
+    Some(if owner == main {
+        format!(
+            "The main checkout owns the index of this directory. Run `codescout index` in {}, or in \
+             the root of this worktree: that index covers this directory too. A search here with \
+             project_id `{project_id}` reads the index of the main checkout.",
+            owner.display()
+        )
+    } else {
+        format!(
+            "That checkout is a linked worktree. If it no longer needs the index, delete {} and run \
+             `codescout index` in {}.",
+            record_path(dir, project_id).display(),
+            main.display()
+        )
+    })
+}
+
+/// What every reader says when it finds the index of another checkout under its own name.
 pub fn owned_elsewhere(project_id: &str, owner: &Path) -> String {
     format!(
-        "The index `{project_id}` belongs to another repository, {}, and this project has none of \
+        "The index `{project_id}` belongs to another checkout, {}, and this project has none of \
          its own.",
         owner.display()
     )
@@ -326,6 +398,103 @@ mod tests {
             other_owner(&owners2, "worker", &in_main),
             Some(identity_of(&in_wt))
         );
+    }
+
+    /// `<tmp>/<name>`, a linked worktree of `main`.
+    fn worktree(t: &Path, main: &Path, name: &str) -> PathBuf {
+        let wt = dir(t, name);
+        let meta = dir(main, &format!(".git/worktrees/{name}"));
+        std::fs::write(wt.join(".git"), format!("gitdir: {}\n", meta.display())).unwrap();
+        wt
+    }
+
+    /// One directory of a repository keeps one name in every checkout, so no refusal between two of
+    /// them says to choose another. Each names what gets an index there.
+    // mutation: make `other_checkout_remedy` answer `None`, or swap its two texts.
+    #[test]
+    fn a_refusal_between_two_checkouts_of_one_directory_never_asks_for_a_new_name() {
+        let t = tempfile::tempdir().unwrap();
+        let main = dir(t.path(), "main");
+        let (wt, wt2) = (
+            worktree(t.path(), &main, "feat"),
+            worktree(t.path(), &main, "feat2"),
+        );
+        let [in_main, in_wt, in_wt2] = [&main, &wt, &wt2].map(|c| dir(c, "crates/worker"));
+        let refusal = |owners: &Path, root: &Path| {
+            let err = claim(owners, "worker", root).unwrap_err();
+            let rec = err
+                .downcast_ref::<crate::error::RecoverableError>()
+                .unwrap();
+            let hint = rec.hint().unwrap().to_string();
+            assert!(!hint.contains("project.toml"), "{hint}");
+            assert!(!hint.contains("[project]"), "{hint}");
+            assert!(!rec.message.contains("another repository"), "{rec:?}");
+            hint
+        };
+        let shown = |path: &Path| identity_of(path).display().to_string();
+
+        let owners = dir(t.path(), "owners");
+        claim(&owners, "worker", &in_main).unwrap();
+        let hint = refusal(&owners, &in_wt);
+        assert!(hint.contains("main checkout owns"), "{hint}");
+        assert!(hint.contains(&shown(&in_main)), "{hint}");
+
+        // A worktree took the name first: the main checkout, and another worktree, get it back.
+        let owners = dir(t.path(), "owners2");
+        claim(&owners, "worker", &in_wt).unwrap();
+        let record = record_path(&owners, "worker").display().to_string();
+        for root in [&in_main, &in_wt2] {
+            let hint = refusal(&owners, root);
+            assert!(hint.contains(&record), "{hint}");
+            assert!(
+                hint.contains(&format!("`codescout index` in {}.", shown(&in_main))),
+                "{hint}"
+            );
+        }
+
+        // Another directory of the same worktree is another project.
+        let other = claim(&owners, "worker", &dir(&wt2, "crates/other")).unwrap_err();
+        assert!(other.to_string().contains("another repository"), "{other}");
+    }
+
+    /// Only a sqlite-vec store that another project can use has records, and they lie beside it.
+    // mutation: drop the `private` check, or its main checkout, or compare the paths as written.
+    #[test]
+    fn a_sqlite_store_has_records_only_outside_its_own_checkout() {
+        let t = tempfile::tempdir().unwrap();
+        let main = dir(t.path(), "main");
+        let wt = worktree(t.path(), &main, "feat");
+        let shared = t.path().join("shared/not-made-yet");
+        let own = main.join(".codescout/embeddings");
+
+        // The default store, before its directory exists and after.
+        assert_eq!(dir_of_sqlite(&own, Some(&main)), None);
+        std::fs::create_dir_all(&own).unwrap();
+        assert_eq!(dir_of_sqlite(&own, Some(&main)), None);
+        assert_eq!(
+            dir_of_sqlite(&main.join(".codescout/v2"), Some(&main)),
+            None
+        );
+        // A linked worktree reads the store of its main checkout.
+        assert_eq!(dir_of_sqlite(&own, Some(&wt)), None);
+
+        for (store, root) in [
+            (&shared, Some(&main)),
+            (&shared, Some(&wt)),
+            (&shared, None),
+            (&own, Some(&dir(&main, "crates/worker"))),
+        ] {
+            let records = dir_of_sqlite(store, root.map(|r| r.as_path()));
+            assert_eq!(records, Some(store.join("index-owners")), "{root:?}");
+        }
+
+        #[cfg(unix)]
+        {
+            let link = t.path().join("link");
+            std::os::unix::fs::symlink(&main, &link).unwrap();
+            let through = link.join(".codescout/embeddings");
+            assert_eq!(dir_of_sqlite(&through, Some(&main)), None);
+        }
     }
 
     #[test]

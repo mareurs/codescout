@@ -1051,7 +1051,9 @@ async fn project_dir(
 }
 
 /// Why this project's search has nothing to read, when the index under its name is another
-/// repository's: whose it is, and how this project gets one.
+/// checkout's: whose it is, and how this project gets one. A workspace member is never told to choose
+/// a new name: for one that has two, the note names the edit that leaves the one its workspace uses.
+/// docs/boxes/knowledge/adr/2026-12-30-a-workspace-member-keeps-the-name-in-its-own-project-toml.md
 async fn other_repository_hint(
     input: &Value,
     ctx: &ToolContext,
@@ -1076,22 +1078,62 @@ async fn other_repository_hint(
         (key, dir)
     };
     let owner = client.other_index_owner(&key, &dir)?;
-    let remedy = if dir == workspace_root {
+    let whose = crate::retrieval::index_owner::owned_elsewhere(&key, &owner);
+    // What the workspace calls this project, when a workspace lists it.
+    let member_id = if dir == workspace_root {
+        crate::agent::workspace_member_id(&dir).await
+    } else {
+        ctx.agent
+            .discovered_projects_at(ctx.workspace_override.as_deref())
+            .await
+            .into_iter()
+            .find(|p| canonical(&workspace_root.join(&p.relative_root)) == dir)
+            .map(|p| p.id)
+    };
+    let two_names = member_id
+        .as_deref()
+        .and_then(|id| crate::workspace::TwoNames::of(&dir, id));
+    if let Some(two) = two_names.as_ref().filter(|two| two.name == key) {
+        let mut hint = format!("{whose} Nothing was searched, because {}", two.note());
+        let collection = client.config.collection("code_chunks");
+        if client.other_index_owner(&two.id, &dir).is_none()
+            && client
+                .project_has_chunks(&collection, &two.id)
+                .await
+                .unwrap_or(false)
+        {
+            hint.push_str(&format!(
+                " The index `{0}` holds chunks: pass `{0}` as project_id to search it now.",
+                two.id
+            ));
+        }
+        return Some(hint);
+    }
+    let remedy = if let Some(remedy) = client.index_owner_dir.as_deref().and_then(|owners| {
+        crate::retrieval::index_owner::other_checkout_remedy(owners, &key, &dir, &owner)
+    }) {
+        remedy
+    } else if dir != workspace_root {
+        format!(
+            "Run codescout index in the workspace root {}: that index covers this project.",
+            workspace_root.display()
+        )
+    } else if member_id.is_some() {
+        "Run codescout index in the root of the workspace above, and search there: that index \
+         covers this project."
+            .to_string()
+    } else {
         format!(
             "Give this project its own name: set `name` under [project] in \
              {}/.codescout/project.toml, then run codescout index.",
             crate::retrieval::index_owner::identity_of(&dir).display()
         )
-    } else {
-        format!(
-            "Run codescout index in the workspace root {}: that index covers this project.",
-            workspace_root.display()
-        )
     };
-    Some(format!(
-        "{} Nothing was searched. {remedy}",
-        crate::retrieval::index_owner::owned_elsewhere(&key, &owner)
-    ))
+    let also = two_names
+        .filter(|two| two.id == key)
+        .map(|two| format!(" Also, {}", two.note()))
+        .unwrap_or_default();
+    Some(format!("{whose} Nothing was searched. {remedy}{also}"))
 }
 
 /// Where a workspace member is searched when it has no index of its own: in the index of the

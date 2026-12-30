@@ -884,9 +884,10 @@ fn declared_projects_only(root: &std::path::Path) -> Vec<DiscoveredProject> {
 /// [`resolve_projects`], which the loaders use, by the same rules and without its walk of the whole
 /// ancestor (`workspace::member_at`).
 ///
-/// Only an ancestor with a `.codescout/workspace.toml` is asked: `.codescout` alone also marks
-/// `$HOME` and every directory a session once opened, and those are no workspaces. A member of a
-/// parent that never wrote a `workspace.toml` gets `None` and keeps the key the caller already has.
+/// Only an ancestor with a `.codescout/workspace.toml` is asked ([`has_workspace_config`]):
+/// `.codescout` alone also marks `$HOME` and every directory a session once opened, and those are no
+/// workspaces. A member of a parent that never wrote a `workspace.toml` gets `None` and keeps the key
+/// the caller already has.
 /// docs/issues/archive/2026-10-31-the-cli-index-keys-a-declared-member-by-its-directory-name-not-its-declared-id.md
 pub async fn workspace_member_id(member_root: &std::path::Path) -> Option<String> {
     member_in(member_root, true).await.map(|(id, _)| id)
@@ -923,11 +924,18 @@ pub async fn project_topic_files(root: &std::path::Path) -> crate::memory::Topic
     crate::memory::TopicFiles::new(dirs)
 }
 
+/// Whether `dir` is the root of a workspace that wrote a `workspace.toml`. The file is gitignored, so
+/// at the root of a linked worktree that of the main checkout counts, as in [`load_declared_projects`].
+fn has_workspace_config(dir: &Path) -> bool {
+    let has = |root: &Path| crate::config::workspace::workspace_config_path(root).is_file();
+    has(dir) || crate::util::path_security::worktree_main_root(dir).is_some_and(|main| has(&main))
+}
+
 /// The id and the memory directory of the workspace member at `member_root`.
 async fn member_in(member_root: &std::path::Path, walk: bool) -> Option<(String, PathBuf)> {
     let member = std::fs::canonicalize(member_root).ok()?;
     for ancestor in member.ancestors().skip(1) {
-        if !crate::config::workspace::workspace_config_path(ancestor).is_file() {
+        if !has_workspace_config(ancestor) {
             continue;
         }
         let found = if walk {
@@ -4605,6 +4613,72 @@ mod tests {
             Arc::ptr_eq(&got, &default),
             "a pinned root must get the default embedder under Qdrant"
         );
+    }
+
+    /// `workspace.toml` is gitignored, so a linked worktree has none. A member opened by its directory
+    /// there gets the id and the memory directory that the server started at the worktree gives it.
+    // mutation: make `has_workspace_config` ask `dir` only, or accept every linked worktree.
+    #[tokio::test]
+    async fn a_member_in_a_linked_worktree_is_found_through_the_workspace_file_of_main() {
+        let host = tempfile::tempdir().unwrap();
+        let host = std::fs::canonicalize(host.path()).unwrap();
+        // Both usual places of a worktree: inside the main checkout, and beside it.
+        let main = host.join("main");
+        let worktrees = [main.join(".worktrees/feat"), host.join("beside")];
+        for (n, wt) in worktrees.iter().enumerate() {
+            let meta = main.join(format!(".git/worktrees/w{n}"));
+            std::fs::create_dir_all(&meta).unwrap();
+            std::fs::create_dir_all(wt).unwrap();
+            std::fs::write(wt.join(".git"), format!("gitdir: {}\n", meta.display())).unwrap();
+        }
+        for root in worktrees.iter().chain([&main]) {
+            for member in ["a/app", "b/app", "addon"] {
+                std::fs::create_dir_all(root.join(member)).unwrap();
+            }
+            for member in ["a/app", "b/app"] {
+                std::fs::write(root.join(member).join("go.mod"), "").unwrap();
+            }
+        }
+        for wt in &worktrees {
+            assert_eq!(workspace_member_id(&wt.join("b/app")).await, None);
+        }
+
+        std::fs::create_dir_all(main.join(".codescout")).unwrap();
+        let config = |id: &str| {
+            format!(
+                "[workspace]\nname = \"main\"\n\n[[project]]\nid = \"{id}\"\nroot = \"addon\"\n"
+            )
+        };
+        let file = crate::config::workspace::workspace_config_path(&main);
+        std::fs::write(file, config("declared")).unwrap();
+        for wt in &worktrees {
+            for (dir, id) in [("a/app", "app"), ("b/app", "b-app"), ("addon", "declared")] {
+                let member = wt.join(dir);
+                assert_eq!(workspace_member_id(&member).await.as_deref(), Some(id));
+                let listed = resolve_projects(wt).await.unwrap();
+                let listed = listed.iter().find(|p| wt.join(&p.relative_root) == member);
+                assert_eq!(listed.map(|p| p.id.as_str()), Some(id));
+                let files = project_topic_files(&member).await;
+                assert_eq!(
+                    files.dirs().map(PathBuf::from).collect::<Vec<_>>(),
+                    [
+                        wt.join(format!(".codescout/projects/{id}/memories")),
+                        member.join(".codescout/memories")
+                    ]
+                );
+            }
+            let declared = declared_member_id(&wt.join("addon")).await;
+            assert_eq!(declared.as_deref(), Some("declared"));
+            assert_eq!(workspace_member_id(wt).await, None, "the root is no member");
+        }
+
+        // A file of the worktree's own wins.
+        let wt = &worktrees[0];
+        std::fs::create_dir_all(wt.join(".codescout")).unwrap();
+        let file = crate::config::workspace::workspace_config_path(wt);
+        std::fs::write(file, config("here")).unwrap();
+        let id = workspace_member_id(&wt.join("addon")).await;
+        assert_eq!(id.as_deref(), Some("here"));
     }
 
     /// The directory rule with no environment: `CODESCOUT_SQLITE_DIR` is not consulted.

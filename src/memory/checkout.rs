@@ -72,19 +72,21 @@ impl NameOwners {
         if cfg!(test) {
             return None;
         }
-        let memory = match VectorBackend::resolve() {
-            VectorBackend::Qdrant => index_owner::memory_dir()?,
+        Some(match VectorBackend::resolve() {
+            VectorBackend::Qdrant => Self {
+                memory: index_owner::memory_dir()?,
+                index: index_owner::default_dir(),
+            },
             VectorBackend::SqliteVec => {
                 let used = RetrievalConfig::from_env_and_project(Some(root)).ok()?;
-                Self::beside_shared_sqlite(
-                    &used.sqlite_dir,
-                    &resolve_sqlite_dir(None, Some(root)).ok()?,
-                )?
+                Self {
+                    memory: Self::beside_shared_sqlite(
+                        &used.sqlite_dir,
+                        &resolve_sqlite_dir(None, Some(root)).ok()?,
+                    )?,
+                    index: index_owner::dir_of_sqlite(&used.code_sqlite_dir, Some(root)),
+                }
             }
-        };
-        Some(Self {
-            memory,
-            index: index_owner::default_dir(),
         })
     }
 
