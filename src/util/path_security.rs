@@ -592,10 +592,21 @@ fn validate_read_path_with<D: AsRef<[PathBuf]>>(
     };
 
     // Canonicalize to resolve symlinks and `..` components.
-    let resolved = best_effort_canonicalize(&resolved);
+    // A path that does not exist keeps its literal spelling, so below a link (or a `..`) into a
+    // protected directory it would pass, and the "path not found" hint of the tools would then
+    // name what that directory holds. Such a path is also judged by its `landing`: where its
+    // deepest existing ancestor really is.
+    let (resolved, landing) = match std::fs::canonicalize(&resolved) {
+        Ok(real) => (real, None),
+        Err(_) => {
+            let landing = canonicalize_through_existing_ancestor(&resolved);
+            (resolved, Some(landing))
+        }
+    };
 
     let denied = denied();
-    if is_denied(&resolved, denied.as_ref()) {
+    let denied = denied.as_ref();
+    if is_denied(&resolved, denied) || landing.is_some_and(|l| is_denied(&l, denied)) {
         bail!("access denied: '{}' is in a protected location", raw);
     }
 
@@ -10627,6 +10638,45 @@ EOF"#;
         );
         assert_eq!(protected_homes_of(Some(a.clone()), None), vec![a]);
         assert!(protected_homes_of(None, None).is_empty());
+    }
+
+    /// A path that exists is canonicalized before the deny list judges it. A missing one was judged
+    /// in its literal spelling only, so `<root>/link/id_probe.zzz` with `link -> ~/.ssh` passed, and
+    /// the "path not found" hint of `symbols` and `tree` named the keys in `~/.ssh`.
+    // mutation: judge `resolved` only in `validate_read_path_with`.
+    #[cfg(unix)]
+    #[test]
+    fn a_missing_path_below_a_link_or_dotdot_into_the_deny_list_is_refused() {
+        let scratch = tempdir().unwrap();
+        let home = canonical_base(scratch.path()).join("home");
+        std::fs::create_dir_all(home.join(".ssh")).unwrap();
+        std::fs::create_dir_all(home.join("open")).unwrap();
+        std::fs::write(home.join(".ssh/id_probe"), "x").unwrap();
+        let project = tempdir().unwrap();
+        std::os::unix::fs::symlink(home.join(".ssh"), project.path().join("link")).unwrap();
+        std::os::unix::fs::symlink(home.join("open"), project.path().join("fine")).unwrap();
+        let read = |raw: &str| {
+            validate_read_path_in(
+                raw,
+                Some(project.path()),
+                &default_config(),
+                std::slice::from_ref(&home),
+            )
+        };
+
+        let dotdot = format!("{}/open/../.ssh/id_probe.zzz", home.display());
+        for raw in ["link/id_probe.zzz", "link/sub/id_probe", dotdot.as_str()] {
+            let got = read(raw);
+            assert!(
+                got.as_ref()
+                    .is_err_and(|e| e.to_string().contains("protected location")),
+                "{raw} lands in a protected directory: {got:?}"
+            );
+        }
+        // Controls: a missing path that lands elsewhere is allowed, and keeps its spelling.
+        for raw in ["fine/no_such.rs", "no_such.rs"] {
+            assert_eq!(read(raw).unwrap(), project.path().join(raw), "{raw}");
+        }
     }
 
     /// A resolved deny list answers as `validate_read_path` answers. The list exists to be resolved
