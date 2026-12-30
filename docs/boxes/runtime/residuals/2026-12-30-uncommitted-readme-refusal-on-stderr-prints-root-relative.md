@@ -2,11 +2,13 @@
 kind: entry
 status: open
 title: uncommitted_readme_refusal on stderr prints root-relative git paths that fail from a subfolder
+claimed_by: a70afd37
 created: 2026-12-30
 direction: box
 entry_kind: residual
 log:
 - '2026-12-30 open created codescout:9bb52739-139c-415c-b94d-93334dcc2d2c'
+- '2026-12-30 edited:claimed_by codescout:9bb52739-139c-415c-b94d-93334dcc2d2c'
 source: bare-box-no-writes
 status_since: 2026-12-30
 ---
