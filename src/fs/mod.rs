@@ -11,6 +11,8 @@ use crate::agent::Agent;
 use crate::ast;
 use crate::error::RecoverableError;
 use crate::lsp::LspProvider;
+use crate::tools::blocking::{next_entry, run_blocking_until_dropped};
+use crate::usage::completeness_cause::Cause;
 use crate::util::fs::{display_path, relative_display_path};
 
 /// Lightweight timer for recording LSP first-response latency.
@@ -398,15 +400,21 @@ fn hidden_directory_in_glob_prefix(pattern: &str) -> Option<&str> {
     None
 }
 
+/// The directory that each match of `pattern` lies in: what comes before the first glob character,
+/// up to the last `/`. Empty when a match can lie anywhere below the root.
+fn literal_dir(pattern: &str) -> &str {
+    pattern
+        .split(['*', '?', '[', '{', '\\'])
+        .next()
+        .and_then(|literal| literal.rsplit_once('/'))
+        .map_or("", |(dir, _)| dir)
+}
+
 /// An explicit glob into a registered hidden worktree starts its walk there.
 /// The matcher still sees paths relative to the original project.
 fn named_hidden_worktree(root: &Path, pattern: &str) -> Option<PathBuf> {
     hidden_directory_in_glob_prefix(pattern)?;
-    let (dir, _) = pattern
-        .split(['*', '?', '[', '{', '\\'])
-        .next()?
-        .rsplit_once('/')?;
-    let prefix = root.join(dir);
+    let prefix = root.join(literal_dir(pattern));
     crate::util::path_security::list_git_worktrees(root)
         .into_iter()
         .filter(|worktree| {
@@ -420,18 +428,44 @@ fn named_hidden_worktree(root: &Path, pattern: &str) -> Option<PathBuf> {
         .max_by_key(|worktree| worktree.components().count())
 }
 
+/// What a glob matched, and what its walk could not read.
+#[derive(Debug)]
+pub(crate) struct GlobFiles {
+    /// The matched files, sorted.
+    pub(crate) files: Vec<PathBuf>,
+    /// The directory that each match of the glob lies in.
+    pub(crate) base: PathBuf,
+    /// Entries that the walk could not read and that could hold a match.
+    pub(crate) unread: usize,
+}
+
+/// Whether the entry that `error` could not read can hold a match of a glob whose matches all lie
+/// in `base`. The walk of a glob starts above `base`, so it also fails on entries beside it.
+fn hides_a_match(error: &ignore::Error, base: &Path) -> bool {
+    match error {
+        ignore::Error::WithPath { path, .. } => path.starts_with(base) || base.starts_with(path),
+        _ => true,
+    }
+}
+
 /// Override-aware twin of [`resolve_glob`]: expands against the workspace named
 /// by `workspace_override` (resident-on-demand) rather than the session default.
+///
+/// The walk runs off the async worker and stops when the call is dropped.
 pub(crate) async fn resolve_glob_for(
     agent: &Agent,
     workspace_override: Option<&Path>,
     path_or_glob: &str,
-) -> anyhow::Result<Vec<PathBuf>> {
+) -> anyhow::Result<GlobFiles> {
     let root = agent.require_project_root_for(workspace_override).await?;
 
     if !is_glob(path_or_glob) {
         let full = resolve_read_path_for(agent, workspace_override, path_or_glob).await?;
-        return Ok(vec![full]);
+        return Ok(GlobFiles {
+            files: vec![full],
+            base: root,
+            unread: 0,
+        });
     }
 
     // Glob expansion
@@ -447,23 +481,40 @@ pub(crate) async fn resolve_glob_for(
     let matcher = glob.compile_matcher();
 
     let worktree = named_hidden_worktree(&root, path_or_glob);
-    let mut matches = vec![];
-    let walker = ignore::WalkBuilder::new(worktree.as_deref().unwrap_or(&root))
+    // Collected again, so a `./` or a trailing `/` of the join does not reach a message.
+    let base: PathBuf = root.join(literal_dir(path_or_glob)).components().collect();
+    let mut walker = ignore::WalkBuilder::new(worktree.as_deref().unwrap_or(&root))
         .hidden(true)
         .git_ignore(true)
         .build();
-    for entry in walker.flatten() {
-        if !entry.file_type().map(|t| t.is_file()).unwrap_or(false) {
-            continue;
-        }
-        if let Ok(rel) = entry.path().strip_prefix(&root) {
-            if matcher.is_match(rel) {
-                matches.push(entry.path().to_path_buf());
+    let (walk_root, walk_base) = (root.clone(), base.clone());
+    let (files, unread) = run_blocking_until_dropped(move |stop| {
+        let mut files = vec![];
+        let mut unread = 0;
+        while let Some(entry) = next_entry(&mut walker, stop) {
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(e) => {
+                    tracing::warn!(error = %e, "glob: walk entry unreadable");
+                    unread += usize::from(hides_a_match(&e, &walk_base));
+                    continue;
+                }
+            };
+            if !entry.file_type().map(|t| t.is_file()).unwrap_or(false) {
+                continue;
+            }
+            if let Ok(rel) = entry.path().strip_prefix(&walk_root) {
+                if matcher.is_match(rel) {
+                    files.push(entry.into_path());
+                }
             }
         }
-    }
+        files.sort();
+        (files, unread)
+    })
+    .await?;
 
-    if matches.is_empty() {
+    if files.is_empty() {
         let hint = if let Some(worktree) = worktree {
             format!(
                 "The glob searched the worktree `{}` and skips hidden directories and git-ignored entries. Use an exact file path or list the worktree with tree.",
@@ -477,14 +528,27 @@ pub(crate) async fn resolve_glob_for(
                 None => "Try a broader pattern or use tree to verify the path exists.".to_string(),
             }
         };
+        let hint = if unread > 0 {
+            // Here and not in the closure: the sink is a task-local.
+            crate::usage::completeness_cause::record(Cause::WalkIncomplete);
+            format!(
+                "The walk could not read {unread} entr{} where a match could lie, so a file that matches may exist: check for unreadable directories. {hint}",
+                if unread == 1 { "y" } else { "ies" },
+            )
+        } else {
+            hint
+        };
         return Err(RecoverableError::with_hint(
             format!("no files matched glob pattern: {}", path_or_glob),
             hint,
         )
         .into());
     }
-    matches.sort();
-    Ok(matches)
+    Ok(GlobFiles {
+        files,
+        base,
+        unread,
+    })
 }
 
 /// Aliases agents habitually reach for when they mean `path`. Unifying the
@@ -899,6 +963,43 @@ mod tests {
             hint.contains("path"),
             "and say that the file reads by its own path: {hint}"
         );
+    }
+
+    /// The two halves of "could this unread entry hold a match": where the matches of a glob lie,
+    /// and whether the entry lies above or below that. An error without a path could be anywhere.
+    // mutation: either side of the `||` alone, `_ => false`, or no cut at the last `/`.
+    #[test]
+    fn an_unread_entry_hides_a_match_only_above_or_below_the_directory_of_the_glob() {
+        for (glob, dir) in [
+            ("src/a/*.rs", "src/a"),
+            ("src/a*/b.rs", "src"),
+            ("src/{a,b}/c.rs", "src"),
+            ("s*/a.rs", ""),
+            ("**/*.rs", ""),
+        ] {
+            assert_eq!(literal_dir(glob), dir, "{glob}");
+        }
+        let unread = |path: Option<&str>| {
+            let io = ignore::Error::Io(std::io::ErrorKind::PermissionDenied.into());
+            match path {
+                Some(path) => ignore::Error::WithPath {
+                    path: path.into(),
+                    err: Box::new(io),
+                },
+                None => io,
+            }
+        };
+        for (path, hides) in [
+            (Some("/p/src/a"), true),
+            (Some("/p/src/a/deep"), true),
+            (Some("/p/src"), true),
+            (Some("/p/src/ab"), false),
+            (Some("/p/docs"), false),
+            (None, true),
+        ] {
+            let got = hides_a_match(&unread(path), Path::new("/p/src/a"));
+            assert_eq!(got, hides, "{path:?}");
+        }
     }
 
     /// A glob that matches nothing in a visible directory keeps the generic advice and does not
