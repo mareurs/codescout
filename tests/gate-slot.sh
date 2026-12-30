@@ -31,6 +31,7 @@
 # differs, a build script whose OUT_DIR differs, and the E0432 itself.
 # Q2 to Q4 cover the same hole inside ONE lease, whose command runs cargo in two checkouts
 # (friction 2026-12-28): the shim scripts/slot-bin/cargo, with real cargo, a stub, and two at once.
+# P2 is P and L for the target layout of cargo 1.101 and for an unknown one; Q5 is M and Q with a cargo that writes it.
 #
 # The suite sets no CARGO_HOME of its own for the scripts it drives: `run_gate` and `run_with`
 # unset it, so an exported one cannot move the registry exemption the fixtures assume. They
@@ -68,9 +69,10 @@ unset CODESCOUT_SLOT_DIR
 PATH="$(printf '%s' "$PATH" | tr ':' '\n' | grep -v '/scripts/slot-bin$' | paste -sd: -)"
 
 # The cases with a real cargo build toy crates outside this repository, where rustup would pick the machine's default
-# toolchain. They must see the target layout that the slots hold: cargo 1.101 writes no `deps/` or `.fingerprint/`,
-# and the evictions then find nothing (2026-12-30). When the pin moves to such a cargo, these cases go red.
-RUSTUP_TOOLCHAIN="$(sed -n 's/^channel = "\(.*\)"/\1/p' "$(dirname "${BASH_SOURCE[0]}")/../rust-toolchain.toml")"
+# toolchain. They use the pinned one, whose target layout the slots hold; GATE_TEST_TOOLCHAIN names another. Cargo
+# 1.101 writes another layout, which case P2 covers by fixture and Q5 with a real one when `stable` is that new.
+RUSTUP_TOOLCHAIN="${GATE_TEST_TOOLCHAIN:-}"
+[ -n "$RUSTUP_TOOLCHAIN" ] || RUSTUP_TOOLCHAIN="$(sed -n 's/^channel = "\(.*\)"/\1/p' "$(dirname "${BASH_SOURCE[0]}")/../rust-toolchain.toml")"
 [ -z "$RUSTUP_TOOLCHAIN" ] || export RUSTUP_TOOLCHAIN
 
 # sccache_server_fix (scripts/slot-pool.sh) starts and restarts the sccache server of the machine. No case
@@ -711,12 +713,14 @@ REPO="$WORK/repo"
 # argument is `-`) no env-dep line at all, which is what a script that reads the variable at
 # run time records.
 script_for() { # script_for <slot dir> <name> <manifest dir | ->
-    local d="$1/debug/build/$2"; mkdir -p "$d"
-    { echo "$d/build_script_build-${2##*-}: build.rs"
+    local d="$1/debug/build/$2"; mkdir -p "$d" "$1/debug/.fingerprint/$2"
+    : > "$1/debug/.fingerprint/$2/build-script-build-script-build"
+    { echo "$d/build_script_build-${2##*-}.d: build.rs"
       [ "$3" = - ] || echo "# env-dep:CARGO_MANIFEST_DIR=$3"; } > "$d/build_script_build-${2##*-}.d"
     : > "$d/build_script_build-${2##*-}"
 }
-fixture_l() { # fixture_l <slot dir>
+fixture_l() { # fixture_l <slot dir>, stamped for the lessee: slot_evict_foreign_members then leaves the scripts alone
+    mkdir -p "$1"; echo "$REPO" > "$1/.codescout-lessee"
     script_for "$1" own-1111     "$REPO"
     script_for "$1" member-2222  "$REPO/crates/codescout-embed"
     script_for "$1" sibling-3333 "$REPO.worktrees/other"
@@ -915,6 +919,121 @@ POOL="$WORK/pool-p8"; fixture_p "$POOL/slot-0"
 CARGO_HOME="$WORK/not-the-default" run_gate p8 sid-p8
 eq "an exported CARGO_HOME does not leak into the suite's leases" "$(fp_p serde-cccc111122223333)" "kept"
 
+echo "P2. the target layout of cargo 1.101, and one that nobody has seen yet"
+# Cargo 1.101 writes no `deps/` and no `.fingerprint/`: each unit is `<profile>/build/<package>/<hash>/`, with its
+# `fingerprint/`, its `out/` (the dep-info too) and, for a build script's run, `run/`. Read off trees that cargo
+# 1.101.0 built on 2026-12-30. The evictions looked for the old directories only, found none and said nothing.
+unit_n() { # unit_n <slot dir> <package> <hash> <dep-info name | -> [first source]
+    local d="$1/debug/build/$2/$3"; mkdir -p "$d/fingerprint" "$d/out"; : > "$1/debug/.cargo-lock"
+    : > "$d/fingerprint/invoked.timestamp"
+    [ "$4" = - ] || echo "$d/out/$4.d: $5" > "$d/out/$4.d"
+}
+script_n() { # script_n <slot dir> <package> <compile hash> <run hash> <source dir> <manifest dir> [script name]
+    local s="${7:-build_script_build}"
+    unit_n "$1" "$2" "$3" "$s" "$5/build.rs"
+    echo "# env-dep:CARGO_MANIFEST_DIR=$6" >> "$1/debug/build/$2/$3/out/$s.d"
+    unit_n "$1" "$2" "$4" -; mkdir -p "$1/debug/build/$2/$4/run"
+    # What a build script leaves in OUT_DIR is its own: a C compiler's dep-info there names no owner.
+    echo "$1/debug/build/$2/$4/out/sqlite3.d: sqlite3.c" > "$1/debug/build/$2/$4/out/sqlite3.d"
+}
+REG_N="$WORK/home/.cargo/registry/src/idx"
+fixture_n() { # fixture_n <slot dir>
+    unit_n "$1" codescout-embed a1 codescout_embed-a1 crates/codescout-embed/src/lib.rs
+    unit_n "$1" codescout b1 codescout-b1 src/lib.rs
+    unit_n "$1" codescout b2 codescout src/main.rs
+    unit_n "$1" codescout b3 -
+    script_n "$1" codescout b4 b5 . "$REPO"
+    unit_n "$1" outside c1 outside-c1 /elsewhere/outside/src/lib.rs
+    # A member with the name of a registry crate. The directory holds the units of both.
+    unit_n "$1" twin c2 twin-c2 crates/twin/src/lib.rs
+    unit_n "$1" twin c3 twin-c3 "$REG_N/twin-1.0.0/src/lib.rs"
+    unit_n "$1" serde d1 serde-d1 "$REG_N/serde-1.0.0/src/lib.rs"
+    script_n "$1" serde d2 d3 "$REG_N/serde-1.0.0" "$REG_N/serde-1.0.0"
+    unit_n "$1" serde d4 -
+    unit_n "$1/x86_64-unknown-linux-gnu" codescout-embed e1 codescout_embed-e1 crates/codescout-embed/src/lib.rs
+    unit_n "$1/x86_64-unknown-linux-gnu" serde e2 serde-e2 "$REG_N/serde-1.0.0/src/lib.rs"
+    mkdir -p "$1/debug/incremental/codescout-abc" "$1/debug/examples" "$1/doc/release/all" "$1/tmp/debug/keep"
+}
+un_p() { state "$POOL/slot-0/debug/build/$1"; }
+POOL="$WORK/pool-p21"; fixture_n "$POOL/slot-0"
+run_gate p21 sid-p21
+eq "P2 a member's units are evicted" "$(un_p codescout-embed/a1)$(un_p codescout/b1)" "gonegone"
+eq "P2 so is a binary, whose dep-info carries no hash" "$(un_p codescout/b2)" "gone"
+eq "P2 so is a member's unit with no dep-info (rustdoc)" "$(un_p codescout/b3)" "gone"
+eq "P2 so are its build script and the OUT_DIR of the script's run" "$(un_p codescout/b4)$(un_p codescout/b5)" "gonegone"
+eq "P2 so is a path dependency outside the workspace" "$(un_p outside/c1)" "gone"
+eq "P2 so is a package whose name a registry crate has too" "$(un_p twin)" "gone"
+eq "P2 a registry dependency is kept, its build script and that script's OUT_DIR too" \
+    "$(un_p serde/d1)$(un_p serde/d2)$(un_p serde/d3/out/sqlite3.d)$(un_p serde/d4)" "keptkeptkeptkept"
+eq "P2 the same under a --target <triple> layout" \
+    "$(state "$POOL/slot-0/x86_64-unknown-linux-gnu/debug/build/codescout-embed")$(state "$POOL/slot-0/x86_64-unknown-linux-gnu/debug/build/serde/e2")" "gonekept"
+eq "P2 the incremental state of the old lessee goes" "$(state "$POOL/slot-0/debug/incremental")" "gone"
+eq "P2 what is not a profile directory stays" "$(state "$POOL/slot-0/doc/release/all")$(state "$POOL/slot-0/tmp/debug/keep")" "keptkept"
+eq "P2 the eviction is ONE line with the count of the units" \
+    "$(grep -c "evicted 10 compiled units of workspace crates .*no recorded checkout, not for $REPO" "$WORK/out-p21")$(grep -c evict "$WORK/out-p21")" "11"
+fixture_n "$POOL/slot-0"; run_gate p22 sid-p22
+eq "P2 the same checkout leasing again evicts nothing and says nothing" \
+    "$(un_p codescout-embed/a1)$(un_p codescout/b5)$(state "$POOL/slot-0/debug/incremental")$(grep -c evict "$WORK/out-p22")" "keptkeptkept0"
+
+# The checkout is the stamped one here, so only slot_evict_foreign_build_scripts can remove a script.
+POOL="$WORK/pool-p23"; mkdir -p "$POOL/slot-0"; echo "$REPO" > "$POOL/slot-0/.codescout-lessee"
+script_n "$POOL/slot-0" own f1 f2 . "$REPO"; script_n "$POOL/slot-0" foreign f3 f4 . /elsewhere/checkout
+script_n "$POOL/slot-0" renamed f5 f6 . /elsewhere/checkout build_script_main
+script_n "$POOL/slot-0" serde d2 d3 "$REG_N/serde-1.0.0" "$REG_N/serde-1.0.0"
+script_n "$POOL/slot-0/x86_64-unknown-linux-gnu" foreign f7 f8 . /elsewhere/checkout
+script_for "$POOL/slot-0" oldstyle-7777 /elsewhere/checkout
+mv "$POOL/slot-0/debug/build/oldstyle-7777/build_script_build-7777.d" "$POOL/slot-0/debug/build/oldstyle-7777/build_script_main-7777.d"
+run_gate p23 sid-p23
+eq "P2 a build script compiled for another checkout is evicted, whatever its file is called" "$(un_p foreign/f3)$(un_p renamed/f5)" "gonegone"
+eq "P2 only that unit of the package" "$(un_p foreign/f4)" "kept"
+eq "P2 also under a --target <triple> layout" "$(state "$POOL/slot-0/x86_64-unknown-linux-gnu/debug/build/foreign/f7")" "gone"
+eq "P2 the lessee's own script and a registry script are kept" "$(un_p own/f1)$(un_p serde/d2)" "keptkept"
+eq "P2 the old layout finds a renamed script too" "$(un_p oldstyle-7777)" "gone"
+eq "P2 each one is named with its checkout" "$(grep -c 'evicting .*compiled for /elsewhere/checkout' "$WORK/out-p23")" "4"
+
+# A slot keeps its tree when the pin moves, so both layouts stand in one profile directory.
+POOL="$WORK/pool-p24"; fixture_p "$POOL/slot-0"; fixture_n "$POOL/slot-0"
+mkdir -p "$WORK/p24-away/units/a1"; ln -s "$WORK/p24-away" "$POOL/slot-0/release"
+run_gate p24 sid-p24
+eq "P2 both layouts in one tree: the foreign units of each go" "$(fp_p codescout-embed-aaaa111122223333)$(bd_p codescout-ffff111122223333)$(un_p codescout/b1)" "gonegonegone"
+eq "P2 and the registry units of each stay" "$(fp_p serde-cccc111122223333)$(bd_p serde-8888aaaabbbbcccc/out)$(un_p serde/d1)" "keptkeptkept"
+
+# The next layout. What names no owner is nobody's: it goes, and one line says that the script cannot read it.
+POOL="$WORK/pool-p25"; fixture_p "$POOL/slot-0"; fixture_n "$POOL/slot-0"
+mkdir -p "$POOL/slot-0/debug/units/codescout/a1" "$POOL/slot-0/debug/.store/a1" "$POOL/slot-0/debug/build/newshape/x/y" "$POOL/slot-0/debug/.fingerprint/codescout-0123456789abcdef"
+: > "$POOL/slot-0/debug/.fingerprint/codescout-0123456789abcdef/example-probe"
+unit_n "$POOL/slot-0" nosource a1 nosource-a1 x; echo "not a dep-info" > "$POOL/slot-0/debug/build/nosource/a1/out/nosource-a1.d"
+# A member that never compiled (its build failed, or only rustdoc ran): its build script is its one unit with a source.
+script_for "$POOL/slot-0" lone-4321 "$REPO"; bs_p "$POOL/slot-0" lone 4321 8765
+script_for "$POOL/slot-0" regscript-4322 -; bs_p "$POOL/slot-0" regscript 4322 8766
+sed -i "s|: build.rs|: $REG_N/regscript-1.0.0/build.rs|" "$POOL/slot-0/debug/build/regscript-4322/build_script_build-4322.d"
+run_gate p25 sid-p25
+eq "P2 an unknown directory of a profile is evicted, a hidden one too" "$(state "$POOL/slot-0/debug/units")$(state "$POOL/slot-0/debug/.store")" "gonegone"
+eq "P2 so is a package in build/ whose units name no source" "$(un_p newshape)$(un_p nosource)" "gonegone"
+eq "P2 so are the build script of a member that has no other unit, its run and its OUT_DIR" \
+    "$(fp_p lone-4321)$(fp_p lone-8765)$(bd_p lone-4321)$(bd_p lone-8765)" "gonegonegonegone"
+eq "P2 those of such a registry crate stay" "$(fp_p regscript-4322)$(bd_p regscript-8766/out)" "keptkept"
+eq "P2 so is a unit of .fingerprint/ with no dep-info in deps/ (an example, rustdoc)" "$(fp_p codescout-0123456789abcdef)" "gone"
+eq "P2 the known registry units stay" "$(fp_p serde-cccc111122223333)$(fp_p serde-9999aaaabbbbcccc)$(un_p serde/d1)$(state "$POOL/slot-0/debug/examples")" "keptkeptkeptkept"
+eq "P2 one line names the unknown directories" "$(grep -c 'evicted .*debug/units.*debug/.store\|evicted .*debug/.store.*debug/units' "$WORK/out-p25")" "1"
+
+# Which directories are a profile: one mark of either layout is enough, and so is the name alone.
+POOL="$WORK/pool-p26"; mkdir -p "$POOL/slot-0" "$WORK/p26-away"
+unit_p "$WORK/p26" codescout aaaa111122223333 src/lib.rs; mv "$WORK/p26/debug" "$POOL/slot-0/oldmark"
+unit_n "$WORK/p26" codescout a1 codescout-a1 src/lib.rs; cp -r "$WORK/p26/debug" "$WORK/p26-away/debug"; mv "$WORK/p26/debug" "$POOL/slot-0/newmark"
+mkdir -p "$POOL/slot-0/release/units/a1" "$POOL/slot-0/flycheck0/units/a1" "$POOL/slot-0/criterion/debug/report"
+mkdir "$POOL/slot-0/x86_64-unknown-linux-gnu"; ln -s "$WORK/p26-away/debug" "$POOL/slot-0/x86_64-unknown-linux-gnu/linked"
+run_gate p26 sid-p26
+eq "P2 a custom profile is found by the mark of either layout" \
+    "$(state "$POOL/slot-0/oldmark/.fingerprint/codescout-aaaa111122223333")$(state "$POOL/slot-0/newmark/build/codescout")" "gonegone"
+eq "P2 and release by its name" "$(state "$POOL/slot-0/release/units")" "gone"
+eq "P2 a directory with no mark is no profile, and a link is not followed" \
+    "$(state "$POOL/slot-0/flycheck0/units")$(state "$POOL/slot-0/criterion/debug/report")$(state "$WORK/p26-away/debug/build/codescout/a1")" "keptkeptkept"
+mkdir -p "$POOL/slot-0/debug/units/a"; run_gate p27 sid-p27
+eq "P2 the same checkout keeps an unknown directory: it is its own" "$(state "$POOL/slot-0/debug/units")" "kept"
+
+eq "P2 a release directory that is a link is not followed" "$(state "$WORK/p24-away/units/a1")" "kept"
+
 echo "Q. with real cargo, the second checkout builds from its own tree"
 # The half only cargo can answer. Tree B is a checkout whose sources have not changed in a
 # while: everything in it is OLDER than A's build, except where a merge touched it. Without the
@@ -962,6 +1081,29 @@ else
     realc "$WORK/bs-b" q5 run --offline -q
     eq "tree B, leasing A's slot, gets its own OUT_DIR contents" "$(grep -c '^marker-B$' "$WORK/out-q5")" "1"
     eq "and not A's" "$(grep -c 'marker-A' "$WORK/out-q5")" "0"
+
+    # The same when tree A never compiled its crate: rustdoc runs the build script and writes no dep-info.
+    POOL="$WORK/pool-q2d"
+    realc "$WORK/bs-a" q4d doc --offline -q
+    eq "control: tree A documented its crate, so its build script ran" "$(find "$POOL/slot-0" -name m.txt -exec cat {} +)" "marker-A"
+    realc "$WORK/bs-b" q5d run --offline -q
+    eq "tree B gets its own OUT_DIR contents after A's cargo doc" "$(grep '^marker-' "$WORK/out-q5d")" "marker-B"
+
+    # Q5: M, Q and q4 again with `stable`, when it is there and writes the layout of cargo 1.101.
+    q5_stable() { # q5_stable <cwd> <tag>
+        WITH_CWD="$1" run_with "$2" CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}" RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}" \
+            RUSTUP_TOOLCHAIN=stable PATH="$PATH" bash "$WITH" cargo run --offline -q; }
+    Q5_MINOR="$(rustup toolchain list 2>/dev/null | grep -q '^stable-' && RUSTUP_TOOLCHAIN=stable cargo --version | cut -d. -f2)"
+    if [ "${Q5_MINOR:-0}" -lt 101 ]; then
+        echo "  SKIP  Q5: no stable toolchain with cargo 1.101 or later"
+    else
+        for t in toy:marker ws:member bs:marker; do
+            POOL="$WORK/pool-q5-${t%:*}"
+            q5_stable "$WORK/${t%:*}-a" "q5a"; q5_stable "$WORK/${t%:*}-b" "q5b"
+            eq "Q5 ${t%:*}: each checkout runs its own code" "$(cat "$WORK/out-q5a" "$WORK/out-q5b" | grep -o "^${t#*:}-[AB]$" | tr '\n' ' ')" "${t#*:}-A ${t#*:}-B "
+            eq "Q5 ${t%:*}: control: the tree has the new layout" "$(state "$POOL/slot-0/debug/.fingerprint")" "gone"
+        done
+    fi
 
     # q6-q7: the 2026-10-16 failure. B's member gains a module and a lib-test unit. Only the
     # member's NEW unit is dirty, so cargo prints `Compiling emb` and then links the binary
