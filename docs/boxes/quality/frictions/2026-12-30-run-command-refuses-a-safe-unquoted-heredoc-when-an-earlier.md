@@ -1,12 +1,13 @@
 ---
 kind: entry
-status: inbox
+status: fixing
 title: run_command refuses a safe unquoted heredoc when an earlier, unrelated command of the call holds JSON in single quotes, and blames the heredoc
 created: 2026-12-30
 entry_kind: friction
 friction_kind: other
 log:
 - '2026-12-30 inbox created codescout:d5d5915f-3f1d-4a0f-83bd-8e0c09d09d76'
+- '2026-12-30 inbox -> fixing codescout:9bb52739-139c-415c-b94d-93334dcc2d2c'
 session: d5d5915f-3f1d-4a0f-83bd-8e0c09d09d76
 severity: low
 status_since: 2026-12-30

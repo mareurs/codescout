@@ -1,12 +1,13 @@
 ---
 kind: entry
-status: inbox
+status: fixing
 title: 'The session-start hot view prints "open since <date>" for an entry in any open status: a labeling entry with status marked read as work that still waits'
 created: 2026-12-30
 entry_kind: friction
 friction_kind: other
 log:
 - '2026-12-30 inbox created codescout:2d43e75a-5070-4d55-8c8a-b57c1efe586a'
+- '2026-12-30 inbox -> fixing codescout:9bb52739-139c-415c-b94d-93334dcc2d2c'
 session: 2d43e75a-5070-4d55-8c8a-b57c1efe586a
 severity: low
 status_since: 2026-12-30
