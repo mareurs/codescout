@@ -164,6 +164,7 @@ pub(super) fn unread_note(args: &BoxArgs) -> Option<&'static str> {
     }
     let (_, rest) = take_session(&words).ok()?;
     match rest.first()?.as_str() {
+        "add" if super::gives_a_text(&rest) => None,
         "add" => Some(
             "stdin was not read; that is right when a loop or a script feeds it, but if it holds \
              the body of this entry, that body was not written: send it with \

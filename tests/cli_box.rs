@@ -21435,18 +21435,18 @@ fn box_verbs_that_file_an_entry_note_the_bytes_they_leave_on_stdin() {
         for (args, form, repair) in [
             (
                 &["l", "add", "--kind", "f", "--title", "Fresh"][..],
-                "`edit <entry> --text body -`",
-                &["l", "edit", "Fresh", "--text", "body", "-"][..],
+                "`now <new entry> -`",
+                &["l", "now", "Fresh", "-"][..],
             ),
             (
                 &["l", "promote", &first, "--to", "m", "--title", "Moved"],
-                "`edit <entry> --text body -`",
-                &["m", "edit", "Moved", "--text", "body", "-"],
+                "`now <new entry> -`",
+                &["m", "now", "Moved", "-"],
             ),
             (
                 &["l", "supersede", &second, "--title", "Newer"],
-                "`edit <entry> --text body -`",
-                &["l", "edit", "Newer", "--text", "body", "-"],
+                "`now <new entry> -`",
+                &["l", "now", "Newer", "-"],
             ),
             (
                 &["l", "reaffirm", &third],
@@ -21505,6 +21505,15 @@ fn box_verbs_that_file_an_entry_note_the_bytes_they_leave_on_stdin() {
             assert_eq!(out.status.code(), Some(0), "{repair:?}: {said}");
             assert!(!said.contains(NOT_READ), "{repair:?}: {said}");
             assert!(files().contains(&repaired), "{repair:?}: {}", files());
+            // The lines that the verb wrote stay beside the text.
+            for (verb, line) in [
+                ("promote", format!("**Promoted from:** [[{first}]]")),
+                ("supersede", format!("**Supersedes:** [[{second}]]")),
+            ] {
+                if args[1] == verb {
+                    assert!(files().contains(&line), "{repair:?}: {}", files());
+                }
+            }
             if !scratch_made {
                 commit_all(&fx);
             }
@@ -21513,7 +21522,8 @@ fn box_verbs_that_file_an_entry_note_the_bytes_they_leave_on_stdin() {
 }
 
 // A call that read its text, one that is refused, one for help, one with nothing on stdin, and
-// `promote --to-file`, which writes no entry and takes no text, get no note.
+// `promote --to-file`, which writes no entry and takes no text, get no note. Neither does a call
+// whose text came from a file or from a JSON argument.
 // mutation: the note is given on one of these.
 #[test]
 fn box_verbs_that_file_an_entry_give_no_note_when_no_text_was_lost() {
@@ -21538,6 +21548,29 @@ fn box_verbs_that_file_an_entry_give_no_note_when_no_text_was_lost() {
             2,
         ),
         (&["l", "add", "--help"], "STDINTEXT", 0),
+        (
+            &[
+                "l", "add", "--kind", "f", "--title", "H", "--text", "body", "NOTES.md",
+            ],
+            "STDINTEXT",
+            0,
+        ),
+        (
+            &[
+                "l",
+                "add",
+                "{\"kind\": \"f\", \"title\": \"I\", \"body\": \"text\"}",
+            ],
+            "STDINTEXT",
+            0,
+        ),
+        (
+            &[
+                "scratch", "add", "--title", "J", "--text", "body", "NOTES.md",
+            ],
+            "STDINTEXT",
+            0,
+        ),
         (
             &["l", "promote", &first, "--to-file", "NOTES.md"],
             "STDINTEXT",
@@ -21577,6 +21610,47 @@ fn box_verbs_that_file_an_entry_give_no_note_when_no_text_was_lost() {
         assert_eq!(out.status.code(), Some(code), "{args:?}: {said}");
         assert!(!said.contains(NOT_READ), "{args:?}: {said}");
     }
+}
+
+// A JSON argument without a body does not stand for the text, and an entry that was filed but not
+// committed (exit 1) lost its text too.
+// mutation: any JSON argument silences the note, or only exit 0 gives it.
+#[test]
+fn box_add_notes_a_lost_text_beside_json_without_a_body_and_after_a_failed_commit() {
+    let (fx, _) = filing_boxes();
+    let args = ["l", "add", "{\"kind\": \"f\", \"title\": \"Bare\"}"];
+    let out = session_stdin(&fx, &args, "STDINTEXT\n");
+    let said = said_by(&out);
+    assert_eq!(out.status.code(), Some(0), "{said}");
+    assert_eq!(said.matches(NOT_READ).count(), 1, "{said}");
+
+    let readme = "docs/boxes/m/m/readme.md";
+    let text_of = std::fs::read_to_string(fx.root.join(readme)).unwrap();
+    put(
+        &fx,
+        readme,
+        &text_of.replace(
+            "lifetime: ledger\n",
+            "lifetime: ledger\ncommit: new-entries\n",
+        ),
+    );
+    commit_all(&fx);
+    let hooks = fx.state.path().join("hooks");
+    std::fs::create_dir_all(&hooks).unwrap();
+    let hook = hooks.join("pre-commit");
+    std::fs::write(&hook, "#!/bin/sh\nexit 1\n").unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    git(
+        &fx.root,
+        &["config", "core.hooksPath", hooks.to_str().unwrap()],
+    );
+    let args = ["m", "add", "--kind", "f", "--title", "Uncommitted"];
+    let out = session_stdin(&fx, &args, "STDINTEXT\n");
+    let said = said_by(&out);
+    assert_eq!(out.status.code(), Some(1), "{said}");
+    assert_eq!(entry_files(&fx, "m/m").len(), 1, "{said}");
+    assert_eq!(said.matches(NOT_READ).count(), 1, "{said}");
 }
 
 // A call that read stdin, a call that is refused and a call for help get no note, and neither does
