@@ -1661,7 +1661,7 @@ async fn write(
         other => Ok(not_done(json, &format!("`{other}` is not a write verb"))),
     }?;
     // A call whose words or flags give the change leaves stdin alone: a loop may be reading it.
-    let out = match unread_note(verb) {
+    let out = match unread_note(verb, &rest) {
         Some(unread) => note_unread_stdin(
             out,
             rec.has_read_stdin(),
@@ -1691,11 +1691,12 @@ impl<R: std::io::Read> std::io::Read for Kept<'_, R> {
     }
 }
 
-/// What a write `verb` says about a stdin it left unread; `None` for a verb that says nothing.
+/// What the write `verb` with the words `rest` says about a stdin it left unread; `None` for a call
+/// that takes no text: `end`, and `promote --to-file`, which writes no entry.
 ///
 /// A loop or a script may own those bytes, and `-` there would take the next row for this entry:
 /// each note names that case first, then what was not written, then the form that works.
-fn unread_note(verb: &str) -> Option<&'static str> {
+fn unread_note(verb: &str, rest: &[String]) -> Option<&'static str> {
     match verb {
         "edit" => Some(
             "stdin was not read; that is right when a loop or a script feeds it, but if it holds \
@@ -1710,6 +1711,17 @@ fn unread_note(verb: &str) -> Option<&'static str> {
             "stdin was not read; that is right when a loop or a script feeds it, but if it holds \
              the reason for this entry, that reason was not written: add it with `now <entry> -`, \
              which writes its `## Now` section",
+        ),
+        "promote" if rest.iter().any(|w| w == "--to-file") => None,
+        "add" | "promote" | "supersede" => Some(
+            "stdin was not read; that is right when a loop or a script feeds it, but if it holds \
+             the body of the new entry, that body was not written: send it with \
+             `edit <entry> --text body -`, which replaces the whole body",
+        ),
+        "reaffirm" => Some(
+            "stdin was not read; that is right when a loop or a script feeds it, but if it holds \
+             the reason, that reason was not written: add it with \
+             `reaffirm <entry> --text reason -`",
         ),
         _ => None,
     }
@@ -1961,7 +1973,7 @@ mod tests {
             out(2, "NOT DONE — x\n"),
             false,
             || true,
-            unread_note("edit").unwrap(),
+            unread_note("edit", &[]).unwrap(),
             false,
         );
         assert_eq!(refused.stdout, "NOT DONE — x\n");
@@ -1969,7 +1981,7 @@ mod tests {
             out(0, "k\n"),
             true,
             || true,
-            unread_note("edit").unwrap(),
+            unread_note("edit", &[]).unwrap(),
             false,
         );
         assert_eq!(read.stdout, "k\n");
@@ -1977,7 +1989,7 @@ mod tests {
             out(0, "{\"done\":true}\n"),
             false,
             || true,
-            unread_note("edit").unwrap(),
+            unread_note("edit", &[]).unwrap(),
             true,
         );
         let v: Value = serde_json::from_str(&noted.stdout).unwrap();
