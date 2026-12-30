@@ -101,8 +101,13 @@ fn the_timeout_texts_name_what_each_client_does_to_a_long_call() {
     let schema = schema["properties"]["timeout_secs"]["description"]
         .as_str()
         .unwrap();
-    let manual = include_str!("../../../docs/manual/src/tools/workflow-and-config.md");
-    for (surface, text) in [("schema", schema), ("manual", manual)] {
+    // Read here and not with `include_str!`: the published package holds no manual.
+    let manual = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("docs/manual/src/tools/workflow-and-config.md"),
+    )
+    .unwrap();
+    for (surface, text) in [("schema", schema), ("manual", manual.as_str())] {
         for (client, shown) in [("antigravity", "agy"), ("codex", "Codex")] {
             let cut = client_cut(Some(client)).unwrap().cut_secs;
             let part = format!("{shown}: {cut} s");
