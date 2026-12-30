@@ -119,18 +119,16 @@
 //! [`truncation_sites_reach_the_real_corpus`]:
 //! - a tracked `src/**.rs` unreadable → same phantom-path mutation → same
 //!   message, at this test's own loop.
-//! - a pinned `.next().await` drain reported → put ONE space before `.await` on
-//!   `src/librarian/tools/reindex_derived.rs:391` → `src/librarian/tools/reindex_derived.rs:391 is a
-//!   `.next().await` stream drain, not a cap …`. `cargo fmt` normalises that
-//!   space away (verified on that line), so no formatted tree can hold it; the
-//!   fixture twin is
-//!   `truncation_sites_reports_a_next_await_written_with_a_space_before_await_known_limitation`.
-//! - the pinned real `.truncate(` not found → insert one comment line above
-//!   `src/tools/symbol/symbols.rs:48` → `expected to find
-//!   src/tools/symbol/symbols.rs:48 (`.truncate(`) … not among the 308 sites`.
-//!   Note the two causes share this message: an instrument regression and an
-//!   innocuous line shift are indistinguishable here, which the assertion's own
-//!   comment already says.
+//! - a pinned `.next().await` drain reported → drop the `.next().await`
+//!   exclusion from [`truncation_sites`] → `src/librarian/embedding.rs:455 is a
+//!   `.next().await` stream drain, not a cap …`.
+//! - the pinned real `.truncate(` not reported → misspell `.truncate(` in `OPS`,
+//!   or report `idx + 2` → `src/tools/symbol/symbols.rs:85 holds a `.truncate(`
+//!   call, but truncation_sites did not report it among the … sites`.
+//! - a pinned call gone, doubled or written another way → rename, duplicate or
+//!   respace it in its file → `the pin `…` must be on exactly one line of …`
+//!   ([`only_line_holding`]). A pinned call that only MOVED stays green: three
+//!   lines added at the top of both files.
 //!
 //! [`probed_rows_cite_a_real_test`]:
 //! - `cap_probe.rs` unreadable → move it aside (it is `#[cfg(test)]`-gated, so
@@ -1011,7 +1009,7 @@ fn truncation_sites_ignores_stream_next_which_is_iteration_not_capping() {
     assert!(
         truncation_sites(src, "src/x.rs").is_empty(),
         "`stream.next().await` drains an async stream — it caps nothing. \
-         src/librarian/tools/reindex_derived.rs:391 is exactly this and must stay \
+         The `batch_stream` loop in src/librarian/embedding.rs is exactly this and must stay \
          silent, or the gate cries wolf where the real member (a bare \
          `.next()` on a chunk iterator) was one line away"
     );
@@ -1089,11 +1087,12 @@ fn truncation_sites_reports_an_op_inside_a_trailing_comment_known_limitation() {
 #[test]
 fn truncation_sites_reports_a_next_await_written_with_a_space_before_await_known_limitation() {
     // KNOWN LIMITATION, and the fixture twin of a real-corpus mutation run on
-    // 2026-09-03 (see this file's header): the `.next().await` exclusion is a
+    // 2026-09-03: the `.next().await` exclusion is a
     // byte-substring test, so ONE space between the call and the `.await`
     // defeats it and the drain is reported as a cap. Writing that space onto
-    // `src/librarian/tools/reindex_derived.rs:391` is exactly what drove
-    // `truncation_sites_reach_the_real_corpus`'s drain assertion red.
+    // the real drain then pinned drove the drain assertion of
+    // `truncation_sites_reach_the_real_corpus` red; today the pin itself fails
+    // first, because it names the text.
     //
     // Not a live defect: `cargo fmt` — the FIRST gate command — rewrites
     // `s.next() .await` back to `s.next().await`, verified 2026-09-03 on that
@@ -1429,6 +1428,30 @@ fn result_caps_and_probe_rows_correspond_in_both_directions() {
     );
 }
 
+/// The 1-indexed line of the one line of `file` that holds `text`.
+///
+/// A pin on real code names the code, not its line number: a number drifts with
+/// every edit above it. This does not call [`truncation_sites`], so it stays an
+/// independent answer to compare that scan with. No match, or more than one, is
+/// a stale pin and panics with that message.
+fn only_line_holding(file: &str, text: &str) -> usize {
+    let src = std::fs::read_to_string(repo_root().join(file))
+        .unwrap_or_else(|e| panic!("failed to read {file}: {e}"));
+    let found: Vec<usize> = src
+        .lines()
+        .enumerate()
+        .filter(|(_, l)| l.contains(text))
+        .map(|(idx, _)| idx + 1)
+        .collect();
+    match found[..] {
+        [line] => line,
+        _ => panic!(
+            "the pin `{text}` must be on exactly one line of {file}, found on lines {found:?}: \
+             the code changed, so pin another real call here"
+        ),
+    }
+}
+
 /// Wires [`truncation_sites`] (instrument B) to the REAL corpus. Every
 /// other test for it runs against a small crafted fixture string; this is
 /// the one place a change to `OPS` or the `.next().await` exclusion that
@@ -1446,18 +1469,8 @@ fn truncation_sites_reach_the_real_corpus() {
 
     // `.next().await` on a stream is iteration, not capping — this
     // real drain site must never be reported.
-    let (file, line) = ("src/librarian/embedding.rs", 455usize);
-    // The pin is a bare line number: assert it still names the drain, so a moved line fails here
-    // with a message about the pin rather than passing for the wrong reason.
-    let drain_src = std::fs::read_to_string(repo_root().join(file))
-        .unwrap_or_else(|e| panic!("failed to read {file}: {e}"));
-    assert!(
-        drain_src
-            .lines()
-            .nth(line - 1)
-            .is_some_and(|l| l.contains(".next().await")),
-        "{file}:{line} no longer holds the `.next().await` drain: move the pin to its line"
-    );
+    let file = "src/librarian/embedding.rs";
+    let line = only_line_holding(file, "batch_stream.next().await");
     assert!(
         !all_sites.iter().any(|s| s.file == file && s.line == line),
         "{file}:{line} is a `.next().await` stream drain, not a cap — \
@@ -1466,18 +1479,15 @@ fn truncation_sites_reach_the_real_corpus() {
 
     // A real, unambiguous `.truncate(` cap site must be found by exact
     // file:line — proof this instrument reaches production code, not only
-    // its own test fixtures. NOTE: `real_line` is a literal line number in
-    // `symbols.rs`, which drifts with unrelated edits to that file — if this
-    // assertion starts failing after such an edit, re-check the current line
-    // of its `.truncate(` call before assuming the instrument regressed.
-    let (real_file, real_line, real_op) = ("src/tools/symbol/symbols.rs", 85usize, ".truncate(");
+    // its own test fixtures.
+    let (real_file, real_op) = ("src/tools/symbol/symbols.rs", ".truncate(");
+    let real_line = only_line_holding(real_file, "sorted.truncate(BY_FILE_CAP)");
     assert!(
         all_sites
             .iter()
             .any(|s| s.file == real_file && s.line == real_line && s.op == real_op),
-        "expected to find {real_file}:{real_line} (`{real_op}`) in the real corpus scan, but \
-         it was not among the {} sites found — if symbols.rs was edited, its `.truncate(` \
-         call may have moved off line {real_line}",
+        "{real_file}:{real_line} holds a `{real_op}` call, but truncation_sites did not report \
+         it among the {} sites of the real corpus",
         all_sites.len()
     );
 }
