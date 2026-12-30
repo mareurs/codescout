@@ -94,16 +94,28 @@ pub(crate) mod blocking {
 
     /// The next entry of `walker`, or `None` at its end or once `stop` is cancelled. The walker
     /// passes over hidden and ignored entries without a look at `stop`.
+    ///
+    /// An `Err` is an entry that could not be read. The walker also reports a malformed pattern in
+    /// an ignore file above its root that way, and then walks everything: that one is logged here,
+    /// because a caller that counts it calls a complete walk partial.
     pub(crate) fn next_entry(
         walker: &mut ignore::Walk,
         stop: &CancellationToken,
     ) -> Option<Result<ignore::DirEntry, ignore::Error>> {
-        let entry = walker.next()?;
-        #[cfg(test)]
-        if let Ok(entry) = &entry {
-            held_walk::wait_if_held(entry.path());
+        loop {
+            let entry = walker.next()?;
+            #[cfg(test)]
+            if let Ok(entry) = &entry {
+                held_walk::wait_if_held(entry.path());
+            }
+            if stop.is_cancelled() {
+                return None;
+            }
+            match entry {
+                Err(e) if !e.is_io() => tracing::warn!(error = %e, "walk: bad ignore rule"),
+                entry => return Some(entry),
+            }
         }
-        (!stop.is_cancelled()).then_some(entry)
     }
 
     /// Holds a walk at its first entry, so a test can drop the call while the walk runs. A test

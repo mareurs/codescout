@@ -4837,6 +4837,23 @@ mod tests {
         assert!(w.contains("could not read 1 entry"), "{r}");
     }
 
+    /// The walk is complete, so its zero must not say that an entry could not be read.
+    // mutation: drop the `is_io` arm of `next_entry`.
+    #[tokio::test]
+    async fn a_bad_pattern_in_an_ignore_file_above_the_root_is_not_an_unread_entry() {
+        let dir = tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("src")).unwrap();
+        std::fs::write(dir.path().join(".ignore"), "foo{\n").unwrap();
+        std::fs::write(dir.path().join("src/a.txt"), "text\n").unwrap();
+        let ctx = rooted_ctx(dir.path()).await;
+        for mode in ["lines", "files"] {
+            let input = json!({ "pattern": "zzzq", "path": "src", "mode": mode });
+            let r = Grep.call(input, &ctx).await.unwrap();
+            assert_eq!(r["total"].as_u64(), Some(0), "{r}");
+            assert!(r.get("completeness_warning").is_none(), "{r}");
+        }
+    }
+
     /// A buffer handle is not a filesystem path: an unknown one keeps the error of the buffer.
     #[tokio::test]
     async fn an_unknown_buffer_handle_keeps_the_error_of_the_buffer() {
