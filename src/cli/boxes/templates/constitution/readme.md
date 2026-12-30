@@ -26,7 +26,7 @@ Rules the agent must follow, whatever the task. A hook enforces each one, so a r
 - `paths` is a list of globs (`**/solver/**`). With `paths`, a tool call on a matching path is denied (PreToolUse). Without `paths`, the rule is shown to the agent every turn (UserPromptSubmit).
 - Only an `active` entry counts. Never delete a rule: `codescout box constitution supersede <old> --title T --text body -` files the new rule and closes the old one. The new rule does not take over `paths`: give them again with `'{"fields":{"paths":[…]}}'`.
 - Advice ("prefer X", "consider Y") does not belong here. Put it in a memory or a regular box.
-- `codescout constitution-check [--path <path>]` is the read the hooks run: path-scoped rules for a path, or global rules without `--path`.
+- `codescout constitution-check [--path <path>]` is the read the hooks run: path-scoped rules for a path, or global rules without `--path`. A linked worktree gets the rules of the main checkout.
 
 ## Entry template
 

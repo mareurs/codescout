@@ -5,7 +5,7 @@
 //! internal error, prints `[]` rather than failing, so a broken query
 //! degrades to "no injection" instead of blocking the caller.
 
-use crate::librarian::current_project::lookup_git_root;
+use crate::librarian::current_project::{linked_checkout, lookup_git_root};
 use crate::librarian::tools::constitution_check::{
     find_global_rules, find_matching_rules, MatchedRule,
 };
@@ -32,7 +32,8 @@ pub async fn run(args: ConstitutionCheckArgs) {
 }
 
 /// The rules the call asks for, read from the `constitution` box collection of the git root at or
-/// above `--project` (or the working directory). No git root is no rules.
+/// above `--project` (or the working directory). No git root is no rules. In a linked worktree they
+/// are those of the main checkout: a rule is in force for the repository, not for one commit of it.
 fn rules(args: &ConstitutionCheckArgs) -> Vec<MatchedRule> {
     let Some(start) = args
         .project
@@ -42,8 +43,12 @@ fn rules(args: &ConstitutionCheckArgs) -> Vec<MatchedRule> {
     else {
         return Vec::new();
     };
-    let Some(root) = lookup_git_root(&start) else {
-        return Vec::new();
+    let root = match linked_checkout(&start) {
+        Some((_, main)) => main,
+        None => match lookup_git_root(&start) {
+            Some(root) => root,
+            None => return Vec::new(),
+        },
     };
     match &args.path {
         Some(p) => find_matching_rules(&root, p),
@@ -55,6 +60,7 @@ fn rules(args: &ConstitutionCheckArgs) -> Vec<MatchedRule> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::{Path, PathBuf};
 
     #[tokio::test]
     async fn run_never_panics_on_a_project_with_no_constitution_trackers() {
@@ -77,5 +83,70 @@ mod tests {
             path: None,
         })
         .await;
+    }
+
+    /// A main checkout whose `constitution` box holds one rule with this status, committed, and a
+    /// linked worktree of that commit. Returns the temp folder and the two roots.
+    fn main_and_worktree(status: &str) -> (tempfile::TempDir, PathBuf, PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let (main, wt) = (dir.path().join("main"), dir.path().join("wt"));
+        let coll = main.join("docs/boxes/constitution/constitution");
+        std::fs::create_dir_all(&coll).unwrap();
+        std::fs::write(
+            coll.join("readme.md"),
+            "---\ntitle: Constitution\nlifetime: ledger\nentry_kinds: [rule]\nstatuses: {active: open, superseded: terminal}\ninitial_status: active\n---\n",
+        )
+        .unwrap();
+        set_rule(&main, status);
+        git(&main, &["init", "-q"]);
+        git(&main, &["add", "-A"]);
+        git(&main, &["commit", "-q", "-m", "init"]);
+        git(&main, &["worktree", "add", "-q", wt.to_str().unwrap()]);
+        (dir, main, wt)
+    }
+
+    fn set_rule(root: &Path, status: &str) {
+        std::fs::write(
+            root.join("docs/boxes/constitution/constitution/r-1.md"),
+            format!("---\nentry_kind: rule\ntitle: R\nstatus: {status}\nstatus_since: 2026-11-26\ncreated: 2026-11-26\n---\n\nPush to x only.\n"),
+        )
+        .unwrap();
+    }
+
+    fn git(cwd: &Path, args: &[&str]) {
+        let mut cmd = std::process::Command::new("git");
+        cmd.args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+            .args(args)
+            .current_dir(cwd);
+        for var in crate::util::git_env::GIT_REDIRECTING_ENV {
+            cmd.env_remove(var);
+        }
+        let out = cmd.output().unwrap();
+        assert!(out.status.success(), "git {args:?}: {out:?}");
+    }
+
+    fn ids(root: &Path) -> Vec<String> {
+        let args = ConstitutionCheckArgs {
+            project: Some(root.to_path_buf()),
+            path: None,
+        };
+        rules(&args).into_iter().map(|r| r.id).collect()
+    }
+
+    #[test]
+    fn a_linked_worktree_gets_a_rule_that_the_main_checkout_added_later() {
+        let (_dir, main, wt) = main_and_worktree("superseded");
+        set_rule(&main, "active");
+        assert_eq!(ids(&main), ["r-1"]);
+        assert_eq!(ids(&wt), ["r-1"]);
+    }
+
+    #[test]
+    fn a_linked_worktree_drops_a_rule_that_the_main_checkout_closed() {
+        let (_dir, main, wt) = main_and_worktree("active");
+        assert_eq!(ids(&wt), ["r-1"]);
+        set_rule(&main, "superseded");
+        assert_eq!(ids(&main), Vec::<String>::new());
+        assert_eq!(ids(&wt), Vec::<String>::new());
     }
 }
