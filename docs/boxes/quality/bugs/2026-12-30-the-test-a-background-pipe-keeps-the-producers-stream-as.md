@@ -2,11 +2,13 @@
 kind: entry
 status: open
 title: A whole background-pipe capture is marked truncated when tee has ended but its parent shell has not reaped it
+claimed_by: 9bb52739
 created: 2026-12-30
 entry_kind: bug
 log:
 - '2026-12-30 open created codescout:e6292c59-ac37-453e-a513-740893e6257f'
 - '2026-12-30 edited:title codescout:e6292c59-ac37-453e-a513-740893e6257f'
+- '2026-12-30 edited:claimed_by codescout:9bb52739-139c-415c-b94d-93334dcc2d2c'
 severity: low
 status_since: 2026-12-30
 ---
