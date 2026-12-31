@@ -1786,6 +1786,8 @@ struct ShellScan {
     bodies: Vec<std::ops::Range<usize>>,
     /// What the shell may expand, in order.
     events: Vec<ShellEvent>,
+    /// The first backtick that opens a substitution.
+    first_backtick: Option<usize>,
 }
 
 enum ShellEvent {
@@ -1868,6 +1870,7 @@ fn scan_shell(command: &str) -> ShellScan {
         code: vec![false; command.len()],
         bodies: Vec::new(),
         events: Vec::new(),
+        first_backtick: None,
     };
     let mut frames = vec![ShellFrame {
         end: command.len(),
@@ -1993,7 +1996,10 @@ fn scan_shell(command: &str) -> ShellScan {
             let end = match kind {
                 Commands {
                     closer: Some(b'`'), ..
-                } => closing_quote(s, i, b'`', true),
+                } => {
+                    scan.first_backtick.get_or_insert(i - 1);
+                    closing_quote(s, i, b'`', true)
+                }
                 _ => end,
             };
             frames.push(ShellFrame { end, kind });
@@ -2269,30 +2275,9 @@ pub fn commit_message_backtick_hazard(command: &str) -> Option<String> {
         return None;
     }
 
-    let mut in_single = false;
-    let mut in_double = false;
-    let mut it = s.char_indices();
-    while let Some((i, c)) = it.next() {
-        match c {
-            // Inside single quotes a backslash is literal; everywhere else it escapes
-            // the next character, a backtick included.
-            '\\' if !in_single => {
-                it.next();
-            }
-            '\'' if !in_double => in_single = !in_single,
-            '"' if !in_single => in_double = !in_double,
-            '`' if !in_single => {
-                let rest = &s[i + c.len_utf8()..];
-                let inner = match rest.find('`') {
-                    Some(end) => &rest[..end],
-                    None => rest,
-                };
-                return Some(inner.chars().take(40).collect());
-            }
-            _ => {}
-        }
-    }
-    None
+    let rest = &command[scan_shell(command).first_backtick? + 1..];
+    let inner = rest.split('`').next().unwrap_or(rest);
+    Some(inner.chars().take(40).collect())
 }
 
 /// What the shell would expand in a `codescout call` / `codescout box` / `codescout doc
@@ -12452,6 +12437,22 @@ EOF"##,
     fn commit_backtick_gate_ignores_backslash_escaped_backticks() {
         let cmd = r#"git commit -m "labels dbaeb78b as an \`experiments\` SHA""#;
         assert_eq!(commit_message_backtick_hazard(cmd), None);
+    }
+
+    /// A comment opens no quote and runs nothing, and `$'don\'t'` ends at its last quote.
+    #[test]
+    fn commit_backtick_gate_reads_comments_and_ansi_quotes_as_the_shell_does() {
+        for (cmd, want) in [
+            ("true # don't\ngit commit -m \"cites `x`\"", Some("x")),
+            ("echo $'don\\'t'; git commit -m \"cites `x`\"", Some("x")),
+            ("git commit -m 'cites `x`' # see `y`", None),
+        ] {
+            assert_eq!(
+                commit_message_backtick_hazard(cmd).as_deref(),
+                want,
+                "command {cmd:?}"
+            );
+        }
     }
 
     /// Single quotes suppress substitution outright — the shell does not even expand
