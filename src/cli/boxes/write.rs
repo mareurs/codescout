@@ -8107,15 +8107,7 @@ mod tests {
             let text = format!(
                 "#!/usr/bin/env bash\nexec \"$(git rev-parse --show-toplevel)/scripts/{script}\" \"$@\"\n"
             );
-            // A child writes the hook: a fork of another test can hold a descriptor of this process
-            // open, and git then cannot exec the hook (`ETXTBSY`), says so on stderr and exits 0.
-            let wrote = std::process::Command::new("sh")
-                .args(["-c", "printf %s \"$2\" > \"$1\" && chmod 755 \"$1\"", "sh"])
-                .arg(root.join(".git/hooks").join(hook))
-                .arg(text)
-                .status()
-                .unwrap();
-            assert!(wrote.success(), "the hook {hook}");
+            crate::cli::boxes::tests::git_hook(root, hook, &text);
         }
         let as_session = |sid: &str, line: &str| {
             let mut cmd = std::process::Command::new("sh");

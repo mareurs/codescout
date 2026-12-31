@@ -2227,10 +2227,7 @@ pub(super) mod tests {
     #[test]
     fn a_failing_hook_leaves_the_files_and_the_index() {
         let t = repo(true);
-        let hook = t.repo.path().join(".git/hooks/pre-commit");
-        std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
-        std::fs::write(&hook, "#!/bin/sh\necho nope\nexit 1\n").unwrap();
-        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+        hook(&t, "pre-commit", "echo nope\nexit 1");
         t.write("peer.txt", "peer\n");
         t.g(&["add", "peer.txt"]);
         let entry = new_entry(&t, "n.md");
@@ -2298,11 +2295,8 @@ pub(super) mod tests {
     }
     /// A hook of this repository, executable.
     pub(in crate::cli::boxes) fn hook(t: &T, name: &str, script: &str) {
-        let path = t.repo.path().join(".git/hooks").join(name);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
-        #[cfg(unix)] // `from_mode` exists only on unix
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let text = format!("#!/bin/sh\n{script}\n");
+        crate::cli::boxes::tests::git_hook(t.repo.path(), name, &text);
     }
 
     #[cfg(unix)]

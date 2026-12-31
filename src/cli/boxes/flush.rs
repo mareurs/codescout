@@ -2283,16 +2283,13 @@ mod tests {
     #[test]
     fn a_failed_flush_leaves_its_reason_for_the_views_and_a_clean_flush_removes_it() {
         use crate::cli::boxes::pending;
-        use std::os::unix::fs::PermissionsExt;
         let t = repo();
         add(&t, "s1", A, "a\n", 1);
         // A second path that stays stuck, so the session file outlives the clean flush below and
         // only the flush itself can remove the kept outcome.
         add(&t, "s1", B, "b\n", 2);
         t.write(B, "b edited after its record\n");
-        let hook = t.repo.path().join(".git/hooks/pre-commit");
-        std::fs::write(&hook, "#!/bin/sh\necho no commits today\nexit 1\n").unwrap();
-        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+        hook(&t, "pre-commit", "echo no commits today\nexit 1");
         let report = run_session(&t, "s1");
         assert!(report.failed.is_some(), "{report:?}");
         let last = t.repo.path().join(BATCH_DIR).join("s1.last");
@@ -2318,7 +2315,7 @@ mod tests {
             "{json}"
         );
         // A later clean flush commits, removes the records and the kept outcome.
-        std::fs::remove_file(&hook).unwrap();
+        std::fs::remove_file(t.repo.path().join(".git/hooks/pre-commit")).unwrap();
         let report = run_session(&t, "s1");
         assert!(
             report.failed.is_none() && report.sha.is_some(),
@@ -2338,15 +2335,12 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn commit_failed_keeps_every_record() {
-        use std::os::unix::fs::PermissionsExt;
         let t = repo();
         add(&t, "s1", A, "a\n", 1);
         add(&t, "s2", B, "b\n", 2);
         write_as(&t, "s2", Some(8), "bugs", "edit", A, Some("a2\n"), 3);
         let (one, two) = (file_text(&t, "s1").unwrap(), file_text(&t, "s2").unwrap());
-        let hook = t.repo.path().join(".git/hooks/pre-commit");
-        std::fs::write(&hook, "#!/bin/sh\necho no commits today\nexit 1\n").unwrap();
-        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+        hook(&t, "pre-commit", "echo no commits today\nexit 1");
         let before = head(&t);
         let report = run_session(&t, "s1");
         let why = report.failed.clone().expect("the commit step failed");
