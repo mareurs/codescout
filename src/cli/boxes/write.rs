@@ -2550,6 +2550,83 @@ struct DecisionArgs {
     json: Option<String>,
 }
 
+/// The refusal of a flag that the core write verb `verb` does not have, with what does the job:
+/// the flags of the verb, or for a reason given as `--note` where the reason goes.
+fn unknown_flag(flag: &str, verb: &str) -> String {
+    let takes = match (verb, flag.split('=').next().unwrap_or(flag)) {
+        ("reaffirm" | "close", "--note" | "--reason" | "--message") => {
+            "give the reason as `--text reason -` (on stdin)"
+        }
+        ("reaffirm", _) => "`reaffirm` takes <entry>, --anchor, --text reason -",
+        ("supersede", _) => {
+            "`supersede` takes <old>…, --title, --text body -, --anchor, or one JSON object"
+        }
+        ("close", _) => "`close` takes <entry> <status>, then the reason or `--text reason -`",
+        ("now", _) => "`now` takes <entry>, then the text or `--text body -`",
+        _ => "`edit` takes --old, --new, --status, --title, --tag, --untag, --text body -, or one JSON object",
+    };
+    format!("`{flag}` is not a flag of `{verb}`; {takes}")
+}
+
+/// `why`, a refusal of a parser of this module; when it is that of [`unknown_flag`] and the flag
+/// names a field that the collection `key` declares (or `field` itself, or a topic or tag in a
+/// collection with no such field), with the call that sets it instead of the flags of the verb.
+fn with_field_remedy(root: &Path, key: &str, why: String) -> String {
+    let Some((flag, rest)) = why
+        .strip_prefix('`')
+        .and_then(|r| r.split_once("` is not a flag of `"))
+    else {
+        return why;
+    };
+    let Some((verb, _)) = rest.split_once('`') else {
+        return why;
+    };
+    let Ok(loaded) = load_collection_lenient(root, key) else {
+        return why;
+    };
+    let name = flag.trim_start_matches('-');
+    let name = name.split('=').next().unwrap_or(name).replace('-', "_");
+    let declared = loaded
+        .schema()
+        .fields
+        .iter()
+        .find(|(f, _)| f.replace('-', "_") == name);
+    let set = |field: &str, value: &str| {
+        let json = format!("'{{\"fields\":{{\"{field}\":{value}}}}}'");
+        match verb {
+            "edit" => format!("set the field with {json}"),
+            "supersede" => format!("put the field in the JSON object: {json}"),
+            _ => format!("set the field with `edit <entry> {json}`"),
+        }
+    };
+    const TEXT: &str = "\"…\"";
+    let remedy = match declared {
+        // The value has the shape of the declared type, so the printed call is not refused.
+        Some((field, kind)) => match kind {
+            FieldType::Scalar => set(field, TEXT),
+            FieldType::List | FieldType::Ref { many: true, .. } => set(field, "[\"…\"]"),
+            FieldType::Ref { .. } => set(field, "\"<key>\""),
+            FieldType::Number => set(field, "<number>"),
+            FieldType::Date => set(field, "\"YYYY-MM-DD\""),
+            FieldType::Enum(values) => {
+                let first = values.first().map_or("…", String::as_str);
+                format!("{} ({kind})", set(field, &format!("\"{first}\"")))
+            }
+        },
+        None if matches!(name.as_str(), "field" | "fields") => set("<name>", TEXT),
+        None if name == "revisit_when" => set(&name, TEXT),
+        None if name == "revisit_by" => set(&name, "\"YYYY-MM-DD\""),
+        None if verb == "edit" && name == "anchor" => {
+            "add an anchor with `reaffirm <entry> --anchor <target>`".to_string()
+        }
+        None if matches!(name.as_str(), "topic" | "topics" | "tag" | "tags") => {
+            "tag an entry with `edit <entry> --tag <t>`".to_string()
+        }
+        None => return why,
+    };
+    format!("`{flag}` is not a flag of `{verb}`; {remedy}")
+}
+
 /// Read the arguments of `supersede` (`supersede` is true) or `reaffirm`: the names, `--anchor`
 /// (repeatable), `--text`, `--encoded`, and for `supersede` also `--title` and one JSON object. A
 /// flag given twice keeps its last value, a flag without its value, a flag the verb does not have
@@ -2608,9 +2685,7 @@ fn decision_args(
                 }
             }
             flag if flag.starts_with("--") => {
-                return Err(format!(
-                    "`{flag}` is not a flag of `{name}`; a flag that follows is not guessed at, because its value would be read as text"
-                ));
+                return Err(unknown_flag(flag, name));
             }
             _ if supersede && is_json_arg(arg) && a.json.is_none() => {
                 a.json = Some(arg.to_string());
@@ -2772,7 +2847,7 @@ pub async fn supersede(
     }
     let mut parse_notes = Vec::new();
     let parsed = decision_args(true, args, &mut parse_notes)
-        .map_err(Refusal::from)
+        .map_err(|why| Refusal::from(with_field_remedy(root, key, why)))
         .and_then(|a| {
             let src = Source {
                 json: a.json.as_deref(),
@@ -3264,7 +3339,7 @@ pub async fn reaffirm(
     }
     let mut parse_notes = Vec::new();
     let parsed = decision_args(false, args, &mut parse_notes)
-        .map_err(Refusal::from)
+        .map_err(|why| Refusal::from(with_field_remedy(root, key, why)))
         .and_then(|a| {
             let reason = reason_of_args(&a, stdin)?;
             Ok((a.names[0].clone(), a.anchors, a.distinct_from, reason))
@@ -3343,7 +3418,9 @@ fn reaffirm_subject(root: &Path, key: &str, entry: &str) -> Result<String, Refus
             let fits: Vec<&String> = stems.iter().filter(|s| s.contains(&wanted)).collect();
             match (exact.as_slice(), fits.as_slice()) {
                 ([one], _) | ([], [one]) if !wanted.is_empty() => Ok((*one).clone()),
-                _ => Err(Refusal::new(why)),
+                _ => Err(Refusal::new(super::read::found_elsewhere(
+                    root, key, entry, why,
+                ))),
             }
         }
     }
