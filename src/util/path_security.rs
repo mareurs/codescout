@@ -1960,7 +1960,11 @@ fn scan_shell(command: &str) -> ShellScan {
                     frames.pop();
                 }
                 b'$' | b'`' => {
-                    scan.events.push(ShellEvent::LiveInDouble { open: *open });
+                    // One event for a word: its opening quote decides, not how often it expands.
+                    if !matches!(scan.events.last(), Some(ShellEvent::LiveInDouble { open: last }) if last == open)
+                    {
+                        scan.events.push(ShellEvent::LiveInDouble { open: *open });
+                    }
                     (i, enter) = shell_expansion(s, &closers, i, true);
                 }
                 _ => i += 1,
@@ -2117,12 +2121,20 @@ fn shell_expansion(
         Some(b'(') => (at + 2, Some(ShellFrameKind::commands(Some(b')')))),
         Some(b'{') => {
             // In double quotes an apostrophe quotes only in a pattern: `"${x%'"'}"`.
-            let operator = s[at + 2..]
-                .iter()
-                .find(|b| !(b.is_ascii_alphanumeric() || b"_@*![]".contains(b)));
+            let mut operator = at + 2;
+            while s
+                .get(operator)
+                .is_some_and(|b| b.is_ascii_alphanumeric() || b"_@*!".contains(b))
+            {
+                operator += 1;
+            }
+            if s.get(operator) == Some(&b'[') {
+                operator = closers[operator].map_or(operator, |close| close + 1);
+            }
+            let pattern = s.get(operator).is_some_and(|b| b"#%/^,".contains(b));
             let kind = ShellFrameKind::Parameter {
                 in_double,
-                apostrophe_quotes: !in_double || operator.is_some_and(|b| b"#%/^,".contains(b)),
+                apostrophe_quotes: !in_double || pattern,
             };
             (at + 2, Some(kind))
         }
@@ -12322,6 +12334,12 @@ EOF"#;
                 door_shell_refusal(&format!("codescout box list; {cut}"));
             }
         }
+        let word = format!(
+            "--body{} \"{}\"",
+            " \\\n".repeat(16_000),
+            "$".repeat(50_000)
+        );
+        door_shell_refusal(&format!("codescout doc update ID x{word}"));
         // Quadratic work on these takes minutes in a test build.
         for part in ["\"$(", "((", "$[", "`", "\\\n"] {
             door_shell_refusal(&format!("codescout box list {}", part.repeat(100_000)));
@@ -12776,6 +12794,18 @@ EOF"##,
             (
                 "echo \"${x,'\"'}\" <<A\né\nA\nls",
                 "echo \"${x,'\"'}\" <<A\nls",
+            ),
+            (
+                "echo \"${a[$i]%'\"'}\" <<A\né\nA\nls",
+                "echo \"${a[$i]%'\"'}\" <<A\nls",
+            ),
+            (
+                "echo \"${a[b[0]+1]%'\"'}\" <<A\né\nA\nls",
+                "echo \"${a[b[0]+1]%'\"'}\" <<A\nls",
+            ),
+            (
+                "echo \"${a[$i]:-it's}\" <<A\né\nA\nls",
+                "echo \"${a[$i]:-it's}\" <<A\nls",
             ),
             // an escaped backtick does not close the backticks
             (
