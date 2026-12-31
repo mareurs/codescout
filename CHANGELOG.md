@@ -11,6 +11,11 @@ All notable changes to codescout are documented here.
 - **The setting.** `CODESCOUT_LSP_MAX_RUST_SERVERS=<n>` replaces the cap, and `0` turns it off.
 - **Known limits.** Linux only without the setting. The count passes the cap while more servers are in use. A server that an older codescout started counts, but does not end itself for the cap.
 
+### Fixed — on Windows, a checkout in a non-ASCII folder has its writers on record
+
+- **The defect.** The bundled Python scripts that say which session wrote a file decoded the output of git, and some files, with the code page of Windows. For a checkout in a folder such as `ché`, `file-provenance.py` looked for `chÃ©` and could not resolve the workspace. They also printed non-ASCII paths in that code page, and codescout reads UTF-8.
+- **The fix.** Each read names UTF-8, and `file-provenance.py`, `attribute-red.py` and `fmt_paths.py` read and print it. Where the locale is UTF-8 nothing changes. Tested on Linux with the code page simulated, not on Windows.
+
 ### Fixed — the `filter` of `doc` keeps the MongoDB rules it names
 
 - **The defects.** `and`, `or` or `not` beside a field dropped one of the two in silence. `eq` on `tags` or `owners` compared the whole list, so it found nothing. Two fields in one object, a plain value and `{}` were refused.

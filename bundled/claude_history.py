@@ -27,7 +27,7 @@ def _slug(root: Path) -> str:
 
 def _main_checkout(root: Path) -> Path | None:
     out = subprocess.run(["git", "-C", str(root), "rev-parse", "--git-common-dir"],
-                         capture_output=True, text=True)
+                         capture_output=True, encoding="utf-8")
     if out.returncode:
         return None
     common = Path(out.stdout.strip())

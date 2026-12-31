@@ -18,7 +18,7 @@ def confined_path(value: str, root: Path) -> str:
         raise ValueError("formatter target is not a file")
     resolved.relative_to(root)
     checkout = subprocess.run(["git", "-C", str(resolved.parent), "rev-parse", "--show-toplevel"],
-                              capture_output=True, text=True)
+                              capture_output=True, encoding="utf-8")
     if checkout.returncode != 0 or Path(checkout.stdout.strip()).resolve(strict=True) != root:
         raise ValueError("formatter target belongs to a different Git checkout")
     # Preserve the spelling given to provenance, including spaces and symlinks.
@@ -71,4 +71,7 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    for _stream in (sys.stdin, sys.stdout, sys.stderr):  # git and the formatter's list are UTF-8, whatever the locale is
+        if _stream is not None:
+            _stream.reconfigure(encoding="utf-8", errors=_stream.errors)
     raise SystemExit(main())

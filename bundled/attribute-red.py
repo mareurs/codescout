@@ -114,7 +114,7 @@ def dirty_paths(root: Path) -> set[str]:
     """
     try:
         out = subprocess.run(["git", "-C", str(root), "status", "--porcelain"],
-                             capture_output=True, text=True, timeout=20)
+                             capture_output=True, encoding="utf-8", timeout=20)
     except (OSError, subprocess.SubprocessError):
         return set()
     paths = set()
@@ -143,7 +143,7 @@ def active_mutations(root: Path) -> list[dict]:
         return out
     for f in sorted(d.glob("*.json")):
         try:
-            m = json.loads(f.read_text())
+            m = json.loads(f.read_text(encoding="utf-8"))
         except Exception:
             continue                      # a half-written marker is not evidence
         pid = m.get("pid")
@@ -335,4 +335,7 @@ def main(argv: list[str]) -> int:
 
 
 if __name__ == "__main__":
+    for _stream in (sys.stdin, sys.stdout, sys.stderr):  # the server writes and reads UTF-8, and the locale of Windows is not
+        if _stream is not None:
+            _stream.reconfigure(encoding="utf-8", errors=_stream.errors)
     sys.exit(main(sys.argv[1:]))

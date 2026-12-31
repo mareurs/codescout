@@ -151,7 +151,7 @@ def resolve_context(workspace: Path, environ: Mapping[str, str],
     if len(set(resolved)) > 1:
         return _failure("conflicting", "CLI and CODESCOUT_CONTEXT_FILE identify different context files")
     try:
-        explicit = validate_context(json.loads(resolved[0].read_text()), workspace)
+        explicit = validate_context(json.loads(resolved[0].read_text(encoding="utf-8")), workspace)
     except (OSError, UnicodeError, ValueError):
         return _failure("unsupported", "context file is unreadable or malformed JSON")
     if explicit.state != "available":
@@ -179,7 +179,7 @@ def main(argv: list[str] | None = None) -> int:
         root = Path(options.get("--workspace", ""))
         if "--workspace" not in options or not root.is_absolute():
             raise ValueError("absolute --workspace required")
-        git = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True)
+        git = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, encoding="utf-8")
         if git.returncode:
             raise ValueError("invocation is not in a Git checkout")
         if Path(git.stdout.strip()).resolve(strict=True) != root.resolve(strict=True):

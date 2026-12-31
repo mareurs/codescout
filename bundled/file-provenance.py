@@ -123,16 +123,11 @@ from write_targets import (
 # non-zero (or that codescout's own shell blocks) may still have written before it failed:
 # `sed -i ... && make` writes the file whatever `make` does, and `cat > f <<EOF; false` leaves
 # `f` behind. Every OTHER write-capable call is all-or-nothing -- an edit is applied or it is
-# refused -- so a refusal on record means nothing was written (see `_result_refused`). Dropping a
+# refused -- so a refusal on record means nothing was written (see `result_refused` in provenance_records.py). Dropping a
 # failed shell call as well would convert "the command errored" into "the command wrote
 # nothing", which is a false NEGATIVE, the direction this tool refuses to err in. Deliberately
 # not named `*_TOOLS`: the registry drift gate reads every such constant as a tool-name list.
 _NON_ATOMIC_NAMES = ("Bash", "mcp__codescout__run_command")
-
-# Prefilter for `refused_call_ids`: a tool_result line that CAN be a refusal. `is_error` for the
-# harness's own refusals; the escaped `\"ok\": false` for a codescout refusal, which is JSON text
-# inside a JSON string; `pending_ack` for the unacknowledged out-of-project write.
-_REFUSAL_HINT = re.compile(r'"is_error"\s*:\s*true|\\"ok\\"\s*:\s*false|pending_ack')
 
 _CATALOG: dict[str, str] | None = None
 
@@ -163,7 +158,7 @@ def repo_root() -> Path:
     if env:
         return Path(env).resolve()
     out = subprocess.run(["git", "rev-parse", "--show-toplevel"],
-                         capture_output=True, text=True)
+                         capture_output=True, encoding="utf-8")
     return Path(out.stdout.strip() or ".").resolve()
 
 
@@ -204,7 +199,7 @@ def main_checkout(root: Path) -> Path | None:
     """The main checkout's root when `root` is a linked worktree, else None."""
     out = subprocess.run(
         ["git", "-C", str(root), "rev-parse", "--path-format=absolute", "--git-common-dir"],
-        capture_output=True, text=True)
+        capture_output=True, encoding="utf-8")
     common = Path(out.stdout.strip()) if out.returncode == 0 and out.stdout.strip() else None
     if common is None or common.name != ".git":
         return None
@@ -666,7 +661,7 @@ def checkout_root(cwd: str) -> Path:
     session. Falls back to `cwd` itself when git cannot answer (a deleted dir, not a repo).
     """
     out = subprocess.run(["git", "-C", cwd, "rev-parse", "--show-toplevel"],
-                         capture_output=True, text=True)
+                         capture_output=True, encoding="utf-8")
     top = out.stdout.strip() if out.returncode == 0 else ""
     return Path(top) if top else Path(cwd)
 
@@ -716,127 +711,6 @@ def transcript_files(root: Path) -> list[Path]:
         # superseded comment named as emitting none.
         files.extend(sorted(list(d.glob("*.jsonl")) + list(d.glob("*/subagents/*.jsonl"))))
     return files
-
-
-def file_session_id(f: Path) -> str:
-    """The session a transcript file belongs to, when its records do not say.
-
-    For a subagent file the stem is `agent-<id>`, which addresses no session and no human. The
-    directory two levels up IS the parent session id — a party who can actually be asked — so
-    the fallback comes from the path, not the filename.
-    """
-    return f.parent.parent.name if f.parent.name == "subagents" else f.stem
-
-
-def tool_records(f: Path):
-    """Yield (record, tool_use blocks) for each record of `f` that carries a tool call."""
-    try:
-        fh = open(f, errors="replace")
-    except OSError:
-        return
-    with fh:
-        for line in fh:
-            if '"tool_use"' not in line:
-                continue        # cheap prefilter; most lines are not tool calls
-            try:
-                rec = json.loads(line)
-            except Exception:
-                continue
-            content = (rec.get("message") or {}).get("content")
-            if not isinstance(content, list):
-                continue
-            blocks = [b for b in content if isinstance(b, dict) and b.get("type") == "tool_use"]
-            if blocks:
-                yield rec, blocks
-def _result_refused(block: dict) -> bool:
-    """Did this tool_result say the call did NOT take effect?
-
-    Two shapes, and the second is the one that matters here because it is the one a reader
-    would not guess. A harness refusal (a hook denial, a read-only project, a native
-    `Edit` whose `old_string` is absent) sets `is_error: true`. A codescout REFUSAL does
-    NOT: `RecoverableError` maps to `isError: false` on purpose, so that a sibling parallel
-    call is not aborted, and the refusal arrives as ordinary text,
-    `{"ok": false, "error": "old_string not found ..."}`. Measured 2026-10-05 over this
-    project's 80 newest transcripts: 262 `edit_file` and 45 `edit_code` results of that shape, every
-    one with `is_error` absent. Reading `is_error` alone would have fixed the native tools
-    and left the codescout case this bug was filed on untouched.
-
-    `pending_ack` is the out-of-project-write envelope: nothing was written, the caller must
-    re-invoke with the `@ack_*` handle, and THAT re-invocation is its own call with its own
-    result.
-    """
-    if block.get("is_error") is True:
-        return True
-    content = block.get("content")
-    if isinstance(content, list):
-        text = " ".join(p.get("text", "") for p in content
-                        if isinstance(p, dict) and isinstance(p.get("text"), str))
-    elif isinstance(content, str):
-        text = content
-    else:
-        return False
-    text = text.strip()
-    if not text.startswith("{"):
-        return False
-    try:
-        body = json.loads(text)
-    except Exception:
-        return False
-    return isinstance(body, dict) and (body.get("ok") is False or "pending_ack" in body)
-
-
-def refused_call_ids(f: Path) -> set[str]:
-    """tool_use ids in transcript `f` whose own result says the call did not take effect.
-
-    Paired by `tool_use_id`, never by position: parallel calls return their results in
-    whatever order they finish, in later records than the calls.
-
-    A call with NO result on record is NOT in this set. A missing result is a gap in the
-    transcript (an interrupted session, a truncated file, every synthetic fixture), and
-    reading it as a refusal would convert a substrate gap into an exoneration, which is the
-    direction this tool refuses to err in.
-    """
-    ids: set[str] = set()
-    try:
-        fh = open(f, errors="replace")
-    except OSError:
-        return ids
-    with fh:
-        for line in fh:
-            # Cheap prefilter. Only a line that CAN carry a refusal is parsed; a miss here
-            # leaves a refused call counted as a write, which is the pre-existing behaviour
-            # and the safe direction. The escaped quotes match a refusal that is JSON text
-            # inside a JSON string, which is how a codescout result is serialised.
-            if '"tool_result"' not in line or not _REFUSAL_HINT.search(line):
-                continue
-            try:
-                rec = json.loads(line)
-            except Exception:
-                continue
-            content = (rec.get("message") or {}).get("content")
-            if not isinstance(content, list):
-                continue
-            for b in content:
-                if (isinstance(b, dict) and b.get("type") == "tool_result"
-                        and isinstance(b.get("tool_use_id"), str) and _result_refused(b)):
-                    ids.add(b["tool_use_id"])
-    return ids
-
-
-def record_session(rec: dict, fallback: str) -> str:
-    # `sessionId` over the filename, and for a SUBAGENT record that field holds the PARENT's
-    # id — the session a human can actually be asked about.
-    #
-    # This comment has been wrong twice, in the same direction both times, and the shape is
-    # worth more than either claim was. It said the substrate carried no subagent records;
-    # corrected, it said Claude Code 2.1.x emitted none. Each correction narrowed the blame —
-    # substrate, then version — and neither questioned the instrument, because every
-    # re-derivation ran through the same non-recursive glob and returned the same zero. Two
-    # agreeing counts over one blind spot is one blind spot counted twice, which at the point
-    # of use is indistinguishable from corroboration. The records were one directory down the
-    # whole time.
-    # docs/issues/archive/2026-09-10-subagent-writes-leave-no-transcript-record-so-provenance-and-fmt-mine-refuse-them.md
-    return rec.get("sessionId") or rec.get("session_id") or fallback
 
 
 def operation_activations(operations: list[Operation]) -> dict[str, dict]:
@@ -1274,7 +1148,7 @@ def last_commit_time(path: str, root: Path) -> str | None:
     """When this path was last committed. Writes older than that are baked into HEAD."""
     out = subprocess.run(
         ["git", "-C", str(root), "log", "-1", "--format=%cI", "--", path],
-        capture_output=True, text=True)
+        capture_output=True, encoding="utf-8")
     return out.stdout.strip() or None
 
 
@@ -1298,12 +1172,12 @@ def worktree_is_dirty(path: str, root: Path) -> bool | None:
     """
     tracked = subprocess.run(
         ["git", "-C", str(root), "ls-files", "--error-unmatch", "--", path],
-        capture_output=True, text=True)
+        capture_output=True, encoding="utf-8")
     if tracked.returncode != 0:
         return None
     out = subprocess.run(
         ["git", "-C", str(root), "status", "--porcelain", "--", path],
-        capture_output=True, text=True)
+        capture_output=True, encoding="utf-8")
     # Defensive, and annotated as such: no input is known to reach a tracked path whose
     # `status` then fails, so this None is not credited with coverage. It is here because
     # the alternative on an unexpected failure is a fabricated clearance.
@@ -1340,7 +1214,7 @@ def staged_by_lines(path: str, root: Path, indent: str) -> list[str]:
     cached = subprocess.run(
         ["git", "--literal-pathspecs", "-C", str(root), "diff", "--cached", "--raw",
          "--no-renames", "-z", "--", path],
-        capture_output=True, text=True)
+        capture_output=True, encoding="utf-8")
     if cached.returncode != 0:
         return [f"{indent}staged by: unknown (git cannot read the index)"]
     # `-z` raw output is `:<modes> <old> <new> <status>\0<path>\0` per entry (no renames,
@@ -1361,10 +1235,10 @@ def staged_by_lines(path: str, root: Path, indent: str) -> list[str]:
     out = subprocess.run(
         ["git", "-C", str(root), "rev-parse", "--path-format=absolute",
          "--git-path", "session-stage-log"],
-        capture_output=True, text=True)
+        capture_output=True, encoding="utf-8")
     log = Path(out.stdout.strip()) if out.returncode == 0 and out.stdout.strip() else None
     try:
-        text = log.read_text(errors="replace") if log else None
+        text = log.read_text(encoding="utf-8", errors="replace") if log else None
     except OSError:
         text = None
     if text is None:
@@ -1458,12 +1332,12 @@ def absorbed_writes(rel: str, root: Path, floor: str | None,
     if not candidates:
         return set()
     shown = subprocess.run(["git", "-C", str(root), "show", f"HEAD:{rel}"],
-                           capture_output=True, text=True, errors="replace")
+                           capture_output=True, encoding="utf-8", errors="replace")
     if shown.returncode != 0:
         return set()
     head = shown.stdout
     try:
-        work = (root / rel).read_text(errors="replace")
+        work = (root / rel).read_text(encoding="utf-8", errors="replace")
     except OSError:
         return set()
     out: set[tuple[str, str | None]] = set()
@@ -1775,4 +1649,7 @@ def main(argv: list[str]) -> int:
 
 
 if __name__ == "__main__":
+    for _stream in (sys.stdout, sys.stderr):  # the locale of Windows is not UTF-8
+        if _stream is not None:
+            _stream.reconfigure(encoding="utf-8", errors=_stream.errors)
     sys.exit(main(sys.argv[1:]))
