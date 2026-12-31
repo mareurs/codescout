@@ -3128,6 +3128,7 @@ mod tests {
         buf
     }
 
+    #[cfg(unix)]
     const FACT: &str = "from before the swap to a new codescout at 14:05";
     const RUN_AGAIN: &str =
         "from before the swap to a new codescout at 14:05; run the command again. ";

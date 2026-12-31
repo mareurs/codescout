@@ -4,9 +4,9 @@
 //! The flush, the pending view and the record step ask it; a change here changes all of them.
 
 use std::collections::HashMap;
-#[cfg(any(target_os = "linux", test))]
+#[cfg(any(target_os = "linux", all(test, unix)))]
 use std::io::Read;
-#[cfg(any(target_os = "linux", test))]
+#[cfg(any(target_os = "linux", all(test, unix)))]
 use std::path::Path;
 use std::path::PathBuf;
 
@@ -87,11 +87,11 @@ fn lock_live_sessions() -> HashMap<String, i64> {
 }
 
 // cap-class: NOT_A_CAP — a bound on the read of one command line, of which only argv[0] is used
-#[cfg(any(target_os = "linux", test))]
+#[cfg(any(target_os = "linux", all(test, unix)))]
 const CMDLINE_READ_MAX: u64 = 64 * 1024;
 
 /// A harness whose process keeps `<folder>/<session id>.lock` open while the session runs.
-#[cfg(any(target_os = "linux", test))]
+#[cfg(any(target_os = "linux", all(test, unix)))]
 struct LockHolder {
     folder: &'static str,
     /// What codescout puts before the session id in the owner id.
@@ -99,7 +99,7 @@ struct LockHolder {
 }
 
 /// The Antigravity CLI holds `<data dir>/presence/<conversation id>.lock`.
-#[cfg(any(target_os = "linux", test))]
+#[cfg(any(target_os = "linux", all(test, unix)))]
 const AGY: LockHolder = LockHolder {
     folder: "presence",
     owner_prefix: "",
@@ -107,7 +107,7 @@ const AGY: LockHolder = LockHolder {
 
 /// Codex (its app server, or a TUI that runs the thread itself) holds
 /// `$CODEX_HOME/thread-writer-locks/<thread id>.lock`.
-#[cfg(any(target_os = "linux", test))]
+#[cfg(any(target_os = "linux", all(test, unix)))]
 const CODEX: LockHolder = LockHolder {
     folder: "thread-writer-locks",
     owner_prefix: crate::librarian::lifecycle::resident::CODEX_BATCH_PREFIX,
@@ -117,7 +117,7 @@ const CODEX: LockHolder = LockHolder {
 /// process id. The file can stay on disk after the session, so only an open descriptor counts. A
 /// process that cannot be read, or that ends during the scan, is passed over. Two holders of one
 /// session give the lowest pid.
-#[cfg(any(target_os = "linux", test))]
+#[cfg(any(target_os = "linux", all(test, unix)))]
 pub(super) fn lock_live_sessions_in(proc_root: &Path) -> HashMap<String, i64> {
     let mut live = HashMap::new();
     let Ok(processes) = std::fs::read_dir(proc_root) else {
@@ -153,7 +153,7 @@ pub(super) fn lock_live_sessions_in(proc_root: &Path) -> HashMap<String, i64> {
 
 /// The harness of the process of the `/proc` folder `process`, by the basename of its `argv[0]`:
 /// `codex`, or `agy` and `agy.<suffix>` (an update renames a running binary).
-#[cfg(any(target_os = "linux", test))]
+#[cfg(any(target_os = "linux", all(test, unix)))]
 fn lock_holder(process: &Path) -> Option<LockHolder> {
     let mut cmdline = Vec::new();
     let read = std::fs::File::open(process.join("cmdline"))
@@ -172,7 +172,7 @@ fn lock_holder(process: &Path) -> Option<LockHolder> {
 
 /// The session id of the lock at `target`, the target of an open descriptor: `…/<folder>/<id>.lock`,
 /// and not a removed file.
-#[cfg(any(target_os = "linux", test))]
+#[cfg(any(target_os = "linux", all(test, unix)))]
 fn lock_id(target: &Path, folder: &str) -> Option<String> {
     let path = target.to_str()?;
     if path.ends_with(" (deleted)") || target.parent()?.file_name()? != folder {

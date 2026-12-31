@@ -1475,7 +1475,7 @@ impl CodeScoutServer {
     /// `release_on_cancel` is dropped **before** parking with `pending()`.
     /// Use this to release any guards (e.g. `WriteGuard`) that must not be
     /// held while the task is parked waiting for rmcp to drop it on disconnect.
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "linux"))]
     async fn race_against_cancel<F, G>(
         tool_call_fut: F,
         cancel_token: tokio_util::sync::CancellationToken,
@@ -12432,6 +12432,7 @@ mod tests {
     /// Mints an `@ack_*` handle with a pinned `create_file` aimed at a file in `outside_dir`,
     /// then replays it, also pinned. Returns the text of the replay. The replay is the one way
     /// a directory outside the root enters the session's write-root list.
+    #[cfg(unix)]
     async fn pinned_ack_replay(
         server: &CodeScoutServer,
         pin: &str,
