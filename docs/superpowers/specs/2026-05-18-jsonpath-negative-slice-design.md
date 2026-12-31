@@ -1,8 +1,8 @@
 ---
 anchors:
-- src/tools/file_summary/file_summary.rs#Segment sha256:ee83645333e28840ae90257589a04bf238b394fdd4c7a08a28db750d287b814f
+- src/tools/file_summary/file_summary.rs#Segment sha256:02f0cb29d67578be5e178aaa93a466974c4fb9aebc1692c6e845b4eb4b23237c
 - src/tools/file_summary/file_summary.rs#parse_json_path_segments sha256:4a70d132d9dd49adec15384bdf67dc6a4e98eeeeac2a10318b9181086fef9973
-- src/tools/file_summary/file_summary.rs#resolve_json_segment sha256:bb5ab820bab79a653dd7f0f155a983f7b9d328c4073e98f10d0c2b1886067650
+- src/tools/file_summary/file_summary.rs#resolve_json_segment sha256:d34e9f4f69012b311f9039d2b952da6cf020dd29a0363f33512c35cb66a8e66a
 ---
 
 # `json_path` negative index + slice support
