@@ -3212,25 +3212,34 @@ fn parse_top_level_negative_index() {
 }
 
 #[test]
-fn parse_rejects_positive_slice() {
-    let err = parse_json_path_segments("$.a[1:3]").unwrap_err();
-    assert!(
-        err.to_string().contains("unsupported json_path segment"),
-        "got: {}",
-        err
-    );
-    assert!(err.to_string().contains("[1:3]"), "got: {}", err);
+fn parse_forward_slice_with_each_open_end() {
+    for (path, want) in [
+        ("$.a[1:3]", Segment::Slice(1, Some(3))),
+        ("$.a[1:]", Segment::Slice(1, None)),
+        ("$.a[:3]", Segment::Slice(0, Some(3))),
+    ] {
+        assert_eq!(
+            parse_json_path_segments(path).unwrap(),
+            vec![Segment::Key("a".into()), want],
+            "{path}"
+        );
+    }
+}
+
+#[test]
+fn parse_rejects_mixed_slices() {
+    for path in ["$.a[-3:5]", "$.a[:-1]", "$.a[1:-1]", "$.a[:]", "$.a[a:b]"] {
+        let err = parse_json_path_segments(path).unwrap_err();
+        assert!(
+            err.to_string().contains("unsupported json_path segment"),
+            "{path}: {err}"
+        );
+    }
 }
 
 #[test]
 fn parse_rejects_slice_with_step() {
     let err = parse_json_path_segments("$.a[::2]").unwrap_err();
-    assert!(err.to_string().contains("unsupported json_path segment"));
-}
-
-#[test]
-fn parse_rejects_open_end_positive() {
-    let err = parse_json_path_segments("$.a[1:]").unwrap_err();
     assert!(err.to_string().contains("unsupported json_path segment"));
 }
 
@@ -3569,7 +3578,8 @@ fn wildcard_names_the_element_when_a_key_is_missing() {
 
 #[test]
 fn the_unsupported_segment_hint_advertises_the_wildcard() {
-    let err = extract_json_path(r#"{"a":[]}"#, "$.a[1:3]").expect_err("slices stay unsupported");
+    let err =
+        extract_json_path(r#"{"a":[]}"#, "$.a[?(@.b)]").expect_err("filters stay unsupported");
     let msg = format!("{err}");
     assert!(
         msg.contains("[*]"),
@@ -3604,6 +3614,37 @@ fn extract_negative_slice_oob_returns_clear_error() {
 }
 
 #[test]
+fn extract_forward_slice_ends_at_the_array_and_projects() {
+    let rows = r#"{"rows":[{"v":0},{"v":1},{"v":2},{"v":3}]}"#;
+    let got = |path: &str| {
+        let (content, _, count) = extract_json_path(rows, path).unwrap();
+        let value: serde_json::Value = serde_json::from_str(&content).unwrap();
+        (value, count)
+    };
+    assert_eq!(
+        got("$.rows[1:3][*].v"),
+        (serde_json::json!([1, 2]), Some(2))
+    );
+    assert_eq!(got("$.rows[:1]"), (serde_json::json!([{"v": 0}]), Some(1)));
+    // An end past the array stops at its last element, as in jq, Python and JSONPath.
+    assert_eq!(
+        got("$.rows[2:99][*].v"),
+        (serde_json::json!([2, 3]), Some(2))
+    );
+}
+
+#[test]
+fn a_forward_slice_that_holds_no_element_is_an_error() {
+    // An empty array would read as "there are no such rows".
+    for path in ["$.rows[2:]", "$.rows[5:9]", "$.rows[1:1]", "$.rows[1:0]"] {
+        let err = extract_json_path(r#"{"rows":[1,2]}"#, path).unwrap_err();
+        assert!(err.to_string().contains("length 2"), "{path}: {err}");
+    }
+    let err = extract_json_path(r#"{"rows":{"a":1}}"#, "$.rows[0:1]").unwrap_err();
+    assert!(err.to_string().contains("expected array"), "{err}");
+}
+
+#[test]
 fn extract_mid_path_slice_then_index() {
     let (content, ty, _) = extract_json_path(
         r#"{"items":[{"v":1},{"v":2},{"v":3}]}"#,
@@ -3616,7 +3657,7 @@ fn extract_mid_path_slice_then_index() {
 
 #[test]
 fn extract_unsupported_syntax_distinguished_from_not_found() {
-    let err = extract_json_path(r#"{"items":["a"]}"#, "$.items[1:3]").unwrap_err();
+    let err = extract_json_path(r#"{"items":["a"]}"#, "$.items[::2]").unwrap_err();
     assert!(
         err.to_string().contains("unsupported json_path segment"),
         "got: {}",

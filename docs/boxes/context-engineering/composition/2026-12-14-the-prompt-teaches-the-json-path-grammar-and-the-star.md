@@ -9,4 +9,4 @@ log:
 status_since: 2026-12-14
 ---
 
-The prompt says that `[*]` projects the rest of the path over every element and lists the supported path forms; slices and filters are not supported.
+The prompt says that `[*]` projects the rest of the path over every element and lists the supported path forms; filters are not supported.

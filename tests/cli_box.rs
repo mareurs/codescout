@@ -22601,3 +22601,187 @@ fn box_reaffirm_with_address_qualified_distinct_from_clears_cross_box_anchor_cla
         "stale link to deleted target must be removed from disk"
     );
 }
+
+// ---- the remedies of the common refusals ------------------------------------------------------
+
+const HINTED: &str = "---\ntitle: H\nlifetime: ledger\nentry_kinds: [note]\nfields: {claimed_by: {type: scalar}, related: {type: list}}\nstatuses: {open: open, done: terminal}\ninitial_status: open\n---\nBody.\n";
+
+/// The collections `q/bugs` and `q/notes` of a committed repository, with one entry in `q/notes`.
+fn hinted_boxes(fx: &Fixture) -> String {
+    opt_in(fx);
+    identity_repo(fx);
+    collection_at(fx, "q/bugs", HINTED);
+    collection_at(fx, "q/notes", HINTED);
+    git(&fx.root, &["add", "-A"]);
+    git(&fx.root, &["commit", "-q", "-m", "first"]);
+    let body = body_file(fx, "body\n");
+    let out = boxed(
+        fx,
+        &[
+            "q/notes",
+            "add",
+            "--title",
+            "Cache policy",
+            "--kind",
+            "note",
+            "--text",
+            "body",
+            &body,
+        ],
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stdout));
+    entry_files(fx, "q/notes")[0]
+        .rsplit('/')
+        .next()
+        .unwrap()
+        .trim_end_matches(".md")
+        .to_string()
+}
+
+#[test]
+fn an_entry_typed_as_part_of_the_box_names_the_order_that_works() {
+    let fx = fixture();
+    let key = hinted_boxes(&fx);
+    let typed = format!("q/notes/{key}");
+    for (args, order) in [
+        (
+            &["edit", "--status", "done"][..],
+            format!("codescout box q/notes edit {key} …\n"),
+        ),
+        // A verb that takes no entry is not given one.
+        (&["list"][..], "codescout box q/notes list\n".to_string()),
+        // `end` would end the whole stream, and an unknown word is no call: the box alone.
+        (&["end"][..], "codescout box q/notes\n".to_string()),
+        (&["nosuch"][..], "codescout box q/notes\n".to_string()),
+    ] {
+        let out = boxed(&fx, &[&[typed.as_str()][..], args].concat());
+        let stdout = text(&out.stdout);
+        assert_eq!(out.status.code(), Some(2), "{args:?}: {stdout}");
+        assert!(
+            stdout.contains("\"q/notes\" is a collection") && stdout.contains(&order),
+            "{args:?}: {stdout}"
+        );
+    }
+    // With no verb there is one meaning: the entry is shown.
+    let out = boxed(&fx, &[&typed]);
+    let stdout = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{stdout}");
+    assert!(stdout.contains("Cache policy"), "{stdout}");
+    assert!(
+        stdout.contains(&format!("as `box q/notes show {key}`")),
+        "{stdout}"
+    );
+    // Help is help for any key.
+    for args in [&["--help"][..], &["edit", "--help"][..], &["help"][..]] {
+        let out = boxed(&fx, &[&[typed.as_str()][..], args].concat());
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{args:?}: {}",
+            text(&out.stdout)
+        );
+    }
+    // No collection in front: the plain refusal.
+    let stdout = text(&boxed(&fx, &["q/nothing/x", "list"]).stdout);
+    assert!(stdout.contains("has a readme"), "{stdout}");
+    assert!(!stdout.contains("is a collection"), "{stdout}");
+}
+
+#[test]
+fn an_unknown_flag_names_what_does_the_job() {
+    let fx = fixture();
+    let key = hinted_boxes(&fx);
+    for (args, remedy) in [
+        (
+            &["edit", &key, "--claimed_by", "me"][..],
+            r#"'{"fields":{"claimed_by":"…"}}'"#,
+        ),
+        (
+            &["edit", &key, "--claimed-by", "me"][..],
+            r#"'{"fields":{"claimed_by":"…"}}'"#,
+        ),
+        (&["edit", &key, "--topics", "x"][..], "--tag <t>"),
+        (
+            &["edit", &key, "--insert", "x"][..],
+            "`edit` takes --old, --new",
+        ),
+        (
+            &["edit", &key, "--related", "x"][..],
+            r#"'{"fields":{"related":["…"]}}'"#,
+        ),
+        // No kind of this collection holds anchors, so `reaffirm` is not offered.
+        (
+            &["edit", &key, "--anchor", "x"][..],
+            "`edit` takes --old, --new",
+        ),
+        (&["reaffirm", &key, "--note", "why"][..], "--text reason -"),
+        (
+            &["close", &key, "done", "--note", "why"][..],
+            "--text reason -",
+        ),
+    ] {
+        let out = boxed(&fx, &[&["q/notes"][..], args].concat());
+        let stdout = text(&out.stdout);
+        assert_eq!(out.status.code(), Some(2), "{args:?}: {stdout}");
+        assert!(stdout.contains(remedy), "{args:?}: {stdout}");
+    }
+    collection_at(&fx, "q/laws", &HINTED.replace("[note]", "[decision]"));
+    let out = boxed(&fx, &["q/laws", "edit", "e", "--anchor", "x"]);
+    let stdout = text(&out.stdout);
+    assert!(
+        stdout.contains("reaffirm <entry> --anchor <target>"),
+        "{stdout}"
+    );
+    // The printed JSON is accepted as it stands, with a value in place of the placeholder.
+    let out = boxed(
+        &fx,
+        &["q/notes", "edit", &key, r#"{"fields":{"related":["x"]}}"#],
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stdout));
+}
+
+#[test]
+fn a_miss_in_one_collection_names_the_collection_that_holds_the_entry() {
+    let fx = fixture();
+    let key = hinted_boxes(&fx);
+    for args in [
+        &["q/bugs", "show", &key][..],
+        &["q/bugs", "edit", &key, "--status", "done"][..],
+        &["q/bugs", "reaffirm", &key][..],
+    ] {
+        let out = boxed(&fx, args);
+        let stdout = text(&out.stdout);
+        assert_eq!(out.status.code(), Some(2), "{args:?}: {stdout}");
+        assert!(
+            stdout.contains(&format!("; found in q/notes: {key}")),
+            "{args:?}: {stdout}"
+        );
+    }
+    // A miss everywhere, and a fragment too short to search for, name no other collection.
+    for wanted in ["zzz-nothing", "che"] {
+        let stdout = text(&boxed(&fx, &["q/bugs", "show", wanted]).stdout);
+        assert!(stdout.contains("no entry matches"), "{stdout}");
+        assert!(!stdout.contains("found in"), "{stdout}");
+    }
+}
+
+#[test]
+fn outside_a_git_repository_the_refusal_names_project() {
+    let fx = fixture();
+    let outside = tempfile::tempdir().unwrap();
+    let out = boxed_at(&fx, outside.path(), None, &["q/notes", "list"]);
+    let stdout = text(&out.stdout);
+    assert!(
+        stdout.contains("pass --project <repo-root> right after 'box'"),
+        "{stdout}"
+    );
+    // With `--project` given, that advice would be wrong.
+    let elsewhere = outside.path().to_str().unwrap();
+    let out = boxed(&fx, &["--project", elsewhere, "q/notes", "list"]);
+    let stdout = text(&out.stdout);
+    assert!(
+        stdout.contains("is not inside a git repository"),
+        "{stdout}"
+    );
+    assert!(!stdout.contains("pass --project"), "{stdout}");
+}
