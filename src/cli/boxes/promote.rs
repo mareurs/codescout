@@ -3182,6 +3182,7 @@ mod tests {
     /// A relative link below `files/` that resolves at the source and dangles at the target still
     /// stands at its new path, and the commit line names it.
     // mutation: name a new path only when something exists at it or at the old one.
+    #[cfg(unix)]
     #[tokio::test]
     async fn promote_names_a_moved_link_that_dangles_at_the_target_in_the_commit_line() {
         let r = boxes();

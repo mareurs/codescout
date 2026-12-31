@@ -41,6 +41,27 @@ const SOURCE_DUMP = /(^|\s|\|)(cat|head|tail|sed|awk)\s+/;
 const SOURCE_EXT = /\.(rs|py|ts|tsx|js|jsx|go|java|kt|kts|c|cc|cpp|h|hpp|rb|php|swift|scala|cs)\b/;
 const OVERRIDE_MARKER = /#\s*codescout-override\b/;
 
+// The command word is the one behind `NAME=value` assignments and the wrappers
+// that codescout's `producer_index` (src/util/path_security.rs) skips, with a
+// wrapper's options and numbers (`nice -n 10`, `timeout 5s`). A named value
+// (`sudo -u root`) is not skipped.
+const WRAPPERS = new Set([
+	"env", "nohup", "time", "command", "nice", "timeout", "stdbuf", "sudo", "doas", "ionice",
+]);
+
+function commandWords(tokens: string[]): string[] {
+	let i = 0;
+	while (i < tokens.length) {
+		if (/^[A-Za-z_]\w*=/.test(tokens[i])) {
+			i++;
+		} else if (WRAPPERS.has(tokens[i])) {
+			i++;
+			while (i < tokens.length && /^[-\d]/.test(tokens[i])) i++;
+		} else break;
+	}
+	return tokens.slice(i);
+}
+
 // Recursive/regex grep: "grep" as the command word of a pipeline segment,
 // with a -r/-R/--recursive flag among its arguments. Tokenized rather than
 // matched with a single regex — a regex like `grep\s+[^|]*-[a-zA-Z]*r` false
@@ -49,7 +70,7 @@ const OVERRIDE_MARKER = /#\s*codescout-override\b/;
 // "integration"). Caught live in testing.
 function isRecursiveGrep(command: string): boolean {
 	for (const segment of command.split("|")) {
-		const tokens = segment.trim().split(/\s+/).filter(Boolean);
+		const tokens = commandWords(segment.trim().split(/\s+/).filter(Boolean));
 		if (tokens[0] !== "grep") continue;
 		for (const token of tokens.slice(1)) {
 			if (token === "--recursive" || token === "-r" || token === "-R") return true;

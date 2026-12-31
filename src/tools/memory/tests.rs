@@ -3781,6 +3781,32 @@ async fn refresh_anchors_clears_staleness() {
     assert!(report.is_fresh());
 }
 
+/// The existence check read the raw topic, while every other step sanitizes it: a `..` topic passed
+/// on a file outside the memories.
+// mutation: join the raw topic to the memories dir again.
+#[tokio::test]
+async fn refresh_anchors_looks_for_the_topic_inside_the_memories_only() {
+    let (dir, ctx) = test_ctx_with_project().await;
+    let memories_dir = dir.path().join(".codescout/memories");
+    std::fs::create_dir_all(&memories_dir).unwrap();
+    std::fs::write(dir.path().join(".codescout/outside.md"), "x").unwrap();
+    std::fs::write(memories_dir.join("inside.md"), "x").unwrap();
+    let refresh = |topic: &'static str| {
+        Memory.call(json!({ "action": "refresh_anchors", "topic": topic }), &ctx)
+    };
+    let refused = refresh("../outside").await.unwrap_err().to_string();
+    assert!(refused.contains("not found"), "{refused}");
+    refresh("inside").await.unwrap();
+
+    // The store keeps `v1.2` as `v1.md`, and the check looked for `v1.2.md`.
+    for input in [
+        json!({ "action": "write", "topic": "v1.2", "content": "x" }),
+        json!({ "action": "reviewed", "topic": "v1.2" }),
+    ] {
+        Memory.call(input, &ctx).await.unwrap();
+    }
+}
+
 #[tokio::test]
 async fn memory_write_routes_to_project_dir() {
     use crate::agent::Agent;

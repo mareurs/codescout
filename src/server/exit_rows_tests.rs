@@ -1117,6 +1117,7 @@ async fn refused_edit_code_calls_never_invoke_lsp_get_or_start() {
         notify_delay: Duration::ZERO,
     });
 
+    #[cfg_attr(not(unix), allow(unused_mut))]
     let mut bad_inputs = vec![
         (
             "missing path",

@@ -5876,6 +5876,7 @@ mod tests {
     // mutation: the alias is read from a load that refuses either file.
     #[tokio::test]
     async fn close_reads_an_alias_beside_an_entry_file_that_cannot_be_read_or_parsed() {
+        #[cfg(unix)]
         use super::super::super::door::worktree_testkit::snapshot;
         const BROKEN: &str = "docs/boxes/k/k/2026-11-02-broken.md";
         let note = alias_note("done", "fixed");

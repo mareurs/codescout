@@ -28,7 +28,8 @@ AGENTS.md documents the tool-map for the model.
 
       cp contrib/pi/mcp.json.example contrib/pi/mcp.json
 
-  then fill in your keys and adjust the `command` paths.
+  then fill in your keys and replace each `/absolute/path/to/…` in the `command` fields with the
+  path of that binary on your machine.
 
 ## Install
 

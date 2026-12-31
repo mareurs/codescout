@@ -1741,6 +1741,7 @@ pub(super) mod tests {
     // knows it in lowercase only (a README.md sorts before every lowercase name), so one that stops
     // at a file that sorts after it leaves the rest with no readme at the old address, and a second
     // move finds no collection there.
+    #[cfg(unix)]
     #[test]
     fn a_move_that_stops_part_way_leaves_the_readme_at_the_old_address() {
         use std::os::unix::fs::PermissionsExt;

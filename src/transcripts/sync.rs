@@ -345,7 +345,9 @@ mod tests {
     use crate::transcripts::claude_code::{discover, SourceFile};
     use crate::transcripts::layout::{meta_path, segment_path, SessionMeta};
     use std::collections::HashSet;
-    use std::path::{Path, PathBuf};
+    #[cfg(unix)]
+    use std::path::Path;
+    use std::path::PathBuf;
 
     fn rec(uuid: &str, kind: &str, n: usize) -> String {
         let origin = if kind == "user" {

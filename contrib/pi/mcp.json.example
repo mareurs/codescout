@@ -1,7 +1,7 @@
 {
   "mcpServers": {
     "codescout": {
-      "command": "/home/marius/.cargo/bin/codescout",
+      "command": "/absolute/path/to/codescout",
       "args": ["start"],
       "lifecycle": "lazy",
       "directTools": [
@@ -30,7 +30,7 @@
       }
     },
     "researcher": {
-      "command": "/home/marius/work/claude/researcher/target/release/researcher-mcp",
+      "command": "/absolute/path/to/researcher-mcp",
       "lifecycle": "lazy",
       "directTools": ["research_run"],
       "env": {

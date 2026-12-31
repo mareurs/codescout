@@ -239,7 +239,7 @@ async fn list_dir_impl(input: Value, ctx: &ToolContext) -> Result<Value> {
         entries.truncate(guard.max_results);
         let overflow = OverflowInfo {
             shown: guard.max_results,
-            total: guard.max_results + 1, // at least this many
+            total: guard.max_results + 1, // at least this many: flagged as a floor below
             hint: overflow_hint,
             next_offset: None,
             by_file: None,
@@ -253,6 +253,9 @@ async fn list_dir_impl(input: Value, ctx: &ToolContext) -> Result<Value> {
     let mut result = json!({ "entries": entries });
     if let Some(ov) = overflow {
         result["overflow"] = OutputGuard::overflow_json(&ov);
+        if hit_early_cap {
+            result["overflow"]["total_is_lower_bound"] = json!(true);
+        }
     }
     if depth_auto_capped {
         result["depth_capped"] = json!(3);
@@ -639,6 +642,35 @@ mod tests {
             )),
             workspace_override: None,
         }
+    }
+
+    /// The listing stops one entry past the cap, so its total is a floor, not a count.
+    // mutation: drop the flag, or set it on a listing that was not cut.
+    #[tokio::test]
+    async fn a_listing_cut_at_the_cap_marks_its_total_as_a_floor() {
+        let ctx = test_ctx().await;
+        let dir = tempdir().unwrap();
+        for i in 0..6 {
+            std::fs::write(dir.path().join(format!("f{i}.rs")), "").unwrap();
+        }
+        let list = |detail: &'static str| {
+            let input = json!({
+                "path": dir.path().to_str().unwrap(), "limit": 2, "detail_level": detail
+            });
+            Tree.call(input, &ctx)
+        };
+        let cut = list("compact").await.unwrap();
+        assert_eq!(cut["overflow"]["total_is_lower_bound"], true, "{cut}");
+        let text = Tree.format_compact(&cut).unwrap();
+        assert!(text.contains("showing 2 of at least 3"), "{text}");
+
+        // The control: a paged listing walks the whole tree, so its total is exact.
+        let paged = list("full").await.unwrap();
+        assert_eq!(paged["overflow"]["total"], 6, "{paged}");
+        assert!(
+            paged["overflow"].get("total_is_lower_bound").is_none(),
+            "{paged}"
+        );
     }
 
     #[tokio::test]

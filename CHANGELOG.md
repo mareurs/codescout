@@ -4,6 +4,31 @@ All notable changes to codescout are documented here.
 
 ## [Unreleased]
 
+### Fixed — on Windows, a path from a language server is a path of the project
+
+- **The defect.** A server names a file as `C:\…` and the project root is `\\?\C:\…`. So `symbols(name=…)` dropped every match that came from a server, and `symbol_at` showed the absolute path of a file of the project. The legibility scan kept `\` in its keys, so it found no friction for a file.
+- **The fix.** The two spellings are compared as one, and the scan uses `/`. Type-checked for Windows on Linux, not run there.
+
+### Fixed — `memory(action="reviewed")` finds a topic with a dot in its name
+
+- **The defect.** The check that the topic exists read the name as written, not as the store writes it. So `v1.2`, kept as `v1.md`, was reported as not found, and under the older name `refresh_anchors` a `../notes` passed on a file outside the memories.
+- **The fix.** The check uses the same file name as every other action.
+
+### Fixed — a Qdrant server that never answers no longer blocks each call for the vectors of the documents for two minutes
+
+- **The defect.** The first request of a call to the document vectors in Qdrant had no limit of its own. So a server that accepts the connection and stays silent blocked a reindex, which asks for the vector size and the stored ids before it writes, for the 120 s of the client at each step.
+- **The fix.** The first request of each call, and the creation of the collection, end after 5 s with a message, as they already did for the memories, and the next call tries again. The requests after it (a write, a delete, a search, a page of the ids) still have the 120 s of the client, and so has each write after the first successful one of a process.
+
+### Fixed — `run_command` sees a filter behind `env` or `LC_ALL=C`
+
+- **The defect.** The last command of a pipe was read as the first word after the `|`. So `false | env head -1` and `false | LC_ALL=C grep x` were not captured: the answer had no `producer_exit_code` and no `unfiltered_output`, and the check on a trimmed pipe did not see them.
+- **The fix.** Assignments and wrappers (`env`, `nice`, `timeout` and the others) are skipped, as they already were for the first command. A last filter behind one of them ends a slow producer when it ends, as in the shell (`… | timeout 2 grep x`), and so does the filter of `env tail -f log | head -1`; before, that one ran to `timeout_secs`. The Pi extension blocks `LC_ALL=C grep -r` and `env grep -r` too.
+
+### Fixed — a count from a search that stopped at its cap says so
+
+- **The defect.** `symbols(name=…)` stops once it holds enough matches, and printed the number it held as the total: `limit=2` said 55 matches where `limit=500` said 1378. A `tree` listing said `200 of 201` for any longer listing, and `grep` with `context_lines` gave a bare count per file.
+- **The fix.** Such a count now reads `showing 2 of at least 55` and `55 matches (capped)`, and a count per file in the `grep` hint ends in `+`, as do the counts of the "name matches in …" note after a zero under a path. A project-wide `symbols` that ran out of its time budget says so with matches too, not only for a zero. The JSON has `overflow.total_is_lower_bound`, as `grep` already did.
+
 ### Added — `box promote` and `box scratch promote` take `--anchor`
 
 - **The flags.** Both take a repeatable `--anchor TARGET`, and `--distinct-from KEY`, as `add` does. The anchors of the source go first, and a repeated one is written once.
