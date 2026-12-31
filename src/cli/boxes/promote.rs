@@ -862,6 +862,12 @@ impl MergedAnchors {
         true
     }
 
+    /// [`MergedAnchors::leave`] for holders whose anchors may not all be known: when no carried anchor
+    /// overlaps `known`, take out all of them.
+    pub(super) fn leave_known(&mut self, known: &[String], why: &str) -> bool {
+        self.leave(known, why) || self.leave(&self.carried(), why)
+    }
+
     /// What to say of the anchors of the source in the box `to`, where the entry `key` is filed. When
     /// `failed` says why its anchors are not written, the last note names the command for them.
     pub(super) fn notes(&self, to: &str, key: &str, failed: Option<&str>) -> Vec<String> {
@@ -5526,6 +5532,34 @@ mod tests {
         assert_eq!(
             notes[1],
             "note: carried the anchor src/b.rs from the source"
+        );
+    }
+
+    // mutation: refuse the call when the anchors of the holder are not known, or take out an anchor of
+    // the call.
+    #[test]
+    fn the_anchors_of_an_unknown_holder_take_out_all_that_only_the_source_brings() {
+        let list = |targets: &[&str]| targets.iter().map(|t| t.to_string()).collect::<Vec<_>>();
+        let mut merged = MergedAnchors {
+            all: list(&["a.rs", "b.rs", "d.rs", "c.rs"]),
+            same: list(&["a.rs", "b.rs"]),
+            changed: list(&["d.rs"]),
+            ..MergedAnchors::default()
+        };
+        assert!(merged.leave_known(&list(&["a.rs"]), "one"));
+        assert_eq!(merged.all, ["b.rs", "d.rs", "c.rs"]);
+        assert!(merged.leave_known(&[], "two"));
+        assert_eq!(merged.all, ["c.rs"], "the anchor of the call stays");
+        assert!(
+            !merged.leave_known(&list(&["c.rs"]), "three"),
+            "so the call is refused"
+        );
+        assert_eq!(
+            merged.notes("k", "e", None),
+            [
+                "left the anchor a.rs of the source: one",
+                "left the anchors b.rs, d.rs of the source: two"
+            ]
         );
     }
 
