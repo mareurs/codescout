@@ -2371,8 +2371,10 @@ pub(crate) fn attach_docstrings(matches: &mut [Value], root: &std::path::Path) {
 
 #[cfg(test)]
 mod walk_audit_tests {
+    #[cfg(unix)]
     use super::super::tests::path_scoped_ctx;
     use super::*;
+    #[cfg(unix)]
     use crate::lsp::mock::{MockLspClient, MockLspProvider};
     use std::path::Path;
 

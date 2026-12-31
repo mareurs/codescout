@@ -1942,6 +1942,7 @@ mod tests {
 
     // mutation: the new bytes go into the file itself, so a write that fails half way leaves a
     // half-written file; or the scratch file stays beside it; or the file loses its mode.
+    #[cfg(unix)]
     #[test]
     fn a_write_that_fails_half_way_leaves_the_old_file_whole() {
         use std::os::unix::fs::PermissionsExt;
@@ -2044,10 +2045,15 @@ mod tests {
         assert!(!r.join(p2).exists());
     }
 
+    #[cfg(unix)]
     fn set_mode(dir: &Path, mode: u32) {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(dir, std::fs::Permissions::from_mode(mode)).unwrap();
     }
+
+    /// Without modes nothing is locked, so `locked` says false and its tests skip.
+    #[cfg(not(unix))]
+    fn set_mode(_dir: &Path, _mode: u32) {}
 
     /// Make `dir` take no new file and give none up; false, with a line on stderr, where
     /// permissions do not bind this user (root), and the folder is as it was.
