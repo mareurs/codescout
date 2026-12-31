@@ -1953,9 +1953,9 @@ impl ShellFrameKind {
 ///   a substitution that closes before its newline goes before those that wait outside.
 ///
 /// **Not read:** a delimiter word that holds a `$(…)`, or an escape in quotes; the pattern `b|esac)`;
-/// a subscript with an escaped or a nested quote, and a shift in one that holds a newline or is longer
-/// than 200 bytes; a `case` after `function f {`, `coproc N {` or `]]`, with a `<(…)` as its word, or
-/// with a backslash-newline at a keyword.
+/// a subscript with an escaped bracket or quote, or a nested quote; a shift in a subscript that holds
+/// a newline or is longer than 200 bytes; a `case` after `function f {`, `coproc N {` or `]]`, with a
+/// `<(…)` as its word, or with a backslash-newline at a keyword.
 ///
 /// The open constructs are a heap stack, not recursion: a command nested very deep must not
 /// overflow the stack of the server.
@@ -2049,11 +2049,14 @@ fn scan_shell(command: &str) -> ShellScan {
                 let first = std::mem::replace(word_start, b" \t\n;&|()<>".contains(&byte));
                 scan.code[i] = matches!(byte, b'\'' | b'"');
                 if b"\n;&|()".contains(&byte) {
-                    // `&>`, `>&` and `>|` are redirections.
-                    let redirects = byte == b'&' && next == Some(b'>')
-                        || b"&|".contains(&byte) && i > 0 && s[i - 1] == b'>';
+                    // `>&` and `>|` are redirections.
+                    let redirects =
+                        b"&|".contains(&byte) && i > 0 && s[i - 1] == b'>' && scan.code[i - 1];
                     *command_start = array.is_none() && !redirects;
-                } else if first && !b" \t<>#".contains(&byte) && !s[i..].starts_with(b"\\\n") {
+                } else if b"<>".contains(&byte) {
+                    // No keyword follows a redirection.
+                    *command_start = false;
+                } else if first && !b" \t#".contains(&byte) && !s[i..].starts_with(b"\\\n") {
                     let word = shell_word(&s[i..]);
                     let keyword = std::mem::replace(command_start, false);
                     match (*case_head, word) {
@@ -12962,6 +12965,10 @@ EOF"##,
                 "x=\"$(echo case a in)\" y=\"it's\" <<A\nls",
             ),
             // more of `case` and of subscripts
+            ("x=\"$({ :; } >case; echo in b)\" y=\"it's\" <<A\né\nA\nls", "x=\"$({ :; } >case; echo in b)\" y=\"it's\" <<A\nls"),
+            ("x=\"$(for i in 1; do :; done >case; echo in)\" y=\"it's\" <<A\né\nA\nls", "x=\"$(for i in 1; do :; done >case; echo in)\" y=\"it's\" <<A\nls"),
+            ("x=\"$({ cat; } <<<case; case a in a) echo \"it's\";; esac)\" y=\"it's\" <<A\né\nA\nls", "x=\"$({ cat; } <<<case; case a in a) echo \"it's\";; esac)\" y=\"it's\" <<A\nls"),
+            ("x=\"$(echo \\>|case a in a) echo \"it's\";; esac)\" y=\"it's\" <<A\né\nA\nls", "x=\"$(echo \\>|case a in a) echo \"it's\";; esac)\" y=\"it's\" <<A\nls"),
             ("x=\"$(case a in a) if true; then echo b; fi esac)\" y=\"it's\" <<A\né\nA\nls", "x=\"$(case a in a) if true; then echo b; fi esac)\" y=\"it's\" <<A\nls"),
             ("x=\"$(case a in a) { echo b; } esac)\" y=\"it's\" <<A\né\nA\nls", "x=\"$(case a in a) { echo b; } esac)\" y=\"it's\" <<A\nls"),
             ("x=\"$(case a in a) for i in 1; do echo b; done esac)\" y=\"it's\" <<A\né\nA\nls", "x=\"$(case a in a) for i in 1; do echo b; done esac)\" y=\"it's\" <<A\nls"),
