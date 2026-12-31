@@ -1754,7 +1754,7 @@ fn heredoc_body_note(command: &str) -> String {
     )
 }
 
-/// Remove heredoc bodies from a command before IL3 inspects it.
+/// Remove heredoc bodies from a command before a gate inspects it.
 ///
 /// IL3 analyses the command as text, and a heredoc body is part of that text —
 /// so a `git commit -F - <<'EOF' … EOF` whose *message* describes a piped
@@ -1767,14 +1767,32 @@ fn strip_heredoc_bodies(command: &str) -> std::borrow::Cow<'_, str> {
     if !command.contains("<<") {
         return std::borrow::Cow::Borrowed(command);
     }
+    std::borrow::Cow::Owned(without(command, &scan_shell(command).bodies))
+}
+
+/// `command` as shell syntax: without heredoc bodies and without the words of its comments. The `#`
+/// of a comment stays. For the gates that split a command and read its quotes themselves.
+fn shell_syntax(command: &str) -> std::borrow::Cow<'_, str> {
+    if !command.contains("<<") && !command.contains('#') {
+        return std::borrow::Cow::Borrowed(command);
+    }
+    let scan = scan_shell(command);
+    let mut data = scan.bodies;
+    data.extend(scan.comments);
+    data.sort_by_key(|range| range.start);
+    std::borrow::Cow::Owned(without(command, &data))
+}
+
+/// `command` without `ranges`, which are in order and do not overlap.
+fn without(command: &str, ranges: &[std::ops::Range<usize>]) -> String {
     let mut out = String::with_capacity(command.len());
     let mut from = 0;
-    for body in scan_shell(command).bodies {
-        out.push_str(&command[from..body.start]);
-        from = body.end;
+    for range in ranges {
+        out.push_str(&command[from..range.start]);
+        from = range.end;
     }
     out.push_str(&command[from..]);
-    std::borrow::Cow::Owned(out)
+    out
 }
 
 /// What the shell reads in a command. [`scan_shell`] makes it.
@@ -1784,6 +1802,8 @@ struct ShellScan {
     code: Vec<bool>,
     /// The heredoc bodies in order, each with its terminator line.
     bodies: Vec<std::ops::Range<usize>>,
+    /// The words of the comments in order, each from after its `#` to the end of the line.
+    comments: Vec<std::ops::Range<usize>>,
     /// What the shell may expand, in order.
     events: Vec<ShellEvent>,
     /// The first backtick that opens a substitution.
@@ -1869,6 +1889,7 @@ fn scan_shell(command: &str) -> ShellScan {
     let mut scan = ShellScan {
         code: vec![false; command.len()],
         bodies: Vec::new(),
+        comments: Vec::new(),
         events: Vec::new(),
         first_backtick: None,
     };
@@ -1946,7 +1967,11 @@ fn scan_shell(command: &str) -> ShellScan {
                         i += 1;
                     }
                     b'$' | b'`' => (i, enter) = shell_expansion(s, i, false),
-                    b'#' if first => i = line_end(s, i),
+                    b'#' if first => {
+                        let from = i + 1;
+                        i = line_end(s, i);
+                        scan.comments.push(from..i);
+                    }
                     b'<' if s[i..].starts_with(b"<<<") => i += 3,
                     b'<' if next == Some(b'<') => match heredoc_opener(s, i) {
                         Some((opener, after)) => {
@@ -3061,7 +3086,7 @@ fn self_matching_pgrep_loop_lexical(
         pending: Option<String>,
     }
 
-    let stripped = strip_heredoc_bodies(command);
+    let stripped = shell_syntax(command);
     let s: &str = stripped.as_ref();
     let tokens = lex_shell_tokens(s);
 
@@ -3717,11 +3742,11 @@ fn quotes_balanced(s: &str) -> bool {
 /// refusal differently from `detect_il3_violation` (the foreground one in `run_command`) cannot
 /// disagree with it about WHICH pipes are refused.
 pub fn il3_offender(command: &str) -> Option<(String, String)> {
-    // Analyse shell *structure*, not the raw string: drop heredoc bodies (data, not
-    // syntax) and consider each `;`/`&&`/`||`-separated command on its own. Both
+    // Analyse shell *structure*, not the raw string: drop heredoc bodies and comments (data,
+    // not syntax) and consider each `;`/`&&`/`||`-separated command on its own. Both
     // were real false positives — a commit message describing a pipe, and a
     // `;`-chain whose first word happened to be `git`.
-    let stripped = strip_heredoc_bodies(command);
+    let stripped = shell_syntax(command);
 
     // Carry the offending SEGMENT out alongside its lead, and quote the segment
     // rather than the whole `command`, so a multi-statement script is localized.
@@ -4495,7 +4520,7 @@ pub fn check_source_file_access(command: &str, project_root: &Path) -> Option<St
     // bypass the per-segment skip created: `cat src/main.rs <<< x` contains `<<`,
     // so the whole segment used to be skipped and the read went through.
     // BUG docs/issues/archive/2026-08-17-heredoc-carve-out-defeated-by-a-pipe-in-the-body.md
-    let stripped = strip_heredoc_bodies(command);
+    let stripped = shell_syntax(command);
 
     // Split on compound-command operators, pipes and newlines, respecting quoted
     // strings. Order: "&&"/"||" before "|" so that "||" is not mis-split as two "|"
@@ -4811,9 +4836,9 @@ fn source_reader_patterns() -> Option<(&'static Regex, &'static Regex)> {
     Some((cmd_re.as_ref()?, ext_re.as_ref()?))
 }
 
-/// The commands of `command` that run in sequence, without heredoc bodies.
+/// The commands of `command` that run in sequence, without heredoc bodies and comments.
 fn sequential_runs(command: &str) -> Vec<String> {
-    split_outside_quotes(&strip_heredoc_bodies(command), &["&&", "||", ";", "\n"])
+    split_outside_quotes(&shell_syntax(command), &["&&", "||", ";", "\n"])
 }
 
 /// The files under `root` with a source extension that `reader` names, as absolute paths.
@@ -5023,7 +5048,7 @@ fn cd_effect(seg: &str, cwd: &Cwd) -> Option<Cwd> {
 /// (`git worktree add X && cd X`), so what is on disk now says nothing about it. An assignment, an
 /// `export` or a `set` before the `cd` moves nothing and is passed over.
 pub(crate) fn opening_dir(command: &str, start: &Path) -> Option<PathBuf> {
-    let stripped = strip_heredoc_bodies(command);
+    let stripped = shell_syntax(command);
     let mut cwd = Cwd::At(start.to_path_buf());
     for run in split_outside_quotes(&stripped, &["&&", "||", ";", "\n"]) {
         // A `cd` in a pipeline or in the background runs in a subshell and moves nothing.
@@ -7742,13 +7767,11 @@ mod tests {
     }
 
     // Review finding: runs are re-joined with `; `, so a `#` comment on one line swallowed
-    // the runs after it in the offered rerun (`echo a # note; echo b` never runs `echo b`), and
-    // `cat x # c; echo b` split a `;` that sits INSIDE the comment into a run of its own.
+    // the runs after it in the offered rerun (`echo a # note; echo b` never runs `echo b`).
     #[test]
     fn source_gate_offers_no_rerun_across_a_comment_or_a_line_continuation() {
         for cmd in [
             "echo a # note\ncat src/main.rs\necho b",
-            "cat src/main.rs # c; echo b",
             "ls |\ngrep x\ncat src/main.rs",
         ] {
             let hint = check_source_file_access_at_root(cmd).expect("blocks");
@@ -7758,6 +7781,12 @@ mod tests {
                 "must say WHY: `{cmd}` → {hint}"
             );
         }
+        // A `;` inside the comment makes no second clause, so there is no rerun to speak of.
+        let hint = check_source_file_access_at_root("cat src/main.rs # c; echo b").expect("blocks");
+        assert!(
+            !hint.contains("rerun") && !hint.contains("echo b"),
+            "{hint}"
+        );
     }
 
     #[test]
@@ -12514,6 +12543,35 @@ EOF"##,
                 cmd.len(),
                 "offset drift on: {cmd:?}"
             );
+        }
+    }
+
+    /// The words of a comment are no syntax: its quotes hide nothing and its `;` and `|` split nothing.
+    #[test]
+    fn the_structural_gates_do_not_read_the_words_of_a_comment() {
+        let root = tempfile::tempdir().unwrap();
+        for (cmd, reads) in [
+            ("true # x\ncat src/lib.rs", true),
+            ("true # don't\ncat src/lib.rs", true),
+            ("true # say \"\ncat src/lib.rs", true),
+            ("true # then; cat src/lib.rs", false),
+            ("echo '# don'; cat src/lib.rs", true),
+        ] {
+            let refused = check_source_file_access(cmd, root.path()).is_some();
+            assert_eq!(refused, reads, "command {cmd:?}");
+        }
+        for (cmd, piped) in [
+            ("true # don't\ncargo test | grep x", true),
+            ("true # don't; cargo test | grep x", false),
+        ] {
+            assert_eq!(
+                detect_il3_violation(cmd).is_some(),
+                piped,
+                "command {cmd:?}"
+            );
+        }
+        for (cmd, dir) in [("true", ""), ("cd sub # a; cd b\nls", "sub")] {
+            assert_eq!(opening_dir(cmd, root.path()), Some(root.path().join(dir)));
         }
     }
 
