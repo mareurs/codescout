@@ -4,6 +4,11 @@ All notable changes to codescout are documented here.
 
 ## [Unreleased]
 
+### Added — `json_path` takes a forward slice
+
+- **The form.** `read_file("@tool_xyz", json_path="$.rows[8:11]")` gives the elements 8 to 10, and `[a:]` and `[:b]` work too. An end past the array stops at its last element, as in jq and Python. A slice that holds no element is an error with the length of the array.
+- **Why.** In a test of 240 first calls on overflow buffers with three models, all 5 refused calls had this form.
+
 ### Added — a cap on the `rust-analyzer` servers of the whole machine
 
 - **The problem.** Each worktree and each project has its own server of 4 to 8 GB, and nothing limited their number across sessions. Five at once filled a 54 GiB laptop, and `earlyoom` stopped three compiles.

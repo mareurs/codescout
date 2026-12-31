@@ -12,7 +12,7 @@ log:
 status_since: 2026-12-14
 ---
 
-**Holds:** The path forms `.key`, `["key"]`, `[N]`, `[-N]`, `[-N:]` and `[*]`; no slices and no filters.
+**Holds:** The path forms `.key`, `["key"]`, `[N]`, `[-N]`, `[-N:]`, `[a:b]` and `[*]`; no filters.
 
 **Part of:** [[2026-12-13-a-model-reads-a-tool-use-guide-after-a-tool-call-that-a]]
 

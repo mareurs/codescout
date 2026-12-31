@@ -23,7 +23,7 @@ Extend `read_file`'s `json_path` parameter to accept negative-index (`[-N]`) and
 
 ## Non-goals
 
-- Positive slice forms (`[N:]`, `[:M]`, `[N:M]`). Future PRs may add them; the typed grammar makes that additive.
+- Positive slice forms (`[N:]`, `[:M]`, `[N:M]`). Added on 2026-12-31 as `Segment::Slice`: an end past the array stops at its last element, and a slice that holds no element is an error. The rows of this spec that call them out of scope or rejected describe the state before that.
 - Slice with step (`[a:b:c]`, including reverse `[::-1]`).
 - JSONPath-RFC-9535 features (`[?(…)]` filters, `..` descendants, `[*]` wildcards). If those are ever wanted, swap in a real jsonpath crate; do not hand-roll on top of this.
 - Negative-start positive-end slices (`[-3:5]`) or open-start negative-end (`[:-1]`).
