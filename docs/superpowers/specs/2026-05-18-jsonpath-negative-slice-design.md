@@ -1,8 +1,8 @@
 ---
 anchors:
-- src/tools/file_summary/file_summary.rs#Segment sha256:ee83645333e28840ae90257589a04bf238b394fdd4c7a08a28db750d287b814f
+- src/tools/file_summary/file_summary.rs#Segment sha256:02f0cb29d67578be5e178aaa93a466974c4fb9aebc1692c6e845b4eb4b23237c
 - src/tools/file_summary/file_summary.rs#parse_json_path_segments sha256:4a70d132d9dd49adec15384bdf67dc6a4e98eeeeac2a10318b9181086fef9973
-- src/tools/file_summary/file_summary.rs#resolve_json_segment sha256:bb5ab820bab79a653dd7f0f155a983f7b9d328c4073e98f10d0c2b1886067650
+- src/tools/file_summary/file_summary.rs#resolve_json_segment sha256:d34e9f4f69012b311f9039d2b952da6cf020dd29a0363f33512c35cb66a8e66a
 ---
 
 # `json_path` negative index + slice support
@@ -23,7 +23,7 @@ Extend `read_file`'s `json_path` parameter to accept negative-index (`[-N]`) and
 
 ## Non-goals
 
-- Positive slice forms (`[N:]`, `[:M]`, `[N:M]`). Future PRs may add them; the typed grammar makes that additive.
+- Positive slice forms (`[N:]`, `[:M]`, `[N:M]`). Added on 2026-12-31 as `Segment::Slice`: an end past the array stops at its last element, and a slice that holds no element is an error. The rows of this spec that call them out of scope or rejected describe the state before that.
 - Slice with step (`[a:b:c]`, including reverse `[::-1]`).
 - JSONPath-RFC-9535 features (`[?(…)]` filters, `..` descendants, `[*]` wildcards). If those are ever wanted, swap in a real jsonpath crate; do not hand-roll on top of this.
 - Negative-start positive-end slices (`[-3:5]`) or open-start negative-end (`[:-1]`).
