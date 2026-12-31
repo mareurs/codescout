@@ -51,7 +51,7 @@ status_since: 2026-12-31
 
 ## Closed
 
-Both halves are committed on their branches, `door-shell-hazard-lexer` here and `door-shell-guard-js-twin` in claude-plugins (dc8f94a4, 7a4e7c06, 978197cb, a936e3d4, 3d164f09, d8a8c827, f80660c, 7d82a00e, 1b5c46ee). When this was written, claude-plugins had merged the twin up to f80660c, and the branch here was not merged.
+Both halves are committed on their branches, `door-shell-hazard-lexer` here and `door-shell-guard-js-twin` in claude-plugins (dc8f94a4, 7a4e7c06, 978197cb, a936e3d4, 3d164f09, d8a8c827, f80660c, 7d82a00e, 1b5c46ee). When this was written, claude-plugins had merged the twin up to f80660c, and `experiments` the branch here up to 10a6f33e4.
 
 **Rust:** one lexer, `scan_shell` in `src/util/path_security.rs`, replaces the opener regex and the quote toggle. It reads quotes, `#` comments, `$'…'`, `$(…)`, `<(…)`, backticks, `${…}` and arithmetic, takes any delimiter word, several heredocs on a line, and the exact terminator. The three shapes and the other shapes of the entry are refused now, except the one below.
 
