@@ -2616,7 +2616,15 @@ fn with_field_remedy(root: &Path, key: &str, why: String) -> String {
         None if matches!(name.as_str(), "field" | "fields") => set("<name>", TEXT),
         None if name == "revisit_when" => set(&name, TEXT),
         None if name == "revisit_by" => set(&name, "\"YYYY-MM-DD\""),
-        None if verb == "edit" && name == "anchor" => {
+        // `reaffirm` takes only an entry of an anchored kind: a box with none has no such call.
+        None if verb == "edit"
+            && name == "anchor"
+            && loaded
+                .schema()
+                .entry_kinds
+                .iter()
+                .any(|kind| loaded.schema().holds_anchors(kind)) =>
+        {
             "add an anchor with `reaffirm <entry> --anchor <target>`".to_string()
         }
         None if matches!(name.as_str(), "topic" | "topics" | "tag" | "tags") => {

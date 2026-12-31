@@ -22650,6 +22650,9 @@ fn an_entry_typed_as_part_of_the_box_names_the_order_that_works() {
         ),
         // A verb that takes no entry is not given one.
         (&["list"][..], "codescout box q/notes list\n".to_string()),
+        // `end` would end the whole stream, and an unknown word is no call: the box alone.
+        (&["end"][..], "codescout box q/notes\n".to_string()),
+        (&["nosuch"][..], "codescout box q/notes\n".to_string()),
     ] {
         let out = boxed(&fx, &[&[typed.as_str()][..], args].concat());
         let stdout = text(&out.stdout);
@@ -22702,6 +22705,15 @@ fn an_unknown_flag_names_what_does_the_job() {
             &["edit", &key, "--insert", "x"][..],
             "`edit` takes --old, --new",
         ),
+        (
+            &["edit", &key, "--related", "x"][..],
+            r#"'{"fields":{"related":["…"]}}'"#,
+        ),
+        // No kind of this collection holds anchors, so `reaffirm` is not offered.
+        (
+            &["edit", &key, "--anchor", "x"][..],
+            "`edit` takes --old, --new",
+        ),
         (&["reaffirm", &key, "--note", "why"][..], "--text reason -"),
         (
             &["close", &key, "done", "--note", "why"][..],
@@ -22713,6 +22725,13 @@ fn an_unknown_flag_names_what_does_the_job() {
         assert_eq!(out.status.code(), Some(2), "{args:?}: {stdout}");
         assert!(stdout.contains(remedy), "{args:?}: {stdout}");
     }
+    collection_at(&fx, "q/laws", &HINTED.replace("[note]", "[decision]"));
+    let out = boxed(&fx, &["q/laws", "edit", "e", "--anchor", "x"]);
+    let stdout = text(&out.stdout);
+    assert!(
+        stdout.contains("reaffirm <entry> --anchor <target>"),
+        "{stdout}"
+    );
     // The printed JSON is accepted as it stands, with a value in place of the placeholder.
     let out = boxed(
         &fx,

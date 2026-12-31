@@ -408,13 +408,19 @@ fn misplaced_refusal(m: &Misplaced, args: &BoxArgs) -> String {
         missing,
     } = m;
     let verb = args.verb.as_deref().unwrap_or("show");
-    // `timeline` and `decisions` take their entry as `--entry`, not as a word.
-    let word = match verb {
-        "now" | "edit" | "close" | "supersede" | "reaffirm" | "promote" => format!(" {entry}"),
-        _ => String::new(),
-    };
     let more = if args.args.is_empty() { "" } else { " …" };
-    format!("{missing}; \"{collection}\" is a collection: codescout box {collection} {verb}{word}{more}")
+    // Only a call that can work is printed. `end` is left out: with the entry dropped it would end
+    // the whole stream. `timeline` and `decisions` take their entry as `--entry`, not as a word.
+    let call = match verb {
+        "now" | "edit" | "close" | "supersede" | "reaffirm" | "promote" => {
+            format!("{collection} {verb} {entry}{more}")
+        }
+        "list" | "check" | "find" | "add" | "timeline" | "decisions" | "graph" => {
+            format!("{collection} {verb}{more}")
+        }
+        _ => collection.to_string(),
+    };
+    format!("{missing}; \"{collection}\" is a collection: codescout box {call}")
 }
 
 /// The root of a `--project` that is another repository than the cwd's, else `None`. The Stop hook
