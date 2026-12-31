@@ -2404,20 +2404,28 @@ pub fn door_invocations(command: &str) -> DoorInvocations {
 /// True when `s[..quote]` ends in `--body ` or `--body=` (the flag as a whole word), so the
 /// double quote at `quote` opens the body word. A backslash-newline may stand between them.
 fn quote_follows_body_flag(s: &str, quote: usize) -> bool {
-    let before = &s[..quote];
-    let flag = if let Some(eq) = before.strip_suffix('=') {
-        eq
-    } else {
-        let trimmed = before.trim_end();
-        let gap = &before[trimmed.len()..];
-        if gap.is_empty() {
-            return false;
+    let mut head = &s[..quote];
+    // Whether a blank stands between: a backslash-newline alone is no character at all.
+    let mut blank = false;
+    loop {
+        let trimmed = head.trim_end();
+        let gap = &head[trimmed.len()..];
+        match (gap.strip_prefix('\n'), trimmed.strip_suffix('\\')) {
+            (Some(rest), Some(before)) => {
+                blank |= !rest.is_empty();
+                head = before;
+            }
+            _ => {
+                blank |= !gap.is_empty();
+                head = trimmed;
+                break;
+            }
         }
-        // `--body \` with the quote on the next line.
-        match trimmed.strip_suffix('\\') {
-            Some(head) if gap.starts_with('\n') => head.trim_end(),
-            _ => trimmed,
-        }
+    }
+    let flag = match head.strip_suffix('=') {
+        Some(flag) if !blank => flag,
+        None if blank => head,
+        _ => return false,
     };
     flag.strip_suffix("--body")
         .is_some_and(|head| head.chars().next_back().is_none_or(char::is_whitespace))
@@ -2603,8 +2611,9 @@ fn door_tail_live_text(command: &str, start: usize) -> Option<String> {
 /// when a later one is safe.
 fn door_tail_start(command: &str, words_from: usize) -> Option<usize> {
     static BODY_WORD: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
-    let body_word = BODY_WORD
-        .get_or_init(|| Regex::new(r#"--body[=\s]\s*""#).expect("BODY_WORD regex compiles"));
+    let body_word = BODY_WORD.get_or_init(|| {
+        Regex::new(r#"--body(?:[=\s]|\\\n)(?:\s|\\\n)*""#).expect("BODY_WORD regex compiles")
+    });
     // Every position, overlapping: in `\<<<EOF` bash reads `\<` and then `<<EOF`.
     let pairs = command.as_bytes().windows(2).enumerate();
     let opener = pairs
@@ -3117,7 +3126,7 @@ fn self_matching_pgrep_loop_lexical(
         pending: Option<String>,
     }
 
-    let stripped = shell_syntax(command);
+    let stripped = strip_heredoc_bodies(command);
     let s: &str = stripped.as_ref();
     let tokens = lex_shell_tokens(s);
 
@@ -4784,8 +4793,7 @@ pub(crate) fn prints_source(command: &str, start: &Path) -> bool {
     };
     let runs = sequential_runs(command);
     let runs_something_else = |run: &String| {
-        // A run ends at a newline, so one inside it stands in a quote, and the quote may be the
-        // apostrophe of a comment: what follows it is then a command that nothing here reads.
+        // A run ends at a newline, so one inside it stands in a quote, which nothing here reads.
         ["$(", "`", "<(", ">(", "\n"]
             .iter()
             .any(|sub| run.contains(sub))
@@ -12225,12 +12233,39 @@ EOF"#;
                 "echo \"$${\"\ncodescout doc update ID --body \"`id`\"",
                 "DoubleQuotedBody",
             ),
+            (
+                "codescout doc update ID --body \\\n \\\n \"`id`\"",
+                "DoubleQuotedBody",
+            ),
+            (
+                "codescout doc update ID --body=\\\n\"`id`\"",
+                "DoubleQuotedBody",
+            ),
+            // a later clean heredoc or word is not where the tail starts
+            (
+                "codescout doc update ID --body \\\n  \"`id`\"\ncat <<EOF\nx\nEOF",
+                "DoubleQuotedBody",
+            ),
+            (
+                "codescout doc update ID --body \\\n  \"`id`\"; echo \"{}\"",
+                "DoubleQuotedBody",
+            ),
         ] {
             let got = door_shell_refusal(cmd).map(|(hazard, _)| format!("{hazard:?}"));
             assert!(
                 got.as_deref().is_some_and(|got| got.starts_with(kind)),
                 "command {cmd:?}: {got:?}"
             );
+        }
+        for fine in [
+            // a name that the command sets, also with the word on the next line
+            "B=x; codescout doc update ID --body \\\n  \"$B\"",
+            // an empty body, then another argument
+            "codescout doc update ID --body= \"`id`\"",
+            // a backslash that ends no line
+            "codescout doc update ID --body \\  \"`id`\"",
+        ] {
+            assert_eq!(door_shell_refusal(fine), None, "command {fine:?}");
         }
         for word in ["1", "EOF-2"] {
             let plain = door_heredoc(word, "plain", word);
@@ -12527,6 +12562,7 @@ EOF"##,
         for (cmd, want) in [
             ("true # don't\ngit commit -m \"cites `x`\"", Some("x")),
             ("echo $'don\\'t'; git commit -m \"cites `x`\"", Some("x")),
+            ("git commit -m \"cites `x` and `y`\"", Some("x")),
             ("git commit -m 'cites `x`' # see `y`", None),
         ] {
             assert_eq!(
@@ -12608,6 +12644,8 @@ EOF"##,
             ("true # don't\ncat src/lib.rs", true),
             ("true # say \"\ncat src/lib.rs", true),
             ("true # then; cat src/lib.rs", false),
+            // a comment beside a heredoc
+            ("cat <<A # don't\nit's\nA\ncat src/lib.rs", true),
             ("echo '# don'; cat src/lib.rs", true),
         ] {
             let refused = check_source_file_access(cmd, root.path()).is_some();
@@ -12623,6 +12661,8 @@ EOF"##,
                 "command {cmd:?}"
             );
         }
+        let runs = sequential_runs("true # don't\ncat a; ls # b; c");
+        assert_eq!(runs, ["true #", "cat a", "ls #"]);
         for (cmd, dir) in [("true", ""), ("cd sub # a; cd b\nls", "sub")] {
             assert_eq!(opening_dir(cmd, root.path()), Some(root.path().join(dir)));
         }
@@ -12650,6 +12690,7 @@ EOF"##,
             ("echo a#'\n# <<X'\nls", "echo a#'\n# <<X'\nls"),
             ("echo a# <<X\né\nX\nls", "echo a# <<X\nls"),
             ("cat <(ls)# <<X\né\nX\nls", "cat <(ls)# <<X\nls"),
+            ("echo a\\\n#'\n' <<X\né\nX\nls", "echo a\\\n#'\n' <<X\nls"),
             // `<<-` strips tabs only
             ("cat <<-A\né\n A\n\tA\nls", "cat <<-A\nls"),
             // the `$` of `$'…'` is no part of the delimiter
@@ -12672,6 +12713,7 @@ EOF"##,
                 "ls > >(cat <<A\né\nA\n) <<B\né\nB\nls",
                 "ls > >(cat <<A\n) <<B\nls",
             ),
+            ("ls > >(cat <<A\né\nA)\nls", "ls > >(cat <<A\n)\nls"),
             // `EOF)` ends a body in a substitution only
             ("(cat <<A\nA)\nA\n)\nls", "(cat <<A\n)\nls"),
             ("x=$(cat <<A\nA)\nls", "x=$(cat <<A\n)\nls"),
@@ -12690,6 +12732,14 @@ EOF"##,
             (
                 "echo ${x:-$'\\''} <<A\né\nA\nls",
                 "echo ${x:-$'\\''} <<A\nls",
+            ),
+            (
+                "echo \"${x^'\"'}\" <<A\né\nA\nls",
+                "echo \"${x^'\"'}\" <<A\nls",
+            ),
+            (
+                "echo \"${x,'\"'}\" <<A\né\nA\nls",
+                "echo \"${x,'\"'}\" <<A\nls",
             ),
             // an escaped backtick does not close the backticks
             (
