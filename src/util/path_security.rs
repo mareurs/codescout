@@ -1773,14 +1773,50 @@ fn strip_heredoc_bodies(command: &str) -> std::borrow::Cow<'_, str> {
 /// `command` as shell syntax: without heredoc bodies and without the words of its comments. The `#`
 /// of a comment stays. For the gates that split a command and read its quotes themselves.
 fn shell_syntax(command: &str) -> std::borrow::Cow<'_, str> {
+    match shell_data(command) {
+        data if data.is_empty() => std::borrow::Cow::Borrowed(command),
+        data => std::borrow::Cow::Owned(without(command, &data)),
+    }
+}
+
+/// [`shell_syntax`] with every byte offset kept: the heredoc bodies and the words of the comments are
+/// spaces. For a caller that splices at an offset, as [`mask_heredoc_bodies`].
+pub fn mask_shell_data(command: &str) -> std::borrow::Cow<'_, str> {
+    match shell_data(command) {
+        data if data.is_empty() => std::borrow::Cow::Borrowed(command),
+        data => std::borrow::Cow::Owned(blanked(command, &data)),
+    }
+}
+
+/// The heredoc bodies and the words of the comments of `command`, in order.
+fn shell_data(command: &str) -> Vec<std::ops::Range<usize>> {
     if !command.contains("<<") && !command.contains('#') {
-        return std::borrow::Cow::Borrowed(command);
+        return Vec::new();
     }
     let scan = scan_shell(command);
     let mut data = scan.bodies;
     data.extend(scan.comments);
     data.sort_by_key(|range| range.start);
-    std::borrow::Cow::Owned(without(command, &data))
+    data
+}
+
+/// `command` with each byte of `ranges` a space, newlines kept. The ranges are in order and do not
+/// overlap.
+fn blanked(command: &str, ranges: &[std::ops::Range<usize>]) -> String {
+    let mut out = String::with_capacity(command.len());
+    let mut from = 0;
+    for range in ranges {
+        out.push_str(&command[from..range.start]);
+        from = range.end;
+        out.extend(
+            command[range.clone()]
+                .bytes()
+                .map(|b| if b == b'\n' { '\n' } else { ' ' }),
+        );
+    }
+    out.push_str(&command[from..]);
+    debug_assert_eq!(out.len(), command.len(), "a mask keeps every byte offset");
+    out
 }
 
 /// `command` without `ranges`, which are in order and do not overlap.
@@ -2260,24 +2296,7 @@ pub fn mask_heredoc_bodies(command: &str) -> std::borrow::Cow<'_, str> {
     if !command.contains("<<") {
         return std::borrow::Cow::Borrowed(command);
     }
-    let mut out = String::with_capacity(command.len());
-    let mut from = 0;
-    for body in scan_shell(command).bodies {
-        out.push_str(&command[from..body.start]);
-        from = body.end;
-        out.extend(
-            command[body]
-                .bytes()
-                .map(|b| if b == b'\n' { '\n' } else { ' ' }),
-        );
-    }
-    out.push_str(&command[from..]);
-    debug_assert_eq!(
-        out.len(),
-        command.len(),
-        "mask_heredoc_bodies must preserve byte offsets"
-    );
-    std::borrow::Cow::Owned(out)
+    std::borrow::Cow::Owned(blanked(command, &scan_shell(command).bodies))
 }
 
 /// The backticked text in a `git commit` message that the shell will EVALUATE, or
