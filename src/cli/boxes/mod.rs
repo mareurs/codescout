@@ -2156,6 +2156,24 @@ mod tests {
         }
     }
 
+    /// Write the git hook `name` of the repository `root` with this `text`, executable. A child writes
+    /// it: a fork of another test can hold a descriptor of this process open, and git then cannot
+    /// exec the hook (`ETXTBSY`). It says so on stderr, and `git add` still exits 0.
+    pub(crate) fn git_hook(root: &Path, name: &str, text: &str) {
+        let path = root.join(".git/hooks").join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        if cfg!(not(unix)) {
+            return std::fs::write(path, text).unwrap();
+        }
+        let wrote = std::process::Command::new("sh")
+            .args(["-c", "printf %s \"$2\" > \"$1\" && chmod 755 \"$1\"", "sh"])
+            .arg(path)
+            .arg(text)
+            .status()
+            .unwrap();
+        assert!(wrote.success(), "the hook {name}");
+    }
+
     /// A temp directory with a `.git` folder, the fixture of `hot_view`'s tests. The read verbs'
     /// tests (`read.rs`) build their boxes on it too.
     pub(crate) struct Repo {

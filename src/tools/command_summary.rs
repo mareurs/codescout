@@ -529,8 +529,8 @@ pub fn detect_terminal_filter(cmd: &str) -> Option<usize> {
 /// captured and must run UNTOUCHED. [`plan_tee_splice`] is the ONE function that decides it, and this
 /// returns its pipe offset: `inject_tee_in` splices from the plan and `run_command`'s foreground
 /// refusal asks whether this returns `Some`, so the splice and the refusal cannot disagree. `cmd` is the command text as it will run; heredoc
-/// bodies are masked here for the structural scan only
-/// ([`crate::util::path_security::mask_heredoc_bodies`] keeps every offset).
+/// bodies and comment words are masked here for the structural scan only
+/// ([`crate::util::path_security::mask_shell_data`] keeps every offset).
 ///
 /// The offset is the `|` that starts the filter group, and the capture is the stream that enters
 /// it, so it must be the producer's own stdout. `Some` only when ALL of these hold:
@@ -581,7 +581,7 @@ pub(crate) fn plan_tee_splice(cmd: &str) -> Option<SplicePlan> {
     if crate::util::path_security::contains_buffer_ref(cmd) {
         return None;
     }
-    let masked = crate::util::path_security::mask_heredoc_bodies(cmd);
+    let masked = crate::util::path_security::mask_shell_data(cmd);
     let pipes = unquoted_pipes(&masked);
     let &(_, last_depth) = pipes.last()?;
     detect_terminal_filter(&masked)?;
@@ -3377,6 +3377,10 @@ test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out
             // A buffer ref: `resolve_refs` may turn the capture off, so none is promised.
             ("seq 3 | grep 1 | head -1; grep y @cmd_abc", None),
             ("cat @cmd_abc | grep 1 | head -1", None),
+            // The words of a comment hold no quote and no pipe; one after the pipe still ends it.
+            ("# run it's\nseq 3 | head -1", Some("| head")),
+            ("true # a | b\nseq 3 | head -1", Some("| head")),
+            ("seq 3 | head -1 # it's", None),
             // The scan reads a pipe here as top-level, and the shell rejects the splice (R18): none.
             (r#"echo "$(printf '%s' "a|b")" | head -1"#, None),
             ("(echo }; seq 3 | grep 1) | head -1", None),

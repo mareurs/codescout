@@ -1,14 +1,17 @@
 ---
 kind: entry
-status: taken
+status: fixed
 title: door_shell_hazard misses a live heredoc after a quoted <<X, after an apostrophe in a comment, and with a digit-led delimiter
 claimed_by: door-shell-hazard-lexer
+closed: 2026-12-31
 created: 2026-12-27
 entry_kind: bug
 log:
 - '2026-12-27 open created codescout:24a8005d-a346-457a-8ebf-225b8e3f05c0'
 - '2026-12-31 open -> taken codescout:711c98b2-0f50-43a5-ae33-760b668bb0a0'
 - '2026-12-31 edited:claimed_by codescout:711c98b2-0f50-43a5-ae33-760b668bb0a0'
+- '2026-12-31 taken -> landed codescout:30b5c1e3-98a7-498f-8770-163e8df74e53'
+- '2026-12-31 landed -> fixed codescout:30b5c1e3-98a7-498f-8770-163e8df74e53'
 severity: low
 status_since: 2026-12-31
 ---
@@ -26,3 +29,30 @@ status_since: 2026-12-31
 **Field:** no case known. Each needs a rare shape together with a forgotten quote.
 
 **Wanted:** the scan skips quoted text and comments when it looks for an opener, and takes any delimiter word. Fix both guards together.
+
+## Fix provenance
+
+- **SHA:** `442c69fa48cb1134e3db914d4fe206e593bf8fee` (`door-shell-hazard-lexer`)
+- **patch-id:** `546c004d4a144ce00a016080a42b669fd14da7b0`
+- **SHA:** `51817ac7e13e0d7f6662316da09f61f1fac2c8a9` (`door-shell-hazard-lexer`)
+- **patch-id:** `e3ebb49cd0d9aad588edfafd1967e786ba82d921`
+- **SHA:** `dee19ab26a50d94614c657775c3cc6a2d4e5e032` (`door-shell-hazard-lexer`)
+- **patch-id:** `5d3c56c39586b21c672bce2fffbd39c198a45e8a`
+- **SHA:** `f7dec03fb6ddafcff7ad819c0d67b7ff80169555` (`door-shell-hazard-lexer`)
+- **patch-id:** `0086395f97157813b8af198ec5577b3a73773b6e`
+- **SHA:** `2331d5e723514e688eb2bf4d3e0eee6408af3ec1` (`door-shell-hazard-lexer`)
+- **patch-id:** `35d456bb9832059670476818bd4bade624d74b7a`
+
+## Closed
+
+Both halves are committed on their branches, `door-shell-hazard-lexer` here and `door-shell-guard-js-twin` in claude-plugins (dc8f94a4, 7a4e7c06, 978197cb, a936e3d4, 3d164f09, d8a8c827, f80660c); neither branch was merged when this was written.
+
+**Rust:** one lexer, `scan_shell` in `src/util/path_security.rs`, replaces the opener regex and the quote toggle. It reads quotes, `#` comments, `$'…'`, `$(…)`, `<(…)`, backticks, `${…}` and arithmetic, takes any delimiter word, several heredocs on a line, and the exact terminator. The three shapes and the other shapes of the entry are refused now, except the two below.
+
+**Checked:** 10,000 random commands against real `sh` (bash 5.3), 0 different verdicts, at 442c69fa4. An independent review compared f7dec03fb with `sh` on about 20,000 generated commands and with the older code on 76,276 recorded commands.
+
+**Still passes, on purpose:**
+- JSON glued from quotes (`'{"id":"'"$ID"'"}'`): the usual way to insert a value.
+- `<<` + backslash-newline + `EOF`: rows of both test tables pin it as passed. The "Not read" list of `scan_shell` names it with the other shapes the lexer does not read.
+
+**Same cause, fixed on the way:** the commit-message backtick gate (2756443e7), the source-file and IL3 gates (050acd1fe) and the tee splice (43d1ba866) read an apostrophe in a comment as a quote.

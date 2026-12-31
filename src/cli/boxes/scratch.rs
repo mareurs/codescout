@@ -1894,11 +1894,8 @@ impl Scratch<'_> {
             };
             // Only an anchor of the call stops the promotion; one of the entry is left behind. When
             // no anchor of the holders is known here, all are left.
-            if merged.leave(
-                &anchors_held_by(place.root, &holders, &self.overlay_ctx()),
-                &why,
-            ) || merged.leave(&merged.carried(), &why)
-            {
+            let known = anchors_held_by(place.root, &holders, &self.overlay_ctx());
+            if merged.leave_known(&known, &why) {
                 continue;
             }
             let hint = format!(
@@ -2055,17 +2052,30 @@ impl Scratch<'_> {
         let (filed, reason) = self
             .file_in_target(found, to, kind, fields, place, mover)
             .await?;
+        Ok(self.finish_promotion(&loaded, found, to, place.root, filed, &reason))
+    }
+
+    /// The rest of [`Scratch::promote_entry`] once the target answered with `filed` and `reason`: the
+    /// source is `promoted` when the target filed the entry, and it stays as it was when not.
+    fn finish_promotion(
+        &self,
+        loaded: &LoadedCollection,
+        found: &Found,
+        to: &str,
+        root: &Path,
+        mut filed: Outcome,
+        reason: &str,
+    ) -> Outcome {
         // The target filed the entry when its answer names the key. Exit 2, a `NOT DONE` answer or a
         // JSON answer without `"done": true` is its refusal, and the scratch entry stays as it was;
         // exit 1 with a key is an entry filed whose commit step failed.
-        let mut filed = filed;
-        let Some((target_key, not_committed)) = filed_as(&mut filed, &reason, to, self.json) else {
-            return Ok(filed);
+        let Some((target_key, not_committed)) = filed_as(&mut filed, reason, to, self.json) else {
+            return filed;
         };
-        let marked = self.mark_promoted(&loaded, found, to, &target_key);
+        let marked = self.mark_promoted(loaded, found, to, &target_key);
         if marked.is_ok() && found.kind == PLAN_KIND {
             let _ = crate::librarian::kg::overlay::remove_plan(
-                place.root,
+                root,
                 self.id,
                 &found.key,
                 &self.overlay_ctx(),
@@ -2104,7 +2114,7 @@ impl Scratch<'_> {
                 out.stdout.push_str(&format!("{line}\n"));
             }
         }
-        Ok(out)
+        out
     }
 
     /// The source `found` moved to `promoted`, its `## Closed` section naming the entry `target_key`
@@ -5698,6 +5708,48 @@ mod tests {
             let mut other = not_done(json, "the entry `x` is closed already");
             assert_eq!(filed_as(&mut other, "", "k", json), None);
             assert_eq!(other.code, 2);
+        }
+    }
+
+    // mutation: keep the scratch entry open when its target is filed without its anchors, or answer
+    // with the exit code of a refusal.
+    #[tokio::test]
+    async fn a_target_filed_without_its_anchors_closes_the_scratch_entry_and_exits_1() {
+        for json in [false, true] {
+            let t = bugs_checkout();
+            let added = ["add", "--kind", "residual", "--title", "A parser bug"];
+            let added = t.call(&session("s-1"), &added, "").await;
+            let key = added.stdout.lines().next().unwrap().to_string();
+            let dir = t.dir("s-1");
+            let scratch = Scratch {
+                dir: &dir,
+                id: "s-1",
+                own: true,
+                json,
+                today: today(),
+            };
+            let loaded = scratch.load().unwrap();
+            let found = scratch.entry(&loaded, &key).unwrap();
+            let finish = |reason: &str| {
+                let refusal = write::Refusal {
+                    reason: reason.to_string(),
+                    hint: None,
+                };
+                let filed = write::refused(json, &refusal);
+                scratch.finish_promotion(&loaded, &found, "k", t.checkout.path(), filed, "")
+            };
+            assert_eq!(finish("the title is empty").code, 2);
+            assert_eq!(status_of(&t, "s-1", &key), "open");
+            let out =
+                finish("the entry `new-key` is filed, but its anchors are not written: locked");
+            assert_eq!(out.code, 1, "{out:?}");
+            assert_eq!(status_of(&t, "s-1", &key), "promoted");
+            for said in [
+                "is filed, but its anchors",
+                "new-key is filed in k and not committed",
+            ] {
+                assert!(out.stdout.contains(said), "{said}: {out:?}");
+            }
         }
     }
 

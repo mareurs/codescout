@@ -1011,14 +1011,11 @@ mod tests {
         let t = repo();
         write_as(&t, "dead-1", A, Some("a\n"), 1);
         // A commit hook that refuses makes the commit step fail.
-        let hook = t.repo.path().join(".git/hooks/pre-commit");
-        std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
-        std::fs::write(&hook, "#!/bin/sh\necho nope\nexit 1\n").unwrap();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
-        }
+        crate::cli::boxes::tests::git_hook(
+            t.repo.path(),
+            "pre-commit",
+            "#!/bin/sh\necho nope\nexit 1\n",
+        );
         let lines = sweep_at(t.repo.path(), None, later()).await;
         assert!(!lines.is_empty(), "{lines:?}");
         assert!(lines.iter().all(|l| l.starts_with("sweep: ")), "{lines:?}");
