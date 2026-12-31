@@ -43,7 +43,7 @@ packet = _load("packet")
 label = _load("label")
 import measure_corpus_fixture as fx  # noqa: E402
 
-CORPUS_ID = "corpus-2026-09-29"
+CORPUS_ID = "2026-09-29-corpus"
 SETP = "2026-09-29-labelled-"  # the shape of a real set directory name
 MAIN = SETP + "main"
 SETID_MESSAGE = ("draw.json's set_id must equal the set directory's name, which must look like "
@@ -364,7 +364,7 @@ class Draw(Base):
 
     def test_draw_refuses_an_exclude_set_from_another_frame(self):
         # a pilot drawn from a DIFFERENT frame (other session id -> other case_keys): disjointness would be fiction
-        foreign_corpus = fx.build_corpus(self.root / "foreign", [dict(session(0), sid=sid_for(50))])
+        foreign_corpus = fx.build_corpus(self.root / "2026-09-29-foreign", [dict(session(0), sid=sid_for(50))])
         foreign = self.root / (SETP + "foreign-set")
         rc, _, err = cli("draw", "--corpus", foreign_corpus, "--set", foreign, "--seed", 5, "--substantive", 2,
                          "--routine", 1)
@@ -468,7 +468,7 @@ class Draw(Base):
         self.assertEqual(self._main_draw("v-ok2", 1, 0, pilot, pilot)[0], 0)
 
     def test_the_not_in_this_frame_check_runs_over_the_union_of_every_set(self):
-        foreign_corpus = fx.build_corpus(self.root / "foreign", [dict(session(0), sid=sid_for(50))])
+        foreign_corpus = fx.build_corpus(self.root / "2026-09-29-foreign", [dict(session(0), sid=sid_for(50))])
         foreign = self.root / (SETP + "foreign-set")
         rc, _, err = cli("draw", "--corpus", foreign_corpus, "--set", foreign, "--seed", 5, "--substantive", 2,
                          "--routine", 1)
@@ -525,7 +525,7 @@ class Render(Base):
         self.assertEqual({p.name: p.read_bytes() for p in (set_dir / "packets").iterdir()}, packets)
 
     def test_render_aborts_on_token(self):
-        corpus = fx.build_corpus(self.root / "token-corpus", make_sessions(token_session=2))
+        corpus = fx.build_corpus(self.root / "2026-09-29-token-corpus", make_sessions(token_session=2))
         set_dir = self.root / (SETP + "tok")
         rc, _, err = cli("draw", "--corpus", corpus, "--set", set_dir, "--seed", TOKEN_SEED,
                          "--substantive", 15, "--routine", 2)  # all 15 substantive: the token unit is in
@@ -831,7 +831,7 @@ class SetGuards(Base):
 
     def test_render_refuses_a_case_whose_unit_is_not_in_the_corpus(self):
         set_dir = self.draw("main", 11, 6, 4)
-        other = fx.build_corpus(self.root / "other-corpus", [session(0)])  # sessions 1-5 are absent
+        other = fx.build_corpus(self.root / "2026-09-29-other-corpus", [session(0)])  # sessions 1-5 are absent
         rc, out, err = cli("render", "--corpus", other, "--set", set_dir)
         self.assertEqual(rc, 1)
         self.assertIn("its unit is not in the corpus", err)
@@ -1510,7 +1510,7 @@ class TokenBase(Base):
     """A corpus in which exactly one unit (session 2's last message, m2c) holds a token-shaped string."""
 
     def token_corpus(self):
-        return fx.build_corpus(self.root / "token-corpus", make_sessions(token_session=2))
+        return fx.build_corpus(self.root / "2026-09-29-token-corpus", make_sessions(token_session=2))
 
     def token_unit(self, corpus):
         (unit,) = [u for u in sampler.frame(corpus, excluded_sids=set()) if u.message_id == "m2c"]
@@ -2072,8 +2072,8 @@ class PacketCache(Base):
 
     def test_the_cache_does_not_leak_between_transcripts_or_corpora(self):
         # the same relative transcript path in two corpora, different content, ONE shared cache
-        a = fx.build_corpus(self.root / "corpus-a", [session(0)])
-        b = fx.build_corpus(self.root / "corpus-b", [dict(session(1), sid=sid_for(0))])
+        a = fx.build_corpus(self.root / "2026-09-29-corpus-a", [session(0)])
+        b = fx.build_corpus(self.root / "2026-09-29-corpus-b", [dict(session(1), sid=sid_for(0))])
         cache = {}
         seen = {}
         for name, corpus in (("a", a), ("b", b)):
@@ -2094,7 +2094,7 @@ class PacketCache(Base):
                              packet.build_packet(self.corpus, u, "c").text)
 
     def test_preflight_counts_are_identical_with_and_without_the_cache_and_hold_one_transcript(self):
-        corpus = fx.build_corpus(self.root / "token-corpus", make_sessions(token_session=2))
+        corpus = fx.build_corpus(self.root / "2026-09-29-token-corpus", make_sessions(token_session=2))
         real = packet.build_packet
         sizes = []
 
@@ -2166,6 +2166,10 @@ class FrameBinding(TokenBase):
             "not an object": (b"[1]", "error: --frame: the file is not a frame file (a JSON object)\n"),
             "no counts": (json.dumps({"corpus_id": "c"}).encode(), "error: --frame: field counts is invalid\n"),
             "no corpus id": (json.dumps(dict(good, corpus_id=5)).encode(), "error: --frame: field corpus_id is invalid\n"),
+            "session id as corpus id": (json.dumps(dict(good, corpus_id=sid_for(3))).encode(),
+                                        "error: --frame: field corpus_id is invalid\n"),
+            "corpus id with a session id": (json.dumps(dict(good, corpus_id="2026-09-29-x-" + sid_for(3))).encode(),
+                                            "error: --frame: field corpus_id is invalid\n"),
         }
         for why, (data, message) in cases.items():
             with self.subTest(why=why):
@@ -2310,7 +2314,7 @@ class FrameBinding(TokenBase):
         self.assertEqual(list(self.root.glob(".excluded*")), [])
 
     def test_draw_refuses_a_frame_that_does_not_describe_this_corpus_and_creates_nothing(self):
-        small = fx.build_corpus(self.root / "small-corpus", [session(0)])
+        small = fx.build_corpus(self.root / "2026-09-29-small-corpus", [session(0)])
         small_frame = self.root / "small-frame.json"
         self.assertEqual(cli("frame", "--corpus", small, "--out", small_frame)[0], 0)
         target = self.root / (SETP + "main")
@@ -2347,10 +2351,10 @@ class FrameBinding(TokenBase):
         self.assertEqual((rc, err), (0, ""))
 
     def test_auto_frames_are_not_shared_between_corpora_at_one_path(self):
-        first = fx.build_corpus(self.root / "same-path", [session(0)])
+        first = fx.build_corpus(self.root / "2026-09-29-same-path", [session(0)])
         f1 = _auto_frame(str(first))
         shutil.rmtree(first)
-        second = fx.build_corpus(self.root / "same-path", make_sessions())
+        second = fx.build_corpus(self.root / "2026-09-29-same-path", make_sessions())
         self.assertNotEqual(_auto_frame(str(second)), f1)
 
 

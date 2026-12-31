@@ -457,7 +457,8 @@ def _parse_frame(data):
         raise Refused("--frame: the file is not a frame file (a JSON object)")
     if not isinstance(frame.get("counts"), dict):
         raise Refused("--frame: field counts is invalid")
-    if not isinstance(frame.get("corpus_id"), str):
+    corpus_id = frame.get("corpus_id")  # copied into the shared result, so it follows the rule of a set name
+    if not (isinstance(corpus_id, str) and _valid_set_name(corpus_id)):
         raise Refused("--frame: field corpus_id is invalid")
     return frame
 

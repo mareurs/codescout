@@ -4,6 +4,11 @@ All notable changes to codescout are documented here.
 
 ## [Unreleased]
 
+### Fixed — `memory(action="reviewed")` finds a topic with a dot in its name
+
+- **The defect.** The check that the topic exists read the name as written, not as the store writes it. So `v1.2`, kept as `v1.md`, was reported as not found, and under the older name `refresh_anchors` a `../notes` passed on a file outside the memories.
+- **The fix.** The check uses the same file name as every other action.
+
 ### Fixed — a Qdrant server that never answers no longer holds the vectors of the documents for two minutes
 
 - **The defect.** The first write of a process to its document vectors in Qdrant had no limit of its own, so a server that accepts the connection and stays silent blocked it, and each write after it, for the 120 s of the client.
