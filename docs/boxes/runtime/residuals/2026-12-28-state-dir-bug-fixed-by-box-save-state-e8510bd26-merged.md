@@ -22,6 +22,16 @@ Five decisions wait for the operator. They come from session 966ccd7c (2026-12-1
 
 **Lessons for a load probe:** a probe that sets TMPDIR for a cargo run starts the shared sccache server with that TMPDIR. Run build and load in one `with-slot.sh` call, in a worktree of your own: a peer merge into the main checkout between the phases forced a rebuild under load (66 min lost).
 
+**Recommendations of a session, 2026-12-31. No one has decided them; the session was closed before an answer.**
+
+1. usage.db member rows: keep them in the database of the outer project, and record the member in `project_root`. This repairs the statistics and does not move the write lock. The bug is `low`.
+2. edit_stale_match: no. In the measure of December the strict merge gave the right text in 11 of 14 cases; the others would be wrong edits with no error.
+3. Pre-commit advisory: do not build it. One file per entry brought the collisions in `docs/trackers/` to 0 per week.
+4. doctor scope=repo: yes, a time limit for the 15 scans that have none. Measured that night: 48 s on a loaded machine, and two runs that did not end in 118 s during a build. Not checked: whether the 60 s limit holds for shell calls. This may go against decision C of 2026-12-08, so read that first.
+5. E7c-1 minors: item 6 becomes an entry in claude-plugins; items 4 and 5 stay in their entry.
+
+After a yes: write each decision in its own entry and close this one. Items 1 and 4 stay open bugs.
+
 **Done when:** each of the five has a decision, recorded in its own entry.
 
 **Promoted from:** scratch box of session 966ccd7c-c443-48a4-8f56-f284200a07d6, entry 2026-12-17-state-dir-bug-fixed-by-box-save-state-e8510bd26-merged (moved by the root view of session e8ce5bac-be54-4db2-9bf8-308aa94c9c49)
