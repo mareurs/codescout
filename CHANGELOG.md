@@ -17,12 +17,12 @@ All notable changes to codescout are documented here.
 ### Fixed — a Qdrant server that never answers no longer blocks each call for the vectors of the documents for two minutes
 
 - **The defect.** The first request of a call to the document vectors in Qdrant had no limit of its own. So a server that accepts the connection and stays silent blocked a reindex, which asks for the vector size and the stored ids before it writes, for the 120 s of the client at each step.
-- **The fix.** The first request of each call ends after 5 s with a message, as it already did for the memories, and the next call tries again. The requests after it (a write, a delete, a search, a page of the ids) still have the 120 s of the client, and so has each write after the first successful one of a process.
+- **The fix.** The first request of each call, and the creation of the collection, end after 5 s with a message, as they already did for the memories, and the next call tries again. The requests after it (a write, a delete, a search, a page of the ids) still have the 120 s of the client, and so has each write after the first successful one of a process.
 
 ### Fixed — `run_command` sees a filter behind `env` or `LC_ALL=C`
 
 - **The defect.** The last command of a pipe was read as the first word after the `|`. So `false | env head -1` and `false | LC_ALL=C grep x` were not captured: the answer had no `producer_exit_code` and no `unfiltered_output`, and the check on a trimmed pipe did not see them.
-- **The fix.** Assignments and wrappers (`env`, `nice`, `timeout` and the others) are skipped, as they already were for the first command. A filter behind `timeout` also ends a slow producer when it ends (`… | timeout 2 grep x`), and so does the filter of `env tail -f log | head -1`; before, that one ran to `timeout_secs`. The Pi extension blocks `LC_ALL=C grep -r` and `env grep -r` too.
+- **The fix.** Assignments and wrappers (`env`, `nice`, `timeout` and the others) are skipped, as they already were for the first command. A last filter behind one of them ends a slow producer when it ends, as in the shell (`… | timeout 2 grep x`), and so does the filter of `env tail -f log | head -1`; before, that one ran to `timeout_secs`. The Pi extension blocks `LC_ALL=C grep -r` and `env grep -r` too.
 
 ### Fixed — a count from a search that stopped at its cap says so
 

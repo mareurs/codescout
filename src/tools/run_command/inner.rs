@@ -758,7 +758,7 @@ pub(super) fn inject_tee_in(
     background: bool,
 ) -> anyhow::Result<TeeInjection> {
     use super::super::command_summary::{
-        filter_has_a_time_limit, plan_tee_splice, AfterFilter, ProducerStatus,
+        filter_ends_its_producer, plan_tee_splice, AfterFilter, ProducerStatus,
     };
     let untouched = |skipped: Option<String>| TeeInjection {
         command: resolved_command.to_string(),
@@ -787,9 +787,9 @@ pub(super) fn inject_tee_in(
         )))
     };
     // A follow-mode tail needs the same close-on-filter-exit behavior as a background job, and so
-    // does a filter that the caller limited in time: the drain would run a slow producer past it.
+    // does a filter behind a prefix: the drain would run a slow producer to the timeout.
     let stop_after_filter = background
-        || filter_has_a_time_limit(&resolved_command[pipe_pos + 1..])
+        || filter_ends_its_producer(&resolved_command[pipe_pos + 1..])
         || (cfg!(target_os = "linux")
             && plan
                 .producer_start

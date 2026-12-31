@@ -15245,27 +15245,37 @@ async fn a_filter_behind_timeout_that_reads_to_the_end_keeps_the_whole_capture()
     assert!(result.get("unfiltered_truncated").is_none(), "{result}");
 }
 
-/// Behind a prefix a filter gets what the bare one gets
-/// (`a_slow_endless_producer_into_head_runs_to_the_timeout`): the timeout, with its output.
-// mutation: judge the replay by the first word of the stage.
+/// A last filter behind a prefix ends a slow endless producer, as in the shell, whether or not its
+/// prefix is one that a replay may run (`command` is not). The bare filter, and a prefix on an
+/// earlier stage, keep the drain (`a_slow_endless_producer_into_head_runs_to_the_timeout`).
+// mutation: ask only for `timeout`; or look for a prefix on any stage.
 #[cfg(unix)]
 #[tokio::test]
 async fn a_prefixed_filter_on_a_slow_endless_producer_keeps_its_output() {
     let (_dir, ctx) = project_ctx().await;
-    for filter in ["head -2", "env head -2", "LC_ALL=C head -2"] {
+    for (filter, ends) in [
+        ("env head -2", true),
+        ("LC_ALL=C head -2", true),
+        ("TZ=UTC head -2", true),
+        ("command head -2", true),
+        ("head -2", false),
+        ("LC_ALL=C grep --line-buffered x | head -2", false),
+    ] {
         let result = RunCommand
             .call(
                 json!({
                     "command": format!("sh -c 'while :; do echo x; sleep 0.1; done' | {filter}"),
-                    "timeout_secs": 1,
+                    "timeout_secs": if ends { 20 } else { 1 },
                 }),
                 &ctx,
             )
             .await
             .unwrap();
-        assert_eq!(result["timed_out"], true, "{filter}: {result}");
+        assert_eq!(result["timed_out"] == true, !ends, "{filter}: {result}");
         assert_eq!(result["stdout"], "x\nx\n", "{filter}: {result}");
-        assert_eq!(result["capture_incomplete"], true, "{filter}: {result}");
+        if !ends {
+            assert_eq!(result["capture_incomplete"], true, "{filter}: {result}");
+        }
     }
 }
 

@@ -847,13 +847,16 @@ fn pipeline_stages(pipeline: &str) -> Vec<&str> {
     stages
 }
 
-/// Whether a stage of the filter group runs behind `timeout`. The caller then limits the time of the
-/// filter, so the producer must not outlive it: see `inject_tee_in`.
-pub(crate) fn filter_has_a_time_limit(filter: &str) -> bool {
-    pipeline_stages(filter).into_iter().any(|stage| {
-        let (prefix, _) = crate::util::path_security::split_stage(stage);
-        prefix.iter().any(|word| word == "timeout")
-    })
+/// Whether the filter group ends its producer when it ends, as the shell does, see `inject_tee_in`:
+/// a stage runs behind `timeout`, so the caller limits its time, or the last one runs behind any
+/// prefix. Not every such prefix is replayable, so a drain to the timeout could lose the output.
+pub(crate) fn filter_ends_its_producer(filter: &str) -> bool {
+    let prefixes: Vec<Vec<String>> = pipeline_stages(filter)
+        .into_iter()
+        .map(|stage| crate::util::path_security::split_stage(stage).0)
+        .collect();
+    prefixes.last().is_some_and(|prefix| !prefix.is_empty())
+        || prefixes.iter().flatten().any(|word| word == "timeout")
 }
 
 /// Whether the words before a filter only set its locale or how it runs. Another assignment can load
