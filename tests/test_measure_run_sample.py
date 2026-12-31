@@ -256,12 +256,25 @@ class Frame(Base):
         self.assertEqual(rc, 1)
         self.assertIn("exists", err)
         self.assertEqual(p.read_text(), "first evidence")
-        empty = self.root / "empty-corpus"
+        empty = self.root / "2026-09-29-empty-corpus"
         empty.mkdir()
         rc, out, err = cli("frame", "--corpus", empty, "--out", self.root / "f2.json")
         self.assertEqual(rc, 1)
         self.assertIn("no units", err)
         self.assertFalse((self.root / "f2.json").exists())
+
+    def test_frame_refuses_a_corpus_folder_whose_name_the_draw_would_refuse(self):
+        for name in ("corpus", "2026-09-29-x-" + sid_for(3)):
+            with self.subTest(name=name):
+                corpus = self.root / name
+                self.corpus.rename(corpus)
+                frozen = self.root / f"f-{len(name)}.json"
+                rc, out, err = cli("frame", "--corpus", corpus, "--out", frozen)
+                corpus.rename(self.corpus)
+                self.assertEqual((rc, out), (1, ""))
+                self.assertIn("corpus folder name is not allowed", err)
+                self.assertNotIn(sid_for(3), err)
+                self.assertFalse(frozen.exists())
 
 
 class Draw(Base):
