@@ -9515,6 +9515,8 @@ fn pipe_refusal_decides_the_three_branches() {
     // without the ref is captured.
     assert!(pipe_refusal("cargo --version | grep x @cmd_abc | head -1").is_some());
     assert_eq!(pipe_refusal("cargo --version | grep x | head -1"), None);
+    // The words of a comment do not hide the pipe from the splice.
+    assert_eq!(pipe_refusal("# run it's\ncargo test | tail -3"), None);
     // Nothing for the detector to refuse: not refused in either mode.
     assert_eq!(pipe_refusal("ls | head -1"), None);
 }
