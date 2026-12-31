@@ -10,6 +10,10 @@
 //! section. `--to-file <path>` writes no target: the file must exist, and the source's line is
 //! `**Promoted to:** <path>`.
 //!
+//! Each `--anchor TARGET` goes to that `add` with the anchors of the source that the target takes
+//! ([`merged_anchors`]), and `--distinct-from KEY` declares a live entry that holds one of them
+//! different, as `add` does.
+//!
 //! The files of the entry move with it ([`move_entry_files`]): after the target is filed (its key is
 //! known only then) `files/<old key>/` and `.hidden/<old key>/` go to the same folders under the new
 //! key in the target box, so each file keeps its state, and the links of the new body follow them
@@ -49,19 +53,22 @@ use super::guard::{BranchGuard, Redo};
 use super::read::{resolve, rows};
 use super::record::{commit_line, Recorder};
 use super::write::{
-    consume_field_flag, context_of, ignored_note, lands_elsewhere, no_value_note, project_flag,
-    refusal_of, refused, take_last, text_arg_for, unknown_box, Refusal,
+    anchor_arg, consume_field_flag, context_of, ignored_note, lands_elsewhere, no_value_note,
+    project_flag, refusal_of, refused, take_last, text_arg_for, unknown_box, Refusal,
 };
 use crate::cli::hot_view::Outcome;
 use crate::cli::text_fields::read_text;
+use crate::librarian::kg::hydrate::parse_distinct_from_cli_arg;
+use crate::librarian::lifecycle::anchor::{parse_target, prepare, prepare_exact, Anchor};
 use crate::librarian::lifecycle::collection::{load_collection_lenient, resolve as address_of};
 use crate::librarian::lifecycle::entry::{missing_required_entry_fields, validate_entry_fields};
 use crate::librarian::lifecycle::layout::{FILES_DIR, HIDDEN_DIR};
 use crate::librarian::lifecycle::schema::{CollectionSchema, FileContract, StatusClass};
 use crate::memory::intent::boxes::{
     box_close_with, box_rewrite, file_entry_in, linked_worktree, AddContext, DocDoor,
-    LinkedWorktree, LiveDuplicate, NewBoxEntry,
+    LinkedWorktree, LiveDuplicate, NearDuplicate, NewBoxEntry,
 };
+use crate::memory::intent::decisions::file_decision_in;
 use crate::util::text::shell_quote;
 
 /// The status a promoted entry takes; the source readme declares it terminal.
@@ -86,14 +93,32 @@ struct PromoteArgs {
     title: Option<String>,
     body: Option<String>,
     field_flags: Vec<String>,
+    /// Each `--anchor TARGET`, in the order given.
+    anchors: Vec<String>,
+    /// The key of each `--distinct-from KEY`.
+    distinct_from: Vec<String>,
+}
+
+/// The target of the `--anchor TARGET` or `--anchor=TARGET` at `args[i]` and the number of words
+/// read, refused as `add` refuses it when the target is missing ([`anchor_arg`]). `None` for any
+/// other word.
+pub(super) fn anchor_flag(args: &[String], i: usize) -> Option<Result<(String, usize), String>> {
+    if args[i] == "--anchor" {
+        return Some(anchor_arg(args, i).map(|target| (target, 2)));
+    }
+    let inline = args[i].strip_prefix("--anchor=")?;
+    let pair = ["--anchor".to_string(), inline.to_string()];
+    Some(anchor_arg(&pair, 0).map(|target| (target, 1)))
 }
 
 /// Read `args` (and the `--text body` source from `stdin`): the entry, one of `--to` and `--to-file`,
 /// and the new entry's kind, title, body and declared fields. Field flags are kept in input order
-/// for validation against the destination schema. Repeated built-in flags, flags without values,
+/// for validation against the destination schema, and `--anchor` and `--distinct-from` for its `add`.
+/// Repeated built-in flags, flags without values,
 /// and leftover positional arguments are noted.
-/// `--project` (moved before the key when it names a directory), both targets, no entry and no
-/// target are refused.
+/// `--project` (moved before the key when it names a directory), both targets, no entry, no
+/// target, an `--anchor` or `--distinct-from` without its value, and a flag of the new entry's `add`
+/// with `--to-file` are refused.
 fn parse(
     args: &[String],
     stdin: &mut dyn Read,
@@ -104,9 +129,21 @@ fn parse(
     let mut entry: Option<String> = None;
     let mut extra: Vec<&str> = Vec::new();
     let mut field_flags = Vec::new();
+    let (mut anchors, mut distinct_from) = (Vec::new(), Vec::new());
     let mut i = 0;
     while i < args.len() {
         let arg = args[i].as_str();
+        if let Some(read) = anchor_flag(args, i) {
+            let (target, used) = read?;
+            anchors.push(target);
+            i += used;
+            continue;
+        }
+        if let Some((key, used)) = parse_distinct_from_cli_arg(args, i)? {
+            distinct_from.push(key);
+            i += used;
+            continue;
+        }
         let slot = match arg {
             "--to" => Some(&mut to),
             "--to-file" => Some(&mut to_file),
@@ -177,7 +214,12 @@ fn parse(
         }
         (Some(to), None) => Target::Box(to),
         (None, Some(path)) => {
-            if let Some(flag) = field_flags.first() {
+            let of_the_add = [
+                (!anchors.is_empty()).then_some("--anchor"),
+                (!distinct_from.is_empty()).then_some("--distinct-from"),
+                field_flags.first().map(String::as_str),
+            ];
+            if let Some(flag) = of_the_add.into_iter().flatten().next() {
                 return Err(Refusal::new(format!(
                     "`{flag}` needs `--to <box>`; `--to-file` writes no entry"
                 )));
@@ -213,6 +255,8 @@ fn parse(
         title,
         body,
         field_flags,
+        anchors,
+        distinct_from,
     })
 }
 
@@ -316,6 +360,8 @@ struct Source {
     tags: Vec<String>,
     /// The declared field values of the entry: the new entry carries those its box also declares.
     fields: BTreeMap<String, Value>,
+    /// The anchors of the entry: the new entry carries those its box takes ([`merged_anchors`]).
+    anchors: Vec<Anchor>,
 }
 
 /// Where the lesson went.
@@ -428,6 +474,7 @@ fn source_of(root: &Path, key: &str, entry: &str) -> Result<Source, Refusal> {
         kind: row.node.meta.entry_kind.clone(),
         tags: row.node.meta.tags.clone(),
         fields: row.node.meta.fields.clone(),
+        anchors: row.node.meta.anchors.clone(),
     })
 }
 
@@ -482,8 +529,16 @@ fn retry_command(key: &str, source_key: &str, to: &str, args: &PromoteArgs) -> S
         .iter()
         .map(|word| format!(" {}", quoted(word)))
         .collect::<String>();
+    let flags = |name: &str, values: &[String]| {
+        values
+            .iter()
+            .map(|value| format!(" {name} {}", quoted(value)))
+            .collect::<String>()
+    };
+    let anchors = flags("--anchor", &args.anchors);
+    let distinct = flags("--distinct-from", &args.distinct_from);
     format!(
-        "codescout box {} promote {} --to {}{kind}{fields} --title '<new title>'",
+        "codescout box {} promote {} --to {}{kind}{fields}{anchors}{distinct} --title '<new title>'",
         quoted(key),
         quoted(source_key),
         quoted(to)
@@ -506,7 +561,8 @@ fn titled(mut r: Refusal, args: &PromoteArgs, retry: &str) -> Refusal {
 /// The refusal of the target step `file_entry`, worded for `promote`. A live entry with the title of
 /// the new one (what a second `promote` meets after a source write failed) keeps the wording of `add`
 /// and gets a hint that names `--title`, and, when that entry is the target of an earlier promotion of
-/// this source, the command that closes the source ([`close_command`]).
+/// this source, the command that closes the source ([`close_command`]). An anchor that a live entry
+/// holds gets the flag of `promote` that files the new entry beside it.
 fn target_refused(
     e: anyhow::Error,
     args: &PromoteArgs,
@@ -516,6 +572,20 @@ fn target_refused(
     to: &str,
 ) -> Refusal {
     let retry = retry_command(key, &source.key, to, args);
+    if let Some(near) = e.downcast_ref::<NearDuplicate>() {
+        let flags: Vec<String> = near
+            .matches
+            .iter()
+            .map(|m| format!("--distinct-from {}", m.key))
+            .collect();
+        return Refusal {
+            reason: near.to_string(),
+            hint: Some(format!(
+                "to file it beside that entry, repeat the `promote` with `{}`",
+                flags.join(" ")
+            )),
+        };
+    }
     let Some(dup) = e.downcast_ref::<LiveDuplicate>() else {
         return titled(refusal_of(e), args, &retry);
     };
@@ -759,7 +829,73 @@ struct TargetPlan {
     planned: Vec<PlannedFile>,
     hashes: Option<super::files::HashPlan>,
     fields: Option<Value>,
+    /// The anchors of the new entry ([`merged_anchors`]).
+    anchors: Vec<String>,
     notes: Vec<String>,
+}
+
+/// The anchors of an entry promoted into the box `to`, which anchors the kinds `anchored`, as an
+/// entry of `kind`: each target of `source` (with the hash its entry holds, when it holds one) that
+/// can be anchored now, then each target of `given`, the `--anchor` flags of the call. The filing
+/// drops a repeated one, and it refuses what is wrong with a target of `given`, as `add` does. A
+/// target of `source` alone never stops the promotion: one that is left behind, and one whose text
+/// changed since the source was anchored, is named in `notes`.
+pub(super) fn merged_anchors(
+    root: &Path,
+    (to, anchored, kind): (&str, &[&str], &str),
+    source: &[(String, Option<String>)],
+    given: &[String],
+    notes: &mut Vec<String>,
+) -> Vec<String> {
+    let said = |targets: &[String]| match targets {
+        [one] => format!("the anchor {one}"),
+        many => format!("the anchors {}", many.join(", ")),
+    };
+    let spelled = |raw: &str| parse_target(raw).map_or_else(|_| raw.to_string(), |t| t.to_string());
+    let named: Vec<String> = given.iter().map(|raw| spelled(raw)).collect();
+    let (mut all, mut carried, mut changed) = (Vec::new(), Vec::new(), Vec::new());
+    if !source.is_empty() && !anchored.contains(&kind) {
+        let left: Vec<String> = source.iter().map(|(target, _)| target.clone()).collect();
+        notes.push(format!(
+            "left {} of the source: box `{to}` anchors {}, not `{kind}`",
+            said(&left),
+            anchored.join(", ")
+        ));
+        return given.to_vec();
+    }
+    for (target, hash) in source {
+        if !named.contains(&spelled(target)) {
+            let one = std::slice::from_ref(target);
+            // A stored anchor names its symbol whole, so it is never read as another symbol.
+            let now = match hash {
+                Some(_) => prepare_exact(root, one),
+                None => prepare(root, one),
+            };
+            match now {
+                Err(why) => {
+                    notes.push(format!("left an anchor of the source: {why}"));
+                    continue;
+                }
+                Ok(now) if hash.is_some() && now.first().map(|a| &a.hash) != hash.as_ref() => {
+                    changed.push(target.clone());
+                }
+                Ok(_) => carried.push(target.clone()),
+            }
+        }
+        all.push(target.clone());
+    }
+    if !carried.is_empty() {
+        notes.push(format!("carried {} from the source", said(&carried)));
+    }
+    if !changed.is_empty() {
+        notes.push(format!(
+            "carried {} from the source; it changed since the source was anchored, so check that \
+             the entry still holds",
+            said(&changed)
+        ));
+    }
+    all.extend_from_slice(given);
+    all
 }
 
 /// Validate the destination's field flags against the kind of the new entry. A field the target also
@@ -843,7 +979,12 @@ fn target_planned(
 ) -> Result<TargetPlan, Refusal> {
     let target = match load_collection_lenient(root, to) {
         Ok(target) => target,
-        Err(_) if args.field_flags.is_empty() => return Ok(TargetPlan::default()),
+        Err(_) if args.field_flags.is_empty() => {
+            return Ok(TargetPlan {
+                anchors: args.anchors.clone(),
+                ..TargetPlan::default()
+            })
+        }
         Err(error) => return Err(refusal_of(error.into())),
     };
     let schema = target.schema();
@@ -884,6 +1025,18 @@ fn target_planned(
         }
     };
     let fields = target_fields(schema, kind, &args.field_flags, &source.fields, &mut notes)?;
+    let held: Vec<(String, Option<String>)> = source
+        .anchors
+        .iter()
+        .map(|a| (a.target.to_string(), Some(a.hash.clone())))
+        .collect();
+    let anchors = merged_anchors(
+        root,
+        (to, &schema.anchored(), kind),
+        &held,
+        &args.anchors,
+        &mut notes,
+    );
     let planned =
         moved_files_as_planned(root, parent_of(&source.rel), files, schema.files.get(kind));
     let title = format!("{:?}", args.title.as_deref().unwrap_or(&source.title));
@@ -921,6 +1074,7 @@ fn target_planned(
         planned,
         hashes,
         fields,
+        anchors,
         notes,
     })
 }
@@ -1030,6 +1184,37 @@ fn hidden_in_a_worktree(key: &str, source_key: &str, to: &str, wt: &LinkedWorktr
     }
 }
 
+/// File `new` in the box `to` through its `add`: the one that writes anchors when `ctx` has some.
+async fn file_new(
+    door: &dyn DocDoor,
+    to: &str,
+    new: &NewBoxEntry<'_>,
+    ctx: &AddContext<'_>,
+) -> Result<Value> {
+    if ctx.anchors.is_empty() {
+        file_entry_in(door, to, new, ctx).await
+    } else {
+        file_decision_in(door, to, new, ctx).await
+    }
+}
+
+/// The stop of a refused filing. The one refusal that comes after the target was filed is of its
+/// anchors ([`file_decision_in`]): the promotion then failed, and a second one finishes it.
+fn filing_stopped(mut r: Refusal, source_key: &str) -> Stop {
+    if !r
+        .reason
+        .contains("is filed, but its anchors are not written")
+    {
+        return Stop::Refused(r);
+    }
+    let then = format!("then repeat the `promote`: it names the command that closes {source_key}");
+    r.hint = Some(
+        r.hint
+            .map_or(then.clone(), |hint| format!("{hint}\n{then}")),
+    );
+    Stop::Failed(r)
+}
+
 /// The writes of [`steps`], once everything that can refuse first was checked: file the target, move
 /// the files of the entry beside it and point the links of every filed entry at them, then close the
 /// source.
@@ -1062,16 +1247,21 @@ async fn deliver(
                 fields: target.fields.as_ref(),
                 tags: &source.tags,
             };
+            // The source holds its anchors until it is closed: they pass to the new entry.
+            let replaced = [source.key.as_str()];
             let ctx = AddContext {
+                anchors: &target.anchors,
+                distinct_from: &args.distinct_from,
+                replaces: &replaced,
                 planned: &target.planned,
-                ..AddContext::default()
+                fixed_stem: None,
             };
-            let (created, used) = match file_entry_in(door, to, &new, &ctx).await {
+            let (created, used) = match file_new(door, to, &new, &ctx).await {
                 Ok(created) => (created, title.to_string()),
                 Err(e) => {
                     let refusal = target_refused(e, args, &source, root, key, to);
                     if args.title.is_some() || !refusal.reason.contains("give a title") {
-                        return Err(refusal.into());
+                        return Err(filing_stopped(refusal, &source.key));
                     }
                     let mut last_err = refusal;
                     let mut filed_stem = None;
@@ -1083,7 +1273,7 @@ async fn deliver(
                             fixed_stem: Some(&candidate),
                             ..ctx
                         };
-                        match file_entry_in(door, to, &new, &retry_ctx).await {
+                        match file_new(door, to, &new, &retry_ctx).await {
                             Ok(created) => {
                                 let target_key =
                                     created["key"].as_str().unwrap_or(&candidate).to_string();
@@ -1099,7 +1289,7 @@ async fn deliver(
                                 let collide = r.reason.contains("give a title");
                                 last_err = r;
                                 if !collide {
-                                    return Err(last_err.into());
+                                    return Err(filing_stopped(last_err, &source.key));
                                 }
                             }
                         }
@@ -1110,6 +1300,8 @@ async fn deliver(
                     }
                 }
             };
+            let understood = created["understood"].as_array().into_iter().flatten();
+            notes.extend(understood.filter_map(Value::as_str).map(str::to_string));
             let rel = rel_of(root, &created);
             let name = rel.rsplit('/').next().unwrap_or(&rel);
             let target_key = created["key"].as_str().map_or_else(
@@ -3657,6 +3849,8 @@ mod tests {
                 title: None,
                 body: None,
                 field_flags: Vec::new(),
+                anchors: Vec::new(),
+                distinct_from: Vec::new(),
             }
         );
     }
@@ -3702,6 +3896,8 @@ mod tests {
             title: title.map(str::to_string),
             body: None,
             field_flags: Vec::new(),
+            anchors: Vec::new(),
+            distinct_from: Vec::new(),
         };
         let collision = || {
             Refusal::new(
@@ -3731,6 +3927,17 @@ mod tests {
         assert_eq!(
             retry_command("s", "k$x", "t", &odd),
             "codescout box s promote 'k$x' --to t --kind 'a b' --title '<new title>'"
+        );
+        // The anchors and the entries declared different are part of the call.
+        let anchored = PromoteArgs {
+            anchors: strings(&["src/a.rs#f", "docs/x.md#A b"]),
+            distinct_from: strings(&["k-1"]),
+            ..args(None)
+        };
+        assert_eq!(
+            retry_command("s", "k", "t", &anchored),
+            "codescout box s promote k --to t --anchor 'src/a.rs#f' --anchor 'docs/x.md#A b' \
+             --distinct-from k-1 --title '<new title>'"
         );
     }
 
@@ -3830,6 +4037,8 @@ mod tests {
                 title: None,
                 body: None,
                 field_flags: Vec::new(),
+                anchors: Vec::new(),
+                distinct_from: Vec::new(),
             },
             false,
             &mut Vec::new(),
@@ -4810,6 +5019,8 @@ mod tests {
             title: None,
             body: None,
             field_flags: Vec::new(),
+            anchors: Vec::new(),
+            distinct_from: Vec::new(),
         };
         let out = promote_in(&door, "k", &args, false, &mut Vec::new(), &Recorder::none()).await;
         assert_eq!(out.code, 2, "{out:?}");
@@ -4838,6 +5049,283 @@ mod tests {
         assert!(
             s.main.join(&committed).exists(),
             "the main checkout keeps its copy"
+        );
+    }
+
+    /// The source of the anchor tests: the decision `Pick a` of the box `k`, anchored on `src/a.rs`.
+    const PICK_A: &str = "docs/boxes/k/k/2026-11-01-pick-a.md";
+
+    /// The readme of a box that anchors `bug` and shares its anchors, as `quality/bugs` does.
+    const BUGS_README: &str = "---\nkind: collection\ntitle: bugs\nlifetime: ledger\nentry_kinds: [bug, note]\nfields:\n  severity:\n    type: enum\n    values: [high, med, low]\nstatuses: {open: open, done: terminal}\ninitial_status: open\nanchored_kinds: [bug]\nshared_anchor_kinds: [bug]\n---\nThe readme body.\n";
+
+    /// A checkout with [`PICK_A`], the box `bugs` ([`BUGS_README`]), `src/b.rs` and `more`.
+    fn anchored_session(more: &[(&str, &str)]) -> super::super::door::worktree_testkit::Session {
+        use super::super::door::worktree_testkit::{decision, session};
+        let source = decision("Pick a");
+        let mut files = vec![
+            (PICK_A, source.as_str()),
+            ("docs/boxes/bugs/bugs/readme.md", BUGS_README),
+            ("src/b.rs", "pub fn b() {}\n"),
+        ];
+        files.extend_from_slice(more);
+        session(None, &files)
+    }
+
+    /// `promote <args>` out of the box `k` through the librarian door of `s`.
+    async fn promote_from_k(
+        s: &super::super::door::worktree_testkit::Session,
+        args: &[&str],
+    ) -> Outcome {
+        let door = LibrarianDoor::new(&s.ctx).unwrap();
+        run(&door, "k", args, "", false).await
+    }
+
+    /// The text of the entry file `rel` and the targets of its `anchors`, in the order written.
+    fn anchors_in(root: &Path, rel: &str) -> (String, Vec<String>) {
+        let text = std::fs::read_to_string(root.join(rel)).unwrap();
+        let (fm, _) = crate::markdown::frontmatter::parse(&text).unwrap();
+        let entry = crate::librarian::lifecycle::entry::parse_entry(&fm.unwrap()).unwrap();
+        let targets = entry.anchors.iter().map(|a| a.target.to_string());
+        (text, targets.collect())
+    }
+
+    // mutation: file with `file_entry_in`, drop the anchors of the source, or merge without the
+    // deduplication.
+    #[tokio::test]
+    async fn promote_forwards_each_anchor_after_those_of_the_source_and_writes_none_twice() {
+        let s = anchored_session(&[]);
+        let out = promote_from_k(
+            &s,
+            &[
+                "Pick a",
+                "--to",
+                "bugs",
+                "--kind",
+                "bug",
+                "--severity",
+                "low",
+                "--anchor",
+                "src/a.rs",
+                "--anchor",
+                "src/b.rs",
+                "--anchor=./src/b.rs",
+            ],
+        )
+        .await;
+        assert_eq!(out.code, 0, "{out:?}");
+        let key = out.stdout.lines().next().unwrap();
+        let (text, targets) = anchors_in(&s.wt, &format!("docs/boxes/bugs/bugs/{key}.md"));
+        assert_eq!(targets, ["src/a.rs", "src/b.rs"], "{text}");
+        assert!(text.contains("severity: low"), "{text}");
+        assert!(
+            text.contains("**Promoted from:** [[2026-11-01-pick-a]]"),
+            "{text}"
+        );
+        let source = std::fs::read_to_string(s.wt.join(PICK_A)).unwrap();
+        assert!(source.contains("status: promoted"), "{source}");
+        assert!(
+            source.contains(&format!("**Promoted to:** [[{key}]]")),
+            "{source}"
+        );
+    }
+
+    // mutation: forward the anchors of the source to a kind the target does not anchor, or say
+    // nothing of those left behind.
+    #[tokio::test]
+    async fn the_anchors_of_the_source_follow_it_only_where_the_target_takes_them() {
+        // A kind that takes anchors keeps them, and the answer says so.
+        let s = anchored_session(&[]);
+        let out = promote_from_k(&s, &["Pick a", "--to", "bugs", "--kind", "bug"]).await;
+        assert_eq!(out.code, 0, "{out:?}");
+        let key = out.stdout.lines().next().unwrap();
+        let (_, targets) = anchors_in(&s.wt, &format!("docs/boxes/bugs/bugs/{key}.md"));
+        assert_eq!(targets, ["src/a.rs"]);
+        assert_eq!(
+            note_lines(&out.stdout),
+            ["note: carried the anchor src/a.rs from the source"]
+        );
+        // A kind that takes none is filed without them, as before `--anchor` existed.
+        let s = anchored_session(&[]);
+        let out = promote_from_k(&s, &["Pick a", "--to", "bugs", "--kind", "note"]).await;
+        assert_eq!(out.code, 0, "{out:?}");
+        let key = out.stdout.lines().next().unwrap();
+        let (_, targets) = anchors_in(&s.wt, &format!("docs/boxes/bugs/bugs/{key}.md"));
+        assert_eq!(targets, Vec::<String>::new());
+        assert_eq!(
+            note_lines(&out.stdout),
+            ["note: left the anchor src/a.rs of the source: box `bugs` anchors bug, not `note`"]
+        );
+    }
+
+    // mutation: hand an anchor of the source that cannot be hashed to the filing, which refuses it.
+    #[tokio::test]
+    async fn an_anchor_of_the_source_that_no_longer_holds_is_named_and_does_not_stop_the_promotion()
+    {
+        let gone = super::super::door::worktree_testkit::decision("Gone")
+            .replace("src/a.rs sha256", "src/gone.rs sha256");
+        let changed = super::super::door::worktree_testkit::decision("Changed")
+            .replace("src/a.rs sha256", "src/b.rs sha256");
+        let s = anchored_session(&[
+            ("docs/boxes/k/k/2026-11-01-gone.md", gone.as_str()),
+            ("docs/boxes/k/k/2026-11-01-changed.md", changed.as_str()),
+        ]);
+        let args = |title| [title, "--to", "bugs", "--kind", "bug"];
+        let out = promote_from_k(&s, &args("Gone")).await;
+        assert_eq!(out.code, 0, "{out:?}");
+        let key = out.stdout.lines().next().unwrap();
+        let (_, targets) = anchors_in(&s.wt, &format!("docs/boxes/bugs/bugs/{key}.md"));
+        assert_eq!(targets, Vec::<String>::new());
+        assert_eq!(
+            note_lines(&out.stdout),
+            ["note: left an anchor of the source: anchor `src/gone.rs`: the file does not exist"]
+        );
+        // The file changed after the source was anchored: the new hash must not hide that.
+        let out = promote_from_k(&s, &args("Changed")).await;
+        assert_eq!(out.code, 0, "{out:?}");
+        assert_eq!(
+            note_lines(&out.stdout),
+            ["note: carried the anchor src/b.rs from the source; it changed since the source was anchored, so check that the entry still holds"]
+        );
+    }
+
+    // mutation: skip the anchors when the kind takes none, or word the refusal here and not in `add`.
+    #[tokio::test]
+    async fn an_anchor_the_target_does_not_take_is_refused_as_add_refuses_it() {
+        let s = anchored_session(&[]);
+        std::fs::write(s.wt.join("src/new.rs"), "fn n() {}\n").unwrap();
+        let before = super::super::door::worktree_testkit::snapshot(&s.wt);
+        for (kind, target, reason) in [
+            ("note", "src/b.rs", "NOT DONE — `--anchor` is only for a kind this box anchors (`bug`), and this entry is of kind `note`"),
+            ("bug", "src/none.rs", "NOT DONE — anchor `src/none.rs`: the file does not exist"),
+            ("bug", "src/new.rs", "NOT DONE — anchor `src/new.rs`: git does not track the file"),
+        ] {
+            let args = ["Pick a", "--to", "bugs", "--kind", kind, "--anchor", target];
+            let out = promote_from_k(&s, &args).await;
+            assert_eq!(out.code, 2, "{args:?}: {out:?}");
+            assert!(out.stdout.starts_with(reason), "{args:?}: {out:?}");
+            assert_eq!(
+                super::super::door::worktree_testkit::snapshot(&s.wt),
+                before,
+                "{args:?}: nothing is written"
+            );
+        }
+    }
+
+    // mutation: read a flag as the target of `--anchor`, or let `--to-file` drop the anchor.
+    #[test]
+    fn an_anchor_with_no_target_or_with_to_file_is_refused() {
+        let reason = |a: &[&str]| {
+            parse(&strings(a), &mut "".as_bytes(), &mut Vec::new())
+                .unwrap_err()
+                .reason
+        };
+        for args in [
+            &["e", "--to", "t", "--anchor"][..],
+            &["e", "--to", "t", "--anchor", ""][..],
+            &["e", "--to", "t", "--anchor="][..],
+            &["e", "--anchor", "--to", "t"][..],
+        ] {
+            assert!(
+                reason(args).starts_with("`--anchor` needs a target"),
+                "{args:?}"
+            );
+        }
+        assert_eq!(
+            reason(&["e", "--to-file", "f", "--anchor", "src/a.rs"]),
+            "`--anchor` needs `--to <box>`; `--to-file` writes no entry"
+        );
+        assert_eq!(
+            reason(&["e", "--to-file", "f", "--distinct-from", "k"]),
+            "`--distinct-from` needs `--to <box>`; `--to-file` writes no entry"
+        );
+    }
+
+    // mutation: file the retry of a key that exists without the anchors, or without the fixed stem.
+    #[tokio::test]
+    async fn a_source_filed_today_is_promoted_with_its_anchors_under_a_suffixed_key() {
+        let today = chrono::Utc::now().date_naive();
+        let source = super::super::door::worktree_testkit::decision("Same day");
+        let rel = format!("docs/boxes/k/k/{today}-same-day.md");
+        let s = anchored_session(&[(rel.as_str(), source.as_str())]);
+        let args = [
+            "Same day", "--to", "bugs", "--kind", "bug", "--anchor", "src/b.rs",
+        ];
+        let out = promote_from_k(&s, &args).await;
+        assert_eq!(out.code, 0, "{out:?}");
+        let key = out.stdout.lines().next().unwrap();
+        assert_eq!(key, format!("{today}-same-day-2"));
+        let (_, targets) = anchors_in(&s.wt, &format!("docs/boxes/bugs/bugs/{key}.md"));
+        assert_eq!(targets, ["src/a.rs", "src/b.rs"]);
+    }
+
+    // mutation: refuse `--distinct-from`, the remedy that the refusal of a held anchor names.
+    #[tokio::test]
+    async fn an_anchor_a_live_entry_holds_is_refused_and_the_flag_the_refusal_names_files_it() {
+        let held = super::super::door::worktree_testkit::decision("Rely on a");
+        let rules = super::super::door::worktree_testkit::readme("rules", "decision", None);
+        let s = anchored_session(&[
+            ("docs/boxes/rules/rules/readme.md", rules.as_str()),
+            (
+                "docs/boxes/rules/rules/2026-11-01-rely-on-a.md",
+                held.as_str(),
+            ),
+        ]);
+        // The source entry holds the anchor too, and does not stand against its own promotion.
+        let args = ["Pick a", "--to", "rules", "--anchor", "src/a.rs"];
+        let before = super::super::door::worktree_testkit::snapshot(&s.wt);
+        let out = promote_from_k(&s, &args).await;
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(
+            out.stdout.contains("a live entry holds the same anchor")
+                && out.stdout.contains("--distinct-from 2026-11-01-rely-on-a"),
+            "{out:?}"
+        );
+        assert!(
+            !out.stdout.contains("--distinct-from 2026-11-01-pick-a"),
+            "the source is being promoted: {out:?}"
+        );
+        assert_eq!(
+            super::super::door::worktree_testkit::snapshot(&s.wt),
+            before
+        );
+        let mut again = args.to_vec();
+        again.extend(["--distinct-from", "2026-11-01-rely-on-a"]);
+        let out = promote_from_k(&s, &again).await;
+        assert_eq!(out.code, 0, "{out:?}");
+        let key = out.stdout.lines().next().unwrap();
+        let (_, targets) = anchors_in(&s.wt, &format!("docs/boxes/rules/rules/{key}.md"));
+        assert_eq!(targets, ["src/a.rs"]);
+    }
+
+    // mutation: answer exit 2 (nothing written) for a target that is filed without its anchors.
+    #[tokio::test]
+    async fn a_target_filed_without_its_anchors_exits_1_and_the_next_call_names_the_close() {
+        let r = boxes();
+        r.write("docs/boxes/t/t/readme.md", BUGS_README);
+        r.write("src/a.rs", "pub fn a() {}\n");
+        git(r.path(), &["add", "-A"]);
+        git(r.path(), &["commit", "-q", "-m", "first"]);
+        // `PromoteDoor` keeps the default `set_anchors`, which refuses.
+        let door = PromoteDoor::new(&r);
+        let args = [
+            "cache", "--to", "t", "--kind", "bug", "--anchor", "src/a.rs",
+        ];
+        let before = text_of(&r, SRC);
+        let out = run(&door, "s", &args, "", false).await;
+        assert_eq!(out.code, 1, "{out:?}");
+        assert!(
+            out.stdout
+                .contains("is filed, but its anchors are not written"),
+            "{out:?}"
+        );
+        assert_eq!(text_of(&r, SRC), before, "the source is not closed");
+        let out = run(&door, "s", &args, "", false).await;
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(
+            out.stdout.contains(&format!(
+                "codescout box s close {SRC_KEY} '{{\"status\":\"promoted\""
+            )),
+            "{out:?}"
         );
     }
 }

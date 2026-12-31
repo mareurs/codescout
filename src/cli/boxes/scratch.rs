@@ -103,7 +103,7 @@ const USAGE: &str = concat!(
     "  show <entry> [--full]\n",
     "  edit <entry> [--old T --new T]... [--title T] [--anchor TARGET]... [--unanchor TARGET]... [--rel R=K]... [--unrel R=K]... [--text body|old|new -]  update a live entry\n",
     "  close <entry> done|dropped [WORDS|-] [--text reason -]\n",
-    "  promote <entry> [--to BOX/COLL] [--kind K] [--<field> V]  file it in a box of the checkout; friction, residual, question and ruling have a default target; a ruling goes as decision where the target declares that and no ruling; --<field> V goes to the destination\n",
+    "  promote <entry> [--to BOX/COLL] [--kind K] [--anchor TARGET]... [--distinct-from KEY]... [--<field> V]  file it in a box of the checkout; friction, residual, question and ruling have a default target; a ruling goes as decision where the target declares that and no ruling; --<field> V goes to the destination\n",
     "  handoff --to <session> [--to-project <dir>] [--label <text>]  move the open entries, plans excepted, to that session's box\n",
     "  end             remove the box; every entry closed or promoted first\n",
     "  --session <id>  on any verb but add: the box of another session\n",
@@ -1721,16 +1721,38 @@ impl Scratch<'_> {
         ))
     }
 
-    /// `promote <entry> [--to <box>/<collection>] [--kind K] [--<field> V]...`: the entry, whole,
-    /// goes to a box of the checkout through its own `add`, and only then is it `promoted` here. With
-    /// no `--to`, the kind of the entry picks the target ([`target_of`]).
+    /// `promote <entry> [--to <box>/<collection>] [--kind K] [--anchor TARGET]...
+    /// [--distinct-from KEY]... [--<field> V]...`: the entry, whole, goes to a box of the checkout
+    /// through its own `add`, and only then is it `promoted` here. With no `--to`, the kind of the
+    /// entry picks the target ([`target_of`]). The `**Anchor:**` lines of the entry that the target
+    /// takes go with the `--anchor` flags ([`merged_anchors`](super::promote::merged_anchors)).
     async fn promote(&self, args: &[String], place: &Place<'_>) -> Result<Outcome, anyhow::Error> {
         let (mut wanted, mut to, mut kind) = (None, None, None);
         let mut flags: Vec<String> = Vec::new();
+        let (mut anchors, mut distinct_from) = (Vec::new(), Vec::new());
         let mut notes = Vec::new();
         let mut i = 0;
         while i < args.len() {
             let arg = args[i].as_str();
+            if let Some(read) = super::promote::anchor_flag(args, i) {
+                match read {
+                    Ok((target, used)) => {
+                        anchors.push(target);
+                        i += used;
+                        continue;
+                    }
+                    Err(why) => return Ok(not_done(self.json, &why)),
+                }
+            }
+            match crate::librarian::kg::hydrate::parse_distinct_from_cli_arg(args, i) {
+                Ok(Some((key, used))) => {
+                    distinct_from.push(key);
+                    i += used;
+                    continue;
+                }
+                Ok(None) => {}
+                Err(why) => return Ok(not_done(self.json, &why)),
+            }
             let (name, inline) = match arg.split_once('=') {
                 Some((name, value)) if name.starts_with("--") => (name, Some(value)),
                 _ => (arg, None),
@@ -1825,15 +1847,15 @@ impl Scratch<'_> {
             Ok(to) => to,
             Err(why) => return Ok(not_done(self.json, &why)),
         };
-        let fields = match self.fields_of(&flags, &to, place.root, &mut notes) {
+        let mut fields = match self.fields_of(&flags, &to, place.root, &mut notes) {
             Ok(fields) => fields,
             Err(refused) => return Ok(refused),
         };
         let given = kind.as_deref();
+        let targets = target_collections(place.root, &to).unwrap_or_default();
         let kind = match given {
             Some(kind) => kind,
             None => {
-                let targets = target_collections(place.root, &to).unwrap_or_default();
                 let kind = filed_kind(&targets, &found.kind);
                 if kind != found.kind {
                     notes.push(format!(
@@ -1844,6 +1866,24 @@ impl Scratch<'_> {
                 kind
             }
         };
+        // Where the kind takes no anchors, the `**Anchor:**` lines stay in the body, as they were.
+        let takes = |c: &&LoadedCollection| {
+            let schema = c.schema();
+            schema.entry_kinds.iter().any(|k| k == kind) && schema.anchored().contains(&kind)
+        };
+        if let Some(target) = targets.iter().find(takes) {
+            let body = frontmatter::parse(&found.text).map(|(_, body)| body);
+            let (held, _) = extract_scratch_anchors_and_rels(body.unwrap_or_default());
+            let held: Vec<_> = held.into_iter().map(|target| (target, None)).collect();
+            let into = (to.as_str(), &target.schema().anchored()[..], kind);
+            anchors = super::promote::merged_anchors(place.root, into, &held, &anchors, &mut notes);
+        }
+        fields.extend(anchors.into_iter().map(|a| ("anchor".to_string(), a)));
+        fields.extend(
+            distinct_from
+                .into_iter()
+                .map(|key| ("distinct-from".to_string(), key)),
+        );
         let out = self
             .promote_entry(&found, &to, kind, &fields, place, Mover::Agent)
             .await?;
@@ -1909,7 +1949,7 @@ impl Scratch<'_> {
     }
 
     /// File `found`, whole, in `to` through its own `add` with the fields of the destination
-    /// (`fields`, and the defaults of [`PROMOTE_FIELDS`] for a declared field the call did not
+    /// (`fields`, which also holds each `anchor` and `distinct-from` of the call, and the defaults of [`PROMOTE_FIELDS`] for a declared field the call did not
     /// give). `kind` is its kind in `to`: the `--kind` of the call, or [`filed_kind`]. The
     /// `**Promoted from:**` line names the root view that moved it, when `mover` is one. Returns
     /// the outcome of `write::add` and the commit step's failure reason (empty when none failed).
@@ -5208,6 +5248,196 @@ mod tests {
             "{out:?}"
         );
         assert_eq!(status_of(&u, "s-1", &key), "open");
+    }
+
+    /// The extra readme lines of a collection that takes anchors on `bug`, as `quality/bugs` does.
+    const ANCHORS_ON_BUG: &str = "anchored_kinds: [bug]\nshared_anchor_kinds: [bug]\n";
+
+    /// A checkout with the collection `quality/bugs` (kinds `bug` and `residual`, `bug` takes anchors
+    /// and a severity), `src/a.rs` and `src/b.rs`, every file committed.
+    fn bugs_checkout() -> T {
+        let t = T::new();
+        let extra = format!(
+            "{}{ANCHORS_ON_BUG}",
+            SEVERITY.replace("    required: true\n", "")
+        );
+        collection_at(&t, "quality/bugs", "bug, residual", &extra);
+        t.checkout.write("src/a.rs", "pub fn a() {}\n");
+        t.checkout.write("src/b.rs", "pub fn b() {}\n");
+        t.commit_all();
+        t
+    }
+
+    /// The targets of the `anchors` of the entry text `text`, in the order written.
+    fn anchors_of(text: &str) -> Vec<String> {
+        let (fm, _) = frontmatter::parse(text).unwrap();
+        let entry = crate::librarian::lifecycle::entry::parse_entry(&fm.unwrap()).unwrap();
+        entry.anchors.iter().map(|a| a.target.to_string()).collect()
+    }
+
+    // mutation: read `--anchor` as a field of the destination, or keep only the last one.
+    #[tokio::test]
+    async fn promote_forwards_each_anchor_to_the_add_of_the_destination() {
+        let t = bugs_checkout();
+        let key = add_kind(&t, "residual", "A parser bug").await;
+        let words = [
+            "promote",
+            &key,
+            "--to",
+            "quality/bugs",
+            "--kind",
+            "bug",
+            "--severity",
+            "med",
+            "--anchor",
+            "src/a.rs",
+            "--anchor=src/b.rs",
+            "--anchor",
+            "src/a.rs",
+        ];
+        let out = t.call(&session("s-1"), &words, "").await;
+        assert_eq!(out.code, 0, "{out:?}");
+        let target_key = out.stdout.lines().next().unwrap().to_string();
+        let target = filed(&t, "docs/boxes/quality/bugs", &target_key);
+        assert_eq!(anchors_of(&target), ["src/a.rs", "src/b.rs"], "{target}");
+        assert!(target.contains("severity: med"), "{target}");
+        assert!(
+            target.trim_end().ends_with(&format!(
+                "**Promoted from:** scratch box of session s-1, entry {key}"
+            )),
+            "{target}"
+        );
+        assert_eq!(status_of(&t, "s-1", &key), "promoted");
+    }
+
+    // mutation: forward the anchors of the entry whatever the kind, or whether they can be hashed.
+    #[tokio::test]
+    async fn promote_carries_the_anchors_of_the_entry_that_the_destination_takes() {
+        let t = bugs_checkout();
+        let add = |title: &'static str| {
+            [
+                "add",
+                "--kind",
+                "residual",
+                "--title",
+                title,
+                "--anchor",
+                "src/a.rs",
+                "--anchor",
+                "src/later.rs",
+            ]
+        };
+        let out = t.call(&session("s-1"), &add("A parser bug"), "").await;
+        assert_eq!(out.code, 0, "{out:?}");
+        let key = out.stdout.lines().next().unwrap().to_string();
+        let words = [
+            "promote",
+            &key,
+            "--to",
+            "quality/bugs",
+            "--kind",
+            "bug",
+            "--anchor",
+            "src/b.rs",
+            "--anchor",
+            "src/a.rs",
+        ];
+        let out = t.call(&session("s-1"), &words, "").await;
+        assert_eq!(out.code, 0, "{out:?}");
+        let target_key = out.stdout.lines().next().unwrap().to_string();
+        let target = filed(&t, "docs/boxes/quality/bugs", &target_key);
+        assert_eq!(anchors_of(&target), ["src/a.rs", "src/b.rs"], "{target}");
+        assert!(
+            out.stdout.contains(
+                "note: left an anchor of the source: anchor `src/later.rs`: the file does not exist"
+            ),
+            "{out:?}"
+        );
+        // A kind that takes no anchors is filed without them.
+        let out = t.call(&session("s-1"), &add("Left over"), "").await;
+        let key = out.stdout.lines().next().unwrap().to_string();
+        let words = ["promote", &key, "--to", "quality/bugs"];
+        let out = t.call(&session("s-1"), &words, "").await;
+        assert_eq!(out.code, 0, "{out:?}");
+        let target_key = out.stdout.lines().next().unwrap().to_string();
+        let target = filed(&t, "docs/boxes/quality/bugs", &target_key);
+        assert_eq!(anchors_of(&target), Vec::<String>::new(), "{target}");
+    }
+
+    // mutation: drop an `--anchor` that has no target or that the destination refuses, with a note.
+    #[tokio::test]
+    async fn a_promote_whose_anchor_is_refused_files_nothing_and_leaves_the_entry_open() {
+        let t = bugs_checkout();
+        let key = add_kind(&t, "residual", "A parser bug").await;
+        let before = std::fs::read(t.entry_path("s-1", &key)).unwrap();
+        for (words, reason) in [
+            (&["--kind", "bug", "--anchor"][..], "`--anchor` needs a target"),
+            (&["--anchor", "--kind", "bug"][..], "`--anchor` needs a target"),
+            (&["--kind", "bug", "--anchor="][..], "`--anchor` needs a target"),
+            (
+                &["--kind", "bug", "--anchor", "src/none.rs"][..],
+                "anchor `src/none.rs`: the file does not exist",
+            ),
+            (
+                &["--anchor", "src/a.rs"][..],
+                "`--anchor` is only for a kind this box anchors (`bug`), and this entry is of kind `residual`",
+            ),
+        ] {
+            let mut call = vec!["promote", key.as_str(), "--to", "quality/bugs"];
+            call.extend_from_slice(words);
+            let out = t.call(&session("s-1"), &call, "").await;
+            assert_eq!(out.code, 2, "{words:?}: {out:?}");
+            assert!(
+                out.stdout.starts_with(&format!("NOT DONE — {reason}")),
+                "{words:?}: {out:?}"
+            );
+            assert_eq!(std::fs::read(t.entry_path("s-1", &key)).unwrap(), before);
+            assert_eq!(status_of(&t, "s-1", &key), "open");
+        }
+        let bugs = t.checkout.path().join("docs/boxes/quality/bugs");
+        assert_eq!(std::fs::read_dir(bugs).unwrap().count(), 1, "the readme");
+    }
+
+    // mutation: refuse `--distinct-from`, the remedy that the refusal of a held anchor names.
+    #[tokio::test]
+    async fn a_ruling_whose_anchor_a_live_decision_holds_is_promoted_with_distinct_from() {
+        let t = T::new();
+        collection_at(&t, "knowledge/adr", "decision", "");
+        t.checkout.write("src/a.rs", "pub fn a() {}\n");
+        t.commit_all();
+        let first = add_kind(&t, "ruling", "Rely on a").await;
+        let second = add_kind(&t, "ruling", "Name it a").await;
+        let words = |key: &str| {
+            [
+                "promote",
+                key,
+                "--to",
+                "knowledge/adr",
+                "--anchor",
+                "src/a.rs",
+            ]
+            .map(str::to_string)
+        };
+        let call = |words: Vec<String>| {
+            let t = &t;
+            async move {
+                let words: Vec<&str> = words.iter().map(String::as_str).collect();
+                t.call(&session("s-1"), &words, "").await
+            }
+        };
+        let out = call(words(&first).to_vec()).await;
+        assert_eq!(out.code, 0, "{out:?}");
+        let held = out.stdout.lines().next().unwrap().to_string();
+        let out = call(words(&second).to_vec()).await;
+        assert_eq!(out.code, 2, "{out:?}");
+        let flag = format!("--distinct-from {held}");
+        assert!(out.stdout.contains(&flag), "{out:?}");
+        assert_eq!(status_of(&t, "s-1", &second), "open");
+        let mut again = words(&second).to_vec();
+        again.extend(flag.split(' ').map(str::to_string));
+        let out = call(again).await;
+        assert_eq!(out.code, 0, "{out:?}");
+        assert_eq!(status_of(&t, "s-1", &second), "promoted");
     }
 
     // mutation: hold back an explicit `promote` as the root view does: its agent reads the commit line.

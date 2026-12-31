@@ -462,7 +462,7 @@ fn text_arg_keeping(
 }
 
 /// The target after the `--anchor` at `args[i]`, or why it is refused.
-fn anchor_arg(args: &[String], i: usize) -> Result<String, String> {
+pub(super) fn anchor_arg(args: &[String], i: usize) -> Result<String, String> {
     match args.get(i + 1) {
         Some(target) if !target.starts_with("--") && !target.trim().is_empty() => {
             Ok(target.clone())
