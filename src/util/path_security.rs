@@ -1537,6 +1537,20 @@ fn shell_tokens(cmd: &str) -> Vec<String> {
         .unwrap_or_else(|_| cmd.split_whitespace().map(str::to_string).collect())
 }
 
+/// The words of the command that one pipe stage runs: `shell_tokens` sliced at [`producer_index`],
+/// so `env head -1` and `LC_ALL=C grep x` are judged as `head` and `grep`. Empty when the stage is
+/// only a prefix.
+pub(crate) fn stage_command(stage: &str) -> Vec<String> {
+    split_stage(stage).1
+}
+
+/// The words of a pipe stage as (its assignments and wrappers, [`stage_command`]).
+pub(crate) fn split_stage(stage: &str) -> (Vec<String>, Vec<String>) {
+    let mut prefix = shell_tokens(stage);
+    let command = prefix.split_off(producer_index(&prefix).min(prefix.len()));
+    (prefix, command)
+}
+
 /// The words of the command a shell segment actually EXECUTES: `shell_tokens` sliced at
 /// [`producer_index`], so both gates classify a segment by the same head.
 ///
@@ -4062,13 +4076,13 @@ fn il3_offending_lead(segment: &str) -> Option<String> {
 /// 1:1 shape is not something this function can check without parsing two
 /// embedded languages, so they keep the conservative classification.
 ///
-/// Tokenizes with [`shell_tokens`], so `'head' -50` is recognised as `head`.
+/// Tokenizes with [`stage_command`], so `'head' -50` and `env head -50` are recognised as `head`.
 /// This is also the helper that exercises the tokenizer's fallback in normal
 /// operation: its caller [`il3_offending_lead`] splits on a bare `|`, so a
 /// stage arrives with unbalanced quotes whenever the pipeline had a quoted
 /// `|` in it.
 fn stage_trims(stage: &str) -> bool {
-    let tokens = shell_tokens(stage);
+    let tokens = stage_command(stage);
     let head = match tokens.first() {
         Some(h) => h.as_str(),
         None => return false,
@@ -4077,7 +4091,7 @@ fn stage_trims(stage: &str) -> bool {
         // Aggregators — collapse to a bounded summary. Allowed.
         "wc" => false,
         // grep filters (hides non-matches) UNLESS counting, which aggregates.
-        "grep" => !grep_is_counting(stage),
+        "grep" => !grep_is_counting(&tokens),
         // Truncators / filters — hide a subset of records.
         "tail" | "head" | "less" | "sed" | "awk" | "sort" | "uniq" | "fmt" => true,
         // Anything else (`cut`, `tr`, jq, a custom tool, …) is not a known trimmer.
@@ -4110,7 +4124,7 @@ fn stage_trims(stage: &str) -> bool {
 /// Conservative by construction: an unrecognised stage collapses nothing, so
 /// the pipeline keeps whatever verdict [`stage_trims`] gives it.
 fn stage_collapses(stage: &str) -> bool {
-    let tokens = shell_tokens(stage);
+    let tokens = stage_command(stage);
     let head = match tokens.first() {
         Some(h) => h.as_str(),
         None => return false,
@@ -4118,7 +4132,7 @@ fn stage_collapses(stage: &str) -> bool {
     match head {
         // Counts only — never the lines themselves.
         "wc" => true,
-        "grep" => grep_is_counting(stage),
+        "grep" => grep_is_counting(&tokens),
         // Whole-input digests: one line regardless of input size.
         "sha1sum" | "sha224sum" | "sha256sum" | "sha384sum" | "sha512sum" | "md5sum" | "b2sum"
         | "cksum" | "sum" => true,
@@ -4132,12 +4146,13 @@ fn stage_collapses(stage: &str) -> bool {
 /// True when a `grep` stage carries a count flag (`-c` / `--count`, including
 /// bundled short flags like `-ic`), making it an aggregator rather than a filter.
 ///
-/// Tokenizes with [`shell_tokens`]. This conversion makes the gate *less*
+/// Takes the words of [`stage_command`], so a `-c` of a wrapper (`ionice -c 2 grep x`) is not
+/// `grep`'s. That the words are unquoted makes the gate *less*
 /// restrictive, which is the correct direction: a quoted `-c` used to be
 /// invisible here, so a counting grep read as a trimmer and IL3 blocked a pipe
 /// it is meant to allow. `grep '-c' p f` now reads as counting.
-fn grep_is_counting(stage: &str) -> bool {
-    shell_tokens(stage).iter().any(|tok| {
+fn grep_is_counting(tokens: &[String]) -> bool {
+    tokens.iter().any(|tok| {
         tok == "--count" || (tok.starts_with('-') && !tok.starts_with("--") && tok.contains('c'))
     })
 }
@@ -6927,6 +6942,7 @@ mod tests {
         // correct direction: a counting grep collapses output to a summary, so
         // IL3 is meant to allow the pipe. Quoting used to make it read as a
         // trimmer and blocked a legitimate command.
+        let grep_is_counting = |stage: &str| grep_is_counting(&stage_command(stage));
         assert!(grep_is_counting("grep '-c' pattern file"), "was: false");
         assert!(
             grep_is_counting(r#"grep "--count" pattern file"#),
@@ -6953,6 +6969,36 @@ mod tests {
         assert!(!is_unbounded_lhs("ls -la"));
         assert!(stage_trims("head -50"));
         assert!(!stage_trims("wc -l"));
+    }
+
+    /// The head of a stage is the command it runs, as `producer_index` finds it for the producer.
+    // mutation: take the first token as the head, or read `grep`'s flags from the whole stage.
+    #[test]
+    fn a_stage_is_judged_by_the_command_behind_its_prefix() {
+        for stage in [
+            "env head -1",
+            "LC_ALL=C grep x",
+            "env LC_ALL=C sort -u",
+            "timeout 5 tail -3",
+            // `-c` belongs to `ionice`, so this `grep` filters.
+            "ionice -c 2 grep x",
+        ] {
+            assert!(stage_trims(stage), "must trim: {stage}");
+            assert!(!stage_collapses(stage), "must not collapse: {stage}");
+        }
+        for stage in [
+            "LC_ALL=C wc -l",
+            "env grep -c x",
+            "nice sha256sum",
+            "env git patch-id",
+        ] {
+            assert!(!stage_trims(stage), "must not trim: {stage}");
+            assert!(stage_collapses(stage), "must collapse: {stage}");
+        }
+        for stage in ["env", "FOO=1", "env cat", "LC_ALL=C cut -f1"] {
+            assert!(!stage_trims(stage), "must not trim: {stage}");
+            assert!(!stage_collapses(stage), "must not collapse: {stage}");
+        }
     }
 
     #[test]

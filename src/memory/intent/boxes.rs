@@ -963,7 +963,7 @@ fn near_entries(
 /// `doc.md#@segment`) name overlapping text: the same file, and the same normalized fragment or
 /// one of them on the whole file. Granularity scopes (`@signature`, `@contract`, `@proof`, `@full`)
 /// on the same symbol overlap.
-fn anchors_overlap(a: &str, b: &str) -> bool {
+pub(crate) fn anchors_overlap(a: &str, b: &str) -> bool {
     let split = |t: &str| {
         if let Ok(parsed) = crate::librarian::lifecycle::anchor::parse_target(t) {
             (parsed.path().to_string(), parsed.fragment())

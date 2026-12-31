@@ -34,7 +34,13 @@ pub(crate) fn format_overflow(overflow: &Value) -> String {
     let total = overflow["total"].as_u64().unwrap_or(0);
     let hint = overflow["hint"].as_str().unwrap_or("");
     if total > shown {
-        format!("  … showing {shown} of {total} — {hint}")
+        // A walk that stopped at a cap counted what it reached, not what exists.
+        let floor = if overflow["total_is_lower_bound"] == true {
+            "at least "
+        } else {
+            ""
+        };
+        format!("  … showing {shown} of {floor}{total} — {hint}")
     } else {
         format!("  … showing first {shown} — {hint}")
     }
@@ -884,6 +890,16 @@ mod tests {
         let result = format_overflow(&ov);
         assert!(result.contains("50 of 234"));
         assert!(result.contains("narrow with path="));
+    }
+
+    #[test]
+    fn overflow_with_a_floor_total_says_at_least() {
+        let mut ov = serde_json::json!({
+            "shown": 2, "total": 55, "total_is_lower_bound": true, "hint": "narrow with path="
+        });
+        assert!(format_overflow(&ov).contains("2 of at least 55 "), "{ov}");
+        ov["total_is_lower_bound"] = serde_json::json!(false);
+        assert!(format_overflow(&ov).contains("2 of 55 "), "{ov}");
     }
 
     #[test]

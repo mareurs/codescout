@@ -461,11 +461,21 @@ fn text_arg_keeping(
     ))
 }
 
-/// The target after the `--anchor` at `args[i]`, or why it is refused.
-fn anchor_arg(args: &[String], i: usize) -> Result<String, String> {
-    match args.get(i + 1) {
+/// Whether `arg` is an `--anchor` flag: `--anchor TARGET` or the one-argument form `--anchor=TARGET`.
+pub(super) fn is_anchor(arg: &str) -> bool {
+    arg == "--anchor" || arg.starts_with("--anchor=")
+}
+
+/// The target of the `--anchor` at `args[i]` ([`is_anchor`]) and the number of arguments it takes, or
+/// why it is refused.
+pub(super) fn anchor_arg(args: &[String], i: usize) -> Result<(String, usize), String> {
+    let (target, used) = match args[i].strip_prefix("--anchor=") {
+        Some(target) => (Some(target), 1),
+        None => (args.get(i + 1).map(String::as_str), 2),
+    };
+    match target {
         Some(target) if !target.starts_with("--") && !target.trim().is_empty() => {
-            Ok(target.clone())
+            Ok((target.to_string(), used))
         }
         _ => Err("`--anchor` needs a target: --anchor path, --anchor path#symbol, --anchor doc.md#heading or --anchor doc.md#@segment".to_string()),
     }
@@ -762,9 +772,10 @@ fn add_args(
                 a.texts.push(text);
                 i += used;
             }
-            "--anchor" => {
-                a.anchors.push(anchor_arg(args, i)?);
-                i += 2;
+            _ if is_anchor(arg) => {
+                let (target, used) = anchor_arg(args, i)?;
+                a.anchors.push(target);
+                i += used;
             }
             _ if is_attach(arg) => {
                 let (path, used) = attach_arg(args, i, notes);
@@ -2550,6 +2561,91 @@ struct DecisionArgs {
     json: Option<String>,
 }
 
+/// The refusal of a flag that the core write verb `verb` does not have, with what does the job:
+/// the flags of the verb, or for a reason given as `--note` where the reason goes.
+fn unknown_flag(flag: &str, verb: &str) -> String {
+    let takes = match (verb, flag.split('=').next().unwrap_or(flag)) {
+        ("reaffirm" | "close", "--note" | "--reason" | "--message") => {
+            "give the reason as `--text reason -` (on stdin)"
+        }
+        ("reaffirm", _) => "`reaffirm` takes <entry>, --anchor, --text reason -",
+        ("supersede", _) => {
+            "`supersede` takes <old>…, --title, --text body -, --anchor, or one JSON object"
+        }
+        ("close", _) => "`close` takes <entry> <status>, then the reason or `--text reason -`",
+        ("now", _) => "`now` takes <entry>, then the text or `--text body -`",
+        _ => "`edit` takes --old, --new, --status, --title, --tag, --untag, --text body -, or one JSON object",
+    };
+    format!("`{flag}` is not a flag of `{verb}`; {takes}")
+}
+
+/// `why`, a refusal of a parser of this module; when it is that of [`unknown_flag`] and the flag
+/// names a field that the collection `key` declares (or `field` itself, or a topic or tag in a
+/// collection with no such field), with the call that sets it instead of the flags of the verb.
+fn with_field_remedy(root: &Path, key: &str, why: String) -> String {
+    let Some((flag, rest)) = why
+        .strip_prefix('`')
+        .and_then(|r| r.split_once("` is not a flag of `"))
+    else {
+        return why;
+    };
+    let Some((verb, _)) = rest.split_once('`') else {
+        return why;
+    };
+    let Ok(loaded) = load_collection_lenient(root, key) else {
+        return why;
+    };
+    let name = flag.trim_start_matches('-');
+    let name = name.split('=').next().unwrap_or(name).replace('-', "_");
+    let declared = loaded
+        .schema()
+        .fields
+        .iter()
+        .find(|(f, _)| f.replace('-', "_") == name);
+    let set = |field: &str, value: &str| {
+        let json = format!("'{{\"fields\":{{\"{field}\":{value}}}}}'");
+        match verb {
+            "edit" => format!("set the field with {json}"),
+            "supersede" => format!("put the field in the JSON object: {json}"),
+            _ => format!("set the field with `edit <entry> {json}`"),
+        }
+    };
+    const TEXT: &str = "\"…\"";
+    let remedy = match declared {
+        // The value has the shape of the declared type, so the printed call is not refused.
+        Some((field, kind)) => match kind {
+            FieldType::Scalar => set(field, TEXT),
+            FieldType::List | FieldType::Ref { many: true, .. } => set(field, "[\"…\"]"),
+            FieldType::Ref { .. } => set(field, "\"<key>\""),
+            FieldType::Number => set(field, "<number>"),
+            FieldType::Date => set(field, "\"YYYY-MM-DD\""),
+            FieldType::Enum(values) => {
+                let first = values.first().map_or("…", String::as_str);
+                format!("{} ({kind})", set(field, &format!("\"{first}\"")))
+            }
+        },
+        None if matches!(name.as_str(), "field" | "fields") => set("<name>", TEXT),
+        None if name == "revisit_when" => set(&name, TEXT),
+        None if name == "revisit_by" => set(&name, "\"YYYY-MM-DD\""),
+        // `reaffirm` takes only an entry of an anchored kind: a box with none has no such call.
+        None if verb == "edit"
+            && name == "anchor"
+            && loaded
+                .schema()
+                .entry_kinds
+                .iter()
+                .any(|kind| loaded.schema().holds_anchors(kind)) =>
+        {
+            "add an anchor with `reaffirm <entry> --anchor <target>`".to_string()
+        }
+        None if matches!(name.as_str(), "topic" | "topics" | "tag" | "tags") => {
+            "tag an entry with `edit <entry> --tag <t>`".to_string()
+        }
+        None => return why,
+    };
+    format!("`{flag}` is not a flag of `{verb}`; {remedy}")
+}
+
 /// Read the arguments of `supersede` (`supersede` is true) or `reaffirm`: the names, `--anchor`
 /// (repeatable), `--text`, `--encoded`, and for `supersede` also `--title` and one JSON object. A
 /// flag given twice keeps its last value, a flag without its value, a flag the verb does not have
@@ -2586,9 +2682,10 @@ fn decision_args(
                 a.texts.push(text);
                 i += used;
             }
-            "--anchor" => {
-                a.anchors.push(anchor_arg(args, i)?);
-                i += 2;
+            _ if is_anchor(arg) => {
+                let (target, used) = anchor_arg(args, i)?;
+                a.anchors.push(target);
+                i += used;
             }
             "--encoded" => {
                 a.encoded = true;
@@ -2608,9 +2705,7 @@ fn decision_args(
                 }
             }
             flag if flag.starts_with("--") => {
-                return Err(format!(
-                    "`{flag}` is not a flag of `{name}`; a flag that follows is not guessed at, because its value would be read as text"
-                ));
+                return Err(unknown_flag(flag, name));
             }
             _ if supersede && is_json_arg(arg) && a.json.is_none() => {
                 a.json = Some(arg.to_string());
@@ -2772,7 +2867,7 @@ pub async fn supersede(
     }
     let mut parse_notes = Vec::new();
     let parsed = decision_args(true, args, &mut parse_notes)
-        .map_err(Refusal::from)
+        .map_err(|why| Refusal::from(with_field_remedy(root, key, why)))
         .and_then(|a| {
             let src = Source {
                 json: a.json.as_deref(),
@@ -3264,7 +3359,7 @@ pub async fn reaffirm(
     }
     let mut parse_notes = Vec::new();
     let parsed = decision_args(false, args, &mut parse_notes)
-        .map_err(Refusal::from)
+        .map_err(|why| Refusal::from(with_field_remedy(root, key, why)))
         .and_then(|a| {
             let reason = reason_of_args(&a, stdin)?;
             Ok((a.names[0].clone(), a.anchors, a.distinct_from, reason))
@@ -3343,7 +3438,9 @@ fn reaffirm_subject(root: &Path, key: &str, entry: &str) -> Result<String, Refus
             let fits: Vec<&String> = stems.iter().filter(|s| s.contains(&wanted)).collect();
             match (exact.as_slice(), fits.as_slice()) {
                 ([one], _) | ([], [one]) if !wanted.is_empty() => Ok((*one).clone()),
-                _ => Err(Refusal::new(why)),
+                _ => Err(Refusal::new(super::read::found_elsewhere(
+                    root, key, entry, why,
+                ))),
             }
         }
     }
@@ -8007,16 +8104,10 @@ mod tests {
             ("post-index-change", "post-index-change-stage-log.sh"),
             ("pre-commit", "pre-commit-foreign-index.sh"),
         ] {
-            let path = root.join(".git/hooks").join(hook);
-            std::fs::write(
-                &path,
-                format!(
-                    "#!/usr/bin/env bash\nexec \"$(git rev-parse --show-toplevel)/scripts/{script}\" \"$@\"\n"
-                ),
-            )
-            .unwrap();
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let text = format!(
+                "#!/usr/bin/env bash\nexec \"$(git rev-parse --show-toplevel)/scripts/{script}\" \"$@\"\n"
+            );
+            crate::cli::boxes::tests::git_hook(root, hook, &text);
         }
         let as_session = |sid: &str, line: &str| {
             let mut cmd = std::process::Command::new("sh");
@@ -8240,15 +8331,18 @@ mod tests {
                 "T",
                 "--anchor",
                 "src/a.rs#f",
-                "--anchor",
-                "docs/x.md#Head",
+                "--anchor=docs/x.md#Head",
             ]),
             &BTreeMap::new(),
             &mut Vec::new(),
         )
         .unwrap();
         assert_eq!(a.anchors, ["src/a.rs#f", "docs/x.md#Head"]);
-        for args in [&["--anchor"][..], &["--anchor", "--title", "T"][..]] {
+        for args in [
+            &["--anchor"][..],
+            &["--anchor", "--title", "T"][..],
+            &["--anchor=", "src/a.rs"][..],
+        ] {
             let why = add_args(&strings(args), &BTreeMap::new(), &mut Vec::new()).unwrap_err();
             assert!(why.contains("`--anchor` needs a target"), "{why}");
         }
@@ -8623,11 +8717,20 @@ mod tests {
         assert_eq!(a.json.as_deref(), Some("{\"title\": \"T\"}"));
         let a = decision_args(
             false,
-            &strings(&["the-entry", "--anchor", "x", "--text", "reason", "-"]),
+            &strings(&[
+                "the-entry",
+                "--anchor=x",
+                "--anchor",
+                "y",
+                "--text",
+                "reason",
+                "-",
+            ]),
             &mut Vec::new(),
         )
         .unwrap();
         assert_eq!(a.names, ["the-entry"]);
+        assert_eq!(a.anchors, ["x", "y"]);
 
         for (supersede, args, says) in [
             (true, &[][..], "needs the key of the entry it replaces"),

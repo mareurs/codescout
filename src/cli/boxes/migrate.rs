@@ -2415,16 +2415,10 @@ mod tests {
             ("post-index-change", "post-index-change-stage-log.sh"),
             ("pre-commit", "pre-commit-foreign-index.sh"),
         ] {
-            let path = root.join(".git/hooks").join(hook);
-            std::fs::write(
-                &path,
-                format!(
-                    "#!/usr/bin/env bash\nexec \"$(git rev-parse --show-toplevel)/scripts/{script}\" \"$@\"\n"
-                ),
-            )
-            .unwrap();
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let text = format!(
+                "#!/usr/bin/env bash\nexec \"$(git rev-parse --show-toplevel)/scripts/{script}\" \"$@\"\n"
+            );
+            crate::cli::boxes::tests::git_hook(root, hook, &text);
         }
         let as_session = |sid: &str, line: &str| {
             let mut cmd = Command::new("sh");

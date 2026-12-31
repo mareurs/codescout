@@ -213,11 +213,9 @@ pub fn parse_project(root: &Path) -> Vec<FileSymbols> {
         else {
             continue; // unparseable / unsupported → skip, never fail the whole scan
         };
-        let rel_file = path
-            .strip_prefix(root)
-            .unwrap_or(path)
-            .to_string_lossy()
-            .to_string();
+        // The `/` form on Windows too: it is part of the key, and the friction of a file is looked
+        // up by it, as an agent writes the path.
+        let rel_file = crate::util::fs::relative_display_path(path, root);
         let lines = source.lines().map(str::to_string).collect();
         out.push(FileSymbols {
             rel_file,
@@ -489,6 +487,18 @@ mod tests {
                 .any(|d| d.defect == Defect::OverBudgetBody && d.name_path.contains("huge")),
             "expected an over-budget-body defect for `huge`, got: {defects:?}"
         );
+    }
+
+    /// The path is the key of a candidate and of its friction, which agents write with `/`.
+    // mutation: keep the separator of the platform (red on Windows only).
+    #[test]
+    fn a_parsed_file_is_named_relative_to_the_root_with_forward_slashes() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("src/deep")).unwrap();
+        std::fs::write(dir.path().join("src/deep/a.rs"), "fn a() {}\n").unwrap();
+        let files = parse_project(dir.path());
+        let names: Vec<_> = files.iter().map(|f| f.rel_file.as_str()).collect();
+        assert_eq!(names, ["src/deep/a.rs"]);
     }
 
     #[test]

@@ -1972,8 +1972,8 @@ impl Tool for Memory {
                     resolve_memory_dirs(&input, ctx).await?;
 
                 // Check that the memory topic exists
-                let topic_path = memories_dir.join(format!("{}.md", topic));
-                if !topic_path.exists() {
+                let store = crate::memory::MemoryStore::from_dir_readonly(memories_dir.clone());
+                if !store.topic_path(topic).exists() {
                     return Err(RecoverableError::with_hint(
                         format!("topic '{}' not found", topic),
                         "Use memory(action='list') to see available topics",
@@ -1982,7 +1982,7 @@ impl Tool for Memory {
                 }
 
                 let refreshed = if verify {
-                    crate::memory::MemoryStore::from_dir_readonly(memories_dir).review(topic, Some(&root))?
+                    store.review(topic, Some(&root))?
                 } else {
                     crate::memory::anchors::refresh_hashes(&root, &memories_dir, topic)?
                 };

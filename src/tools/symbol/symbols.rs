@@ -71,6 +71,23 @@ const BY_FILE_CAP: usize = 15;
 // cap-class: RESULT_CAP symbols.restricted_search_budget — probed
 const DEFAULT_RESTRICTED_SEARCH_BUDGET_MS: u64 = 20_000;
 
+#[cfg(test)]
+thread_local! {
+    /// Test-only override of the budget of the per-file pass in a project-wide search, in
+    /// milliseconds. Sound because `#[tokio::test]` polls that search on one thread.
+    pub(super) static PER_FILE_PASS_BUDGET_MS: std::cell::Cell<Option<u64>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// The budget of the per-file pass in a project-wide search.
+fn per_file_pass_budget() -> std::time::Duration {
+    #[cfg(test)]
+    if let Some(ms) = PER_FILE_PASS_BUDGET_MS.get() {
+        return std::time::Duration::from_millis(ms);
+    }
+    std::time::Duration::from_millis(DEFAULT_RESTRICTED_SEARCH_BUDGET_MS)
+}
+
 /// Build a per-file distribution from a list of symbol JSON objects.
 /// Returns (entries sorted by count desc, number of files omitted by cap).
 pub(super) fn build_by_file(matches: &[Value]) -> (Vec<(String, usize)>, usize) {
@@ -359,11 +376,12 @@ impl Tool for Symbols {
         let mut unread_by_lsp: Vec<Unread> = Vec::new();
         // Branch A's counterpart to the walk errors of `audit`.
         let mut unread_by_walk: Option<String> = None;
-        // Branch A's cut notice, when its wall-clock budget ran out.
+        // The cut notice of the search, when its wall-clock budget ran out.
         let mut search_cut: Option<String> = None;
         // Whether this search was confined to a path or glob: only then can a zero be a true
         // answer about the path and a wrong guess about where the name lives.
         let mut path_restricted = false;
+        let mut library_pool_cut = false;
         if let Some(rel) = get_path_param(&input, false)? {
             path_restricted = true;
             let budget = std::time::Duration::from_millis(
@@ -405,7 +423,7 @@ impl Tool for Symbols {
                 .await?;
                 audit = Some(project_audit);
             }
-            search_library_symbols(
+            library_pool_cut = search_library_symbols(
                 ctx,
                 &root,
                 &name_ok,
@@ -427,12 +445,16 @@ impl Tool for Symbols {
             include_body_explicit,
             &input,
             pattern,
+            library_pool_cut || audit.as_ref().is_some_and(WalkAudit::count_is_floor),
         );
         // A zero that cannot be trusted has to say so in the RESPONSE, not only in
         // `tracing`. The harm in the originating bug was never the retry — it was an
         // agent concluding "this symbol does not exist" from an answer that actually
         // meant "the walk never saw the file". A search cut by its budget says so with or
         // without matches: a partial result that reads as complete is the same failure.
+        if result["total"].as_u64() != Some(0) && audit.as_ref().is_some_and(|a| a.cut) {
+            search_cut = Some(PER_FILE_PASS_CUT.to_string());
+        }
         let walk_warning = if result["total"].as_u64() == Some(0) {
             audit
                 .as_ref()
@@ -865,6 +887,7 @@ async fn found_elsewhere(
             .map(|(file, count)| json!({ "file": file, "count": count }))
             .collect::<Vec<_>>(),
         "files_omitted": omitted,
+        "total_is_lower_bound": audit.count_is_floor(),
     }))
 }
 
@@ -935,9 +958,24 @@ struct WalkAudit {
     unread_by_lsp: usize,
     /// The per-file pass over those languages ran out of its time budget.
     cut: bool,
+    /// The tree-sitter pass stopped at the pool cap with files left, so the count of the matches
+    /// is a floor. It says nothing about a zero.
+    pool_cut: bool,
 }
 
+/// The notice of a project-wide search with matches whose per-file pass was cut
+/// ([`WalkAudit::cut`]). A zero gets [`WalkAudit::completeness_warning`] instead.
+const PER_FILE_PASS_CUT: &str =
+    "the per-file pass over the languages that `workspace/symbol` does \
+     not cover ran out of its time budget, so there can be more matches in files of those \
+     languages. Search them with a `path`.";
+
 impl WalkAudit {
+    /// Whether the search left files unread, so that the count of its matches is a floor.
+    fn count_is_floor(&self) -> bool {
+        self.pool_cut || self.cut
+    }
+
     /// The warning to attach to a zero-match search, or `None` when the zero is
     /// trustworthy.
     ///
@@ -1218,6 +1256,16 @@ use crate::tools::blocking::{next_entry, run_blocking_until_dropped};
 /// The name predicate of a search, shared so a blocking phase can own it.
 type NameMatch = Arc<dyn Fn(&SymbolInfo) -> bool + Send + Sync>;
 
+/// `file` as a walk of `root` spells it, `None` when it is not under `root`. On Windows the
+/// canonical root is `\\?\C:\…` while a language server's `file://` path is `C:\…`: unequal, so no
+/// match of a server was under the root, and one would not be a duplicate of the parser's.
+fn as_walked(file: &std::path::Path, root: &std::path::Path) -> Option<PathBuf> {
+    use crate::util::fs::strip_verbatim;
+    let file = strip_verbatim(file);
+    let below = file.strip_prefix(strip_verbatim(root)).ok()?;
+    Some(root.join(below))
+}
+
 /// What a source walk found.
 #[derive(Default)]
 struct SourceWalk {
@@ -1279,13 +1327,14 @@ struct TreeSitterPass {
 impl TreeSitterPass {
     /// Add to `matches` what the files hold and `pushed_keys` does not name yet. It stops at the
     /// next file once `stop` is cancelled; the parse of one file is not interrupted.
+    /// `true` when the pool cap left files unread.
     fn run(
         &self,
         pushed_keys: &mut std::collections::HashSet<(String, String, i64)>,
         matches: &mut Vec<Value>,
         stop: &CancellationToken,
-    ) {
-        for path in &self.files {
+    ) -> bool {
+        for (i, path) in self.files.iter().enumerate() {
             if stop.is_cancelled() {
                 break;
             }
@@ -1318,9 +1367,10 @@ impl TreeSitterPass {
             // Uses the decoupled search-pool ceiling, not guard.max_results,
             // so a small user-supplied limit doesn't shrink the pool.
             if matches.len() > self.search_pool_cap {
-                break;
+                return i + 1 < self.files.len();
             }
         }
+        false
     }
 }
 
@@ -1492,7 +1542,7 @@ async fn search_project_symbols(
             continue;
         };
         answered.insert(lang);
-        for sym in symbols {
+        for mut sym in symbols {
             // LSP servers may use fuzzy/prefix matching — re-filter with the
             // CALLER'S predicate. This used to be a hand-rolled copy of the
             // substring branch only ("Mirror the predicate above"), so the
@@ -1508,8 +1558,11 @@ async fn search_project_symbols(
             let kind_ok = kind_filter.is_none_or(|f| matches_kind_filter(&sym.kind, f));
             // When scope is strictly Project (not All), filter out matches
             // from stdlib/dependency crates whose path lies outside the root.
-            let in_root =
-                *scope != crate::library::scope::Scope::Project || sym.file.starts_with(root);
+            let walked = as_walked(&sym.file, root);
+            let in_root = *scope != crate::library::scope::Scope::Project || walked.is_some();
+            if let Some(file) = walked {
+                sym.file = file;
+            }
             // LSP workspace_symbol doesn't honour .gitignore (e.g. pyright
             // indexes target/build/ Python files); reuse the walker's
             // accepted-files set as the source of truth for what's
@@ -1581,7 +1634,7 @@ async fn search_project_symbols(
             include_body,
             depth,
             kind_filter,
-            std::time::Duration::from_millis(DEFAULT_RESTRICTED_SEARCH_BUDGET_MS),
+            per_file_pass_budget(),
             &mut found,
         )
         .await;
@@ -1613,9 +1666,9 @@ async fn search_project_symbols(
         search_pool_cap,
     };
     let mut found = std::mem::take(matches);
-    *matches = run_blocking_until_dropped(move |stop| {
-        pass.run(&mut pushed_keys, &mut found, stop);
-        found
+    (*matches, audit.pool_cut) = run_blocking_until_dropped(move |stop| {
+        let pool_cut = pass.run(&mut pushed_keys, &mut found, stop);
+        (found, pool_cut)
     })
     .await?;
     Ok(())
@@ -1704,7 +1757,8 @@ impl LibraryScan {
 
 /// Library-scope search (branch C of `Symbols::call`): walk each resolved
 /// library root (tree-sitter first, LSP `document_symbols` fallback),
-/// rewriting matched paths to the `lib:` prefix.
+/// rewriting matched paths to the `lib:` prefix. `true` when a walk stopped at the
+/// pool cap, so the count of the matches is a floor.
 #[allow(clippy::too_many_arguments)]
 async fn search_library_symbols(
     ctx: &ToolContext,
@@ -1716,7 +1770,8 @@ async fn search_library_symbols(
     depth: usize,
     search_pool_cap: usize,
     matches: &mut Vec<Value>,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<bool> {
+    let mut pool_cut = false;
     // Search library directories when scope includes them
     let lib_roots =
         resolve_library_roots(scope, &ctx.agent, ctx.workspace_override.as_deref()).await?;
@@ -1769,9 +1824,10 @@ async fn search_library_symbols(
                 break;
             }
         }
+        pool_cut |= scan.pool_is_full();
         *matches = scan.matches;
     }
-    Ok(())
+    Ok(pool_cut)
 }
 
 /// Relevance tier for one match's `name` against the caller's pattern. Lower
@@ -1798,7 +1854,7 @@ fn relevance_rank(name: &str, pattern: &str) -> u8 {
 /// name matches first, build the `by_file` distribution before truncation,
 /// apply the output-guard cap, strip bodies past `BODY_CAP`, focus/auto-inline
 /// small bodies, attach docstrings, and hoist a shared file when every match
-/// shares one.
+/// shares one. `count_is_floor`: a walk stopped at the pool cap or its time budget.
 #[allow(clippy::too_many_arguments)]
 fn finalize_search_results(
     mut matches: Vec<Value>,
@@ -1808,6 +1864,7 @@ fn finalize_search_results(
     include_body_explicit: Option<bool>,
     input: &Value,
     pattern: &str,
+    count_is_floor: bool,
 ) -> Value {
     // Exact name matches lead. This is what keeps the `symbol` -> `name`
     // collapse near-lossless: `symbols(symbol="Tool")` used to be an exact
@@ -1911,6 +1968,9 @@ fn finalize_search_results(
     }
     if let Some(ov) = overflow {
         result["overflow"] = OutputGuard::overflow_json(&ov);
+        if count_is_floor {
+            result["overflow"]["total_is_lower_bound"] = json!(true);
+        }
     }
     result
 }
@@ -2311,8 +2371,10 @@ pub(crate) fn attach_docstrings(matches: &mut [Value], root: &std::path::Path) {
 
 #[cfg(test)]
 mod walk_audit_tests {
+    #[cfg(unix)]
     use super::super::tests::path_scoped_ctx;
     use super::*;
+    #[cfg(unix)]
     use crate::lsp::mock::{MockLspClient, MockLspProvider};
     use std::path::Path;
 
@@ -2509,7 +2571,7 @@ mod walk_audit_tests {
             errors: 0,
             accepted: 42,
             unread_by_lsp: 2,
-            cut: false,
+            ..Default::default()
         };
         let w = unread
             .completeness_warning(Path::new("/repo"))

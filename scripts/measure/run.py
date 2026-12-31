@@ -359,6 +359,10 @@ def _apply_exclusion(units, keys):
 
 def _cmd_frame(args):
     corpus = pathlib.Path(args.corpus)
+    corpus_id = corpus.resolve().name
+    if not _valid_set_name(corpus_id):  # the name goes into the frame, and `draw` applies the same rule
+        raise Refused("the corpus folder name is not allowed: it must look like 2026-09-29-labelled-main (a date, "
+                      "then a lowercase name) and hold no session-id-shaped run")
     units = _frame_units(corpus)
     excluded = None
     if args.exclude_units:
@@ -368,7 +372,7 @@ def _cmd_frame(args):
     if not units:
         raise Refused(f"{corpus} has no units; refusing to freeze an empty frame")
     counts = sampler.frame_counts(units)
-    rec = {"corpus_id": corpus.resolve().name, "counts": counts, "n_units": len(units),
+    rec = {"corpus_id": corpus_id, "counts": counts, "n_units": len(units),
            "code_sha256": _code_hashes()}
     if excluded is not None:
         rec["excluded_units"] = excluded
@@ -457,7 +461,8 @@ def _parse_frame(data):
         raise Refused("--frame: the file is not a frame file (a JSON object)")
     if not isinstance(frame.get("counts"), dict):
         raise Refused("--frame: field counts is invalid")
-    if not isinstance(frame.get("corpus_id"), str):
+    corpus_id = frame.get("corpus_id")  # copied into the shared result, so it follows the rule of a set name
+    if not (isinstance(corpus_id, str) and _valid_set_name(corpus_id)):
         raise Refused("--frame: field corpus_id is invalid")
     return frame
 

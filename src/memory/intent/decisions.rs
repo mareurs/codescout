@@ -1104,6 +1104,37 @@ pub(crate) async fn file_decision(
     distinct_from: &[String],
     planned: &[PlannedFile],
 ) -> Result<Value> {
+    let given = super::boxes::AddContext {
+        anchors,
+        distinct_from,
+        planned,
+        ..super::boxes::AddContext::default()
+    };
+    file_decision_in(door, box_key, entry, &given).await
+}
+
+/// The entry of the answer `created` is filed, but its anchors are not written: the context of that
+/// refusal of [`file_decision_in`], for a caller that goes on with the entry.
+#[derive(Debug)]
+pub(crate) struct FiledWithoutAnchors {
+    pub(crate) created: Value,
+}
+
+impl std::fmt::Display for FiledWithoutAnchors {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "the entry is filed, but its anchors are not written")
+    }
+}
+
+/// [`file_decision`] for an add that says more than its anchors, as
+/// [`file_entry_in`](super::boxes::file_entry_in) is to `file_entry`: `given.anchors` are the
+/// targets, and the entries `given` replaces and its fixed key stem reach the filing as they are.
+pub(crate) async fn file_decision_in(
+    door: &dyn DocDoor,
+    box_key: &str,
+    entry: &NewBoxEntry<'_>,
+    given: &super::boxes::AddContext<'_>,
+) -> Result<Value> {
     let declared = box_declarations(door, box_key).await?;
     let kind = match entry.kind.or(declared.default_kind.as_deref()) {
         Some(kind) => kind,
@@ -1124,7 +1155,7 @@ pub(crate) async fn file_decision(
     if let Some(refusal) = unanchored(&declared, kind) {
         return Err(refusal);
     }
-    let prep = prepared(door.root(), anchors, false, commit_hint_if_needed)?;
+    let prep = prepared(door.root(), given.anchors, false, commit_hint_if_needed)?;
     let hashed = prep.anchors;
     let anchor_understood = anchor_understood_notes(&prep.resolved);
     let canonical_anchors: Vec<String> = hashed.iter().map(|a| a.target.to_string()).collect();
@@ -1132,15 +1163,14 @@ pub(crate) async fn file_decision(
     let (resolved_distinct, distinct_understood) =
         crate::librarian::kg::hydrate::resolve_distinct_from_targets(
             door.root(),
-            distinct_from,
+            given.distinct_from,
             Some(&overlay_ctx),
         )?;
     let distinct_from = resolved_distinct.as_slice();
     let ctx = super::boxes::AddContext {
         anchors: &canonical_anchors,
         distinct_from,
-        planned,
-        ..super::boxes::AddContext::default()
+        ..*given
     };
     let mut created = super::boxes::file_entry_in(door, box_key, entry, &ctx).await?;
     super::boxes::append_understood(&mut created, &distinct_understood);
@@ -1159,6 +1189,9 @@ pub(crate) async fn file_decision(
                     "write them with: codescout box {box_key} reaffirm {key} --anchor <target>"
                 ),
             )
+            .context(FiledWithoutAnchors {
+                created: created.clone(),
+            })
         })?;
     }
     created["anchors"] = json!(hashed.len());

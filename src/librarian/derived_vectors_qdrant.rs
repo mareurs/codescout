@@ -15,7 +15,7 @@ use super::derived_vectors::{
     artifact_collection_name, DerivedVector, DerivedVectorStore, DistanceMetric, StoreUnreachable,
 };
 use crate::retrieval::artifact::artifact_point_id;
-use crate::retrieval::qdrant::QdrantWrap;
+use crate::retrieval::qdrant::{QdrantWrap, QDRANT_BOOTSTRAP_TIMEOUT};
 
 /// The kind part of every derived collection's name, after the config's collection prefix. It must
 /// stay disjoint from [`ARTIFACT_COLLECTION_PREFIX`], so a listing by that prefix never sweeps the derived ones in.
@@ -76,6 +76,38 @@ impl QdrantDerivedStore {
             .get_or_try_init(|| QdrantWrap::connect(&self.url))
             .await
     }
+
+    /// Whether the collection exists: the first request of most calls, so it has the short limit.
+    async fn exists(&self, qdrant: &QdrantWrap) -> anyhow::Result<bool> {
+        first_contact("asking for", qdrant.collection_exists(&self.collection)).await
+    }
+
+    /// Create the collection when it is absent.
+    async fn ensure(&self, qdrant: &QdrantWrap, dim: usize) -> anyhow::Result<()> {
+        first_contact(
+            "creating",
+            qdrant.ensure_artifacts_collection(&self.collection, dim as u64),
+        )
+        .await
+    }
+}
+
+/// `request` with the limit [`QDRANT_BOOTSTRAP_TIMEOUT`]. The connection is lazy, so a server that
+/// accepts it and never answers is met here, and without the limit the call waits for the client's
+/// 120 s. The requests after it keep the client's limit: a page of a scroll, a write or a delete can
+/// take longer than this on a healthy server.
+async fn first_contact<T>(
+    doing: &str,
+    request: impl std::future::Future<Output = anyhow::Result<T>>,
+) -> anyhow::Result<T> {
+    tokio::time::timeout(QDRANT_BOOTSTRAP_TIMEOUT, request)
+        .await
+        .map_err(|_| {
+            anyhow::anyhow!(
+                "timed out {doing} the derived collection in Qdrant after \
+                 {QDRANT_BOOTSTRAP_TIMEOUT:?} (reachable but unresponsive?)"
+            )
+        })?
 }
 
 #[async_trait]
@@ -110,9 +142,7 @@ impl DerivedVectorStore for QdrantDerivedStore {
         {
             let mut ensured = self.ensured.lock().await;
             if !*ensured {
-                qdrant
-                    .ensure_artifacts_collection(&self.collection, dim as u64)
-                    .await?;
+                self.ensure(qdrant, dim).await?;
                 *ensured = true;
             }
         }
@@ -130,7 +160,7 @@ impl DerivedVectorStore for QdrantDerivedStore {
             return Ok(());
         }
         let qdrant = self.client().await?;
-        if !qdrant.collection_exists(&self.collection).await? {
+        if !self.exists(qdrant).await? {
             return Ok(());
         }
         let ids: Vec<PointId> = chunk_ids.iter().map(|c| artifact_point_id(c)).collect();
@@ -155,11 +185,7 @@ impl DerivedVectorStore for QdrantDerivedStore {
         // a dimension error still reads as one through the chain.
         let unreachable = |e: anyhow::Error| e.context(StoreUnreachable);
         let qdrant = self.client().await.map_err(unreachable)?;
-        if !qdrant
-            .collection_exists(&self.collection)
-            .await
-            .map_err(unreachable)?
-        {
+        if !self.exists(qdrant).await.map_err(unreachable)? {
             return Ok(Vec::new());
         }
         // Cosine distance (`1 - similarity`), lower is closer; see `artifact_knn_scored`.
@@ -172,7 +198,7 @@ impl DerivedVectorStore for QdrantDerivedStore {
     /// collection is absent.
     async fn stored_ids(&self) -> anyhow::Result<Vec<String>> {
         let qdrant = self.client().await?;
-        if !qdrant.collection_exists(&self.collection).await? {
+        if !self.exists(qdrant).await? {
             return Ok(Vec::new());
         }
         let mut ids = Vec::new();
@@ -211,11 +237,7 @@ impl DerivedVectorStore for QdrantDerivedStore {
     async fn count(&self) -> anyhow::Result<u64> {
         let unreachable = |e: anyhow::Error| e.context(StoreUnreachable);
         let qdrant = self.client().await.map_err(unreachable)?;
-        if !qdrant
-            .collection_exists(&self.collection)
-            .await
-            .map_err(unreachable)?
-        {
+        if !self.exists(qdrant).await.map_err(unreachable)? {
             return Ok(0);
         }
         qdrant
@@ -228,10 +250,12 @@ impl DerivedVectorStore for QdrantDerivedStore {
     /// tell (fail-open: the upsert then fails loudly and the caller stops after one batch).
     async fn dimension(&self) -> anyhow::Result<Option<usize>> {
         let qdrant = self.client().await?;
-        Ok(qdrant
-            .collection_dense_size(&self.collection)
-            .await?
-            .map(|d| d as usize))
+        Ok(first_contact(
+            "asking for the vector size of",
+            qdrant.collection_dense_size(&self.collection),
+        )
+        .await?
+        .map(|d| d as usize))
     }
 
     /// Delete the collection and create it empty at `dim`. Only this checkout's collection is
@@ -244,16 +268,14 @@ impl DerivedVectorStore for QdrantDerivedStore {
         let mut ensured = self.ensured.lock().await;
         // Held across both calls, so no upsert of this store sees the gap.
         *ensured = false;
-        if qdrant.collection_exists(&self.collection).await? {
+        if self.exists(qdrant).await? {
             qdrant
                 .client
                 .delete_collection(self.collection.clone())
                 .await
                 .context("delete_collection(derived)")?;
         }
-        qdrant
-            .ensure_artifacts_collection(&self.collection, dim as u64)
-            .await?;
+        self.ensure(qdrant, dim).await?;
         *ensured = true;
         Ok(())
     }
@@ -365,6 +387,61 @@ mod tests {
             "{e:#}"
         );
         assert!(format!("{e:#}").len() > "the vector store's server cannot be reached".len());
+    }
+
+    /// The url of a server that accepts every connection and never answers.
+    async fn silent_server() -> String {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            let mut held = Vec::new();
+            while let Ok((stream, _)) = listener.accept().await {
+                held.push(stream);
+            }
+        });
+        url
+    }
+
+    /// A server that accepts the connection and never answers ends the first request of each call
+    /// at the bootstrap limit, not at the client's 120 s. A reindex asks for the dimension and the
+    /// stored ids before its first upsert.
+    // mutation: make one of the first requests without the limit.
+    #[tokio::test]
+    async fn each_call_to_a_silent_server_ends_at_the_bootstrap_limit() {
+        let url = silent_server().await;
+        // One store for each call: they would wait for each other at the lock of one store.
+        let store = || QdrantDerivedStore::new(&url, "pfx_", "/r");
+        let (upsert, recreate) = (store(), store());
+        let (dimension, ids, remove, knn, count) = (store(), store(), store(), store(), store());
+        let item = DerivedVector {
+            chunk_id: "a",
+            rel_path: "x.md",
+            vector: &[1.0, 0.0],
+        };
+        let (items, chunks) = ([item], ["a".to_string()]);
+        async fn ended<T>(call: impl std::future::Future<Output = anyhow::Result<T>>) -> String {
+            match tokio::time::timeout(QDRANT_BOOTSTRAP_TIMEOUT * 4, call).await {
+                Err(_) => "still blocked".to_string(),
+                Ok(Ok(_)) => "answered".to_string(),
+                Ok(Err(e)) => format!("{e:#}"),
+            }
+        }
+        let got = tokio::join!(
+            ended(upsert.upsert(&items)),
+            ended(recreate.recreate(2)),
+            ended(dimension.dimension()),
+            ended(ids.stored_ids()),
+            ended(remove.remove(&chunks)),
+            ended(knn.knn(&[1.0, 0.0], 1)),
+            ended(count.count()),
+        );
+        let got = [got.0, got.1, got.2, got.3, got.4, got.5, got.6];
+        assert!(got.iter().all(|e| e.contains("timed out")), "{got:#?}");
+        assert!(!*upsert.ensured.lock().await, "the next upsert asks again");
+        assert!(
+            !*recreate.ensured.lock().await,
+            "the next upsert asks again"
+        );
     }
 
     /// Needs a running Qdrant: `cargo test --features server-stack -- --ignored qdrant_derived`.

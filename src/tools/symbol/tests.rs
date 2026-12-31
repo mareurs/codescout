@@ -10405,6 +10405,224 @@ async fn a_capped_result_serves_the_exact_match_rather_than_evicting_it() {
     );
 }
 
+/// A directory of `files` Rust files, each with 30 functions named `probe_…`.
+fn write_probe_functions(dir: &std::path::Path, files: usize) {
+    std::fs::create_dir_all(dir).unwrap();
+    for f in 0..files {
+        let text: String = (0..30)
+            .map(|i| format!("pub fn probe_{f}_{i}() {{}}\n"))
+            .collect();
+        std::fs::write(dir.join(format!("f{f}.rs")), text).unwrap();
+    }
+}
+
+/// The walks stop once the search pool is full, so `total` and `by_file` then count the pool. They
+/// were printed as exact: `limit=2` said 55 matches where `limit=500` said 1378.
+// mutation: drop the flag of the project walk, or set it when the walk read every file.
+#[tokio::test]
+async fn a_total_from_a_project_walk_cut_at_the_pool_cap_is_a_floor() {
+    let dir = tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join(".codescout")).unwrap();
+    write_probe_functions(&dir.path().join("src"), 4);
+    let ctx = test_ctx_with_agent(Agent::new(Some(dir.path().to_path_buf())).await.unwrap());
+    let search = |limit: usize| {
+        let ctx = &ctx;
+        async move {
+            Symbols
+                .call(json!({ "name": "probe", "limit": limit }), ctx)
+                .await
+                .unwrap()
+        }
+    };
+
+    let cut = search(2).await;
+    assert_eq!(cut["total"], 60, "two of the four files fill the pool");
+    assert_eq!(cut["overflow"]["total_is_lower_bound"], true, "{cut}");
+    let text = Symbols.format_compact(&cut).unwrap();
+    assert!(text.contains("showing 2 of at least 60"), "{text}");
+
+    // The control: a pool that holds every match gives an exact total, with an overflow too.
+    let whole = search(119).await;
+    assert_eq!(whole["total"], 120);
+    assert!(
+        whole["overflow"].is_object() && whole["overflow"].get("total_is_lower_bound").is_none(),
+        "{}",
+        whole["overflow"]
+    );
+}
+
+/// A project-wide search whose per-file pass ran out of its time budget holds a part of the matches.
+/// It said so only for a zero.
+// mutation: drop the flag of the per-file pass, or say it only when the result is paged.
+#[tokio::test]
+async fn a_project_wide_search_cut_by_its_budget_says_so_with_matches() {
+    use crate::lsp::mock::{MockLspClient, MockLspProvider};
+
+    let dir = tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join(".codescout")).unwrap();
+    let root = std::fs::canonicalize(dir.path()).unwrap();
+    let mut client = MockLspClient::new().with_workspace_symbols_error("Method not found");
+    for name in ["a.css", "b.css"] {
+        let file = root.join(name);
+        std::fs::write(&file, ".card-1 {}\n.card-2 {}\n").unwrap();
+        let rule = |line: u32| crate::symbol_model::SymbolInfo {
+            name: format!(".card-{}", line + 1),
+            name_path: format!(".card-{}", line + 1),
+            kind: crate::symbol_model::SymbolKind::Class,
+            file: file.clone(),
+            start_line: line,
+            end_line: line,
+            start_col: 0,
+            children: vec![],
+            range_start_line: None,
+            detail: None,
+        };
+        client = client.with_symbols(&file, vec![rule(0), rule(1)]);
+    }
+    let ctx = path_scoped_ctx(dir.path(), MockLspProvider::with_client(client)).await;
+    let search = |limit: usize| {
+        let ctx = &ctx;
+        async move {
+            Symbols
+                .call(json!({ "name": "card", "limit": limit }), ctx)
+                .await
+                .unwrap()
+        }
+    };
+
+    // The control: within its budget the count is exact.
+    let whole = search(1).await;
+    assert_eq!(whole["total"], 4, "{whole}");
+    assert!(
+        whole["overflow"].get("total_is_lower_bound").is_none(),
+        "{whole}"
+    );
+    assert!(whole.get("completeness_warning").is_none(), "{whole}");
+
+    // A budget of 0 searches exactly one file.
+    super::symbols::PER_FILE_PASS_BUDGET_MS.set(Some(0));
+    for (limit, paged) in [(1, true), (50, false)] {
+        let cut = search(limit).await;
+        assert_eq!(cut["total"], 2, "limit={limit}: {cut}");
+        assert_eq!(
+            cut["overflow"]["total_is_lower_bound"] == true,
+            paged,
+            "limit={limit}: {cut}"
+        );
+        let text = Symbols.format_compact(&cut).unwrap();
+        assert!(
+            text.contains("ran out of its time budget") && text.contains("more matches"),
+            "limit={limit}: {text}"
+        );
+    }
+}
+
+/// The pointer after a zero counts the same pool, so its counts are floors too.
+// mutation: drop the flag in `found_elsewhere`, or print it without the mark.
+#[tokio::test]
+async fn the_counts_of_a_pointer_elsewhere_are_floors_when_the_pool_is_cut() {
+    let dir = tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join(".codescout")).unwrap();
+    write_probe_functions(&dir.path().join("src"), 4);
+    std::fs::create_dir_all(dir.path().join("other")).unwrap();
+    std::fs::write(dir.path().join("other/o.rs"), "fn beta() {}\n").unwrap();
+    let client = crate::lsp::mock::MockLspClient::new();
+    let ctx = path_scoped_ctx(
+        dir.path(),
+        crate::lsp::mock::MockLspProvider::with_client(client),
+    )
+    .await;
+    for (limit, floor) in [(2, true), (119, false)] {
+        let result = Symbols
+            .call(
+                json!({ "name": "probe", "path": "other", "limit": limit }),
+                &ctx,
+            )
+            .await
+            .unwrap();
+        assert_eq!(result["total"], 0, "{result}");
+        let text = Symbols.format_compact(&result).unwrap();
+        assert_eq!(text.contains("(30+)"), floor, "limit={limit}: {text}");
+        assert_eq!(text.contains("(30)"), !floor, "limit={limit}: {text}");
+        assert_eq!(
+            text.contains("maybe others"),
+            floor,
+            "limit={limit}: {text}"
+        );
+    }
+}
+
+/// The library walk has its own stop at twice the pool cap.
+// mutation: drop the flag of the library walk.
+#[tokio::test]
+async fn a_total_from_a_library_walk_cut_at_the_pool_cap_is_a_floor() {
+    let project_dir = tempdir().unwrap();
+    std::fs::create_dir_all(project_dir.path().join(".codescout")).unwrap();
+    let lib_dir = tempdir().unwrap();
+    write_probe_functions(&lib_dir.path().join("src"), 5);
+    let agent = Agent::new(Some(project_dir.path().to_path_buf()))
+        .await
+        .unwrap();
+    {
+        let mut inner = agent.inner.write().await;
+        let project = inner.active_project_mut().unwrap();
+        project.library_registry.register(
+            "testlib".to_string(),
+            lib_dir.path().to_path_buf(),
+            "rust".to_string(),
+            crate::library::registry::DiscoveryMethod::Manual,
+            true,
+        );
+    }
+    let ctx = test_ctx_with_agent(agent);
+    for (limit, total, floor) in [(2, 120, true), (149, 150, false)] {
+        let result = Symbols
+            .call(
+                json!({ "name": "probe", "scope": "libraries", "limit": limit }),
+                &ctx,
+            )
+            .await
+            .unwrap();
+        assert_eq!(result["total"], total, "limit={limit}");
+        assert_eq!(
+            result["overflow"]["total_is_lower_bound"] == true,
+            floor,
+            "limit={limit}: {}",
+            result["overflow"]
+        );
+    }
+}
+
+/// The header is the line a reader anchors on, so it carries the marker as `grep`'s does.
+// mutation: print the plain noun, or the bare count of the files past the breakdown.
+#[test]
+fn a_floor_total_is_marked_in_the_header_and_the_file_breakdown() {
+    let mut result = json!({
+        "symbols": [
+            { "name": "a", "kind": "Function", "file": "a.rs", "start_line": 1, "end_line": 1 }
+        ],
+        "total": 55,
+        "files_count": 19,
+        "overflow": {
+            "shown": 1, "total": 55, "hint": "h", "by_file": [["a.rs", 4]],
+            "by_file_overflow": 4, "total_is_lower_bound": true
+        }
+    });
+    let text = format_search_symbols(&result);
+    assert!(
+        text.starts_with("55 matches (capped) in 19 files"),
+        "{text}"
+    );
+    assert!(text.contains("4+ more file(s)"), "{text}");
+    result["overflow"]
+        .as_object_mut()
+        .unwrap()
+        .remove("total_is_lower_bound");
+    let text = format_search_symbols(&result);
+    assert!(text.starts_with("55 matches in 19 files"), "{text}");
+    assert!(text.contains("4 more file(s)"), "{text}");
+}
+
 /// The ranking is a REORDER, never a filter: a search whose pattern matches
 /// nothing exactly must still return every substring hit, in scan order.
 ///
@@ -14080,6 +14298,39 @@ async fn a_zero_from_a_server_that_failed_to_start_records_the_server_failed_cau
         cause,
         Some(crate::usage::completeness_cause::Cause::ServerFailed)
     );
+}
+
+/// A language server names a file by its URI, so on Windows without the `\\?\` of the canonical root.
+/// Its match counts as one of the project, and one that the parser also finds is listed once.
+// mutation: compare the server's path with the root as it comes. Red on Windows only: no other
+// platform has the two spellings.
+#[tokio::test]
+async fn a_project_search_keeps_the_matches_a_server_names_by_uri() {
+    use crate::lsp::mock::{MockLspClient, MockLspProvider};
+
+    let dir = tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join(".codescout")).unwrap();
+    let root = std::fs::canonicalize(dir.path()).unwrap();
+    std::fs::write(root.join("a.rs"), "fn alpha() {}\n").unwrap();
+    let uri_spelled = crate::util::fs::strip_verbatim(&root).join("a.rs");
+    // The parser finds `alpha`; only the server names `alpha_generated`.
+    let symbols = ["alpha", "alpha_generated"].map(|name| {
+        let mut sym = make_test_sym(name, None);
+        sym.file = uri_spelled.clone();
+        sym.end_line = 0;
+        sym
+    });
+    let client = MockLspClient::new().with_workspace_symbols(symbols.to_vec());
+    let ctx = path_scoped_ctx(&root, MockLspProvider::with_client(client)).await;
+
+    let result = Symbols
+        .call(json!({ "name": "alpha" }), &ctx)
+        .await
+        .unwrap();
+    let mut names = names_in_order(&result);
+    names.sort();
+    assert_eq!(names, ["alpha", "alpha_generated"], "{result}");
+    assert_eq!(result["files_count"], 1, "{result}");
 }
 
 /// A path-scoped name search whose files were all read and hold no match is a true zero for the

@@ -1037,9 +1037,12 @@ pub fn relative_forward_slash(path: &std::path::Path, root: &std::path::Path) ->
 }
 
 /// [`relative_forward_slash`] for a path a response returns: the path relative to `root`, shown
-/// through [`display_path`], so a `\` inside a file name on a non-Windows host stays a `\`.
+/// through [`display_path`], so a `\` inside a file name on a non-Windows host stays a `\`. Both are
+/// compared without the Windows verbatim marker ([`strip_verbatim`]): a path from a `file://` URI
+/// has none, and the canonical root has one.
 pub fn relative_display_path(path: &std::path::Path, root: &std::path::Path) -> String {
-    display_path(path.strip_prefix(root).unwrap_or(path))
+    let plain = strip_verbatim(path);
+    display_path(plain.strip_prefix(strip_verbatim(root)).unwrap_or(path))
 }
 
 /// Length in bytes of a Windows drive-letter prefix (`C:`) at the start of
@@ -1382,6 +1385,33 @@ mod tests {
         assert_eq!(
             strip_verbatim(Path::new(r"\\?\UNC\srv\share\proj")),
             Path::new(r"\\srv\share\proj")
+        );
+    }
+
+    // mutation: strip the root's prefix from the path as they come (Windows only, as above).
+    #[test]
+    fn a_displayed_path_is_relative_to_the_root_in_either_spelling() {
+        use std::path::Path;
+        #[cfg(windows)]
+        {
+            let (canonical, plain) = (r"\\?\C:\dev\proj", r"C:\dev\proj");
+            for (dir, root) in [
+                (plain, canonical),
+                (canonical, plain),
+                (canonical, canonical),
+            ] {
+                let file = Path::new(dir).join("src").join("lib.rs");
+                assert_eq!(relative_display_path(&file, Path::new(root)), "src/lib.rs");
+            }
+        }
+        let root = Path::new("/dev/proj");
+        assert_eq!(
+            relative_display_path(Path::new("/dev/proj/src/lib.rs"), root),
+            "src/lib.rs"
+        );
+        assert_eq!(
+            relative_display_path(Path::new("/dev/project/lib.rs"), root),
+            "/dev/project/lib.rs"
         );
     }
 

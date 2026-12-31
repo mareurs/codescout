@@ -186,6 +186,8 @@ pub(crate) enum Segment {
     NegIndex(usize),
     /// Negative-start open-end slice: `[-N:]` where N ≥ 1, last N elements.
     NegSliceFrom(usize),
+    /// Forward slice: `[a:b]`, `[a:]` or `[:b]`, `b` left out of the result.
+    Slice(usize, Option<usize>),
     /// `[*]` — project the REMAINING path over every element of an array.
     ///
     /// Unlike the other segments this one is not a simple narrowing step: it
@@ -374,7 +376,7 @@ pub(crate) fn parse_json_path_segments(path: &str) -> Result<Vec<Segment>, Recov
 }
 
 fn parse_bracket(inner: &str) -> Result<Segment, RecoverableError> {
-    let supported_hint = "Supported forms: '.key', '[\"key\"]' / '['key']' (quoted key — use for keys containing '.'), '[N]' (non-negative integer), '[-N]' (negative integer), '[-N:]' (last N elements), '[*]' (every element — projects the rest of the path over the array). Forward slices '[a:b]' and filters '[?(...)]' are not supported.";
+    let supported_hint = "Supported forms: '.key', '[\"key\"]' / '['key']' (quoted key — use for keys containing '.'), '[N]' (non-negative integer), '[-N]' (negative integer), '[-N:]' (last N elements), '[a:b]' (elements a to b-1), '[*]' (every element — projects the rest of the path over the array). Filters '[?(...)]' are not supported.";
     // `[*]` projects the remaining path over every element. The results that
     // overflow are overwhelmingly arrays of records, so "this field from every
     // element" is the common recovery — measured 2026-08-15 as 73% of all rejected
@@ -402,6 +404,13 @@ fn parse_bracket(inner: &str) -> Result<Segment, RecoverableError> {
             )
         })?;
         return Ok(Segment::Index(n));
+    }
+    if let Some((from, to)) = inner.split_once(':') {
+        let end = |s: &str| (!s.is_empty()).then(|| s.parse::<usize>()).transpose();
+        // A lone `:` selects the whole array, which needs no segment.
+        if let (true, Ok(from), Ok(to)) = (inner != ":", end(from), end(to)) {
+            return Ok(Segment::Slice(from.unwrap_or(0), to));
+        }
     }
     if let Some(rest) = inner.strip_prefix('-') {
         let (mag_str, is_slice) = if let Some(s) = rest.strip_suffix(':') {
@@ -442,7 +451,7 @@ fn parse_bracket(inner: &str) -> Result<Segment, RecoverableError> {
 fn unsupported_bracket(s: &str) -> RecoverableError {
     RecoverableError::with_hint(
         format!("unsupported json_path segment near '{}'", s),
-        "Supported forms: '.key', '[\"key\"]' / '['key']' (quoted key), '[N]', '[-N]', '[-N:]', '[*]' (every element).",
+        "Supported forms: '.key', '[\"key\"]' / '['key']' (quoted key), '[N]', '[-N]', '[-N:]', '[a:b]', '[*]' (every element).",
     )
 }
 
@@ -579,6 +588,35 @@ fn resolve_json_segment<'a>(
                 format!(
                     "cannot apply slice '[-{}:]' to {} (expected array)",
                     n,
+                    json_type_name(other)
+                ),
+                "Slice requires an array.",
+            )),
+        },
+        Segment::Slice(from, to) => match value {
+            Value::Array(arr) => {
+                let end = to.unwrap_or(arr.len()).min(arr.len());
+                if *from < end {
+                    Ok(Cow::Owned(Value::Array(arr[*from..end].to_vec())))
+                } else {
+                    // An empty array would read as "there are no such rows".
+                    Err(RecoverableError::with_hint(
+                        format!(
+                            "slice '[{}:{}]' holds no element of an array of length {}",
+                            from,
+                            to.map(|t| t.to_string()).unwrap_or_default(),
+                            arr.len()
+                        ),
+                        format!(
+                            "For slice '[a:b]', a must be below b and below {}",
+                            arr.len()
+                        ),
+                    ))
+                }
+            }
+            other => Err(RecoverableError::with_hint(
+                format!(
+                    "cannot apply a slice to {} (expected array)",
                     json_type_name(other)
                 ),
                 "Slice requires an array.",

@@ -18,14 +18,14 @@ use super::super::files::{
     with_gitignore_note, AttachStep, HiddenError,
 };
 use super::super::guard::BranchGuard;
-use super::super::read::{resolve, rows, Row};
+use super::super::read::{found_elsewhere, resolve, rows, Row};
 use super::super::record::{
     changed_files, record_or_commit, say_not_recorded, Landing, Lock, Recorder, Step, Writes,
 };
 use super::{
     attach_arg, changed, context_of, ignored_note, input_of, is_attach, is_json_arg,
     move_under_fields, no_value_note, pending_answer_with, project_flag, refusal_of, refused,
-    size_fields, take_last, text_arg_for, unknown_box, Flag, Refusal, Source,
+    size_fields, take_last, text_arg_for, unknown_box, with_field_remedy, Flag, Refusal, Source,
 };
 use crate::cli::hot_view::Outcome;
 use crate::cli::text_fields::TextArg;
@@ -309,9 +309,7 @@ fn rewrite_flags(
                         continue;
                     }
                 }
-                return Err(format!(
-                    "`{flag}` is not a flag of `{name}`; a flag that follows is not guessed at, because its value would be read as text"
-                ));
+                return Err(super::unknown_flag(flag, name));
             }
             _ => {
                 rest.push(arg);
@@ -713,7 +711,7 @@ pub(super) fn rewrite_args(
     notes: &mut Vec<String>,
 ) -> Result<Rewrite, Refusal> {
     let name = verb.name();
-    let a = rewrite_flags(verb, args, notes)?;
+    let a = rewrite_flags(verb, args, notes).map_err(|why| with_field_remedy(root, key, why))?;
     let Some(entry) = a.entry.clone() else {
         return Err(Refusal::new(format!(
             "`{name}` needs an entry: codescout box <key> {name} <entry> …; <entry> is a key, a \
@@ -982,7 +980,10 @@ pub(super) async fn rewrite(
             let all = rows(&loaded);
             let row = match resolve(&all, entry, key) {
                 Ok(row) => row,
-                Err(why) => return refused(json, &Refusal::new(why)),
+                Err(why) => {
+                    let why = found_elsewhere(root, key, entry, why);
+                    return refused(json, &Refusal::new(why));
+                }
             };
             if let Some(r) = lands_elsewhere(row) {
                 return refused(json, &r);
@@ -5875,6 +5876,7 @@ mod tests {
     // mutation: the alias is read from a load that refuses either file.
     #[tokio::test]
     async fn close_reads_an_alias_beside_an_entry_file_that_cannot_be_read_or_parsed() {
+        #[cfg(unix)]
         use super::super::super::door::worktree_testkit::snapshot;
         const BROKEN: &str = "docs/boxes/k/k/2026-11-02-broken.md";
         let note = alias_note("done", "fixed");
