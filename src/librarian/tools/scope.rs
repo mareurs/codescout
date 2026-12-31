@@ -125,8 +125,8 @@ impl ScopeApplied {
                 Scope::All => "all", Scope::Project => "project",
                 Scope::Repo => "repo", Scope::Umbrella => "umbrella",
             },
-            "abs_path": self.abs_path.as_ref().map(|p| p.to_string_lossy().to_string()),
-            "git_root": self.git_root.as_ref().map(|p| p.to_string_lossy().to_string()),
+            "abs_path": self.abs_path.as_ref().map(|p| crate::util::fs::display_path(p)),
+            "git_root": self.git_root.as_ref().map(|p| crate::util::fs::display_path(p)),
             "umbrella": self.umbrella,
         })
     }
