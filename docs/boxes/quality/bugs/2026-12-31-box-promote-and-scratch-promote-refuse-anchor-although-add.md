@@ -1,16 +1,19 @@
 ---
 kind: entry
-status: open
+status: taken
 title: box promote and scratch promote refuse --anchor, although add on the target collection accepts it
+anchors:
+- src/cli/boxes/scratch.rs sha256:6113cda076e4c25a9efdebeb2fb5c35a8c086ad5dad8c26dfc3b1b57dbe71483
+- src/cli/boxes/promote.rs sha256:5a6678b2dccf8f2ab63782048c34aa2f5499ade690a52de3bb7de01547620922
+claimed_by: promote-anchor-forwarding
 created: 2026-12-31
 entry_kind: bug
 log:
 - '2026-12-31 open created codescout:711c98b2-0f50-43a5-ae33-760b668bb0a0'
+- '2026-12-31 open -> taken codescout:711c98b2-0f50-43a5-ae33-760b668bb0a0'
+- '2026-12-31 edited:claimed_by codescout:711c98b2-0f50-43a5-ae33-760b668bb0a0'
 severity: low
 status_since: 2026-12-31
-anchors:
-- src/cli/boxes/scratch.rs sha256:6113cda076e4c25a9efdebeb2fb5c35a8c086ad5dad8c26dfc3b1b57dbe71483
-- src/cli/boxes/promote.rs sha256:5a6678b2dccf8f2ab63782048c34aa2f5499ade690a52de3bb7de01547620922
 ---
 
 **Symptom:** `codescout box scratch promote <entry> --to quality/bugs --kind bug --severity med --anchor <file>` (and core `codescout box <src> promote <entry> --to <dst> --anchor <file>`) refuses with:
