@@ -194,7 +194,13 @@ pub fn format_search_symbols(val: &Value) -> String {
         .as_u64()
         .map(|n| n as usize)
         .unwrap_or(groups.len());
-    let noun = if total == 1 { "match" } else { "matches" };
+    // A walk that stopped at the pool cap counted a part: the same marker as `format_grep`'s.
+    let total_is_floor = val["overflow"]["total_is_lower_bound"] == true;
+    let noun = match (total, total_is_floor) {
+        (_, true) => "matches (capped)",
+        (1, false) => "match",
+        (_, false) => "matches",
+    };
 
     let render_item = |item: &Value| -> String {
         let kind = item["kind"].as_str().unwrap_or("?");
@@ -279,8 +285,9 @@ pub fn format_search_symbols(val: &Value) -> String {
         .as_u64()
         .filter(|&n| n > 0)
     {
+        let plus = if total_is_floor { "+" } else { "" };
         head_extra.push_str(&format!(
-            "  … file breakdown capped at 15 — {n} more file(s) with matches not counted in the hint above\n"
+            "  … file breakdown capped at 15 — {n}{plus} more file(s) with matches not counted in the hint above\n"
         ));
     }
     if let Some(w) = warning {

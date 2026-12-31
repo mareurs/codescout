@@ -10405,6 +10405,123 @@ async fn a_capped_result_serves_the_exact_match_rather_than_evicting_it() {
     );
 }
 
+/// A directory of `files` Rust files, each with 30 functions named `probe_…`.
+fn write_probe_functions(dir: &std::path::Path, files: usize) {
+    std::fs::create_dir_all(dir).unwrap();
+    for f in 0..files {
+        let text: String = (0..30)
+            .map(|i| format!("pub fn probe_{f}_{i}() {{}}\n"))
+            .collect();
+        std::fs::write(dir.join(format!("f{f}.rs")), text).unwrap();
+    }
+}
+
+/// The walks stop once the search pool is full, so `total` and `by_file` then count the pool. They
+/// were printed as exact: `limit=2` said 55 matches where `limit=500` said 1378.
+// mutation: drop the flag of the project walk, or set it when the walk read every file.
+#[tokio::test]
+async fn a_total_from_a_project_walk_cut_at_the_pool_cap_is_a_floor() {
+    let dir = tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join(".codescout")).unwrap();
+    write_probe_functions(&dir.path().join("src"), 4);
+    let ctx = test_ctx_with_agent(Agent::new(Some(dir.path().to_path_buf())).await.unwrap());
+    let search = |limit: usize| {
+        let ctx = &ctx;
+        async move {
+            Symbols
+                .call(json!({ "name": "probe", "limit": limit }), ctx)
+                .await
+                .unwrap()
+        }
+    };
+
+    let cut = search(2).await;
+    assert_eq!(cut["total"], 60, "two of the four files fill the pool");
+    assert_eq!(cut["overflow"]["total_is_lower_bound"], true, "{cut}");
+    let text = Symbols.format_compact(&cut).unwrap();
+    assert!(text.contains("showing 2 of at least 60"), "{text}");
+
+    // The control: a pool that holds every match gives an exact total, with an overflow too.
+    let whole = search(119).await;
+    assert_eq!(whole["total"], 120);
+    assert!(
+        whole["overflow"].is_object() && whole["overflow"].get("total_is_lower_bound").is_none(),
+        "{}",
+        whole["overflow"]
+    );
+}
+
+/// The library walk has its own stop at twice the pool cap.
+// mutation: drop the flag of the library walk.
+#[tokio::test]
+async fn a_total_from_a_library_walk_cut_at_the_pool_cap_is_a_floor() {
+    let project_dir = tempdir().unwrap();
+    std::fs::create_dir_all(project_dir.path().join(".codescout")).unwrap();
+    let lib_dir = tempdir().unwrap();
+    write_probe_functions(&lib_dir.path().join("src"), 5);
+    let agent = Agent::new(Some(project_dir.path().to_path_buf()))
+        .await
+        .unwrap();
+    {
+        let mut inner = agent.inner.write().await;
+        let project = inner.active_project_mut().unwrap();
+        project.library_registry.register(
+            "testlib".to_string(),
+            lib_dir.path().to_path_buf(),
+            "rust".to_string(),
+            crate::library::registry::DiscoveryMethod::Manual,
+            true,
+        );
+    }
+    let ctx = test_ctx_with_agent(agent);
+    for (limit, total, floor) in [(2, 120, true), (149, 150, false)] {
+        let result = Symbols
+            .call(
+                json!({ "name": "probe", "scope": "libraries", "limit": limit }),
+                &ctx,
+            )
+            .await
+            .unwrap();
+        assert_eq!(result["total"], total, "limit={limit}");
+        assert_eq!(
+            result["overflow"]["total_is_lower_bound"] == true,
+            floor,
+            "limit={limit}: {}",
+            result["overflow"]
+        );
+    }
+}
+
+/// The header is the line a reader anchors on, so it carries the marker as `grep`'s does.
+// mutation: print the plain noun, or the bare count of the files past the breakdown.
+#[test]
+fn a_floor_total_is_marked_in_the_header_and_the_file_breakdown() {
+    let mut result = json!({
+        "symbols": [
+            { "name": "a", "kind": "Function", "file": "a.rs", "start_line": 1, "end_line": 1 }
+        ],
+        "total": 55,
+        "files_count": 19,
+        "overflow": {
+            "shown": 1, "total": 55, "hint": "h", "by_file": [["a.rs", 4]],
+            "by_file_overflow": 4, "total_is_lower_bound": true
+        }
+    });
+    let text = format_search_symbols(&result);
+    assert!(
+        text.starts_with("55 matches (capped) in 19 files"),
+        "{text}"
+    );
+    assert!(text.contains("4+ more file(s)"), "{text}");
+    result["overflow"]
+        .as_object_mut()
+        .unwrap()
+        .remove("total_is_lower_bound");
+    let text = format_search_symbols(&result);
+    assert!(text.starts_with("55 matches in 19 files"), "{text}");
+    assert!(text.contains("4 more file(s)"), "{text}");
+}
+
 /// The ranking is a REORDER, never a filter: a search whose pattern matches
 /// nothing exactly must still return every substring hit, in scan order.
 ///

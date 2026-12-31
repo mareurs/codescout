@@ -364,6 +364,7 @@ impl Tool for Symbols {
         // Whether this search was confined to a path or glob: only then can a zero be a true
         // answer about the path and a wrong guess about where the name lives.
         let mut path_restricted = false;
+        let mut library_pool_cut = false;
         if let Some(rel) = get_path_param(&input, false)? {
             path_restricted = true;
             let budget = std::time::Duration::from_millis(
@@ -405,7 +406,7 @@ impl Tool for Symbols {
                 .await?;
                 audit = Some(project_audit);
             }
-            search_library_symbols(
+            library_pool_cut = search_library_symbols(
                 ctx,
                 &root,
                 &name_ok,
@@ -427,6 +428,7 @@ impl Tool for Symbols {
             include_body_explicit,
             &input,
             pattern,
+            library_pool_cut || audit.as_ref().is_some_and(|a| a.pool_cut),
         );
         // A zero that cannot be trusted has to say so in the RESPONSE, not only in
         // `tracing`. The harm in the originating bug was never the retry — it was an
@@ -935,6 +937,9 @@ struct WalkAudit {
     unread_by_lsp: usize,
     /// The per-file pass over those languages ran out of its time budget.
     cut: bool,
+    /// The tree-sitter pass stopped at the pool cap with files left, so the count of the matches
+    /// is a floor. It says nothing about a zero.
+    pool_cut: bool,
 }
 
 impl WalkAudit {
@@ -1279,13 +1284,14 @@ struct TreeSitterPass {
 impl TreeSitterPass {
     /// Add to `matches` what the files hold and `pushed_keys` does not name yet. It stops at the
     /// next file once `stop` is cancelled; the parse of one file is not interrupted.
+    /// `true` when the pool cap left files unread.
     fn run(
         &self,
         pushed_keys: &mut std::collections::HashSet<(String, String, i64)>,
         matches: &mut Vec<Value>,
         stop: &CancellationToken,
-    ) {
-        for path in &self.files {
+    ) -> bool {
+        for (i, path) in self.files.iter().enumerate() {
             if stop.is_cancelled() {
                 break;
             }
@@ -1318,9 +1324,10 @@ impl TreeSitterPass {
             // Uses the decoupled search-pool ceiling, not guard.max_results,
             // so a small user-supplied limit doesn't shrink the pool.
             if matches.len() > self.search_pool_cap {
-                break;
+                return i + 1 < self.files.len();
             }
         }
+        false
     }
 }
 
@@ -1613,9 +1620,9 @@ async fn search_project_symbols(
         search_pool_cap,
     };
     let mut found = std::mem::take(matches);
-    *matches = run_blocking_until_dropped(move |stop| {
-        pass.run(&mut pushed_keys, &mut found, stop);
-        found
+    (*matches, audit.pool_cut) = run_blocking_until_dropped(move |stop| {
+        let pool_cut = pass.run(&mut pushed_keys, &mut found, stop);
+        (found, pool_cut)
     })
     .await?;
     Ok(())
@@ -1704,7 +1711,8 @@ impl LibraryScan {
 
 /// Library-scope search (branch C of `Symbols::call`): walk each resolved
 /// library root (tree-sitter first, LSP `document_symbols` fallback),
-/// rewriting matched paths to the `lib:` prefix.
+/// rewriting matched paths to the `lib:` prefix. `true` when a walk stopped at the
+/// pool cap, so the count of the matches is a floor.
 #[allow(clippy::too_many_arguments)]
 async fn search_library_symbols(
     ctx: &ToolContext,
@@ -1716,7 +1724,8 @@ async fn search_library_symbols(
     depth: usize,
     search_pool_cap: usize,
     matches: &mut Vec<Value>,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<bool> {
+    let mut pool_cut = false;
     // Search library directories when scope includes them
     let lib_roots =
         resolve_library_roots(scope, &ctx.agent, ctx.workspace_override.as_deref()).await?;
@@ -1769,9 +1778,10 @@ async fn search_library_symbols(
                 break;
             }
         }
+        pool_cut |= scan.pool_is_full();
         *matches = scan.matches;
     }
-    Ok(())
+    Ok(pool_cut)
 }
 
 /// Relevance tier for one match's `name` against the caller's pattern. Lower
@@ -1798,7 +1808,7 @@ fn relevance_rank(name: &str, pattern: &str) -> u8 {
 /// name matches first, build the `by_file` distribution before truncation,
 /// apply the output-guard cap, strip bodies past `BODY_CAP`, focus/auto-inline
 /// small bodies, attach docstrings, and hoist a shared file when every match
-/// shares one.
+/// shares one. `pool_cut`: a walk stopped at the pool cap, so every count is a floor.
 #[allow(clippy::too_many_arguments)]
 fn finalize_search_results(
     mut matches: Vec<Value>,
@@ -1808,6 +1818,7 @@ fn finalize_search_results(
     include_body_explicit: Option<bool>,
     input: &Value,
     pattern: &str,
+    pool_cut: bool,
 ) -> Value {
     // Exact name matches lead. This is what keeps the `symbol` -> `name`
     // collapse near-lossless: `symbols(symbol="Tool")` used to be an exact
@@ -1911,6 +1922,9 @@ fn finalize_search_results(
     }
     if let Some(ov) = overflow {
         result["overflow"] = OutputGuard::overflow_json(&ov);
+        if pool_cut {
+            result["overflow"]["total_is_lower_bound"] = json!(true);
+        }
     }
     result
 }
@@ -2509,7 +2523,7 @@ mod walk_audit_tests {
             errors: 0,
             accepted: 42,
             unread_by_lsp: 2,
-            cut: false,
+            ..Default::default()
         };
         let w = unread
             .completeness_warning(Path::new("/repo"))

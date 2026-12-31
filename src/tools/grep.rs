@@ -562,7 +562,8 @@ impl Tool for Grep {
                 let top: Vec<String> = ranked
                     .iter()
                     .take(3)
-                    .map(|(f, n)| path_candidate(f, &format!("{n} matches")))
+                    // `+`: collection stopped early, so the tally is a floor (see simple mode).
+                    .map(|(f, n)| path_candidate(f, &format!("{n}+ matches")))
                     .collect();
                 let hint = if top.is_empty() {
                     format!(
@@ -3045,6 +3046,12 @@ mod tests {
             Some(true),
             "a collection-capped CONTEXT-mode result must mark its total as a floor, \
              got: {overflow}"
+        );
+        // The per-file tally of the hint comes from the same cut collection.
+        let hint = overflow["hint"].as_str().unwrap();
+        assert!(
+            hint.contains("+ matches)") && !hint.contains("(1 matches)"),
+            "a per-file tally of a cut collection must carry a `+`, got: {hint}"
         );
 
         // --- the cross-row assertion, on the header line a reader anchors on —

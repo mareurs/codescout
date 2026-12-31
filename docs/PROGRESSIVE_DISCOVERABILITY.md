@@ -283,7 +283,8 @@ agent about result set size.
 exit needed.
 
 **If early exit is truly needed for performance:** At minimum, continue a lightweight counting
-pass (file + kind only, no body extraction) to get accurate `total` and `by_file`.
+pass (file + kind only, no body extraction) to get accurate `total` and `by_file`. When the walk
+stops all the same, set `overflow.total_is_lower_bound`: `format_overflow` then prints `at least N`.
 
 ### Anti-Pattern 2: Per-Tool Overflow Logic
 
