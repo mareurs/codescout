@@ -1892,6 +1892,9 @@ enum ShellFrameKind {
         closer: Option<u8>,
         /// Open `(` of this frame.
         depth: usize,
+        /// Open `case` statements, each with the `depth` it stands at: until its `esac`, a `)` there
+        /// ends a pattern.
+        cases: Vec<usize>,
         /// The next byte starts a word, so a `#` there starts a comment.
         word_start: bool,
         /// Heredocs whose body has not started.
@@ -1913,6 +1916,7 @@ impl ShellFrameKind {
         Self::Commands {
             closer,
             depth: 0,
+            cases: Vec::new(),
             word_start: true,
             pending: Vec::new(),
         }
@@ -1929,8 +1933,8 @@ impl ShellFrameKind {
 /// - Bodies start after the first newline outside quotes, in the order of their openers. A heredoc of
 ///   a substitution that closes before its newline goes before those that wait outside.
 ///
-/// **Not read:** a `case` pattern's bare `)` in `$(…)`, which closes the substitution early; a
-/// delimiter word that holds an escaped quote or a `$(…)`.
+/// **Not read:** a delimiter word that holds an escaped quote or a `$(…)`; a `case` whose word holds
+/// a nested `$(…)` or parentheses.
 ///
 /// The open constructs are a heap stack, not recursion: a command nested very deep must not
 /// overflow the stack of the server.
@@ -2009,6 +2013,7 @@ fn scan_shell(command: &str) -> ShellScan {
             Commands {
                 closer,
                 depth,
+                cases,
                 word_start,
                 pending,
             } => {
@@ -2046,7 +2051,7 @@ fn scan_shell(command: &str) -> ShellScan {
                             i = after;
                         }
                     }
-                    b'[' if !first => i = subscript_end(s, &closers, i).unwrap_or(i + 1),
+                    b'[' => i = subscript_end(s, &closers, i).unwrap_or(i + 1),
                     b'<' | b'>' if next == Some(b'(') => {
                         *word_start = false;
                         enter = Some(ShellFrameKind::commands(Some(b')')));
@@ -2069,13 +2074,20 @@ fn scan_shell(command: &str) -> ShellScan {
                     },
                     b')' => {
                         i += 1;
-                        if *depth > 0 {
+                        if cases.last() == Some(depth) {
+                            // The end of a pattern.
+                        } else if *depth > 0 {
                             *depth -= 1;
                         } else if *closer == Some(b')') {
                             leave_shell_frame(&mut frames);
                         }
                     }
                     _ => {
+                        if first && s[i..].starts_with(b"esac") {
+                            cases.pop();
+                        } else if first && opens_case(&command[..end], i) {
+                            cases.push(*depth);
+                        }
                         scan.code[i] = true;
                         i += 1;
                     }
@@ -2221,9 +2233,32 @@ fn line_end(s: &[u8], from: usize) -> usize {
 fn subscript_end(s: &[u8], closers: &[Option<usize>], at: usize) -> Option<usize> {
     let after = closers[at]? + 1;
     let assigns = s.get(after..)?;
-    (assigns.starts_with(b"=") || assigns.starts_with(b"+="))
-        .then_some(after)
-        .filter(|_| !s[at..after].contains(&b'\n'))
+    let subscript = &s[at..after];
+    // `closers` does not read quotes: with an odd count, one of them ends after the `]`.
+    let open = |quote: u8| subscript.iter().filter(|&&b| b == quote).count() % 2 == 1;
+    let is_one = (assigns.starts_with(b"=") || assigns.starts_with(b"+="))
+        && !(open(b'"') || open(b'\'') || subscript.contains(&b'\n'))
+        // A substitution in it can hold a door call.
+        && !(subscript.contains(&b'`') || subscript.windows(2).any(|pair| pair == b"$("));
+    is_one.then_some(after)
+}
+
+/// Whether the word at `at` is the head of a `case` statement, `case WORD in`, where a command can
+/// start. In `echo case a in` it is only text.
+fn opens_case(s: &str, at: usize) -> bool {
+    static CASE_HEAD: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
+    let head = CASE_HEAD.get_or_init(|| {
+        Regex::new(r#"^case\s+(?:"[^"]*"|'[^']*'|\$\([^()]*\)|\$\{[^{}]*\}|`[^`]*`|\\.|[^\s"'`\\])+\s+in\b"#)
+            .expect("CASE_HEAD regex compiles")
+    });
+    if !s[at..].starts_with("case") || !head.is_match(&s[at..]) {
+        return false;
+    }
+    let before = s[..at].trim_end_matches([' ', '\t']);
+    let word = before
+        .rsplit(|c: char| c.is_whitespace() || ";&|(){}`".contains(c))
+        .next();
+    matches!(word, None | Some("" | "do" | "then" | "else"))
 }
 
 /// The first byte from `i` on that starts no backslash-newline, which is no character at all.
@@ -2440,6 +2475,14 @@ fn door_invocation() -> &'static Regex {
     })
 }
 
+/// The matches of [`door_invocation`] in `command`. `box/x` and `box-old` are other words.
+fn door_words(command: &str) -> impl Iterator<Item = regex::Captures<'_>> {
+    door_invocation().captures_iter(command).filter(|cap| {
+        let end = cap.get(0).map_or(0, |whole| whole.end());
+        !command[end..].starts_with(['/', '-', '.'])
+    })
+}
+
 /// The door invocations in `command`, which `scan` read.
 fn door_invocations_in(command: &str, scan: &ShellScan) -> DoorInvocations {
     let mut found = DoorInvocations {
@@ -2448,13 +2491,8 @@ fn door_invocations_in(command: &str, scan: &ShellScan) -> DoorInvocations {
         call_verb: false,
         doc_verb: false,
     };
-    for cap in door_invocation().captures_iter(command) {
+    for cap in door_words(command) {
         let Some(word) = cap.get(1) else { continue };
-        // `box/x` and `box-old` are other words.
-        let end = cap.get(0).map_or(word.end(), |whole| whole.end());
-        if command[end..].starts_with(['/', '-', '.']) {
-            continue;
-        }
         // The opening quote of a path that is quoted whole. Else the last byte, because a prefix may
         // be quoted or start with a `$`: `$HOME/bin/codescout`.
         let at = match word.as_str().ends_with(['\'', '"']) {
@@ -2588,8 +2626,9 @@ pub fn door_shell_refusal(command: &str) -> Option<(DoorShellHazard, String)> {
     let first = door_tail_live_text(command, judged)?;
     let live = match &hazard {
         DoorShellHazard::UnquotedHeredoc { .. } => {
-            let door = door_invocation()
-                .find(command)
+            let door = door_words(command)
+                .next()
+                .and_then(|cap| cap.get(0))
                 .map_or(0, |found| found.start());
             match door_tail_start(command, door) {
                 Some(at) => door_tail_live_text(command, at)?,
@@ -12375,6 +12414,7 @@ EOF"#;
                 "codescout doc update ID --body \\\n  \"`id`\"; echo \"{}\"",
                 "DoubleQuotedBody",
             ),
+            ("m[$(codescout call doc \"{`id`}\")x]=1", "DoubleQuotedJson"),
         ] {
             let got = door_shell_refusal(cmd).map(|(hazard, _)| format!("{hazard:?}"));
             assert!(
@@ -12491,6 +12531,14 @@ EOF"##,
             assert!(door_shell_hazard(cmd).is_some(), "command {cmd:?}");
             assert_eq!(door_shell_refusal(cmd), None, "command {cmd:?}");
         }
+    }
+
+    /// `codescout box/x` is no door call, so the text after it starts no tail.
+    #[test]
+    fn door_shell_refusal_starts_no_tail_at_a_folder_named_like_a_verb() {
+        let cmd = "E=x; grep codescout box/x; echo '\"{}\"'; PATH=/bin:$PATH true\ncodescout box add x - <<EOF\n$E\nEOF";
+        assert!(door_shell_hazard(cmd).is_some());
+        assert_eq!(door_shell_refusal(cmd), None);
     }
 
     /// A live expansion that can reach the door is refused wherever it stands, and the hint names
@@ -12835,6 +12883,50 @@ EOF"##,
             ("ls a[1] <<A\né\nA\nls", "ls a[1] <<A\nls"),
             ("cat <<\\\n<A\né\nA\nls", "cat <<\\\n<A\né\nA\nls"),
             ("cat <<\\\n-A\né\n\tA\nls", "cat <<\\\n-A\nls"),
+            // the `)` of a `case` pattern does not close the substitution; the text `case a in` opens none
+            (
+                "x=\"$(case \"$1 x\" in (a) ;; b|*) echo \"it's\";; esac)\" <<A\né\nA\nls",
+                "x=\"$(case \"$1 x\" in (a) ;; b|*) echo \"it's\";; esac)\" <<A\nls",
+            ),
+            (
+                "x=\"$(if a; then case a in a) echo \"'\";; esac; fi)\" <<A\né\nA\nls",
+                "x=\"$(if a; then case a in a) echo \"'\";; esac; fi)\" <<A\nls",
+            ),
+            (
+                "x=\"$(case a in a) b;; esac)\" y=\"it's\" <<A\né\nA\nls",
+                "x=\"$(case a in a) b;; esac)\" y=\"it's\" <<A\nls",
+            ),
+            (
+                "x=\"$(echo case a in)\" y=\"it's\" <<A\né\nA\nls",
+                "x=\"$(echo case a in)\" y=\"it's\" <<A\nls",
+            ),
+            // more of `case` and of subscripts
+            (
+                "x=\"$(case ${u:-a b} in a) echo \"it's\";; esac)\" y=\"it's\" <<A\né\nA\nls",
+                "x=\"$(case ${u:-a b} in a) echo \"it's\";; esac)\" y=\"it's\" <<A\nls",
+            ),
+            (
+                "x=\"$(case a\\ b in a) echo \"it's\";; esac)\" y=\"it's\" <<A\né\nA\nls",
+                "x=\"$(case a\\ b in a) echo \"it's\";; esac)\" y=\"it's\" <<A\nls",
+            ),
+            (
+                "x=\"$(case $(uname -s) in L) echo \"it's\";; esac)\" y=\"it's\" <<A\né\nA\nls",
+                "x=\"$(case $(uname -s) in L) echo \"it's\";; esac)\" y=\"it's\" <<A\nls",
+            ),
+            (
+                "x=\"$( (case a in a) b;; esac); echo \"it's\")\" y=\"it's\" <<A\né\nA\nls",
+                "x=\"$( (case a in a) b;; esac); echo \"it's\")\" y=\"it's\" <<A\nls",
+            ),
+            (
+                "x=\"$(echo undo case a in)\" y=\"it's\" <<A\né\nA\nls",
+                "x=\"$(echo undo case a in)\" y=\"it's\" <<A\nls",
+            ),
+            ("a=([1<<2]=x) <<A\né\nA\nls", "a=([1<<2]=x) <<A\nls"),
+            ("echo a[^\"]=\"b <<A\né\nA\nls", "echo a[^\"]=\"b <<A\nls"),
+            (
+                "echo x[']=']=\"it's\" <<A\né\nA\nls",
+                "echo x[']=']=\"it's\" <<A\nls",
+            ),
             // `)` of an inner subshell does not close the substitution
             (
                 "x=\"$( (ls); cat <<A\né\"\nA\n)\"\nls",
