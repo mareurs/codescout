@@ -4,6 +4,11 @@ All notable changes to codescout are documented here.
 
 ## [Unreleased]
 
+### Fixed — on Windows, a path from a language server is a path of the project
+
+- **The defect.** A server names a file as `C:\…` and the project root is `\\?\C:\…`. So `symbols(name=…)` dropped every match that came from a server, and `symbol_at` showed the absolute path of a file of the project. The legibility scan kept `\` in its keys, so it found no friction for a file.
+- **The fix.** The two spellings are compared as one, and the scan uses `/`. Type-checked for Windows on Linux, not run there.
+
 ### Fixed — `memory(action="reviewed")` finds a topic with a dot in its name
 
 - **The defect.** The check that the topic exists read the name as written, not as the store writes it. So `v1.2`, kept as `v1.md`, was reported as not found, and under the older name `refresh_anchors` a `../notes` passed on a file outside the memories.

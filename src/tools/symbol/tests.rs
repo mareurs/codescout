@@ -14199,6 +14199,39 @@ async fn a_zero_from_a_server_that_failed_to_start_records_the_server_failed_cau
     );
 }
 
+/// A language server names a file by its URI, so on Windows without the `\\?\` of the canonical root.
+/// Its match counts as one of the project, and one that the parser also finds is listed once.
+// mutation: compare the server's path with the root as it comes. Red on Windows only: no other
+// platform has the two spellings.
+#[tokio::test]
+async fn a_project_search_keeps_the_matches_a_server_names_by_uri() {
+    use crate::lsp::mock::{MockLspClient, MockLspProvider};
+
+    let dir = tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join(".codescout")).unwrap();
+    let root = std::fs::canonicalize(dir.path()).unwrap();
+    std::fs::write(root.join("a.rs"), "fn alpha() {}\n").unwrap();
+    let uri_spelled = crate::util::fs::strip_verbatim(&root).join("a.rs");
+    // The parser finds `alpha`; only the server names `alpha_generated`.
+    let symbols = ["alpha", "alpha_generated"].map(|name| {
+        let mut sym = make_test_sym(name, None);
+        sym.file = uri_spelled.clone();
+        sym.end_line = 0;
+        sym
+    });
+    let client = MockLspClient::new().with_workspace_symbols(symbols.to_vec());
+    let ctx = path_scoped_ctx(&root, MockLspProvider::with_client(client)).await;
+
+    let result = Symbols
+        .call(json!({ "name": "alpha" }), &ctx)
+        .await
+        .unwrap();
+    let mut names = names_in_order(&result);
+    names.sort();
+    assert_eq!(names, ["alpha", "alpha_generated"], "{result}");
+    assert_eq!(result["files_count"], 1, "{result}");
+}
+
 /// A path-scoped name search whose files were all read and hold no match is a true zero for the
 /// path, and still reads like "no such symbol": 75 of the 229 bare zeros mined from `usage.db` were
 /// followed within 180 s by a call that found the same name in another file. The zero names where

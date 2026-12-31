@@ -1223,6 +1223,16 @@ use crate::tools::blocking::{next_entry, run_blocking_until_dropped};
 /// The name predicate of a search, shared so a blocking phase can own it.
 type NameMatch = Arc<dyn Fn(&SymbolInfo) -> bool + Send + Sync>;
 
+/// `file` as a walk of `root` spells it, `None` when it is not under `root`. On Windows the
+/// canonical root is `\\?\C:\…` while a language server's `file://` path is `C:\…`: unequal, so no
+/// match of a server was under the root, and one would not be a duplicate of the parser's.
+fn as_walked(file: &std::path::Path, root: &std::path::Path) -> Option<PathBuf> {
+    use crate::util::fs::strip_verbatim;
+    let file = strip_verbatim(file);
+    let below = file.strip_prefix(strip_verbatim(root)).ok()?;
+    Some(root.join(below))
+}
+
 /// What a source walk found.
 #[derive(Default)]
 struct SourceWalk {
@@ -1499,7 +1509,7 @@ async fn search_project_symbols(
             continue;
         };
         answered.insert(lang);
-        for sym in symbols {
+        for mut sym in symbols {
             // LSP servers may use fuzzy/prefix matching — re-filter with the
             // CALLER'S predicate. This used to be a hand-rolled copy of the
             // substring branch only ("Mirror the predicate above"), so the
@@ -1515,8 +1525,11 @@ async fn search_project_symbols(
             let kind_ok = kind_filter.is_none_or(|f| matches_kind_filter(&sym.kind, f));
             // When scope is strictly Project (not All), filter out matches
             // from stdlib/dependency crates whose path lies outside the root.
-            let in_root =
-                *scope != crate::library::scope::Scope::Project || sym.file.starts_with(root);
+            let walked = as_walked(&sym.file, root);
+            let in_root = *scope != crate::library::scope::Scope::Project || walked.is_some();
+            if let Some(file) = walked {
+                sym.file = file;
+            }
             // LSP workspace_symbol doesn't honour .gitignore (e.g. pyright
             // indexes target/build/ Python files); reuse the walker's
             // accepted-files set as the source of truth for what's
