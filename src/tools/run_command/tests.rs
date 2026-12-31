@@ -15177,6 +15177,8 @@ async fn a_foreground_tail_follow_wait_ends_when_its_filter_does() {
         "tail -F",
         "tail --follow=descriptor",
         "cd . && tail -fn2",
+        "env tail -f",
+        "stdbuf -oL tail -f",
     ] {
         let result = RunCommand
             .call(
@@ -15193,6 +15195,77 @@ async fn a_foreground_tail_follow_wait_ends_when_its_filter_does() {
         assert_eq!(result["stdout"], "ready\n", "{producer}: {result}");
         assert_eq!(result["unfiltered_output_lines"], 2, "{producer}: {result}");
         assert_eq!(result["unfiltered_truncated"], true, "{producer}: {result}");
+    }
+}
+
+/// A filter behind `timeout` ends at its own limit, and the slow endless producer ends with it, as
+/// in the plain pipeline: with the drain of `head -1` the producer ran on to `timeout_secs`, and the
+/// answer held neither the filter's output nor its status.
+// mutation: ask only the first word of a stage, or only the last stage.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_filter_behind_timeout_ends_the_command_at_its_limit() {
+    let (_dir, ctx) = project_ctx().await;
+    let producer = "sh -c 'while :; do echo x; sleep 0.1; done'";
+    for (filter, exit_code) in [
+        ("timeout 1 grep --line-buffered x", 124),
+        ("LC_ALL=C timeout 1 grep --line-buffered x", 124),
+        ("timeout 1 grep --line-buffered x | head -100", 0),
+    ] {
+        let result = RunCommand
+            .call(
+                json!({ "command": format!("{producer} | {filter}"), "timeout_secs": 20 }),
+                &ctx,
+            )
+            .await
+            .unwrap();
+        assert_eq!(result["exit_code"], exit_code, "{filter}: {result}");
+        let stdout = result["stdout"].as_str().unwrap_or_default();
+        assert!(stdout.starts_with("x\nx\n"), "{filter}: {result}");
+        // The producer never ended, so the capture is a prefix and says so.
+        assert_eq!(result["unfiltered_truncated"], true, "{filter}: {result}");
+    }
+}
+
+/// The same splice on a stream that ends: the filter reads all of it, so the capture is whole.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_filter_behind_timeout_that_reads_to_the_end_keeps_the_whole_capture() {
+    let (_dir, ctx) = project_ctx().await;
+    let result = RunCommand
+        .call(
+            json!({ "command": "seq 1 5000 | timeout 20 tail -1", "timeout_secs": 30 }),
+            &ctx,
+        )
+        .await
+        .unwrap();
+    assert_eq!(result["stdout"], "5000\n", "{result}");
+    assert_eq!(result["producer_exit_code"], 0, "{result}");
+    assert_eq!(result["unfiltered_output_lines"], 5000, "{result}");
+    assert!(result.get("unfiltered_truncated").is_none(), "{result}");
+}
+
+/// Behind a prefix a filter gets what the bare one gets
+/// (`a_slow_endless_producer_into_head_runs_to_the_timeout`): the timeout, with its output.
+// mutation: judge the replay by the first word of the stage.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_prefixed_filter_on_a_slow_endless_producer_keeps_its_output() {
+    let (_dir, ctx) = project_ctx().await;
+    for filter in ["head -2", "env head -2", "LC_ALL=C head -2"] {
+        let result = RunCommand
+            .call(
+                json!({
+                    "command": format!("sh -c 'while :; do echo x; sleep 0.1; done' | {filter}"),
+                    "timeout_secs": 1,
+                }),
+                &ctx,
+            )
+            .await
+            .unwrap();
+        assert_eq!(result["timed_out"], true, "{filter}: {result}");
+        assert_eq!(result["stdout"], "x\nx\n", "{filter}: {result}");
+        assert_eq!(result["capture_incomplete"], true, "{filter}: {result}");
     }
 }
 

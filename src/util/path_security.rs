@@ -1541,8 +1541,14 @@ fn shell_tokens(cmd: &str) -> Vec<String> {
 /// so `env head -1` and `LC_ALL=C grep x` are judged as `head` and `grep`. Empty when the stage is
 /// only a prefix.
 pub(crate) fn stage_command(stage: &str) -> Vec<String> {
-    let tokens = shell_tokens(stage);
-    tokens[producer_index(&tokens).min(tokens.len())..].to_vec()
+    split_stage(stage).1
+}
+
+/// The words of a pipe stage as (its assignments and wrappers, [`stage_command`]).
+pub(crate) fn split_stage(stage: &str) -> (Vec<String>, Vec<String>) {
+    let mut prefix = shell_tokens(stage);
+    let command = prefix.split_off(producer_index(&prefix).min(prefix.len()));
+    (prefix, command)
 }
 
 /// The words of the command a shell segment actually EXECUTES: `shell_tokens` sliced at

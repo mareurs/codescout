@@ -705,9 +705,7 @@ fn inject_tee(resolved_command: &str, buffer_only: bool) -> anyhow::Result<TeeIn
 
 /// GNU tail in follow mode observes a closed stdout pipe even when the file is quiet.
 fn is_tail_follow(command: &str) -> bool {
-    let Ok(words) = crate::platform::posix_tokenize(command) else {
-        return false;
-    };
+    let words = crate::util::path_security::stage_command(command);
     let Some((program, args)) = words.split_first() else {
         return false;
     };
@@ -750,7 +748,8 @@ fn is_tail_follow(command: &str) -> bool {
 /// must not be handed — and stays a refusal.
 /// docs/issues/archive/2026-09-24-run-command-refuses-a-filtered-command-when-tmp-is-full.md
 ///
-/// Background jobs and Linux `tail` in follow mode stop `tee` when the filter exits.
+/// Background jobs, Linux `tail` in follow mode and a filter behind `timeout` stop `tee` when the
+/// filter exits.
 /// Other foreground pipelines drain up to the capture limit.
 pub(super) fn inject_tee_in(
     resolved_command: &str,
@@ -758,7 +757,9 @@ pub(super) fn inject_tee_in(
     tmp_dir: &std::path::Path,
     background: bool,
 ) -> anyhow::Result<TeeInjection> {
-    use super::super::command_summary::{plan_tee_splice, AfterFilter, ProducerStatus};
+    use super::super::command_summary::{
+        filter_has_a_time_limit, plan_tee_splice, AfterFilter, ProducerStatus,
+    };
     let untouched = |skipped: Option<String>| TeeInjection {
         command: resolved_command.to_string(),
         capture: None,
@@ -785,8 +786,10 @@ pub(super) fn inject_tee_in(
             tmp_dir.display(),
         )))
     };
-    // A follow-mode tail needs the same close-on-filter-exit behavior as a background job.
+    // A follow-mode tail needs the same close-on-filter-exit behavior as a background job, and so
+    // does a filter that the caller limited in time: the drain would run a slow producer past it.
     let stop_after_filter = background
+        || filter_has_a_time_limit(&resolved_command[pipe_pos + 1..])
         || (cfg!(target_os = "linux")
             && plan
                 .producer_start

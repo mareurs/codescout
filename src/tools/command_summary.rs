@@ -782,8 +782,8 @@ pub(crate) const fn capture_file_blocks(store_limit: usize) -> usize {
 /// 2. `filter` has no `$`, backtick, `>` or `<` (an expansion, substitution or redirection), and
 ///    does not name `system`, `getline`, `--in-place` or `--output` (defense in depth: rule 4 is
 ///    what decides);
-/// 3. EVERY stage of `filter` (split at its depth-0 pipes by [`unquoted_pipes`]) is one of
-///    [`TERMINAL_FILTERS`], named BARE (`./sort` or `/usr/bin/grep` may be any program): only the
+/// 3. EVERY stage of `filter` ([`pipeline_stages`]) is one of
+///    [`TERMINAL_FILTERS`], behind no prefix but one of [`prefix_is_replayable`] and named BARE (`./sort` or `/usr/bin/grep` may be any program): only the
 ///    last stage had to be one for the capture, and a middle `xargs curl -X POST` would run again;
 /// 4. every option of every stage is in that command's ALLOWLIST ([`PURE_FILTERS`]), spelled
 ///    exactly, with no operand beyond the pattern, script or sets it reads: a deny-list missed
@@ -815,24 +815,62 @@ pub(crate) fn filter_is_replayable(prefix: &str, filter: &str) -> Result<(), Str
     {
         return Err(NAMES_AN_EFFECT.into());
     }
-    let mut starts = vec![0];
-    starts.extend(
-        unquoted_pipes(filter)
-            .into_iter()
-            .filter(|&(_, depth)| depth == 0)
-            .map(|(pos, _)| pos + 1),
-    );
-    let mut ends: Vec<usize> = starts[1..].iter().map(|start| start - 1).collect();
-    ends.push(filter.len());
-    for (&start, &end) in starts.iter().zip(&ends) {
-        let tokens = crate::platform::posix_tokenize(&filter[start..end])
+    for stage in pipeline_stages(filter) {
+        crate::platform::posix_tokenize(stage)
             .map_err(|_| "a filter stage could not be split into words".to_string())?;
-        let Some((head, args)) = tokens.split_first() else {
+        let (prefix, command) = crate::util::path_security::split_stage(stage);
+        let Some((head, args)) = command.split_first() else {
             return Err("the filter has an empty stage".into());
         };
         stage_is_replayable(head, args)?;
+        if !prefix_is_replayable(&prefix) {
+            return Err(format!(
+                "the words before the filter `{head}` (`{}`) are not known to be pure",
+                prefix.join(" ")
+            ));
+        }
     }
     Ok(())
+}
+
+/// The stages of one pipeline, split at its depth-0 pipes ([`unquoted_pipes`]).
+fn pipeline_stages(pipeline: &str) -> Vec<&str> {
+    let mut stages = Vec::new();
+    let mut start = 0;
+    for (pos, depth) in unquoted_pipes(pipeline) {
+        if depth == 0 {
+            stages.push(&pipeline[start..pos]);
+            start = pos + 1;
+        }
+    }
+    stages.push(&pipeline[start..]);
+    stages
+}
+
+/// Whether a stage of the filter group runs behind `timeout`. The caller then limits the time of the
+/// filter, so the producer must not outlive it: see `inject_tee_in`.
+pub(crate) fn filter_has_a_time_limit(filter: &str) -> bool {
+    pipeline_stages(filter).into_iter().any(|stage| {
+        let (prefix, _) = crate::util::path_security::split_stage(stage);
+        prefix.iter().any(|word| word == "timeout")
+    })
+}
+
+/// Whether the words before a filter only set its locale or how it runs. Another assignment can load
+/// code or a configuration (`PATH`, `LD_PRELOAD`, `RIPGREP_CONFIG_PATH`), `env -S` runs its value,
+/// `time -o` writes a file and `sudo` can ask for a password.
+fn prefix_is_replayable(prefix: &[String]) -> bool {
+    let mut wrapper = "";
+    prefix.iter().all(|word| match word.as_str() {
+        "env" | "nice" | "nohup" | "timeout" | "stdbuf" | "ionice" => {
+            wrapper = word;
+            true
+        }
+        "sudo" | "doas" | "time" | "command" => false,
+        _ if word.starts_with("LC_") || word.starts_with("LANG") => true,
+        // The options of a wrapper other than `env`, and the duration of `timeout`.
+        _ => !matches!(wrapper, "" | "env") && (word.starts_with('-') || !word.contains('=')),
+    })
 }
 
 /// Rules 3 and 4 of [`filter_is_replayable`] for one stage: `head` is its command word as written,
@@ -3494,6 +3532,11 @@ test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out
             "grep -C2 -m 5 foo",
             "grep --color=never foo",
             "sort -k2,2n -t,",
+            // A prefix that only sets the locale or how the filter runs.
+            "LC_ALL=C sort",
+            "env LANG=C head -2",
+            "timeout -k 1 2 grep --line-buffered x",
+            "stdbuf -oL grep x | nice -n 5 head",
         ] {
             assert!(
                 ok("seq 1 10", filter),
@@ -3521,6 +3564,7 @@ test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out
         const PATH: &str = "path-qualified";
         const OPERAND: &str = "operand";
         const SED: &str = "sed script";
+        const PREFIX_WORD: &str = "before the filter";
         for (prefix, filter, reason) in [
             // Rule 1: the producer side sets context the replay would not have.
             ("P=77; (seq 1 1000; sleep 30)", "grep \"$P\"", PREFIX),
@@ -3550,7 +3594,15 @@ test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out
             ),
             ("seq 1 9", "tee copy | grep x", NOT_TERMINAL),
             ("seq 1 9", "grep x | (head -1)", NOT_TERMINAL),
-            ("seq 1 9", "LC_ALL=C sort", NOT_TERMINAL),
+            // A prefix that can load other code, write a file, take rights or run another program.
+            ("seq 1 9", "PATH=. sort", PREFIX_WORD),
+            ("seq 1 9", "env LD_PRELOAD=./x.so sort", PREFIX_WORD),
+            ("seq 1 9", "RIPGREP_CONFIG_PATH=c rg x", PREFIX_WORD),
+            ("seq 1 9", "grep x | env -Stouch head", PREFIX_WORD),
+            ("seq 1 9", "time -o f sort", PREFIX_WORD),
+            ("seq 1 9", "sudo head -1", PREFIX_WORD),
+            ("seq 1 9", "nice sudo head -1", PREFIX_WORD),
+            ("seq 1 9", "! grep x", PREFIX_WORD),
             ("seq 1 9", "grep x |& head", NOT_TERMINAL),
             // R23: a bare name is required; `/usr/bin/grep` was replayable before R23, on purpose
             // no longer: a path names some program, not necessarily the coreutil.
