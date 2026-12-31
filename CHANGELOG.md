@@ -4,6 +4,11 @@ All notable changes to codescout are documented here.
 
 ## [Unreleased]
 
+### Fixed — a Qdrant server that never answers no longer holds the vectors of the documents for two minutes
+
+- **The defect.** The first write of a process to its document vectors in Qdrant had no limit of its own, so a server that accepts the connection and stays silent blocked it, and each write after it, for the 120 s of the client.
+- **The fix.** It ends after 5 s with a message, as the memories already did, and the next write tries again.
+
 ### Fixed — `run_command` sees a filter behind `env` or `LC_ALL=C`
 
 - **The defect.** The last command of a pipe was read as the first word after the `|`. So `false | env head -1` and `false | LC_ALL=C grep x` were not captured: the answer had no `producer_exit_code` and no `unfiltered_output`, and the check on a trimmed pipe did not see them.

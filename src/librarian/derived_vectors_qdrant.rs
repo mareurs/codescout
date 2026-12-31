@@ -15,7 +15,7 @@ use super::derived_vectors::{
     artifact_collection_name, DerivedVector, DerivedVectorStore, DistanceMetric, StoreUnreachable,
 };
 use crate::retrieval::artifact::artifact_point_id;
-use crate::retrieval::qdrant::QdrantWrap;
+use crate::retrieval::qdrant::{QdrantWrap, QDRANT_BOOTSTRAP_TIMEOUT};
 
 /// The kind part of every derived collection's name, after the config's collection prefix. It must
 /// stay disjoint from [`ARTIFACT_COLLECTION_PREFIX`], so a listing by that prefix never sweeps the derived ones in.
@@ -110,9 +110,19 @@ impl DerivedVectorStore for QdrantDerivedStore {
         {
             let mut ensured = self.ensured.lock().await;
             if !*ensured {
-                qdrant
-                    .ensure_artifacts_collection(&self.collection, dim as u64)
-                    .await?;
+                // The lock is held, so a server that never answers would stop every upsert for
+                // the client's 120 s. As for the memories collection, the next call asks again.
+                tokio::time::timeout(
+                    QDRANT_BOOTSTRAP_TIMEOUT,
+                    qdrant.ensure_artifacts_collection(&self.collection, dim as u64),
+                )
+                .await
+                .map_err(|_| {
+                    anyhow::anyhow!(
+                        "timed out creating the derived collection in Qdrant after \
+                         {QDRANT_BOOTSTRAP_TIMEOUT:?} (reachable but unresponsive?)"
+                    )
+                })??;
                 *ensured = true;
             }
         }
@@ -365,6 +375,36 @@ mod tests {
             "{e:#}"
         );
         assert!(format!("{e:#}").len() > "the vector store's server cannot be reached".len());
+    }
+
+    /// A server that accepts the connection and never answers ends the first upsert at the bootstrap
+    /// limit, not at the client's 120 s, and the store asks again at the next one.
+    // mutation: call `ensure_artifacts_collection` without the limit.
+    #[tokio::test]
+    async fn the_first_upsert_against_a_silent_server_ends_at_the_bootstrap_limit() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            let mut held = Vec::new();
+            while let Ok((stream, _)) = listener.accept().await {
+                held.push(stream);
+            }
+        });
+        let store = QdrantDerivedStore::new(&url, "pfx_", "/r");
+        let item = DerivedVector {
+            chunk_id: "a",
+            rel_path: "x.md",
+            vector: &[1.0, 0.0],
+        };
+        let e = tokio::time::timeout(
+            QDRANT_BOOTSTRAP_TIMEOUT * 6,
+            store.upsert(std::slice::from_ref(&item)),
+        )
+        .await
+        .expect("the upsert must end near the bootstrap limit")
+        .unwrap_err();
+        assert!(format!("{e:#}").contains("timed out"), "{e:#}");
+        assert!(!*store.ensured.lock().await, "the next upsert asks again");
     }
 
     /// Needs a running Qdrant: `cargo test --features server-stack -- --ignored qdrant_derived`.
