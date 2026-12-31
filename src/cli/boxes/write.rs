@@ -461,11 +461,21 @@ fn text_arg_keeping(
     ))
 }
 
-/// The target after the `--anchor` at `args[i]`, or why it is refused.
-fn anchor_arg(args: &[String], i: usize) -> Result<String, String> {
-    match args.get(i + 1) {
+/// Whether `arg` is an `--anchor` flag: `--anchor TARGET` or the one-argument form `--anchor=TARGET`.
+pub(super) fn is_anchor(arg: &str) -> bool {
+    arg == "--anchor" || arg.starts_with("--anchor=")
+}
+
+/// The target of the `--anchor` at `args[i]` ([`is_anchor`]) and the number of arguments it takes, or
+/// why it is refused.
+pub(super) fn anchor_arg(args: &[String], i: usize) -> Result<(String, usize), String> {
+    let (target, used) = match args[i].strip_prefix("--anchor=") {
+        Some(target) => (Some(target), 1),
+        None => (args.get(i + 1).map(String::as_str), 2),
+    };
+    match target {
         Some(target) if !target.starts_with("--") && !target.trim().is_empty() => {
-            Ok(target.clone())
+            Ok((target.to_string(), used))
         }
         _ => Err("`--anchor` needs a target: --anchor path, --anchor path#symbol, --anchor doc.md#heading or --anchor doc.md#@segment".to_string()),
     }
@@ -762,9 +772,10 @@ fn add_args(
                 a.texts.push(text);
                 i += used;
             }
-            "--anchor" => {
-                a.anchors.push(anchor_arg(args, i)?);
-                i += 2;
+            _ if is_anchor(arg) => {
+                let (target, used) = anchor_arg(args, i)?;
+                a.anchors.push(target);
+                i += used;
             }
             _ if is_attach(arg) => {
                 let (path, used) = attach_arg(args, i, notes);
@@ -2671,9 +2682,10 @@ fn decision_args(
                 a.texts.push(text);
                 i += used;
             }
-            "--anchor" => {
-                a.anchors.push(anchor_arg(args, i)?);
-                i += 2;
+            _ if is_anchor(arg) => {
+                let (target, used) = anchor_arg(args, i)?;
+                a.anchors.push(target);
+                i += used;
             }
             "--encoded" => {
                 a.encoded = true;
@@ -8092,16 +8104,18 @@ mod tests {
             ("post-index-change", "post-index-change-stage-log.sh"),
             ("pre-commit", "pre-commit-foreign-index.sh"),
         ] {
-            let path = root.join(".git/hooks").join(hook);
-            std::fs::write(
-                &path,
-                format!(
-                    "#!/usr/bin/env bash\nexec \"$(git rev-parse --show-toplevel)/scripts/{script}\" \"$@\"\n"
-                ),
-            )
-            .unwrap();
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let text = format!(
+                "#!/usr/bin/env bash\nexec \"$(git rev-parse --show-toplevel)/scripts/{script}\" \"$@\"\n"
+            );
+            // A child writes the hook: a fork of another test can hold a descriptor of this process
+            // open, and git then cannot exec the hook (`ETXTBSY`), says so on stderr and exits 0.
+            let wrote = std::process::Command::new("sh")
+                .args(["-c", "printf %s \"$2\" > \"$1\" && chmod 755 \"$1\"", "sh"])
+                .arg(root.join(".git/hooks").join(hook))
+                .arg(text)
+                .status()
+                .unwrap();
+            assert!(wrote.success(), "the hook {hook}");
         }
         let as_session = |sid: &str, line: &str| {
             let mut cmd = std::process::Command::new("sh");
@@ -8325,15 +8339,18 @@ mod tests {
                 "T",
                 "--anchor",
                 "src/a.rs#f",
-                "--anchor",
-                "docs/x.md#Head",
+                "--anchor=docs/x.md#Head",
             ]),
             &BTreeMap::new(),
             &mut Vec::new(),
         )
         .unwrap();
         assert_eq!(a.anchors, ["src/a.rs#f", "docs/x.md#Head"]);
-        for args in [&["--anchor"][..], &["--anchor", "--title", "T"][..]] {
+        for args in [
+            &["--anchor"][..],
+            &["--anchor", "--title", "T"][..],
+            &["--anchor=", "src/a.rs"][..],
+        ] {
             let why = add_args(&strings(args), &BTreeMap::new(), &mut Vec::new()).unwrap_err();
             assert!(why.contains("`--anchor` needs a target"), "{why}");
         }
@@ -8708,11 +8725,20 @@ mod tests {
         assert_eq!(a.json.as_deref(), Some("{\"title\": \"T\"}"));
         let a = decision_args(
             false,
-            &strings(&["the-entry", "--anchor", "x", "--text", "reason", "-"]),
+            &strings(&[
+                "the-entry",
+                "--anchor=x",
+                "--anchor",
+                "y",
+                "--text",
+                "reason",
+                "-",
+            ]),
             &mut Vec::new(),
         )
         .unwrap();
         assert_eq!(a.names, ["the-entry"]);
+        assert_eq!(a.anchors, ["x", "y"]);
 
         for (supersede, args, says) in [
             (true, &[][..], "needs the key of the entry it replaces"),
