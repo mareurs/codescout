@@ -8104,16 +8104,18 @@ mod tests {
             ("post-index-change", "post-index-change-stage-log.sh"),
             ("pre-commit", "pre-commit-foreign-index.sh"),
         ] {
-            let path = root.join(".git/hooks").join(hook);
-            std::fs::write(
-                &path,
-                format!(
-                    "#!/usr/bin/env bash\nexec \"$(git rev-parse --show-toplevel)/scripts/{script}\" \"$@\"\n"
-                ),
-            )
-            .unwrap();
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let text = format!(
+                "#!/usr/bin/env bash\nexec \"$(git rev-parse --show-toplevel)/scripts/{script}\" \"$@\"\n"
+            );
+            // A child writes the hook: a fork of another test can hold a descriptor of this process
+            // open, and git then cannot exec the hook (`ETXTBSY`), says so on stderr and exits 0.
+            let wrote = std::process::Command::new("sh")
+                .args(["-c", "printf %s \"$2\" > \"$1\" && chmod 755 \"$1\"", "sh"])
+                .arg(root.join(".git/hooks").join(hook))
+                .arg(text)
+                .status()
+                .unwrap();
+            assert!(wrote.success(), "the hook {hook}");
         }
         let as_session = |sid: &str, line: &str| {
             let mut cmd = std::process::Command::new("sh");
