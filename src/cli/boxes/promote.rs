@@ -65,8 +65,8 @@ use crate::librarian::lifecycle::entry::{missing_required_entry_fields, validate
 use crate::librarian::lifecycle::layout::{FILES_DIR, HIDDEN_DIR};
 use crate::librarian::lifecycle::schema::{CollectionSchema, FileContract, StatusClass};
 use crate::memory::intent::boxes::{
-    box_close_with, box_rewrite, file_entry_in, linked_worktree, AddContext, DocDoor,
-    LinkedWorktree, LiveDuplicate, NearDuplicate, NewBoxEntry,
+    anchors_overlap, box_close_with, box_rewrite, file_entry_in, linked_worktree, AddContext,
+    DocDoor, LinkedWorktree, LiveDuplicate, NearDuplicate, NewBoxEntry,
 };
 use crate::memory::intent::decisions::{file_decision_in, FiledWithoutAnchors};
 use crate::util::text::shell_quote;
@@ -839,14 +839,68 @@ struct TargetPlan {
 }
 
 /// The anchors of a new entry, as [`merged_anchors`] put them together.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct MergedAnchors {
     /// The anchors to write: those of the source, then those of the call.
     pub(super) all: Vec<String>,
-    /// Those of `all` that only the source brings: one that a live entry holds is left behind.
-    pub(super) carried: Vec<String>,
-    /// What to say of `carried` once they are written.
-    pub(super) notes: Vec<String>,
+    /// Those of `all` that only the source brings, with the text they had there.
+    same: Vec<String>,
+    /// Those of `all` that only the source brings, whose text changed since.
+    changed: Vec<String>,
+    /// The notes for the anchors that [`MergedAnchors::leave`] took out.
+    left: Vec<String>,
+}
+
+impl MergedAnchors {
+    /// The anchors that only the source brings.
+    pub(super) fn carried(&self) -> Vec<String> {
+        self.same.iter().chain(&self.changed).cloned().collect()
+    }
+
+    /// Take out each carried anchor that overlaps one of `held`, the anchors of the live entries that
+    /// refused the filing with `why`. `false`: there is none, so an anchor of the call is refused.
+    pub(super) fn leave(&mut self, held: &[String], why: &str) -> bool {
+        let mut out = self.carried();
+        out.retain(|target| held.iter().any(|held| anchors_overlap(target, held)));
+        if out.is_empty() {
+            return false;
+        }
+        for list in [&mut self.all, &mut self.same, &mut self.changed] {
+            list.retain(|target| !out.contains(target));
+        }
+        self.left.push(left_note(&out, why));
+        true
+    }
+
+    /// What to say of the anchors of the source in the box `to`, where the entry `key` is filed. When
+    /// `failed` says why its anchors are not written, the last note names the command for them.
+    pub(super) fn notes(&self, to: &str, key: &str, failed: Option<&str>) -> Vec<String> {
+        let mut notes = self.left.clone();
+        if let Some(why) = failed {
+            let flags: String = self
+                .all
+                .iter()
+                .map(|target| format!(" --anchor {}", quoted(target)))
+                .collect();
+            let to = quoted(to);
+            notes.push(format!(
+                "{why}; write them with: codescout box {to} reaffirm {key}{flags}"
+            ));
+            return notes;
+        }
+        if !self.same.is_empty() {
+            let said = anchors_said(&self.same);
+            notes.push(format!("carried {said} from the source"));
+        }
+        if !self.changed.is_empty() {
+            notes.push(format!(
+                "carried {} from the source; it changed since the source was anchored, so check \
+                 that the entry still holds",
+                anchors_said(&self.changed)
+            ));
+        }
+        notes
+    }
 }
 
 /// `targets` in the words of a note.
@@ -858,7 +912,7 @@ fn anchors_said(targets: &[String]) -> String {
 }
 
 /// The note for `targets` of the source that the new entry does not get, because of `why`.
-pub(super) fn left_note(targets: &[String], why: &str) -> String {
+fn left_note(targets: &[String], why: &str) -> String {
     format!("left {} of the source: {why}", anchors_said(targets))
 }
 
@@ -876,7 +930,6 @@ pub(super) fn merged_anchors(
     let spelled = |raw: &str| parse_target(raw).map_or_else(|_| raw.to_string(), |t| t.to_string());
     let named: Vec<String> = given.iter().map(|raw| spelled(raw)).collect();
     let mut merged = MergedAnchors::default();
-    let (mut same, mut changed) = (Vec::new(), Vec::new());
     for (target, hash) in source {
         if !named.contains(&spelled(target)) {
             let one = std::slice::from_ref(target);
@@ -891,24 +944,12 @@ pub(super) fn merged_anchors(
                     continue;
                 }
                 Ok(now) if hash.is_some() && now.first().map(|a| &a.hash) != hash.as_ref() => {
-                    changed.push(target.clone());
+                    merged.changed.push(target.clone());
                 }
-                Ok(_) => same.push(target.clone()),
+                Ok(_) => merged.same.push(target.clone()),
             }
-            merged.carried.push(target.clone());
         }
         merged.all.push(target.clone());
-    }
-    if !same.is_empty() {
-        let said = anchors_said(&same);
-        merged.notes.push(format!("carried {said} from the source"));
-    }
-    if !changed.is_empty() {
-        merged.notes.push(format!(
-            "carried {} from the source; it changed since the source was anchored, so check that \
-             the entry still holds",
-            anchors_said(&changed)
-        ));
     }
     merged.all.extend_from_slice(given);
     merged
@@ -1257,51 +1298,43 @@ async fn file_new(
     merged: &MergedAnchors,
     notes: &mut Vec<String>,
 ) -> Result<FiledNew> {
-    let ctx = AddContext {
-        anchors: &merged.all,
-        ..*ctx
-    };
-    let mut said = merged.notes.clone();
-    let mut filed = file_with(door, to, new, &ctx).await;
-    if let (Err(e), false) = (&filed, merged.carried.is_empty()) {
-        if let Some(near) = e.downcast_ref::<NearDuplicate>() {
-            said = vec![left_note(&merged.carried, &near.to_string())];
-            let kept: Vec<String> = merged
-                .all
+    let mut merged = merged.clone();
+    let filed = loop {
+        let ctx = AddContext {
+            anchors: &merged.all,
+            ..*ctx
+        };
+        let filed = file_with(door, to, new, &ctx).await;
+        let refused = filed.as_ref().err();
+        if let Some(near) = refused.and_then(|e| e.downcast_ref::<NearDuplicate>()) {
+            let held: Vec<String> = near
+                .matches
                 .iter()
-                .filter(|target| !merged.carried.contains(target))
-                .cloned()
+                .flat_map(|m| m.anchors.clone())
                 .collect();
-            let ctx = AddContext {
-                anchors: &kept,
-                ..ctx
-            };
-            filed = file_with(door, to, new, &ctx).await;
-        }
-    }
-    let (created, anchored) = match filed {
-        Ok(created) => (created, true),
-        Err(e) => match e.downcast_ref::<FiledWithoutAnchors>() {
-            Some(filed) => {
-                let created = filed.created.clone();
-                let flags: String = merged
-                    .all
-                    .iter()
-                    .map(|target| format!(" --anchor {}", quoted(target)))
-                    .collect();
-                said = vec![format!(
-                    "{}; write them with: codescout box {} reaffirm {}{flags}",
-                    refusal_of(e).reason,
-                    quoted(to),
-                    created["key"].as_str().unwrap_or("<entry>")
-                )];
-                (created, false)
+            // Nothing is filed yet: file it again without the anchors that are held.
+            if merged.leave(&held, &near.to_string()) {
+                continue;
             }
-            None => return Err(e),
-        },
+        }
+        break filed;
     };
-    notes.append(&mut said);
-    Ok(FiledNew { created, anchored })
+    let (created, failed) = match filed {
+        Ok(created) => (created, None),
+        Err(e) => {
+            let unanchored = e.downcast_ref::<FiledWithoutAnchors>();
+            let Some(created) = unanchored.map(|filed| filed.created.clone()) else {
+                return Err(e);
+            };
+            (created, Some(refusal_of(e).reason))
+        }
+    };
+    let key = created["key"].as_str().unwrap_or("<entry>");
+    notes.extend(merged.notes(to, key, failed.as_deref()));
+    Ok(FiledNew {
+        anchored: failed.is_none(),
+        created,
+    })
 }
 
 /// The `add` that `ctx` asks for: the one that writes anchors when it has some.
@@ -5435,6 +5468,82 @@ mod tests {
         );
         let source = std::fs::read_to_string(s.wt.join(PICK_A)).unwrap();
         assert!(source.contains("status: promoted"), "{source}");
+    }
+
+    /// A decision anchored on `src/b.rs` and `src/a.rs`, in the order written.
+    fn on_b_and_a(title: &str) -> String {
+        let hash = crate::librarian::lifecycle::anchor::hash_text("pub fn b() {}\n");
+        super::super::door::worktree_testkit::decision(title).replace(
+            "anchors:\n",
+            &format!("anchors:\n- \"src/b.rs sha256:{hash}\"\n"),
+        )
+    }
+
+    // mutation: leave every anchor of the source behind when a live entry holds one of them.
+    #[tokio::test]
+    async fn only_the_anchor_that_a_live_entry_holds_is_left() {
+        let held = super::super::door::worktree_testkit::decision("Rely on a");
+        let rules = super::super::door::worktree_testkit::readme("rules", "decision", None);
+        let source = on_b_and_a("Pick a");
+        let s = anchored_session(&[
+            (PICK_A, source.as_str()),
+            ("docs/boxes/rules/rules/readme.md", rules.as_str()),
+            (
+                "docs/boxes/rules/rules/2026-11-01-rely-on-a.md",
+                held.as_str(),
+            ),
+        ]);
+        let out = promote_from_k(&s, &["Pick a", "--to", "rules"]).await;
+        assert_eq!(out.code, 0, "{out:?}");
+        let key = out.stdout.lines().next().unwrap();
+        let (_, targets) = anchors_in(&s.wt, &format!("docs/boxes/rules/rules/{key}.md"));
+        assert_eq!(targets, ["src/b.rs"]);
+        let notes = note_lines(&out.stdout);
+        assert_eq!(notes.len(), 2, "{notes:?}");
+        assert!(
+            notes[0].starts_with(
+                "note: left the anchor src/a.rs of the source: a live entry holds the same anchor: `2026-11-01-rely-on-a`"
+            ),
+            "{notes:?}"
+        );
+        assert_eq!(
+            notes[1],
+            "note: carried the anchor src/b.rs from the source"
+        );
+    }
+
+    // mutation: name an anchor that was left behind in the command that writes the anchors, or drop
+    // the note that names it.
+    #[tokio::test]
+    async fn the_command_for_the_anchors_names_only_those_that_can_be_written() {
+        use super::super::door::worktree_testkit::{decision, readme};
+        let r = boxes();
+        r.write("docs/boxes/t/t/readme.md", &readme("t", "decision", None));
+        r.write(
+            "docs/boxes/t/t/2026-11-01-rely-on-a.md",
+            &decision("Rely on a"),
+        );
+        r.write("src/a.rs", "pub fn a() {}\n");
+        r.write("src/b.rs", "pub fn b() {}\n");
+        let source = on_b_and_a("Cache policy").replace("kind: decision", "kind: finding");
+        r.write(SRC, &source);
+        git(r.path(), &["add", "-A"]);
+        git(r.path(), &["commit", "-q", "-m", "first"]);
+        // `PromoteDoor` keeps the default `set_anchors`, which refuses.
+        let door = PromoteDoor::new(&r);
+        let args = ["cache", "--to", "t", "--kind", "decision"];
+        let out = run(&door, "s", &args, "", false).await;
+        assert_eq!(out.code, 1, "{out:?}");
+        let notes = note_lines(&out.stdout);
+        assert!(
+            notes[0].starts_with("note: left the anchor src/a.rs of the source: a live entry"),
+            "{notes:?}"
+        );
+        assert!(
+            notes[1].ends_with(" reaffirm 2026-11-22-cache-policy --anchor src/b.rs"),
+            "{notes:?}"
+        );
+        assert_eq!(notes.len(), 2, "{notes:?}");
     }
 
     // mutation: read a stored anchor as `--anchor` reads one, or drop what the filing understood.

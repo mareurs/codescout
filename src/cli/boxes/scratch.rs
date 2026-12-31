@@ -1877,34 +1877,38 @@ impl Scratch<'_> {
             let (lines, _) = extract_scratch_anchors_and_rels(body.unwrap_or_default());
             held.extend(lines.into_iter().map(|target| (target, None)));
         }
-        let merged = super::promote::merged_anchors(place.root, &held, &anchors, &mut notes);
+        let mut merged = super::promote::merged_anchors(place.root, &held, &anchors, &mut notes);
         fields.extend(
             distinct_from
                 .into_iter()
                 .map(|key| ("distinct-from".to_string(), key)),
         );
-        let with = |anchors: &[String]| {
-            let flags = anchors.iter().map(|a| ("anchor".to_string(), a.clone()));
-            fields.iter().cloned().chain(flags).collect::<Vec<_>>()
-        };
-        let mut out = self
-            .promote_entry(&found, &to, kind, &with(&merged.all), place, Mover::Agent)
-            .await?;
-        let mut said = merged.notes;
-        if let Some((why, _)) = held_anchor(&out, self.json) {
-            // Only an anchor of the call stops the promotion; one of the entry is left behind.
-            if !merged.carried.is_empty() {
-                said = vec![super::promote::left_note(&merged.carried, &why)];
-                out = self
-                    .promote_entry(&found, &to, kind, &with(&anchors), place, Mover::Agent)
-                    .await?;
+        let out = loop {
+            let flags = merged.all.iter().map(|a| ("anchor".to_string(), a.clone()));
+            let with: Vec<_> = fields.iter().cloned().chain(flags).collect();
+            let out = self
+                .promote_entry(&found, &to, kind, &with, place, Mover::Agent)
+                .await?;
+            let Some((why, holders)) = held_anchor(&out, self.json) else {
+                break out;
+            };
+            // Only an anchor of the call stops the promotion; one of the entry is left behind. The
+            // anchors of a holder in another worktree are not known here, so then all are left.
+            if merged.leave(&anchors_held_by(place.root, &holders), &why)
+                || merged.leave(&merged.carried(), &why)
+            {
+                continue;
             }
-        }
-        if let Some((why, flags)) = held_anchor(&out, self.json) {
-            let hint = format!("to file it beside that entry, repeat the `promote` with `{flags}`");
+            let hint = format!(
+                "to file it beside that entry, repeat the `promote` with `--distinct-from {}`",
+                holders.join(" --distinct-from ")
+            );
             return Ok(with_hint(not_done(self.json, &why), &hint, self.json));
-        }
-        notes.append(&mut said);
+        };
+        let unanchored = filed_without_anchors(&out.stdout, self.json);
+        let failed = unanchored.as_ref().map(|_| "the anchors are not written");
+        let key = unanchored.as_deref().unwrap_or_default();
+        notes.extend(merged.notes(&to, key, failed));
         // A refusal carries no notes, as the target's own refusal never did; a target that does not
         // take the kind adds the call that files it.
         Ok(if out.code == 2 {
@@ -2053,19 +2057,8 @@ impl Scratch<'_> {
         // JSON answer without `"done": true` is its refusal, and the scratch entry stays as it was;
         // exit 1 with a key is an entry filed whose commit step failed.
         let mut filed = filed;
-        let (target_key, not_committed) = match target_key_of(&filed.stdout, self.json) {
-            Some(key) if filed.code != 2 => {
-                let line = (filed.code != 0).then(|| not_committed_line(&key, to, &flat(&reason)));
-                (key, line)
-            }
-            // Its anchors failed after it was filed: the text of the target names the way on.
-            _ => match filed_without_anchors(&filed.stdout, self.json) {
-                Some(key) => {
-                    filed.code = 1;
-                    (key, None)
-                }
-                None => return Ok(filed),
-            },
+        let Some((target_key, not_committed)) = filed_as(&mut filed, &reason, to, self.json) else {
+            return Ok(filed);
         };
         let marked = self.mark_promoted(&loaded, found, to, &target_key);
         if marked.is_ok() && found.kind == PLAN_KIND {
@@ -3018,21 +3011,54 @@ fn refusal_in(stdout: &str, json: bool) -> Option<(String, String)> {
     Some((reason.to_string(), hint.to_string()))
 }
 
-/// The reason of an `add` refused for an anchor that a live entry holds, and the `--distinct-from`
-/// flags its hint names for each such entry.
-fn held_anchor(out: &Outcome, json: bool) -> Option<(String, String)> {
+/// The reason of an `add` refused for an anchor that a live entry holds, and the key of each such
+/// entry, as the `--distinct-from` flags of its hint name them.
+fn held_anchor(out: &Outcome, json: bool) -> Option<(String, Vec<String>)> {
     let (reason, hint) = refusal_in(&out.stdout, json)?;
     if out.code != 2 || !reason.starts_with("a live entry holds the same anchor: ") {
         return None;
     }
     let mut words = hint.split_whitespace().map(|w| w.trim_matches('`'));
-    let mut flags = Vec::new();
+    let mut holders = Vec::new();
     while let Some(word) = words.next() {
         if word == "--distinct-from" {
-            flags.push(format!("--distinct-from {}", words.next()?));
+            holders.push(words.next()?.to_string());
         }
     }
-    Some((reason, flags.join(" ")))
+    Some((reason, holders))
+}
+
+/// The anchors that the entries `keys` of the checkout `root` hold.
+fn anchors_held_by(root: &Path, keys: &[String]) -> Vec<String> {
+    crate::librarian::kg::hydrate::load_kg_input_readonly(root)
+        .anchors
+        .into_iter()
+        .filter(|a| keys.contains(&a.src_key))
+        .map(|a| match a.target_fragment {
+            Some(fragment) => format!("{}#{fragment}", a.target_path),
+            None => a.target_path,
+        })
+        .collect()
+}
+
+/// The key under which the target `to` filed the entry, by the answer `filed` of its `add`, and the
+/// line that says it is not committed. `None` for a refusal: the scratch entry then stays as it was.
+/// An entry filed without its anchors is filed: `add` stops before its commit step, and it answers
+/// with the exit code of a refusal, which becomes 1 here.
+fn filed_as(
+    filed: &mut Outcome,
+    reason: &str,
+    to: &str,
+    json: bool,
+) -> Option<(String, Option<String>)> {
+    if let Some(key) = filed_without_anchors(&filed.stdout, json) {
+        filed.code = 1;
+        let line = format!("the target entry {key} is filed in {to} and not committed");
+        return Some((key, Some(line)));
+    }
+    let key = target_key_of(&filed.stdout, json).filter(|_| filed.code != 2)?;
+    let line = (filed.code != 0).then(|| not_committed_line(&key, to, &flat(reason)));
+    Some((key, line))
 }
 
 /// The key of the entry an `add` filed before it failed to write its anchors
@@ -5505,6 +5531,50 @@ mod tests {
         }
     }
 
+    // mutation: leave every anchor of the entry behind when a live decision holds one of them.
+    #[tokio::test]
+    async fn only_the_anchor_that_a_live_decision_holds_is_left() {
+        for json in [false, true] {
+            let t = T::new();
+            collection_at(&t, "knowledge/adr", "decision", "");
+            t.checkout.write("src/a.rs", "pub fn a() {}\n");
+            t.checkout.write("src/b.rs", "pub fn b() {}\n");
+            t.commit_all();
+            let mut keys = Vec::new();
+            for (title, targets) in [
+                ("Rely on a", &["src/a.rs"][..]),
+                ("Name them", &["src/b.rs", "src/a.rs"][..]),
+            ] {
+                let mut words = vec!["add", "--kind", "ruling", "--title", title];
+                for target in targets {
+                    words.extend(["--anchor", target]);
+                }
+                let out = t.call(&session("s-1"), &words, "").await;
+                assert_eq!(out.code, 0, "{out:?}");
+                keys.push(out.stdout.lines().next().unwrap().to_string());
+            }
+            let words = |key| ["promote", key, "--to", "knowledge/adr"];
+            let out = t.call(&session("s-1"), &words(&keys[0]), "").await;
+            assert_eq!(out.code, 0, "{out:?}");
+            let held = out.stdout.lines().next().unwrap().to_string();
+            let out = if json {
+                t.call_json(&session("s-1"), &words(&keys[1])).await
+            } else {
+                t.call(&session("s-1"), &words(&keys[1]), "").await
+            };
+            assert_eq!(out.code, 0, "{out:?}");
+            let key = target_key_of(&out.stdout, json).unwrap();
+            let target = filed(&t, "docs/boxes/knowledge/adr", &key);
+            assert_eq!(anchors_of(&target), ["src/b.rs"], "{target}");
+            for said in [
+                format!("left the anchor src/a.rs of the source: a live entry holds the same anchor: `{held}`"),
+                "carried the anchor src/b.rs from the source".to_string(),
+            ] {
+                assert!(out.stdout.contains(&said), "{said}: {out:?}");
+            }
+        }
+    }
+
     // mutation: read an entry that is filed without its anchors as one that is not filed: the scratch
     // entry stays open, and a second promote meets the title of the first.
     #[test]
@@ -5515,13 +5585,21 @@ mod tests {
             hint: Some("write them with: codescout box k reaffirm 2026-12-31-x".to_string()),
         };
         for json in [false, true] {
-            let out = write::refused(json, &refusal);
+            let mut out = write::refused(json, &refusal);
             assert_eq!(
-                filed_without_anchors(&out.stdout, json).as_deref(),
-                Some("2026-12-31-x")
+                filed_as(&mut out, "", "k", json),
+                Some((
+                    "2026-12-31-x".to_string(),
+                    Some("the target entry 2026-12-31-x is filed in k and not committed".into())
+                ))
             );
-            let other = not_done(json, "the entry `x` is closed already");
-            assert_eq!(filed_without_anchors(&other.stdout, json), None);
+            assert_eq!(
+                out.code, 1,
+                "something is written, and something is left to do"
+            );
+            let mut other = not_done(json, "the entry `x` is closed already");
+            assert_eq!(filed_as(&mut other, "", "k", json), None);
+            assert_eq!(other.code, 2);
         }
     }
 
