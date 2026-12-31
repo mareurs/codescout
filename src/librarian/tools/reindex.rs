@@ -210,7 +210,7 @@ pub async fn call(ctx: &ToolContext, args: Value) -> Result<Value> {
             Scope::Umbrella => "umbrella",
             Scope::All => "all",
         },
-        "targets": targets.iter().map(|p| p.display().to_string()).collect::<Vec<_>>(),
+        "targets": targets.iter().map(|p| crate::util::fs::display_path(p)).collect::<Vec<_>>(),
     });
     if let Some(report) = derived_embed {
         out["derived_embed"] = report;

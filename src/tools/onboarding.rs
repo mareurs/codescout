@@ -654,8 +654,8 @@ struct NameEdge {
 fn tilde(path: &std::path::Path, home: Option<&std::path::Path>) -> String {
     match home.and_then(|h| path.strip_prefix(h).ok()) {
         Some(rest) if rest.as_os_str().is_empty() => "~".to_string(),
-        Some(rest) => format!("~/{}", rest.display()),
-        None => path.display().to_string(),
+        Some(rest) => format!("~/{}", crate::util::fs::display_path(rest)),
+        None => crate::util::fs::display_path(path),
     }
 }
 
@@ -965,7 +965,7 @@ fn set_repo_name(root: &std::path::Path, raw: &str, edge: &NameEdge) -> anyhow::
         "repo_name": {
             "name": name.as_str(),
             "confirmed": true,
-            "written": written.display().to_string(),
+            "written": crate::util::fs::display_path(&written),
             "checkouts": checkouts_block(root, &name, edge),
         }
     }))
