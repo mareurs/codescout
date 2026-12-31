@@ -1892,10 +1892,12 @@ impl Scratch<'_> {
             let Some((why, holders)) = held_anchor(&out, self.json) else {
                 break out;
             };
-            // Only an anchor of the call stops the promotion; one of the entry is left behind. The
-            // anchors of a holder in another worktree are not known here, so then all are left.
-            if merged.leave(&anchors_held_by(place.root, &holders), &why)
-                || merged.leave(&merged.carried(), &why)
+            // Only an anchor of the call stops the promotion; one of the entry is left behind. When
+            // no anchor of the holders is known here, all are left.
+            if merged.leave(
+                &anchors_held_by(place.root, &holders, &self.overlay_ctx()),
+                &why,
+            ) || merged.leave(&merged.carried(), &why)
             {
                 continue;
             }
@@ -3028,17 +3030,26 @@ fn held_anchor(out: &Outcome, json: bool) -> Option<(String, Vec<String>)> {
     Some((reason, holders))
 }
 
-/// The anchors that the entries `keys` of the checkout `root` hold.
-fn anchors_held_by(root: &Path, keys: &[String]) -> Vec<String> {
-    crate::librarian::kg::hydrate::load_kg_input_readonly(root)
+/// The anchors that the entries `keys` hold: entries of the checkout `root`, and live ones of the
+/// other worktrees of its repository, which `ctx` reads.
+fn anchors_held_by(
+    root: &Path,
+    keys: &[String],
+    ctx: &crate::librarian::kg::overlay::OverlayContext,
+) -> Vec<String> {
+    let here = crate::librarian::kg::hydrate::load_kg_input_readonly(root)
         .anchors
         .into_iter()
         .filter(|a| keys.contains(&a.src_key))
         .map(|a| match a.target_fragment {
             Some(fragment) => format!("{}#{fragment}", a.target_path),
             None => a.target_path,
-        })
-        .collect()
+        });
+    let elsewhere = crate::librarian::kg::overlay::active_sibling_decisions_readonly(root, ctx)
+        .into_iter()
+        .filter(|decision| keys.contains(&decision.entry_key))
+        .flat_map(|decision| decision.anchors);
+    here.chain(elsewhere).collect()
 }
 
 /// The key under which the target `to` filed the entry, by the answer `filed` of its `add`, and the
@@ -3052,6 +3063,10 @@ fn filed_as(
     json: bool,
 ) -> Option<(String, Option<String>)> {
     if let Some(key) = filed_without_anchors(&filed.stdout, json) {
+        // The hint of `add` names no target; the note of the promotion names the command with them.
+        if let Some((why, _)) = refusal_in(&filed.stdout, json) {
+            filed.stdout = not_done(json, &why).stdout;
+        }
         filed.code = 1;
         let line = format!("the target entry {key} is filed in {to} and not committed");
         return Some((key, Some(line)));
@@ -5531,6 +5546,85 @@ mod tests {
         }
     }
 
+    // mutation: carry the target of an `**Anchor:**` line as it is written there, and not its whole
+    // name, which is what the holder has.
+    #[tokio::test]
+    async fn a_short_symbol_of_the_entry_is_compared_by_its_whole_name() {
+        let t = T::new();
+        collection_at(&t, "knowledge/adr", "decision", "");
+        t.checkout.write("src/b.rs", "pub fn b() {}\n");
+        t.checkout.write(
+            "src/c.rs",
+            "struct S;\nimpl S {\n    fn helper(&self) {}\n}\n",
+        );
+        t.commit_all();
+        let mut out = Vec::new();
+        for (title, targets) in [
+            ("Rely on it", &["src/c.rs#helper"][..]),
+            ("Name them", &["src/b.rs", "src/c.rs#helper"][..]),
+        ] {
+            let mut words = vec!["add", "--kind", "ruling", "--title", title];
+            for target in targets {
+                words.extend(["--anchor", target]);
+            }
+            let added = t.call(&session("s-1"), &words, "").await;
+            let key = added.stdout.lines().next().unwrap().to_string();
+            let words = ["promote", &key, "--to", "knowledge/adr"];
+            out.push(t.call(&session("s-1"), &words, "").await);
+        }
+        assert_eq!(out[1].code, 0, "{out:?}");
+        let key = out[1].stdout.lines().next().unwrap();
+        let target = filed(&t, "docs/boxes/knowledge/adr", key);
+        assert_eq!(anchors_of(&target), ["src/b.rs"], "{target}");
+        assert!(
+            out[1].stdout.contains("carried the anchor src/b.rs from"),
+            "{out:?}"
+        );
+    }
+
+    // mutation: read the anchors of the holders in this checkout only.
+    #[test]
+    fn the_anchors_of_a_holder_in_another_worktree_are_known() {
+        use crate::librarian::kg::overlay::{
+            upsert_decision, OverlayContext, OverlayLiveness, UpsertDecision,
+        };
+        let t = T::new();
+        t.checkout.write("src/a.rs", "pub fn a() {}\n");
+        t.commit_all();
+        let wt = t.resident.path().join("wt");
+        let made = std::process::Command::new("git")
+            .current_dir(t.checkout.path())
+            .args(["worktree", "add", "-q"])
+            .arg(&wt)
+            .status()
+            .unwrap();
+        assert!(made.success());
+        let ctx = |id: &str| OverlayContext {
+            resident_root: Some(t.resident.path().join("overlay")),
+            session_id: Some(id.to_string()),
+            liveness: std::sync::Arc::new(|_| OverlayLiveness::Live),
+            now_unix: 10_000,
+        };
+        t.checkout.write(
+            "docs/boxes/k/adr/held.md",
+            "---\nkind: entry\nentry_kind: decision\ntitle: Held\nstatus: open\n---\nb\n",
+        );
+        let held = UpsertDecision {
+            entry_key: "held",
+            box_key: "k/adr",
+            entry_kind: "decision",
+            status: "open",
+            title: "Held",
+            anchors: &["src/a.rs".to_string()],
+            conflicts_with: &[],
+            distinct_from: &[],
+        };
+        upsert_decision(t.checkout.path(), &held, &ctx("s-1")).unwrap();
+        let found = |key: &str| anchors_held_by(&wt, &[key.to_string()], &ctx("s-2"));
+        assert_eq!(found("held"), ["src/a.rs"]);
+        assert_eq!(found("other"), Vec::<String>::new());
+    }
+
     // mutation: leave every anchor of the entry behind when a live decision holds one of them.
     #[tokio::test]
     async fn only_the_anchor_that_a_live_decision_holds_is_left() {
@@ -5596,6 +5690,10 @@ mod tests {
             assert_eq!(
                 out.code, 1,
                 "something is written, and something is left to do"
+            );
+            assert!(
+                !out.stdout.contains("write them with"),
+                "the note of the promotion names the command, with the targets: {out:?}"
             );
             let mut other = not_done(json, "the entry `x` is closed already");
             assert_eq!(filed_as(&mut other, "", "k", json), None);

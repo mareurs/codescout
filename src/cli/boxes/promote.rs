@@ -932,25 +932,34 @@ pub(super) fn merged_anchors(
     let named: Vec<String> = given.iter().map(|raw| spelled(raw)).collect();
     let mut merged = MergedAnchors::default();
     for (target, hash) in source {
-        if !named.contains(&spelled(target)) {
-            let one = std::slice::from_ref(target);
+        let mut target = target.clone();
+        if !named.contains(&spelled(&target)) {
+            let one = std::slice::from_ref(&target);
             // A stored anchor names its symbol whole, so it is never read as another symbol.
             let now = match hash {
                 Some(_) => prepare_exact(root, one),
                 None => prepare(root, one),
             };
-            match now {
+            let now = match now {
+                Ok(now) => now.into_iter().next(),
                 Err(why) => {
                     notes.push(format!("left an anchor of the source: {why}"));
                     continue;
                 }
-                Ok(now) if hash.is_some() && now.first().map(|a| &a.hash) != hash.as_ref() => {
-                    merged.changed.push(target.clone());
-                }
-                Ok(_) => merged.same.push(target.clone()),
+            };
+            let changed = hash.is_some() && now.as_ref().map(|a| &a.hash) != hash.as_ref();
+            // The whole name is what a live entry that holds the same anchor has.
+            target = now.map_or(target, |anchor| anchor.target.to_string());
+            if merged.all.contains(&target) {
+                continue;
+            }
+            if changed {
+                merged.changed.push(target.clone());
+            } else if !named.contains(&target) {
+                merged.same.push(target.clone());
             }
         }
-        merged.all.push(target.clone());
+        merged.all.push(target);
     }
     merged.all.extend_from_slice(given);
     merged
