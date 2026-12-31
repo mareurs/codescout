@@ -4,6 +4,13 @@ All notable changes to codescout are documented here.
 
 ## [Unreleased]
 
+### Fixed — a common `codescout box` refusal names the call that works
+
+- **The key.** `box <collection>/<entry> <verb>` names `box <collection> <verb> <entry>`. With no verb it shows the entry.
+- **The flag.** A flag that `edit`, `close`, `now`, `reaffirm` or `supersede` does not have names the flags of the verb, `--text reason -`, or the JSON that sets a declared field.
+- **The miss.** `no entry matches` in one collection adds `found in <collection>: <entry>` when another collection holds it. Such a miss reads every collection, about 0.3 s more here.
+- **Outside git.** The refusal names `--project`.
+
 ### Added — `json_path` takes a forward slice
 
 - **The form.** `read_file("@tool_xyz", json_path="$.rows[8:11]")` gives the elements 8 to 10, and `[a:]` and `[:b]` work too. An end past the array stops at its last element, as in jq and Python. A slice that holds no element is an error with the length of the array.
