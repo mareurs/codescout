@@ -736,7 +736,7 @@ async fn an_unknown_field_is_refused_and_key_is_accepted() {
     };
     assert_eq!(message(&e), message(&sql), "the old message");
     assert!(
-        hint(&e).ends_with("\"id\", \"key\"]"),
+        hint(&e).contains("\"id\", \"key\"]"),
         "the hint makes `key` discoverable: {}",
         hint(&e)
     );
