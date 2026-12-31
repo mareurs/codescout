@@ -48,14 +48,20 @@ status_since: 2026-12-31
 - **patch-id:** `c919983f93cec395cc620be8bcee10f4305d80f3`
 - **SHA:** `eb213d01a5431849847f910a3ce83c36b1657a77` (`door-shell-hazard-lexer`)
 - **patch-id:** `4102d69586fad8dab249189942cd66e7b4f816cd`
+- **SHA:** `df7f608ee677e03c7b07f59e28949a5f2eb0d48c` (`door-shell-hazard-lexer`)
+- **patch-id:** `06821f9365d8d3a19deae03cdd9d28ffd123bf28`
+- **SHA:** `ba1aa12c355ee8feff298f4ebbaceb7917b17565` (`door-shell-hazard-lexer`)
+- **patch-id:** `c12a2b68cf3b893af96cc8f171e2466ef3654875`
+- **SHA:** `66927f118ec22df9cfb0bc2c68e133032ac82cb7` (`door-shell-hazard-lexer`)
+- **patch-id:** `7ed768e9740463d34b32e127851f3b5827e3504f`
 
 ## Closed
 
-Both halves are committed on their branches, `door-shell-hazard-lexer` here and `door-shell-guard-js-twin` in claude-plugins (dc8f94a4, 7a4e7c06, 978197cb, a936e3d4, 3d164f09, d8a8c827, f80660c, 7d82a00e, 1b5c46ee). When this was written, claude-plugins had merged the twin up to f80660c, and `experiments` the branch here up to 10a6f33e4.
+Both halves are committed on their branches, `door-shell-hazard-lexer` here and `door-shell-guard-js-twin` in claude-plugins (dc8f94a4, 7a4e7c06, 978197cb, a936e3d4, 3d164f09, d8a8c827, f80660c, 7d82a00e, 1b5c46ee). When this was written, claude-plugins had merged the twin (up to a6a505b8; seven rare shapes stay, see [[2026-12-31-size-the-js-door-guard-still-passes-seven-rare-shapes-that]]), and `experiments` the branch here up to f552a18d1.
 
 **Rust:** one lexer, `scan_shell` in `src/util/path_security.rs`, replaces the opener regex and the quote toggle. It reads quotes, `#` comments, `$'…'`, `$(…)`, `<(…)`, backticks, `${…}` and arithmetic, takes any delimiter word, several heredocs on a line, and the exact terminator. The three shapes and the other shapes of the entry are refused now, except the one below.
 
-**Checked:** 10,000 random commands against real `sh` (bash 5.3) at eb213d01a, 0 different verdicts. An independent review compared 3cddb6231 with `sh` on about 38,000 generated commands and with f7dec03fb on 76,276 recorded commands; the rare misses it named are fixed in eb213d01a.
+**Checked:** about 6,000 random commands against real `sh` (bash 5.3) at 66927f118, 0 different verdicts. An independent review compared ba1aa12c3 with f7dec03fb on 502,018 recorded commands, 0 different verdicts, and with `sh` on 27,000 generated ones; the two regressions that it named are fixed in 66927f118.
 
 **Still passes, on purpose:**
 - JSON glued from quotes (`'{"id":"'"$ID"'"}'`): the usual way to insert a value.
