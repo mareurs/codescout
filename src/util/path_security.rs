@@ -1833,8 +1833,8 @@ fn without(command: &str, ranges: &[std::ops::Range<usize>]) -> String {
 
 /// What the shell reads in a command. [`scan_shell`] makes it.
 struct ShellScan {
-    /// Per byte: true for plain command text, false inside quotes, comments, `${…}`, arithmetic
-    /// and heredoc bodies, and for a character that the shell treats specially.
+    /// Per byte: true for plain command text and for a quote that opens in it, false inside quotes,
+    /// comments, `${…}`, arithmetic and heredoc bodies, and for any other special character.
     code: Vec<bool>,
     /// The heredoc bodies in order, each with its terminator line.
     bodies: Vec<std::ops::Range<usize>>,
@@ -1983,6 +1983,10 @@ fn scan_shell(command: &str) -> ShellScan {
                     i += 1;
                 }
                 b'$' | b'`' => (i, enter) = shell_expansion(s, &closers, i, *in_double),
+                b'<' | b'>' if !*in_double && next == Some(b'(') => {
+                    enter = Some(ShellFrameKind::commands(Some(b')')));
+                    i += 2;
+                }
                 _ => i += 1,
             },
             Commands {
@@ -1992,6 +1996,7 @@ fn scan_shell(command: &str) -> ShellScan {
                 pending,
             } => {
                 let first = std::mem::replace(word_start, b" \t\n;&|()<>".contains(&byte));
+                scan.code[i] = matches!(byte, b'\'' | b'"');
                 match byte {
                     b'\\' => {
                         // A backslash-newline is no character at all.
@@ -2383,7 +2388,7 @@ fn door_invocation() -> &'static Regex {
     static DOOR_INVOCATION: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
     DOOR_INVOCATION.get_or_init(|| {
         Regex::new(
-            r"(?:^|[\s;&|(])((?:\S*/)?codescout)\s+(?:(call)|(box)|(doc\s+(?:create|update)))\b",
+            r#"(?:^|[\s;&|(])((?:\S*/)?codescout|'(?:[^\s']*/)?codescout'|"(?:[^\s"]*/)?codescout")\s+(?:(call)|(box)|(doc\s+(?:create|update)))\b"#,
         )
         .expect("DOOR_INVOCATION regex compiles")
     })
@@ -2399,8 +2404,13 @@ fn door_invocations_in(command: &str, scan: &ShellScan) -> DoorInvocations {
     };
     for cap in door_invocation().captures_iter(command) {
         let Some(word) = cap.get(1) else { continue };
-        // Its last byte, because a path prefix may be quoted or start with a `$`: `$HOME/bin/codescout`.
-        if !scan.code[word.end() - 1] {
+        // The opening quote of a path that is quoted whole. Else the last byte, because a prefix may
+        // be quoted or start with a `$`: `$HOME/bin/codescout`.
+        let at = match word.as_str().ends_with(['\'', '"']) {
+            true => word.start(),
+            false => word.end() - 1,
+        };
+        if !scan.code[at] {
             continue;
         }
         if cap.get(4).is_some() {
@@ -12205,6 +12215,13 @@ EOF"#;
             (live.replacen("codescout", "'/usr/bin'/codescout", 1), Some("EOF")),
             (format!("cat <(~/bin/{live}\n)"), Some("EOF")),
             (quoted.replacen("codescout", "$HOME/bin/codescout", 1), None),
+            // the whole path may be quoted; a quoted sentence that names the door is no call
+            (live.replacen("codescout", "\"$HOME/bin/codescout\"", 1), Some("EOF")),
+            (live.replacen("codescout", "'/usr/bin/codescout'", 1), Some("EOF")),
+            (format!("x=\"$({})\"", live.replacen("codescout", "\"codescout\"", 1) + "\n"), Some("EOF")),
+            ("echo \"see 'codescout' box list\"; cat <<EOF\n`id`\nEOF".into(), None),
+            // a process substitution in the word of a parameter
+            (format!("cat ${{x:-<(echo a # it's\n)}}\n{live}"), Some("EOF")),
             // a shift is no opener
             (
                 format!("x=$((1<<2)) y=\"$((1<<3))\"; ((z=1<<4)); echo $[a[0]<<5]\n{quoted}"),
