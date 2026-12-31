@@ -748,7 +748,7 @@ impl LspClient {
     }
 
     /// The language named on this client's log lines; empty until [`LspClient::with_language`].
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(crate) fn language(&self) -> &str {
         &self.language
     }

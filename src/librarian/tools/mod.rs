@@ -232,6 +232,7 @@ impl TestToolContextBuilder {
     ///
     /// Precondition: every root is a temporary directory outside any other listed root, since
     /// `opt_in_in_place` tests the root's own `.git` and would `git init` a root nested in another.
+    #[cfg(unix)]
     pub(crate) fn with_opted_in_checkouts(mut self) -> Self {
         let mut checkouts: Vec<std::path::PathBuf> =
             self.roots.iter().map(|r| r.path.clone()).collect();

@@ -852,7 +852,7 @@ impl<'r> WorktreeHasher<'r> {
         }
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(crate) fn with_cache_path(root: &'r Path, cache_path: PathBuf) -> WorktreeHasher<'r> {
         WorktreeHasher {
             root,

@@ -1,11 +1,13 @@
 ---
 kind: entry
-status: open
+status: fixed
 title: 'size: the Windows clippy lane ends with 15 never-used errors in the lib tests, behind the compile errors that hid them'
+closed: 2026-12-31
 created: 2026-12-31
 entry_kind: bug
 log:
 - '2026-12-31 open created codescout:442f0c8f-de63-46dc-98b6-4c274c76b45c'
+- '2026-12-31 open -> fixed codescout:442f0c8f-de63-46dc-98b6-4c274c76b45c'
 severity: med
 status_since: 2026-12-31
 ---
@@ -33,3 +35,7 @@ status_since: 2026-12-31
 **Reproduction:** `scripts/build-windows.sh clippy --all-targets -- -D warnings` (MinGW, or a stub C compiler for a type check only, with `RUSTC_WRAPPER=`).
 
 **Fix:** None yet. Give each item the cfg of the tests that use it (`all(test, unix)` or `any(target_os = "linux", all(test, unix))`), and run the command until it exits 0.
+
+## Closed
+
+Fixed in 32076d9e7: each item has the cfg of the tests that use it. `build-windows.sh clippy --all-targets -- -D warnings` exits 0 (type check with a stub C compiler; no Windows test was run).
