@@ -42,17 +42,24 @@ status_since: 2026-12-31
 - **patch-id:** `0086395f97157813b8af198ec5577b3a73773b6e`
 - **SHA:** `2331d5e723514e688eb2bf4d3e0eee6408af3ec1` (`door-shell-hazard-lexer`)
 - **patch-id:** `35d456bb9832059670476818bd4bade624d74b7a`
+- **SHA:** `10a6f33e42b14b085f51575a32bd06acb6ea6777` (`door-shell-hazard-lexer`)
+- **patch-id:** `389e35454560e6c3562b97349ff799322ca357ee`
+- **SHA:** `3cddb6231e984d522a0fb372e9f4f19f02e0c54e` (`door-shell-hazard-lexer`)
+- **patch-id:** `c919983f93cec395cc620be8bcee10f4305d80f3`
+- **SHA:** `eb213d01a5431849847f910a3ce83c36b1657a77` (`door-shell-hazard-lexer`)
+- **patch-id:** `4102d69586fad8dab249189942cd66e7b4f816cd`
 
 ## Closed
 
-Both halves are committed on their branches, `door-shell-hazard-lexer` here and `door-shell-guard-js-twin` in claude-plugins (dc8f94a4, 7a4e7c06, 978197cb, a936e3d4, 3d164f09, d8a8c827, f80660c); neither branch was merged when this was written.
+Both halves are committed on their branches, `door-shell-hazard-lexer` here and `door-shell-guard-js-twin` in claude-plugins (dc8f94a4, 7a4e7c06, 978197cb, a936e3d4, 3d164f09, d8a8c827, f80660c, 7d82a00e, 1b5c46ee). When this was written, claude-plugins had merged the twin up to f80660c, and the branch here was not merged.
 
-**Rust:** one lexer, `scan_shell` in `src/util/path_security.rs`, replaces the opener regex and the quote toggle. It reads quotes, `#` comments, `$'…'`, `$(…)`, `<(…)`, backticks, `${…}` and arithmetic, takes any delimiter word, several heredocs on a line, and the exact terminator. The three shapes and the other shapes of the entry are refused now, except the two below.
+**Rust:** one lexer, `scan_shell` in `src/util/path_security.rs`, replaces the opener regex and the quote toggle. It reads quotes, `#` comments, `$'…'`, `$(…)`, `<(…)`, backticks, `${…}` and arithmetic, takes any delimiter word, several heredocs on a line, and the exact terminator. The three shapes and the other shapes of the entry are refused now, except the one below.
 
-**Checked:** 10,000 random commands against real `sh` (bash 5.3), 0 different verdicts, at 442c69fa4. An independent review compared f7dec03fb with `sh` on about 20,000 generated commands and with the older code on 76,276 recorded commands.
+**Checked:** 10,000 random commands against real `sh` (bash 5.3) at eb213d01a, 0 different verdicts. An independent review compared 3cddb6231 with `sh` on about 38,000 generated commands and with f7dec03fb on 76,276 recorded commands; the rare misses it named are fixed in eb213d01a.
 
 **Still passes, on purpose:**
 - JSON glued from quotes (`'{"id":"'"$ID"'"}'`): the usual way to insert a value.
-- `<<` + backslash-newline + `EOF`: rows of both test tables pin it as passed. The "Not read" list of `scan_shell` names it with the other shapes the lexer does not read.
+
+The "Not read" list of `scan_shell` names what the lexer still misreads.
 
 **Same cause, fixed on the way:** the commit-message backtick gate (2756443e7), the source-file and IL3 gates (050acd1fe) and the tee splice (43d1ba866) read an apostrophe in a comment as a quote.
