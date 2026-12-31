@@ -1915,8 +1915,7 @@ impl ShellFrameKind {
 /// - Bodies start after the first newline outside quotes, in the order of their openers. A heredoc of
 ///   a substitution that closes before its newline goes before those that wait outside.
 ///
-/// **Not read:** a `case` pattern's bare `)` in `$(…)`, which closes the substitution early; an
-/// arithmetic subscript (`a[1<<2]=x`); `<<` split by a backslash-newline, or followed by one; a
+/// **Not read:** a `case` pattern's bare `)` in `$(…)`, which closes the substitution early; a
 /// delimiter word that holds an escaped quote or a `$(…)`.
 ///
 /// The open constructs are a heap stack, not recursion: a command nested very deep must not
@@ -2019,16 +2018,21 @@ fn scan_shell(command: &str) -> ShellScan {
                         i = line_end(s, i);
                         scan.comments.push(from..i);
                     }
-                    b'<' if s[i..].starts_with(b"<<<") => i += 3,
-                    b'<' if next == Some(b'<') => match heredoc_opener(s, i) {
-                        Some((opener, after)) => {
+                    b'<' if s.get(past_joins(s, i + 1)) == Some(&b'<') => {
+                        let after = past_joins(s, past_joins(s, i + 1) + 1);
+                        if s.get(after) == Some(&b'<') {
+                            // `<<<word` is a here-string: no body.
+                            i = after + 1;
+                        } else if let Some((opener, after)) = heredoc_opener(s, i, after) {
                             pending.push(opener.clone());
                             scan.events.push(ShellEvent::Heredoc(opener));
                             *word_start = false;
                             i = after;
+                        } else {
+                            i = after;
                         }
-                        None => i += 2,
-                    },
+                    }
+                    b'[' if !first => i = subscript_end(s, &closers, i).unwrap_or(i + 1),
                     b'<' | b'>' if next == Some(b'(') => {
                         *word_start = false;
                         enter = Some(ShellFrameKind::commands(Some(b')')));
@@ -2198,17 +2202,33 @@ fn line_end(s: &[u8], from: usize) -> usize {
     closing_quote(s, from, b'\n', false)
 }
 
-/// The heredoc that the `<<` at `at` opens, and the byte after its delimiter word. The word runs to
-/// an unquoted blank, newline or one of `; & | < > ( )`. `None` when no word follows on the line.
-fn heredoc_opener(s: &[u8], at: usize) -> Option<(HeredocOpener, usize)> {
-    let mut i = at + 2;
+/// The byte after the subscript whose `[` stands at `at`, when an assignment follows it:
+/// `a[1<<2]=x`. Its `<<` is a shift.
+fn subscript_end(s: &[u8], closers: &[Option<usize>], at: usize) -> Option<usize> {
+    let after = closers[at]? + 1;
+    let assigns = s.get(after..)?;
+    (assigns.starts_with(b"=") || assigns.starts_with(b"+="))
+        .then_some(after)
+        .filter(|_| !s[at..after].contains(&b'\n'))
+}
+
+/// The first byte from `i` on that starts no backslash-newline, which is no character at all.
+fn past_joins(s: &[u8], mut i: usize) -> usize {
+    while s.get(i..).is_some_and(|rest| rest.starts_with(b"\\\n")) {
+        i += 2;
+    }
+    i
+}
+
+/// The heredoc that the `<<` at `at` opens, and the byte after its delimiter word; `i` is the byte
+/// after the `<<`. The word runs to an unquoted blank, newline or one of `; & | < > ( )`. `None`
+/// when no word follows on the line.
+fn heredoc_opener(s: &[u8], at: usize, mut i: usize) -> Option<(HeredocOpener, usize)> {
     let strip_tabs = s.get(i) == Some(&b'-');
     i += usize::from(strip_tabs);
+    i = past_joins(s, i);
     while matches!(s.get(i), Some(b' ' | b'\t')) {
-        i += 1;
-    }
-    if s[i..].starts_with(b"\\\n") {
-        return None;
+        i = past_joins(s, i + 1);
     }
     let from = i;
     let mut word = Vec::new();
@@ -2416,6 +2436,11 @@ fn door_invocations_in(command: &str, scan: &ShellScan) -> DoorInvocations {
     };
     for cap in door_invocation().captures_iter(command) {
         let Some(word) = cap.get(1) else { continue };
+        // `box/x` and `box-old` are other words.
+        let end = cap.get(0).map_or(word.end(), |whole| whole.end());
+        if command[end..].starts_with(['/', '-', '.']) {
+            continue;
+        }
         // The opening quote of a path that is quoted whole. Else the last byte, because a prefix may
         // be quoted or start with a `$`: `$HOME/bin/codescout`.
         let at = match word.as_str().ends_with(['\'', '"']) {
@@ -2585,9 +2610,8 @@ pub fn door_shell_refusal(command: &str) -> Option<(DoorShellHazard, String)> {
 /// continued line, `echo export K=1`) or a prefix of an earlier command (`K=1 cmd; … $K`);
 /// `\\` and backslash-newline in a body are still changed by the shell; when the gate names a
 /// heredoc, a live `"{` or `--body "` word in front of the first [`door_invocation`] that it does
-/// not judge for this verb (JSON beside a doc verb), as without the heredoc. What
-/// [`door_shell_hazard`] passes alone still passes, for example `<<`, a backslash-newline and
-/// `EOF` as the only opener.
+/// not judge for this verb (JSON beside a doc verb), as without the heredoc.
+/// What [`door_shell_hazard`] passes alone still passes.
 ///
 /// **Refused although fine, on purpose:** a later `$(…)`, a backtick in a later quoted
 /// heredoc, a name set after the tail starts, a live text between a `"{` in an unrelated string
@@ -11969,8 +11993,8 @@ EOF"#;
             ("codescout call doc - <<EOF\n$[1+1]\nEOF", Some("UnquotedHeredoc")),
             // a delimiter that is a digit
             ("cat <<1 | codescout call doc -\n`date`\n1\ncat <<EOF\nx\nEOF", Some("UnquotedHeredoc")),
-            // << and backslash-newline: the old gate sees no heredoc, as before this change
-            ("codescout call doc - <<\\\nEOF\n`date`\nEOF", None),
+            // << and backslash-newline
+            ("codescout call doc - <<\\\nEOF\n`date`\nEOF", Some("UnquotedHeredoc")),
             // a name set only in a comment
             ("# K=1\ncodescout call doc - <<EOF\n$K\nEOF", Some("UnquotedHeredoc")),
             // a name set only as an argument
@@ -12038,7 +12062,7 @@ EOF"#;
             // a name set after quoted heredocs
             ("cat <<'A'\nx\nA\ncat <<\"B\"\ny\nB\ncat <<\\C\nz\nC\nK=1; codescout call doc - <<EOF\n$K\nEOF", None),
             // an opener split by backslash-newline, before a JSON word with a known name
-            ("K=1\ncodescout call doc - <\\\n<EOF\n`date`\nEOF\ncodescout call doc \"{$K}\"", Some("DoubleQuotedJson")),
+            ("K=1\ncodescout call doc - <\\\n<EOF\n`date`\nEOF\ncodescout call doc \"{$K}\"", Some("UnquotedHeredoc")),
             // IFS= read at the start sets a name
             ("IFS= read -r line <f; codescout call doc \"{$line}\"", None),
             // while IFS= read sets a name
@@ -12234,6 +12258,13 @@ EOF"#;
             ("echo \"see 'codescout' box list\"; cat <<EOF\n`id`\nEOF".into(), None),
             // a process substitution in the word of a parameter
             (format!("cat ${{x:-<(echo a # it's\n)}}\n{live}"), Some("EOF")),
+            // a backslash-newline inside the operator is no character at all
+            (door_heredoc("\\\nEOF", "`id`", "EOF"), Some("EOF")),
+            (door_heredoc("\\\n'EOF'", "`id`", "EOF"), None),
+            (live.replacen("<<", "<\\\n<", 1), Some("EOF")),
+            // the word in a search for text, and a folder that is named like a verb
+            ("grep 'codescout' box/x <<EOF\n`id`\nEOF".into(), None),
+            ("codescout box-old <<EOF\n`id`\nEOF".into(), None),
             // a shift is no opener
             (
                 format!("x=$((1<<2)) y=\"$((1<<3))\"; ((z=1<<4)); echo $[a[0]<<5]\n{quoted}"),
@@ -12368,9 +12399,8 @@ EOF"#;
         let harmless = "codescout call doc - <<EOF\nbody\nEOF";
         assert!(door_shell_hazard(harmless).is_some());
         assert_eq!(door_shell_refusal(harmless), None);
-        // The old gate passes an opener split right after `<<`; the exemption alone would not.
+        // An opener split right after `<<` starts the tail too.
         let split = "codescout call doc - <<\\\nEOF\n`date`\nEOF";
-        assert_eq!(door_shell_refusal(split), None);
         let start = door_tail_start(split, 0).expect("a split opener starts the tail");
         assert!(door_tail_live_text(split, start).is_some());
     }
@@ -12753,6 +12783,12 @@ EOF"##,
             ("((z=1<<A))\né\nA\nls", "((z=1<<A))\né\nA\nls"),
             ("echo $[a[0]<<A]\né\nA\nls", "echo $[a[0]<<A]\né\nA\nls"),
             ("((ls); (cat <<A\né\nA\n))\nls", "((ls); (cat <<A\n))\nls"),
+            ("a[1 << A]=x\né\nA\nls", "a[1 << A]=x\né\nA\nls"),
+            ("a[b[0]<<A]+=x\né\nA\nls", "a[b[0]<<A]+=x\né\nA\nls"),
+            // a pattern is no subscript, and `<<<` split by a backslash-newline is no heredoc
+            ("ls a[1] <<A\né\nA\nls", "ls a[1] <<A\nls"),
+            ("cat <<\\\n<A\né\nA\nls", "cat <<\\\n<A\né\nA\nls"),
+            ("cat <<\\\n-A\né\n\tA\nls", "cat <<\\\n-A\nls"),
             // `)` of an inner subshell does not close the substitution
             (
                 "x=\"$( (ls); cat <<A\né\"\nA\n)\"\nls",
