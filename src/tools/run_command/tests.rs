@@ -7628,6 +7628,27 @@ async fn a_capture_under_the_store_limit_is_kept_whole() {
     );
 }
 
+/// A filter behind an assignment or a wrapper was not seen as a filter, so the pipe was not captured
+/// and the failure of the producer went unreported.
+// mutation: take the first word of the last stage as its command in `detect_terminal_filter`.
+#[tokio::test]
+async fn a_prefixed_terminal_filter_reports_the_producers_exit_code() {
+    let (_dir, ctx) = project_ctx().await;
+    for command in [
+        "false | head -1",
+        "false | env head -1",
+        "(printf 'x\\n'; exit 1) | LC_ALL=C grep x",
+        "false | env LC_ALL=C sort",
+    ] {
+        let result = RunCommand
+            .call(json!({ "command": command }), &ctx)
+            .await
+            .unwrap();
+        assert_eq!(result["exit_code"], 0, "{command}: {result}");
+        assert_eq!(result["producer_exit_code"], 1, "{command}: {result}");
+    }
+}
+
 #[tokio::test]
 async fn a_subshell_pipe_reports_the_producers_exit_code() {
     let (_dir, ctx) = project_ctx().await;

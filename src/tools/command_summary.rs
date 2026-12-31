@@ -504,15 +504,13 @@ const PURE_FILTERS: &[PureFlags] = &[
     },
 ];
 
-/// The command a pipeline stage runs: its first whitespace-separated word with any path prefix
-/// stripped, so `/usr/bin/grep` is `grep`.
-fn stage_command_name(stage: &str) -> &str {
-    let token = stage
-        .trim_start()
-        .split(|c: char| c.is_whitespace())
-        .next()
-        .unwrap_or("");
-    token.rsplit('/').next().unwrap_or(token)
+/// The command a pipeline stage runs ([`crate::util::path_security::stage_command`], so the capture
+/// and the IL-3 gate see the same filter behind `env` or `LC_ALL=C`), with any path prefix stripped:
+/// `/usr/bin/grep` is `grep`.
+fn stage_command_name(stage: &str) -> String {
+    let words = crate::util::path_security::stage_command(stage);
+    let token = words.first().map_or("", String::as_str);
+    token.rsplit('/').next().unwrap_or(token).to_string()
 }
 
 /// Returns the byte offset of the `|` pipe character that separates a command
@@ -523,7 +521,7 @@ fn stage_command_name(stage: &str) -> &str {
 pub fn detect_terminal_filter(cmd: &str) -> Option<usize> {
     let (pipe_pos, _depth) = *unquoted_pipes(cmd).last()?;
     TERMINAL_FILTERS
-        .contains(&stage_command_name(&cmd[pipe_pos + 1..]))
+        .contains(&stage_command_name(&cmd[pipe_pos + 1..]).as_str())
         .then_some(pipe_pos)
 }
 

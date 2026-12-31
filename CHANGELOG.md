@@ -4,6 +4,11 @@ All notable changes to codescout are documented here.
 
 ## [Unreleased]
 
+### Fixed — `run_command` sees a filter behind `env` or `LC_ALL=C`
+
+- **The defect.** The last command of a pipe was read as the first word after the `|`. So `false | env head -1` and `false | LC_ALL=C grep x` were not captured: the answer had no `producer_exit_code` and no `unfiltered_output`, and the check on a trimmed pipe did not see them.
+- **The fix.** Assignments and wrappers (`env`, `nice`, `timeout` and the others) are skipped, as they already were for the first command. The Pi extension blocks `LC_ALL=C grep -r` and `env grep -r` too.
+
 ### Fixed — a count from a search that stopped at its cap says so
 
 - **The defect.** `symbols(name=…)` stops once it holds enough matches, and printed the number it held as the total: `limit=2` said 55 matches where `limit=500` said 1378. A `tree` listing said `200 of 201` for any longer listing, and `grep` with `context_lines` gave a bare count per file.
