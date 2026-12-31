@@ -1878,6 +1878,8 @@ enum ShellFrameKind {
         closer: Option<u8>,
         /// Open `(` of this frame.
         depth: usize,
+        /// Open `case` statements: until its `esac`, a `)` ends a pattern.
+        cases: usize,
         /// The next byte starts a word, so a `#` there starts a comment.
         word_start: bool,
         /// Heredocs whose body has not started.
@@ -1899,6 +1901,7 @@ impl ShellFrameKind {
         Self::Commands {
             closer,
             depth: 0,
+            cases: 0,
             word_start: true,
             pending: Vec::new(),
         }
@@ -1915,8 +1918,7 @@ impl ShellFrameKind {
 /// - Bodies start after the first newline outside quotes, in the order of their openers. A heredoc of
 ///   a substitution that closes before its newline goes before those that wait outside.
 ///
-/// **Not read:** a `case` pattern's bare `)` in `$(…)`, which closes the substitution early; a
-/// delimiter word that holds an escaped quote or a `$(…)`.
+/// **Not read:** a delimiter word that holds an escaped quote or a `$(…)`.
 ///
 /// The open constructs are a heap stack, not recursion: a command nested very deep must not
 /// overflow the stack of the server.
@@ -1995,6 +1997,7 @@ fn scan_shell(command: &str) -> ShellScan {
             Commands {
                 closer,
                 depth,
+                cases,
                 word_start,
                 pending,
             } => {
@@ -2057,11 +2060,16 @@ fn scan_shell(command: &str) -> ShellScan {
                         i += 1;
                         if *depth > 0 {
                             *depth -= 1;
-                        } else if *closer == Some(b')') {
+                        } else if *closer == Some(b')') && *cases == 0 {
                             leave_shell_frame(&mut frames);
                         }
                     }
                     _ => {
+                        if first && s[i..].starts_with(b"esac") {
+                            *cases = cases.saturating_sub(1);
+                        } else if first && opens_case(&command[..end], i) {
+                            *cases += 1;
+                        }
                         scan.code[i] = true;
                         i += 1;
                     }
@@ -2210,6 +2218,25 @@ fn subscript_end(s: &[u8], closers: &[Option<usize>], at: usize) -> Option<usize
     (assigns.starts_with(b"=") || assigns.starts_with(b"+="))
         .then_some(after)
         .filter(|_| !s[at..after].contains(&b'\n'))
+}
+
+/// Whether the word at `at` is the head of a `case` statement, `case WORD in`, where a command can
+/// start. In `echo case a in` it is only text.
+fn opens_case(s: &str, at: usize) -> bool {
+    static CASE_HEAD: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
+    let head = CASE_HEAD.get_or_init(|| {
+        Regex::new(r#"^case\s+(?:"[^"]*"|'[^']*'|[^\s"'])+\s+in\b"#)
+            .expect("CASE_HEAD regex compiles")
+    });
+    if !s[at..].starts_with("case") || !head.is_match(&s[at..]) {
+        return false;
+    }
+    let before = s[..at].trim_end_matches([' ', '\t']);
+    before.is_empty()
+        || before.ends_with(['\n', ';', '&', '|', '(', '{', ')'])
+        || ["do", "then", "else"]
+            .iter()
+            .any(|word| before.ends_with(word))
 }
 
 /// The first byte from `i` on that starts no backslash-newline, which is no character at all.
@@ -12789,6 +12816,23 @@ EOF"##,
             ("ls a[1] <<A\né\nA\nls", "ls a[1] <<A\nls"),
             ("cat <<\\\n<A\né\nA\nls", "cat <<\\\n<A\né\nA\nls"),
             ("cat <<\\\n-A\né\n\tA\nls", "cat <<\\\n-A\nls"),
+            // the `)` of a `case` pattern does not close the substitution; the text `case a in` opens none
+            (
+                "x=\"$(case \"$1 x\" in (a) ;; b|*) echo \"it's\";; esac)\" <<A\né\nA\nls",
+                "x=\"$(case \"$1 x\" in (a) ;; b|*) echo \"it's\";; esac)\" <<A\nls",
+            ),
+            (
+                "x=\"$(if a; then case a in a) echo \"'\";; esac; fi)\" <<A\né\nA\nls",
+                "x=\"$(if a; then case a in a) echo \"'\";; esac; fi)\" <<A\nls",
+            ),
+            (
+                "x=\"$(case a in a) b;; esac)\" y=\"it's\" <<A\né\nA\nls",
+                "x=\"$(case a in a) b;; esac)\" y=\"it's\" <<A\nls",
+            ),
+            (
+                "x=\"$(echo case a in)\" y=\"it's\" <<A\né\nA\nls",
+                "x=\"$(echo case a in)\" y=\"it's\" <<A\nls",
+            ),
             // `)` of an inner subshell does not close the substitution
             (
                 "x=\"$( (ls); cat <<A\né\"\nA\n)\"\nls",
