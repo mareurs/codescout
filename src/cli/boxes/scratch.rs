@@ -1734,8 +1734,8 @@ impl Scratch<'_> {
         let mut i = 0;
         while i < args.len() {
             let arg = args[i].as_str();
-            if let Some(read) = super::promote::anchor_flag(args, i) {
-                match read {
+            if write::is_anchor(&args[i]) {
+                match write::anchor_arg(args, i) {
                     Ok((target, used)) => {
                         anchors.push(target);
                         i += used;

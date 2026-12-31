@@ -53,8 +53,9 @@ use super::guard::{BranchGuard, Redo};
 use super::read::{found_elsewhere, resolve, rows};
 use super::record::{commit_line, Recorder};
 use super::write::{
-    anchor_arg, consume_field_flag, context_of, ignored_note, lands_elsewhere, no_value_note,
-    project_flag, refusal_of, refused, take_last, text_arg_for, unknown_box, Refusal,
+    anchor_arg, consume_field_flag, context_of, ignored_note, is_anchor, lands_elsewhere,
+    no_value_note, project_flag, refusal_of, refused, take_last, text_arg_for, unknown_box,
+    Refusal,
 };
 use crate::cli::hot_view::Outcome;
 use crate::cli::text_fields::read_text;
@@ -99,18 +100,6 @@ struct PromoteArgs {
     distinct_from: Vec<String>,
 }
 
-/// The target of the `--anchor TARGET` or `--anchor=TARGET` at `args[i]` and the number of words
-/// read, refused as `add` refuses it when the target is missing ([`anchor_arg`]). `None` for any
-/// other word.
-pub(super) fn anchor_flag(args: &[String], i: usize) -> Option<Result<(String, usize), String>> {
-    if args[i] == "--anchor" {
-        return Some(anchor_arg(args, i).map(|target| (target, 2)));
-    }
-    let inline = args[i].strip_prefix("--anchor=")?;
-    let pair = ["--anchor".to_string(), inline.to_string()];
-    Some(anchor_arg(&pair, 0).map(|target| (target, 1)))
-}
-
 /// Read `args` (and the `--text body` source from `stdin`): the entry, one of `--to` and `--to-file`,
 /// and the new entry's kind, title, body and declared fields. Field flags are kept in input order
 /// for validation against the destination schema, and `--anchor` and `--distinct-from` for its `add`.
@@ -133,8 +122,8 @@ fn parse(
     let mut i = 0;
     while i < args.len() {
         let arg = args[i].as_str();
-        if let Some(read) = anchor_flag(args, i) {
-            let (target, used) = read?;
+        if is_anchor(arg) {
+            let (target, used) = anchor_arg(args, i)?;
             anchors.push(target);
             i += used;
             continue;
