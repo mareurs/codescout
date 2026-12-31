@@ -1113,6 +1113,19 @@ pub(crate) async fn file_decision(
     file_decision_in(door, box_key, entry, &given).await
 }
 
+/// The entry of the answer `created` is filed, but its anchors are not written: the context of that
+/// refusal of [`file_decision_in`], for a caller that goes on with the entry.
+#[derive(Debug)]
+pub(crate) struct FiledWithoutAnchors {
+    pub(crate) created: Value,
+}
+
+impl std::fmt::Display for FiledWithoutAnchors {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "the entry is filed, but its anchors are not written")
+    }
+}
+
 /// [`file_decision`] for an add that says more than its anchors, as
 /// [`file_entry_in`](super::boxes::file_entry_in) is to `file_entry`: `given.anchors` are the
 /// targets, and the entries `given` replaces and its fixed key stem reach the filing as they are.
@@ -1176,6 +1189,9 @@ pub(crate) async fn file_decision_in(
                     "write them with: codescout box {box_key} reaffirm {key} --anchor <target>"
                 ),
             )
+            .context(FiledWithoutAnchors {
+                created: created.clone(),
+            })
         })?;
     }
     created["anchors"] = json!(hashed.len());
