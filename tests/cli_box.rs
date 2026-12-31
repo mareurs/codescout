@@ -13,6 +13,9 @@
 
 use std::process::{Command, Output};
 
+mod executable;
+use executable::write_executable;
+
 struct Fixture {
     _project: tempfile::TempDir,
     state: tempfile::TempDir,
@@ -891,13 +894,10 @@ fn a_box_verb_exits_1_when_one_collection_commit_fails_and_the_others_still_comm
     commit_all(&fx);
     // The hooks folder `identity_repo` set: a pre-commit hook that refuses a commit of `a`.
     let hook = fx.root.join(".git/no-hooks/pre-commit");
-    std::fs::write(
+    write_executable(
         &hook,
         "#!/bin/sh\nif git diff --cached --name-only | grep -q '^docs/boxes/eval/a/'; then echo 'no a'; exit 1; fi\nexit 0\n",
-    )
-    .unwrap();
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    );
     let head = git(&fx.root, &["rev-parse", "HEAD"]);
 
     let out = boxed(&fx, &["eval", "both"]);
@@ -1675,10 +1675,7 @@ fn a_hook_that_refuses_leaves_the_entry_uncommitted_and_the_exit_non_zero() {
     opt_in(&fx);
     committing_box(&fx);
     let hook = fx.root.join(".git/hooks/pre-commit");
-    std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
-    std::fs::write(&hook, "#!/bin/sh\necho nope\nexit 1\n").unwrap();
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    write_executable(&hook, "#!/bin/sh\necho nope\nexit 1\n");
     let head = git(&fx.root, &["rev-parse", "HEAD"]);
     let out = boxed(&fx, &["l", "mk"]);
     assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
@@ -1697,10 +1694,7 @@ fn a_refused_commit_step_leaves_an_error_row_that_says_why() {
     opt_in(&fx);
     committing_box(&fx);
     let hook = fx.root.join(".git/hooks/pre-commit");
-    std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
-    std::fs::write(&hook, "#!/bin/sh\necho nope\nexit 1\n").unwrap();
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    write_executable(&hook, "#!/bin/sh\necho nope\nexit 1\n");
     with_usage_db(&fx);
     let out = boxed(&fx, &["l", "mk"]);
     assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
@@ -11683,7 +11677,6 @@ fn regression_box_receipt_keeps_a_failing_commit_hook_past_passing_checks() {
     opt_in(&fx);
     committing_box(&fx);
     let hook = fx.root.join(".git/hooks/pre-commit");
-    std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
     let mut script = String::from("#!/bin/sh\n");
     for check in 0..10 {
         script.push_str(&format!(
@@ -11691,9 +11684,7 @@ fn regression_box_receipt_keeps_a_failing_commit_hook_past_passing_checks() {
         ));
     }
     script.push_str("printf '%s\\n' 'example check......................................................Failed' '- hook id: example-check' 'example-check: REFUSED — fix reference missing-id-123'\nexit 1\n");
-    std::fs::write(&hook, script).unwrap();
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    write_executable(&hook, &script);
     with_usage_db(&fx);
 
     let out = boxed(
@@ -21642,11 +21633,7 @@ fn box_add_notes_a_lost_text_beside_json_without_a_body_and_after_a_failed_commi
     );
     commit_all(&fx);
     let hooks = fx.state.path().join("hooks");
-    std::fs::create_dir_all(&hooks).unwrap();
-    let hook = hooks.join("pre-commit");
-    std::fs::write(&hook, "#!/bin/sh\nexit 1\n").unwrap();
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    write_executable(&hooks.join("pre-commit"), "#!/bin/sh\nexit 1\n");
     git(
         &fx.root,
         &["config", "core.hooksPath", hooks.to_str().unwrap()],

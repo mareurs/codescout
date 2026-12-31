@@ -2046,20 +2046,17 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn every_installer_step_runs_in_the_container() {
-        use std::os::unix::fs::PermissionsExt;
         let (tmp, env) = project();
         let log = tmp.path().join("cwd.log");
         let uv = tmp.path().join("fake-uv");
-        fs::write(
+        crate::cli::boxes::executable::write_executable(
             &uv,
-            format!(
+            &format!(
                 "#!/bin/sh\npwd -P >> '{}'\nif [ \"$1\" = venv ]; then\n  for a in \"$@\"; do \
                  last=\"$a\"; done\n  mkdir -p \"$last/bin\" && : > \"$last/bin/python\"\nfi\n",
                 log.display()
             ),
-        )
-        .unwrap();
-        fs::set_permissions(&uv, fs::Permissions::from_mode(0o755)).unwrap();
+        );
         write_manifest(&env, "zz-pkg\n");
 
         sync(&env, &Installer::Uv(uv)).unwrap();
@@ -2105,14 +2102,15 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_rebuild_removes_the_stamp_before_it_builds() {
-        use std::os::unix::fs::PermissionsExt;
         let installer = pip_installer();
         let (tmp, env) = project();
         sync(&env, &installer).unwrap();
         assert!(env.stamp.is_file());
         let failing = tmp.path().join("failing-python3");
-        fs::write(&failing, "#!/bin/sh\necho venv refused >&2\nexit 1\n").unwrap();
-        fs::set_permissions(&failing, fs::Permissions::from_mode(0o755)).unwrap();
+        crate::cli::boxes::executable::write_executable(
+            &failing,
+            "#!/bin/sh\necho venv refused >&2\nexit 1\n",
+        );
 
         let err = sync(&env, &Installer::Pip(failing)).unwrap_err();
 

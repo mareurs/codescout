@@ -17,6 +17,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::time::{Duration, SystemTime};
 
+mod executable;
+use executable::write_executable;
+
 struct Fx {
     _tmp: tempfile::TempDir,
     /// The checkout.
@@ -918,8 +921,6 @@ fn the_open_entries_of_a_gone_session_wait_until_the_new_root_ledger_is_committe
 // mutation: mark the scratch source promoted before checking whether git holds the entry.
 #[test]
 fn a_refusing_pre_commit_hook_leaves_the_scratch_entry_open_until_committed() {
-    use std::os::unix::fs::PermissionsExt;
-
     let fx = fx();
     let residuals = fx.root.join("docs/boxes/runtime/residuals");
     std::fs::create_dir_all(&residuals).unwrap();
@@ -938,8 +939,7 @@ fn a_refusing_pre_commit_hook_leaves_the_scratch_entry_open_until_committed() {
 
     let key = dead_entry(&fx, "s-0", "residual", "Left over", DAY * 2);
     let hook = fx.root.join(".git/no-hooks/pre-commit");
-    std::fs::write(&hook, "#!/bin/sh\necho 'blocked by hook' >&2\nexit 1\n").unwrap();
-    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    write_executable(&hook, "#!/bin/sh\necho 'blocked by hook' >&2\nexit 1\n");
 
     // First root view: files the entry, pre-commit hook refuses, source stays open.
     let o = boxed(&fx, claude("s-1"), &[]);
@@ -1062,8 +1062,6 @@ fn a_refusing_pre_commit_hook_leaves_the_scratch_entry_open_until_committed() {
 // `entry_unsettled` when an automatic scratch promotion splits under `entry_cap`.
 #[test]
 fn a_refused_split_promotion_into_a_capped_target_settles_only_after_all_split_files_commit() {
-    use std::os::unix::fs::PermissionsExt;
-
     let fx = fx();
     let residuals = fx.root.join("docs/boxes/runtime/residuals");
     std::fs::create_dir_all(&residuals).unwrap();
@@ -1111,8 +1109,7 @@ fn a_refused_split_promotion_into_a_capped_target_settles_only_after_all_split_f
     age_files(&fx.boxes().join("s-0"), DAY * 2);
 
     let hook = fx.root.join(".git/no-hooks/pre-commit");
-    std::fs::write(&hook, "#!/bin/sh\necho 'blocked by hook' >&2\nexit 1\n").unwrap();
-    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    write_executable(&hook, "#!/bin/sh\necho 'blocked by hook' >&2\nexit 1\n");
 
     // First root view: splits into index + 2 children, pre-commit hook refuses, source stays open.
     let o1 = boxed(&fx, claude("s-1"), &[]);

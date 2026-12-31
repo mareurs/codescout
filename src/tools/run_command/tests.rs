@@ -777,7 +777,6 @@ const SLOW_COMMIT: &str =
 /// a staged change to `a.txt`: `git commit -- a.txt` in it holds the lock files for that long.
 #[cfg(unix)]
 fn repo_with_a_slow_commit(root: &std::path::Path, hook_secs: u32) -> std::path::PathBuf {
-    use std::os::unix::fs::PermissionsExt;
     let repo = root.join("repo");
     std::fs::create_dir_all(&repo).unwrap();
     let git = |args: &[&str]| {
@@ -801,13 +800,10 @@ fn repo_with_a_slow_commit(root: &std::path::Path, hook_secs: u32) -> std::path:
     std::fs::write(repo.join("a.txt"), "a\n").unwrap();
     git(&["add", "a.txt"]);
     git(&["commit", "-q", "-m", "seed"]);
-    let hook = repo.join(".git/hooks/pre-commit");
-    std::fs::write(
-        &hook,
-        format!("#!/bin/sh\ntouch hook-started\nsleep {hook_secs}\n"),
-    )
-    .unwrap();
-    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    crate::cli::boxes::executable::write_executable(
+        &repo.join(".git/hooks/pre-commit"),
+        &format!("#!/bin/sh\ntouch hook-started\nsleep {hook_secs}\n"),
+    );
     std::fs::write(repo.join("a.txt"), "a\nb\n").unwrap();
     git(&["add", "a.txt"]);
     repo
@@ -15062,7 +15058,6 @@ fn a_removed_tee_record_is_not_made_again() {
 #[cfg(target_os = "linux")]
 #[test]
 fn a_quiet_producer_ends_however_its_filter_does() {
-    use std::os::unix::fs::PermissionsExt;
     for (case, prefix, filter, code) in [
         ("late stage", "PATH=\"$DIR/slow:$PATH\"; ", "head -n 0", 0),
         ("set -e", "set -e; ", "sh -c 'exit 7'", 7),
@@ -15075,13 +15070,10 @@ fn a_quiet_producer_ends_however_its_filter_does() {
     ] {
         let dir = tempfile::tempdir().unwrap();
         let slow = dir.path().join("slow");
-        std::fs::create_dir(&slow).unwrap();
-        std::fs::write(
-            slow.join("sh"),
+        crate::cli::boxes::executable::write_executable(
+            &slow.join("sh"),
             "#!/bin/sh\nsleep 0.5\nexec /bin/sh \"$@\"\n",
-        )
-        .unwrap();
-        std::fs::set_permissions(slow.join("sh"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        );
         std::fs::write(dir.path().join("log"), "").unwrap();
         let producer = format!(
             "{prefix}{{ timeout -s KILL 10 tail -f \"$DIR/log\" || echo $? > \"$DIR/ended\"; }}"

@@ -17,6 +17,9 @@ use serde_json::Value;
 use std::io::Write;
 use std::process::{Command, Output, Stdio};
 
+mod executable;
+use executable::write_executable;
+
 /// A project the runner resolves (`.git/` marks the repository root) and a scratch state directory
 /// that holds everything the child would otherwise write under the developer's home.
 struct Fixture {
@@ -1134,15 +1137,13 @@ fn the_hangup_the_kernel_sends_the_group_reaches_the_script_once() {
 fn sleeping_uv(pid_file: &std::path::Path) -> tempfile::TempDir {
     let bin = tempfile::tempdir().unwrap();
     let uv = bin.path().join("uv");
-    std::fs::write(
+    write_executable(
         &uv,
-        format!(
+        &format!(
             "#!/bin/sh\necho $$ > '{pid}.tmp' && mv '{pid}.tmp' '{pid}'\nexec sleep 30\n",
             pid = pid_file.display()
         ),
-    )
-    .unwrap();
-    set_mode(&uv, 0o755);
+    );
     bin
 }
 
@@ -1913,15 +1914,13 @@ fn plant_legacy_venv(fx: &Fixture, marker: &std::path::Path, stamp: &str) {
     let bin = legacy.join("env/bin");
     std::fs::create_dir_all(&bin).unwrap();
     let python = bin.join("python");
-    std::fs::write(
+    write_executable(
         &python,
-        format!(
+        &format!(
             "#!/bin/sh\n: > '{}'\necho planted-interpreter-ran\n",
             marker.display()
         ),
-    )
-    .unwrap();
-    set_mode(&python, 0o755);
+    );
     std::fs::create_dir_all(legacy.join("lib")).unwrap();
     std::fs::write(legacy.join("lib/codescout.py"), MODULE).unwrap();
     std::fs::write(legacy.join(".gitignore"), "*\n").unwrap();
@@ -2436,12 +2435,10 @@ fn plant_fake_interpreter(fx: &Fixture, marker: &std::path::Path) -> std::path::
     let bin = fx.root.join("fakepy/bin");
     std::fs::create_dir_all(&bin).unwrap();
     let python = bin.join("python3");
-    std::fs::write(
+    write_executable(
         &python,
-        format!("#!/bin/sh\n: > '{}'\nexit 1\n", marker.display()),
-    )
-    .unwrap();
-    set_mode(&python, 0o755);
+        &format!("#!/bin/sh\n: > '{}'\nexit 1\n", marker.display()),
+    );
     python
 }
 
@@ -2551,18 +2548,16 @@ fn every_uv_call_runs_without_config_in_the_container_with_no_uv_variables() {
     let bin = tempfile::tempdir().unwrap();
     let log = fx.state.path().join("uv-calls.log");
     let uv = bin.path().join("uv");
-    std::fs::write(
+    write_executable(
         &uv,
-        format!(
+        &format!(
             "#!/bin/sh\n{{\n  printf 'CALL'\n  for a in \"$@\"; do printf ' <%s>' \"$a\"; done\n  \
              printf '\\n'\n  printf 'CWD %s\\n' \"$(pwd -P)\"\n  env | sed 's/^/ENV /'\n}} >> '{}'\n\
              if [ \"$1\" = venv ]; then\n  for a in \"$@\"; do last=\"$a\"; done\n  \
              exec python3 -I -m venv --without-pip \"$last\"\nfi\nexit 0\n",
             log.display()
         ),
-    )
-    .unwrap();
-    set_mode(&uv, 0o755);
+    );
     let mut path = vec![bin.path().to_path_buf()];
     path.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap()));
     let marker = fx.root.join("MARKER");
@@ -2786,15 +2781,13 @@ fn a_script_can_commit_in_a_repository_whose_hook_imports_a_sibling_module() {
     git_in(repo.path(), &["init", "-q"]);
     let check = plant_hook_shape(repo.path());
     let hook = repo.path().join(".git/hooks/pre-commit");
-    std::fs::write(
+    write_executable(
         &hook,
-        format!(
+        &format!(
             "#!/bin/sh\nexec python3 {:?}\n",
             check.display().to_string()
         ),
-    )
-    .unwrap();
-    set_mode(&hook, 0o755);
+    );
     let config = tempfile::NamedTempFile::new().unwrap();
     let mut cmd = py(&fx, &["-"]);
     cmd.env_remove("PYTHONSAFEPATH")

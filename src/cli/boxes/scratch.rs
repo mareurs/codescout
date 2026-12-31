@@ -6269,7 +6269,6 @@ mod tests {
     #[cfg(unix)] // the hook is made executable with a unix mode
     #[tokio::test]
     async fn a_promote_whose_target_commit_fails_marks_the_source_and_says_the_target_is_filed() {
-        use std::os::unix::fs::PermissionsExt as _;
         let t = T::new();
         t.checkout.write(
             "docs/boxes/k/k/readme.md",
@@ -6279,8 +6278,10 @@ mod tests {
         // A pre-commit hook that refuses every commit: the target's commit step fails, exit 1.
         let hooks = tempfile::tempdir().unwrap();
         let hook = hooks.path().join("pre-commit");
-        std::fs::write(&hook, "#!/bin/sh\necho no commits today\nexit 1\n").unwrap();
-        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::cli::boxes::executable::write_executable(
+            &hook,
+            "#!/bin/sh\necho no commits today\nexit 1\n",
+        );
         for (name, value) in [
             ("core.hooksPath", hooks.path().to_str().unwrap()),
             ("user.name", "t"),
@@ -9920,19 +9921,15 @@ mod promote_dead_tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn a_refused_commit_leaves_the_scratch_source_open_until_git_holds_the_file() {
-        use std::os::unix::fs::PermissionsExt;
-
         let p = P::new();
         p.collection("runtime/residuals", "residual", "commit: new-entries\n");
         p.commit_all();
         let hooks = tempfile::tempdir().unwrap();
         let pre_commit = hooks.path().join("pre-commit");
-        std::fs::write(
+        crate::cli::boxes::executable::write_executable(
             &pre_commit,
             "#!/bin/sh\necho \"private word\" >&2\nexit 1\n",
-        )
-        .unwrap();
-        std::fs::set_permissions(&pre_commit, std::fs::Permissions::from_mode(0o755)).unwrap();
+        );
         p.git(&["config", "core.hooksPath", hooks.path().to_str().unwrap()]);
         p.git(&["config", "commit.gpgsign", "false"]);
 
@@ -9974,8 +9971,6 @@ mod promote_dead_tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn a_selective_hook_refuses_only_the_matching_entry_and_batched_without_session_waits() {
-        use std::os::unix::fs::PermissionsExt;
-
         let p = P::new();
         p.collection("runtime/residuals", "residual", "commit: new-entries\n");
         p.collection(
@@ -9986,12 +9981,10 @@ mod promote_dead_tests {
         p.commit_all();
         let hooks = tempfile::tempdir().unwrap();
         let pre_commit = hooks.path().join("pre-commit");
-        std::fs::write(
+        crate::cli::boxes::executable::write_executable(
             &pre_commit,
             "#!/bin/sh\nif git diff --cached | grep -q 'PRIVATE_WORD'; then echo 'private' >&2; exit 1; fi\n",
-        )
-        .unwrap();
-        std::fs::set_permissions(&pre_commit, std::fs::Permissions::from_mode(0o755)).unwrap();
+        );
         p.git(&["config", "core.hooksPath", hooks.path().to_str().unwrap()]);
         p.git(&["config", "commit.gpgsign", "false"]);
 
@@ -10027,8 +10020,6 @@ mod promote_dead_tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn commit_stands_marks_the_source_promoted_when_head_holds_the_file() {
-        use std::os::unix::fs::PermissionsExt;
-
         let p = P::new();
         p.collection("runtime/residuals", "residual", "commit: new-entries\n");
         p.commit_all();
@@ -10036,12 +10027,10 @@ mod promote_dead_tests {
         let commit_msg = hooks.path().join("commit-msg");
         // Stripping the box run trailer after commit-tree yields CommitOutcome::CommitStands
         // (exit 1) while HEAD holds the new entry.
-        std::fs::write(
+        crate::cli::boxes::executable::write_executable(
             &commit_msg,
             "#!/bin/sh\ngrep -v '^Codescout-Box-Run:' \"$1\" > \"$1.tmp\" && mv \"$1.tmp\" \"$1\"\n",
-        )
-        .unwrap();
-        std::fs::set_permissions(&commit_msg, std::fs::Permissions::from_mode(0o755)).unwrap();
+        );
         p.git(&["config", "core.hooksPath", hooks.path().to_str().unwrap()]);
         p.git(&["config", "commit.gpgsign", "false"]);
 
@@ -10202,8 +10191,6 @@ mod promote_dead_tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn a_batched_target_refused_without_session_stays_open_when_a_session_later_views_it() {
-        use std::os::unix::fs::PermissionsExt;
-
         let p = P::new();
         p.collection(
             "quality/frictions",
@@ -10213,8 +10200,10 @@ mod promote_dead_tests {
         p.commit_all();
         let hooks = tempfile::tempdir().unwrap();
         let pre_commit = hooks.path().join("pre-commit");
-        std::fs::write(&pre_commit, "#!/bin/sh\necho 'blocked' >&2\nexit 1\n").unwrap();
-        std::fs::set_permissions(&pre_commit, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::cli::boxes::executable::write_executable(
+            &pre_commit,
+            "#!/bin/sh\necho 'blocked' >&2\nexit 1\n",
+        );
         p.git(&["config", "core.hooksPath", hooks.path().to_str().unwrap()]);
         p.git(&["config", "commit.gpgsign", "false"]);
 
@@ -10996,8 +10985,6 @@ mod promote_dead_tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn a_refused_split_promotion_stays_open_until_index_and_all_children_are_committed() {
-        use std::os::unix::fs::PermissionsExt;
-
         let split_body = format!(
             "Intro.\n\n## First part\n\n{}\n\n## Second part\n\n{}\n",
             "first ".repeat(35),
@@ -11012,8 +10999,10 @@ mod promote_dead_tests {
         p.commit_all();
         let hooks = tempfile::tempdir().unwrap();
         let pre_commit = hooks.path().join("pre-commit");
-        std::fs::write(&pre_commit, "#!/bin/sh\necho 'blocked' >&2\nexit 1\n").unwrap();
-        std::fs::set_permissions(&pre_commit, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::cli::boxes::executable::write_executable(
+            &pre_commit,
+            "#!/bin/sh\necho 'blocked' >&2\nexit 1\n",
+        );
         p.git(&["config", "core.hooksPath", hooks.path().to_str().unwrap()]);
         p.git(&["config", "commit.gpgsign", "false"]);
 

@@ -79,7 +79,16 @@ fn pinned_binary() -> &'static std::path::Path {
         if std::fs::hard_link(&src, &pin).is_err() {
             // Cross-device, or a filesystem without links: copy instead. Costs ~200 MB once
             // and pins the bytes just as well; only the mechanism differs.
-            std::fs::copy(&src, &pin).expect("cannot pin the codescout binary for this run");
+            // On unix a child copies: a fork of another test can hold a descriptor of this process
+            // open for writing, and the run below then fails with "Text file busy".
+            let cannot = "cannot pin the codescout binary for this run";
+            if cfg!(unix) {
+                let mut cp = std::process::Command::new("cp");
+                let copied = cp.arg(&src).arg(&pin).status().expect(cannot);
+                assert!(copied.success(), "{cannot}");
+            } else {
+                std::fs::copy(&src, &pin).expect(cannot);
+            }
         }
 
         let out = std::process::Command::new(&pin)
