@@ -1,13 +1,16 @@
 ---
 kind: entry
-status: open
+status: taken
 title: door_shell_hazard misses a live heredoc after a quoted <<X, after an apostrophe in a comment, and with a digit-led delimiter
+claimed_by: door-shell-hazard-lexer
 created: 2026-12-27
 entry_kind: bug
 log:
 - '2026-12-27 open created codescout:24a8005d-a346-457a-8ebf-225b8e3f05c0'
+- '2026-12-31 open -> taken codescout:711c98b2-0f50-43a5-ae33-760b668bb0a0'
+- '2026-12-31 edited:claimed_by codescout:711c98b2-0f50-43a5-ae33-760b668bb0a0'
 severity: low
-status_since: 2026-12-27
+status_since: 2026-12-31
 ---
 
 **Symptom:** the gate of `run_command` that refuses a `codescout call|box|doc create|doc update` command whose text the shell would expand passes three shapes in which bash does run a live backtick or `$(`:
