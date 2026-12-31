@@ -6,7 +6,9 @@
 use std::collections::HashMap;
 #[cfg(any(target_os = "linux", test))]
 use std::io::Read;
-use std::path::{Path, PathBuf};
+#[cfg(any(target_os = "linux", test))]
+use std::path::Path;
+use std::path::PathBuf;
 
 use super::Session;
 use crate::librarian::session_registry::{
@@ -85,6 +87,7 @@ fn lock_live_sessions() -> HashMap<String, i64> {
 }
 
 // cap-class: NOT_A_CAP — a bound on the read of one command line, of which only argv[0] is used
+#[cfg(any(target_os = "linux", test))]
 const CMDLINE_READ_MAX: u64 = 64 * 1024;
 
 /// A harness whose process keeps `<folder>/<session id>.lock` open while the session runs.
