@@ -14,10 +14,10 @@ All notable changes to codescout are documented here.
 - **The defect.** The check that the topic exists read the name as written, not as the store writes it. So `v1.2`, kept as `v1.md`, was reported as not found, and under the older name `refresh_anchors` a `../notes` passed on a file outside the memories.
 - **The fix.** The check uses the same file name as every other action.
 
-### Fixed — a Qdrant server that never answers no longer holds the vectors of the documents for two minutes
+### Fixed — a Qdrant server that never answers no longer blocks each call for the vectors of the documents for two minutes
 
-- **The defect.** The first write of a process to its document vectors in Qdrant had no limit of its own, so a server that accepts the connection and stays silent blocked it, and each write after it, for the 120 s of the client.
-- **The fix.** It ends after 5 s with a message, as the memories already did, and the next write tries again.
+- **The defect.** The first request of a call to the document vectors in Qdrant had no limit of its own. So a server that accepts the connection and stays silent blocked a reindex, which asks for the vector size and the stored ids before it writes, for the 120 s of the client at each step.
+- **The fix.** The first request of each call ends after 5 s with a message, as it already did for the memories, and the next call tries again. The requests after it (a write, a delete, a search, a page of the ids) still have the 120 s of the client, and so has each write after the first successful one of a process.
 
 ### Fixed — `run_command` sees a filter behind `env` or `LC_ALL=C`
 
