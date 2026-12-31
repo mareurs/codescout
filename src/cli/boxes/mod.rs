@@ -379,7 +379,9 @@ struct Misplaced<'a> {
 fn misplaced_entry<'a>(root: &Path, args: &'a BoxArgs) -> Option<Misplaced<'a>> {
     use crate::librarian::lifecycle::collection::{resolve, CollectionLoadError};
     let key = args.key.as_deref()?;
-    if matches!(args.verb.as_deref(), Some("show" | "help"))
+    // A call with no box key carries the root ledger's (`root_form`): the caller typed no entry.
+    if args.root_form
+        || matches!(args.verb.as_deref(), Some("show" | "help"))
         || asks_for_help(args)
         || !matches!(names::aim(root, key), names::Aim::Collection(_))
     {
@@ -1620,6 +1622,12 @@ async fn rank_by_meaning(args: &BoxArgs, cwd: &Path, session: &Session) -> Evalu
     let json = wants_json(args);
     let card = core::first_box_call(session);
     let (out, root) = match project_root(args, cwd) {
+        Ok(root) if misplaced_entry(&root, args).is_some() => {
+            let why = misplaced_entry(&root, args).map(|m| misplaced_refusal(&m, args));
+            let out = not_shown(json, &why.unwrap_or_default());
+            let out = view_with_project(out, args.project.as_deref(), json);
+            (out, Some(root))
+        }
         Ok(root) => {
             let key = args.key.as_deref().unwrap_or_default();
             let (rest, _) = read::without_json(&args.args, json);

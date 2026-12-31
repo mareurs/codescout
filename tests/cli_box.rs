@@ -22681,6 +22681,12 @@ fn an_entry_typed_as_part_of_the_box_names_the_order_that_works() {
             text(&out.stdout)
         );
     }
+    // `find --meaning` has its own path.
+    let stdout = text(&boxed(&fx, &[&typed, "find", "--meaning", "x"]).stdout);
+    assert!(
+        stdout.contains("codescout box q/notes find …\n"),
+        "{stdout}"
+    );
     // No collection in front: the plain refusal.
     let stdout = text(&boxed(&fx, &["q/nothing/x", "list"]).stdout);
     assert!(stdout.contains("has a readme"), "{stdout}");
@@ -22784,4 +22790,28 @@ fn outside_a_git_repository_the_refusal_names_project() {
         "{stdout}"
     );
     assert!(!stdout.contains("pass --project"), "{stdout}");
+}
+
+// With no root ledger, a call with no box key carries `runtime/runtime`, which a collection named
+// `runtime` elsewhere must not turn into an entry named `runtime`.
+#[test]
+fn a_call_with_no_box_key_is_not_read_as_an_entry_after_a_collection() {
+    let fx = fixture();
+    hinted_boxes(&fx);
+    collection_at(&fx, "z/runtime", HINTED);
+    for args in [&["find", "cache"][..], &["list", "--ready"][..]] {
+        let out = boxed(&fx, args);
+        let stdout = text(&out.stdout);
+        assert_eq!(out.status.code(), Some(0), "{args:?}: {stdout}");
+        assert!(!stdout.contains("is a collection"), "{args:?}: {stdout}");
+    }
+    let body = body_file(&fx, "body\n");
+    let out = boxed(
+        &fx,
+        &[
+            "add", "--title", "t", "--kind", "note", "--text", "body", &body,
+        ],
+    );
+    let stdout = text(&out.stdout);
+    assert!(!stdout.contains("is a collection"), "{stdout}");
 }
