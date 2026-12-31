@@ -242,6 +242,48 @@ fn other_collections_holding(root: &Path, wanted: &str) -> HeldElsewhere {
     }
 }
 
+/// The most matches in other collections that a miss names; more say nothing about where to look.
+const ELSEWHERE_LIST: usize = 3;
+
+/// `why`, the refusal of a miss of `wanted` in the collection `key`, with `; found in <collection>:
+/// <entry>` when the other collections of `root` hold one to [`ELSEWHERE_LIST`] entries that
+/// `wanted` names at the best rank. Any other refusal, and a `wanted` shorter than four
+/// characters, is returned as it is.
+pub(super) fn found_elsewhere(root: &Path, key: &str, wanted: &str, why: String) -> String {
+    let wanted = unbracketed(wanted).trim();
+    if !why.starts_with("no entry matches") || wanted.chars().count() < 4 {
+        return why;
+    }
+    let own = load_collection_lenient(root, key).map(|c| c.dir).ok();
+    let mut held: Vec<((usize, bool), String)> = Vec::new();
+    for (_, address) in collection_targets(root) {
+        let address = address.to_string();
+        let Ok(loaded) = load_collection_lenient(root, &address) else {
+            continue;
+        };
+        if own.as_ref() == Some(&loaded.dir) {
+            continue;
+        }
+        let all = rows(&loaded);
+        if let Some((rank, pool)) = ranked_pool(&all, wanted) {
+            held.extend(
+                pool.iter()
+                    .map(|row| (rank, format!("{address}: {}", row.node.key))),
+            );
+        }
+    }
+    let best = held.iter().map(|(rank, _)| *rank).min();
+    let found: Vec<String> = held
+        .into_iter()
+        .filter(|(rank, _)| Some(*rank) == best)
+        .map(|(_, entry)| entry)
+        .collect();
+    if found.is_empty() || found.len() > ELSEWHERE_LIST {
+        return why;
+    }
+    format!("{why}; found in {}", found.join(", "))
+}
+
 /// The entry that `wanted` names, with a surrounding `[[ ]]` dropped first. The first of four rules with a match decides: the key equal to
 /// it; the key holding it; the normalised title equal to it normalised; the normalised title
 /// holding it normalised. Under the deciding rule one live match wins over archived and terminal
@@ -1751,7 +1793,11 @@ fn show_in(
                     ));
                 }
             }
-            return Ok(not_done(json, &why));
+            // A scratch box (`path_base`) has no other collections to look in.
+            return Ok(match path_base {
+                None => not_done(json, &found_elsewhere(root, key, &opts.entry, why)),
+                Some(_) => not_done(json, &why),
+            });
         }
     };
     let node = row.node;

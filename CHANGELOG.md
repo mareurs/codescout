@@ -29,6 +29,19 @@ All notable changes to codescout are documented here.
 - **The defect.** `symbols(name=…)` stops once it holds enough matches, and printed the number it held as the total: `limit=2` said 55 matches where `limit=500` said 1378. A `tree` listing said `200 of 201` for any longer listing, and `grep` with `context_lines` gave a bare count per file.
 - **The fix.** Such a count now reads `showing 2 of at least 55` and `55 matches (capped)`, and a count per file in the `grep` hint ends in `+`, as do the counts of the "name matches in …" note after a zero under a path. A project-wide `symbols` that ran out of its time budget says so with matches too, not only for a zero. The JSON has `overflow.total_is_lower_bound`, as `grep` already did.
 
+||||||| 3653addee
+### Fixed — a common `codescout box` refusal names the call that works
+
+- **The key.** `box <collection>/<entry> <verb>` names `box <collection> <verb> <entry>`. With no verb it shows the entry.
+- **The flag.** A flag that `edit`, `close`, `now`, `reaffirm` or `supersede` does not have names the flags of the verb, `--text reason -`, or the JSON that sets a declared field.
+- **The miss.** `no entry matches` in one collection adds `found in <collection>: <entry>` when another collection holds it. Such a miss reads every collection, about 0.3 s more here.
+- **Outside git.** The refusal names `--project`.
+
+### Added — `json_path` takes a forward slice
+
+- **The form.** `read_file("@tool_xyz", json_path="$.rows[8:11]")` gives the elements 8 to 10, and `[a:]` and `[:b]` work too. An end past the array stops at its last element, as in jq and Python. A slice that holds no element is an error with the length of the array.
+- **Why.** In a test of 240 first calls on overflow buffers with three models, all 5 refused calls had this form.
+
 ### Added — a cap on the `rust-analyzer` servers of the whole machine
 
 - **The problem.** Each worktree and each project has its own server of 4 to 8 GB, and nothing limited their number across sessions. Five at once filled a 54 GiB laptop, and `earlyoom` stopped three compiles.

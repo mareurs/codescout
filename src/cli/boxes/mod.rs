@@ -354,8 +354,75 @@ fn project_root(args: &BoxArgs, cwd: &Path) -> Result<PathBuf> {
     let start = cwd.join(args.project.as_deref().unwrap_or(Path::new(".")));
     let start = std::fs::canonicalize(&start)
         .with_context(|| format!("cannot resolve {}", start.display()))?;
-    lookup_git_root(&start)
-        .ok_or_else(|| anyhow!("{} is not inside a git repository", start.display()))
+    lookup_git_root(&start).ok_or_else(|| {
+        // With `--project` given, the advice to pass it would be wrong.
+        let remedy = match args.project {
+            Some(_) => "",
+            None => {
+                "; pass --project <repo-root> right after 'box' when running outside a git checkout"
+            }
+        };
+        anyhow!("{} is not inside a git repository{remedy}", start.display())
+    })
+}
+
+/// A box key that is a collection with an entry after it (`q/bugs/<entry>`).
+struct Misplaced<'a> {
+    collection: &'a str,
+    entry: &'a str,
+    /// The refusal of the loader for the key as typed.
+    missing: String,
+}
+
+/// `None` when no collection stands in front, when the key names something, for a request for help
+/// (which is answered for any key), and for `show`, which reads such a key itself.
+fn misplaced_entry<'a>(root: &Path, args: &'a BoxArgs) -> Option<Misplaced<'a>> {
+    use crate::librarian::lifecycle::collection::{resolve, CollectionLoadError};
+    let key = args.key.as_deref()?;
+    // A call with no box key carries the root ledger's (`root_form`): the caller typed no entry.
+    if args.root_form
+        || matches!(args.verb.as_deref(), Some("show" | "help"))
+        || asks_for_help(args)
+        || !matches!(names::aim(root, key), names::Aim::Collection(_))
+    {
+        return None;
+    }
+    let Err(missing @ CollectionLoadError::NotFound(_)) = resolve(root, key) else {
+        return None;
+    };
+    let (collection, entry) = key
+        .rmatch_indices('/')
+        .map(|(at, _)| (&key[..at], &key[at + 1..]))
+        .find(|(prefix, entry)| !entry.is_empty() && resolve(root, prefix).is_ok())?;
+    Some(Misplaced {
+        collection,
+        entry,
+        missing: missing.to_string(),
+    })
+}
+
+/// The refusal of [`Misplaced`] in the words of the loader, with the call that works: the entry
+/// after the verb for a verb that takes one, else the collection and the verb alone.
+fn misplaced_refusal(m: &Misplaced, args: &BoxArgs) -> String {
+    let Misplaced {
+        collection,
+        entry,
+        missing,
+    } = m;
+    let verb = args.verb.as_deref().unwrap_or("show");
+    let more = if args.args.is_empty() { "" } else { " …" };
+    // Only a call that can work is printed. `end` is left out: with the entry dropped it would end
+    // the whole stream. `timeline` and `decisions` take their entry as `--entry`, not as a word.
+    let call = match verb {
+        "now" | "edit" | "close" | "supersede" | "reaffirm" | "promote" => {
+            format!("{collection} {verb} {entry}{more}")
+        }
+        "list" | "check" | "find" | "add" | "timeline" | "decisions" | "graph" => {
+            format!("{collection} {verb}{more}")
+        }
+        _ => collection.to_string(),
+    };
+    format!("{missing}; \"{collection}\" is a collection: codescout box {call}")
 }
 
 /// The root of a `--project` that is another repository than the cwd's, else `None`. The Stop hook
@@ -425,6 +492,29 @@ fn show(
     // lookup of a script verb: the call's key is then not `new`.
     if let Some(command) = Call::of(args).help_of {
         return help(json, root, None, Some(command));
+    }
+    if let Some(m) = misplaced_entry(root, args) {
+        // A read with no verb has one meaning, so it runs as `show` and says so.
+        if !matches!(args.verb.as_deref(), None | Some("--full")) {
+            return Ok(not_shown(json, &misplaced_refusal(&m, args)));
+        }
+        let mut rest = vec![m.entry.to_string()];
+        rest.extend(args.verb.clone());
+        rest.extend(args.args.iter().cloned());
+        let aimed = BoxArgs {
+            key: Some(m.collection.to_string()),
+            verb: Some("show".to_string()),
+            args: rest.clone(),
+            ..args.clone()
+        };
+        let out = run_a_verb(&aimed, root, m.collection, "show", exe, json, reason, rec)?;
+        let note = format!(
+            "read `box {}` as `box {} show {}`",
+            args.key.as_deref().unwrap_or_default(),
+            m.collection,
+            rest.join(" ")
+        );
+        return Ok(read::with_notes(out, &[note], json));
     }
     match (args.key.as_deref(), args.verb.as_deref()) {
         // `codescout box --help`: the help of `box` itself.
@@ -1532,6 +1622,12 @@ async fn rank_by_meaning(args: &BoxArgs, cwd: &Path, session: &Session) -> Evalu
     let json = wants_json(args);
     let card = core::first_box_call(session);
     let (out, root) = match project_root(args, cwd) {
+        Ok(root) if misplaced_entry(&root, args).is_some() => {
+            let why = misplaced_entry(&root, args).map(|m| misplaced_refusal(&m, args));
+            let out = not_shown(json, &why.unwrap_or_default());
+            let out = view_with_project(out, args.project.as_deref(), json);
+            (out, Some(root))
+        }
         Ok(root) => {
             let key = args.key.as_deref().unwrap_or_default();
             let (rest, _) = read::without_json(&args.args, json);
@@ -1585,6 +1681,9 @@ async fn write(
     let (Some(key), Some(verb)) = (args.key.as_deref(), args.verb.as_deref()) else {
         return Ok(not_done(json, "a write needs a box key and a verb"));
     };
+    if let Some(m) = misplaced_entry(root, args) {
+        return Ok(not_done(json, &misplaced_refusal(&m, args)));
+    }
     let (mut rest, _) = read::without_json(&args.args, json);
     // Every write but `add` goes to one collection: the one the key names, or the one of the box that
     // its entry is in; a box of several is refused naming each when none decides. It is read here,
