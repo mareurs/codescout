@@ -4,6 +4,13 @@ All notable changes to codescout are documented here.
 
 ## [Unreleased]
 
+### Added — `box promote` and `box scratch promote` take `--anchor`
+
+- **The flags.** Both take a repeatable `--anchor TARGET`, and `--distinct-from KEY`, as `add` does. The anchors of the source go first, and a repeated one is written once.
+- **An anchor of the source never stops a promotion.** One that the destination cannot take, or that a live entry holds, is left behind, and a note names it.
+- **`--anchor=TARGET`.** `add`, `supersede` and `reaffirm` read this form too. Before, they ignored it with a note, and the entry had no anchor.
+- **The miss.** `promote` of an entry that another collection holds names that collection.
+
 ### Fixed — a common `codescout box` refusal names the call that works
 
 - **The key.** `box <collection>/<entry> <verb>` names `box <collection> <verb> <entry>`. With no verb it shows the entry.
