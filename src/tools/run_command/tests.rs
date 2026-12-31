@@ -777,7 +777,6 @@ const SLOW_COMMIT: &str =
 /// a staged change to `a.txt`: `git commit -- a.txt` in it holds the lock files for that long.
 #[cfg(unix)]
 fn repo_with_a_slow_commit(root: &std::path::Path, hook_secs: u32) -> std::path::PathBuf {
-    use std::os::unix::fs::PermissionsExt;
     let repo = root.join("repo");
     std::fs::create_dir_all(&repo).unwrap();
     let git = |args: &[&str]| {
@@ -801,13 +800,10 @@ fn repo_with_a_slow_commit(root: &std::path::Path, hook_secs: u32) -> std::path:
     std::fs::write(repo.join("a.txt"), "a\n").unwrap();
     git(&["add", "a.txt"]);
     git(&["commit", "-q", "-m", "seed"]);
-    let hook = repo.join(".git/hooks/pre-commit");
-    std::fs::write(
-        &hook,
-        format!("#!/bin/sh\ntouch hook-started\nsleep {hook_secs}\n"),
-    )
-    .unwrap();
-    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    crate::cli::boxes::executable::write_executable(
+        &repo.join(".git/hooks/pre-commit"),
+        &format!("#!/bin/sh\ntouch hook-started\nsleep {hook_secs}\n"),
+    );
     std::fs::write(repo.join("a.txt"), "a\nb\n").unwrap();
     git(&["add", "a.txt"]);
     repo

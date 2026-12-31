@@ -17,6 +17,9 @@ use serde_json::Value;
 use std::io::Write;
 use std::process::{Command, Output, Stdio};
 
+mod executable;
+use executable::write_executable;
+
 /// A project the runner resolves (`.git/` marks the repository root) and a scratch state directory
 /// that holds everything the child would otherwise write under the developer's home.
 struct Fixture {
@@ -2786,15 +2789,13 @@ fn a_script_can_commit_in_a_repository_whose_hook_imports_a_sibling_module() {
     git_in(repo.path(), &["init", "-q"]);
     let check = plant_hook_shape(repo.path());
     let hook = repo.path().join(".git/hooks/pre-commit");
-    std::fs::write(
+    write_executable(
         &hook,
-        format!(
+        &format!(
             "#!/bin/sh\nexec python3 {:?}\n",
             check.display().to_string()
         ),
-    )
-    .unwrap();
-    set_mode(&hook, 0o755);
+    );
     let config = tempfile::NamedTempFile::new().unwrap();
     let mut cmd = py(&fx, &["-"]);
     cmd.env_remove("PYTHONSAFEPATH")
