@@ -50,7 +50,7 @@ use super::files::{
     refuse_ignored, rewrite_file_links, with_gitignore_note, EntryFile, ANY_KEY,
 };
 use super::guard::{BranchGuard, Redo};
-use super::read::{resolve, rows};
+use super::read::{found_elsewhere, resolve, rows};
 use super::record::{commit_line, Recorder};
 use super::write::{
     anchor_arg, consume_field_flag, context_of, ignored_note, lands_elsewhere, no_value_note,
@@ -413,7 +413,8 @@ fn source_of(root: &Path, key: &str, entry: &str) -> Result<Source, Refusal> {
         )));
     }
     let all = rows(&loaded);
-    let row = resolve(&all, entry, key).map_err(Refusal::new)?;
+    let row = resolve(&all, entry, key)
+        .map_err(|why| Refusal::new(found_elsewhere(root, key, entry, why)))?;
     if let Some(r) = lands_elsewhere(row) {
         return Err(r);
     }
@@ -2839,6 +2840,24 @@ mod tests {
         let slug_part = &key[11..];
         assert!(slug_part.len() <= SLUG_MAX, "{slug_part}");
         assert!(!slug_part.contains("--"), "{slug_part}");
+    }
+
+    // mutation: answer a miss in the box without the look into the others.
+    #[tokio::test]
+    async fn promote_of_an_entry_of_another_box_names_the_box_that_holds_it() {
+        let r = boxes();
+        entry(&r, "t", "2026-11-06-lock-order", "Lock order", "open");
+        let door = PromoteDoor::new(&r);
+        let out = run(&door, "s", &["lock-order", "--to", "t"], "", false).await;
+        assert_eq!(out.code, 2, "{out:?}");
+        assert!(
+            out.stdout
+                .lines()
+                .next()
+                .unwrap()
+                .ends_with("; found in t/t: 2026-11-06-lock-order"),
+            "{out:?}"
+        );
     }
 
     #[tokio::test]
