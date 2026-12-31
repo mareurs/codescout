@@ -1178,8 +1178,6 @@ fn finish_by_hand(sha: &str, why: &str, paths: &[String]) -> String {
 pub(super) mod tests {
     use super::*;
     use crate::librarian::lifecycle::collection::load_collection;
-    #[cfg(unix)]
-    use std::os::unix::fs::PermissionsExt;
 
     const DIR: &str = "docs/boxes/l/l";
 
@@ -2559,8 +2557,10 @@ pub(super) mod tests {
         let real = String::from_utf8_lossy(&real.stdout).trim().to_string();
         let bin = tempfile::tempdir().unwrap();
         let wrapper = bin.path().join("git");
-        std::fs::write(&wrapper, format!("#!/bin/sh\nexec {real} \"$@\"\n")).unwrap();
-        std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::cli::boxes::executable::write_executable(
+            &wrapper,
+            &format!("#!/bin/sh\nexec {real} \"$@\"\n"),
+        );
         let inject = |first: &str| {
             if first == "published" {
                 let _ = std::fs::remove_file(&wrapper);
