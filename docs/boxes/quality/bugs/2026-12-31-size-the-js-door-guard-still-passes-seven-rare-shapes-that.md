@@ -24,6 +24,6 @@ status_since: 2026-12-31
 
 Controls on the same run: a plain live heredoc is refused, a quoted one passes.
 
-**Impact:** low. None of these came up in 502,018 recorded commands. In a `run_command` call the Rust gate refuses them; a native Bash call has only the JS guard.
+**Impact:** low. The shapes are contrived; how often they occur was not counted. In a `run_command` call the Rust gate refuses them; a native Bash call has only the JS guard.
 
 **Next:** in claude-plugins, port the frame state of `scan_shell` (`command_start`, `case_head`, `cases`, `array`, and a subscript as a frame) in place of the `case` regex, and add the new rows of `heredoc_bodies_are_the_ones_the_shell_reads` to `hooks/door-shell-guard.test.sh`.
