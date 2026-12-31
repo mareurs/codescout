@@ -1895,6 +1895,8 @@ enum ShellFrameKind {
         /// Open `case` statements, each with the `depth` it stands at: until its `esac`, a `)` there
         /// ends a pattern.
         cases: Vec<usize>,
+        /// The `depth` in an open `a=(…)`: its words are elements, not commands.
+        array: Option<usize>,
         /// The next byte starts a word, so a `#` there starts a comment.
         word_start: bool,
         /// The next word stands where a command can start, so it can be a keyword.
@@ -1931,6 +1933,7 @@ impl ShellFrameKind {
             closer,
             depth: 0,
             cases: Vec::new(),
+            array: None,
             word_start: true,
             command_start: true,
             case_head: 0,
@@ -1950,7 +1953,9 @@ impl ShellFrameKind {
 ///   a substitution that closes before its newline goes before those that wait outside.
 ///
 /// **Not read:** a delimiter word that holds a `$(…)`, or an escape in quotes; the pattern `b|esac)`;
-/// a shift in a subscript that holds a newline or is longer than 200 bytes.
+/// a subscript with an escaped or a nested quote, and a shift in one that holds a newline or is longer
+/// than 200 bytes; a `case` after `function f {`, `coproc N {` or `]]`, with a `<(…)` as its word, or
+/// with a backslash-newline at a keyword.
 ///
 /// The open constructs are a heap stack, not recursion: a command nested very deep must not
 /// overflow the stack of the server.
@@ -2035,6 +2040,7 @@ fn scan_shell(command: &str) -> ShellScan {
                 closer,
                 depth,
                 cases,
+                array,
                 word_start,
                 command_start,
                 case_head,
@@ -2043,7 +2049,10 @@ fn scan_shell(command: &str) -> ShellScan {
                 let first = std::mem::replace(word_start, b" \t\n;&|()<>".contains(&byte));
                 scan.code[i] = matches!(byte, b'\'' | b'"');
                 if b"\n;&|()".contains(&byte) {
-                    *command_start = true;
+                    // `&>`, `>&` and `>|` are redirections.
+                    let redirects = byte == b'&' && next == Some(b'>')
+                        || b"&|".contains(&byte) && i > 0 && s[i - 1] == b'>';
+                    *command_start = array.is_none() && !redirects;
                 } else if first && !b" \t<>#".contains(&byte) && !s[i..].starts_with(b"\\\n") {
                     let word = shell_word(&s[i..]);
                     let keyword = std::mem::replace(command_start, false);
@@ -2052,11 +2061,19 @@ fn scan_shell(command: &str) -> ShellScan {
                             cases.push(*depth);
                             *command_start = true;
                         }
-                        (0, b"case") if keyword => *case_head = 3,
-                        (0, b"esac") if keyword => {
-                            cases.pop();
+                        // `case)` and `case|` are patterns.
+                        (0, b"case") if keyword => {
+                            let after = s[i + word.len()..].trim_ascii_start().first();
+                            if !matches!(after, Some(b')' | b'|')) {
+                                *case_head = 3;
+                            }
                         }
-                        (0, _) if keyword => *command_start = OPENING_KEYWORDS.contains(&word),
+                        (0, _) if keyword => {
+                            if word == b"esac" {
+                                cases.pop();
+                            }
+                            *command_start = BEFORE_A_COMMAND.contains(&word);
+                        }
                         _ => {}
                     }
                     *case_head = case_head.saturating_sub(1);
@@ -2093,7 +2110,7 @@ fn scan_shell(command: &str) -> ShellScan {
                             i = after;
                         }
                     }
-                    b'[' if (!first || *depth > 0) && opens_subscript(s, &closers, i) => {
+                    b'[' if (!first || array.is_some()) && opens_subscript(s, &closers, i) => {
                         enter = Some(ShellFrameKind::subscript());
                         i += 1;
                     }
@@ -2114,6 +2131,10 @@ fn scan_shell(command: &str) -> ShellScan {
                         Some(after) => i = after,
                         None => {
                             *depth += 1;
+                            if i > 0 && s[i - 1] == b'=' {
+                                *array = Some(*depth);
+                                *command_start = false;
+                            }
                             i += 1;
                         }
                     },
@@ -2122,6 +2143,9 @@ fn scan_shell(command: &str) -> ShellScan {
                         if cases.last() == Some(depth) {
                             // The end of a pattern.
                         } else if *depth > 0 {
+                            if *array == Some(*depth) {
+                                *array = None;
+                            }
                             *depth -= 1;
                         } else if *closer == Some(b')') {
                             leave_shell_frame(&mut frames);
@@ -2269,9 +2293,10 @@ fn line_end(s: &[u8], from: usize) -> usize {
     closing_quote(s, from, b'\n', false)
 }
 
-/// The keywords after which a command starts.
-const OPENING_KEYWORDS: &[&[u8]] = &[
+/// The keywords after which a command, or the keyword that ends one, can stand.
+const BEFORE_A_COMMAND: &[&[u8]] = &[
     b"if", b"then", b"elif", b"else", b"while", b"until", b"do", b"!", b"{", b"time", b"coproc",
+    b"fi", b"}", b"done", b"esac",
 ];
 
 /// The word that `s` starts with, quotes not read: up to the first blank or operator.
@@ -12937,6 +12962,19 @@ EOF"##,
                 "x=\"$(echo case a in)\" y=\"it's\" <<A\nls",
             ),
             // more of `case` and of subscripts
+            ("x=\"$(case a in a) if true; then echo b; fi esac)\" y=\"it's\" <<A\né\nA\nls", "x=\"$(case a in a) if true; then echo b; fi esac)\" y=\"it's\" <<A\nls"),
+            ("x=\"$(case a in a) { echo b; } esac)\" y=\"it's\" <<A\né\nA\nls", "x=\"$(case a in a) { echo b; } esac)\" y=\"it's\" <<A\nls"),
+            ("x=\"$(case a in a) for i in 1; do echo b; done esac)\" y=\"it's\" <<A\né\nA\nls", "x=\"$(case a in a) for i in 1; do echo b; done esac)\" y=\"it's\" <<A\nls"),
+            ("x=\"$(case a in a) case b in b) echo c;; esac esac)\" y=\"it's\" <<A\né\nA\nls", "x=\"$(case a in a) case b in b) echo c;; esac esac)\" y=\"it's\" <<A\nls"),
+            ("x=\"$(if { true; } then case a in a) echo \"it's\";; esac fi)\" y=\"it's\" <<A\né\nA\nls", "x=\"$(if { true; } then case a in a) echo \"it's\";; esac fi)\" y=\"it's\" <<A\nls"),
+            ("x=\"$(a=(case a in b))\" y=\"it's\" <<A\né\nA\nls", "x=\"$(a=(case a in b))\" y=\"it's\" <<A\nls"),
+            ("x=\"$(declare -a k=(\nif\ncase\nesac # it's\nin\n); echo b)\" y=\"it's\" <<A\né\nA\nls", "x=\"$(declare -a k=(\nif\ncase\nesac # it's\nin\n); echo b)\" y=\"it's\" <<A\nls"),
+            ("x=\"$(a=(case); echo in; echo \"it's\")\" y=\"it's\" <<A\né\nA\nls", "x=\"$(a=(case); echo in; echo \"it's\")\" y=\"it's\" <<A\nls"),
+            ("x=\"$(case a in (case) :;; esac; echo \"it's\")\" y=\"it's\" <<A\né\nA\nls", "x=\"$(case a in (case) :;; esac; echo \"it's\")\" y=\"it's\" <<A\nls"),
+            ("x=\"$(case a in b|case ) :;; esac; echo \"it's\")\" y=\"it's\" <<A\né\nA\nls", "x=\"$(case a in b|case ) :;; esac; echo \"it's\")\" y=\"it's\" <<A\nls"),
+            ("x=\"$(echo &>case a in b)\" y=\"it's\" <<A\né\nA\nls", "x=\"$(echo &>case a in b)\" y=\"it's\" <<A\nls"),
+            ("x=\"$(echo >|case a in b)\" y=\"it's\" <<A\né\nA\nls", "x=\"$(echo >|case a in b)\" y=\"it's\" <<A\nls"),
+            ("(echo [1<<2]=x)\nit's\n2]=x\nls", "(echo [1<<2]=x)\nls"),
             ("x=\"$(echo ${u} case a in b)\" y=\"it's\" <<A\né\nA\nls", "x=\"$(echo ${u} case a in b)\" y=\"it's\" <<A\nls"),
             ("x=\"$(echo `z` case a in)\" y=\"it's\" <<A\né\nA\nls", "x=\"$(echo `z` case a in)\" y=\"it's\" <<A\nls"),
             ("x=\"$(echo do case a in b)\" y=\"it's\" <<A\né\nA\nls", "x=\"$(echo do case a in b)\" y=\"it's\" <<A\nls"),
