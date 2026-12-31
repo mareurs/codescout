@@ -1880,7 +1880,8 @@ impl ShellFrameKind {
 ///   a substitution that closes before its newline goes before those that wait outside.
 ///
 /// **Not read:** a `case` pattern's bare `)` in `$(…)`, which closes the substitution early; an
-/// arithmetic subscript (`a[1<<2]=x`); `<<` split by a backslash-newline, or followed by one.
+/// arithmetic subscript (`a[1<<2]=x`); `<<` split by a backslash-newline, or followed by one; a
+/// delimiter word that holds an escaped quote or a `$(…)`.
 ///
 /// The open constructs are a heap stack, not recursion: a command nested very deep must not
 /// overflow the stack of the server.
@@ -1893,6 +1894,7 @@ fn scan_shell(command: &str) -> ShellScan {
         events: Vec::new(),
         first_backtick: None,
     };
+    let closers = balancing_closers(command.as_bytes());
     let mut frames = vec![ShellFrame {
         end: command.len(),
         kind: ShellFrameKind::commands(None),
@@ -1923,7 +1925,7 @@ fn scan_shell(command: &str) -> ShellScan {
                 }
                 b'$' | b'`' => {
                     scan.events.push(ShellEvent::LiveInDouble { open: *open });
-                    (i, enter) = shell_expansion(s, i, true);
+                    (i, enter) = shell_expansion(s, &closers, i, true);
                 }
                 _ => i += 1,
             },
@@ -1944,7 +1946,7 @@ fn scan_shell(command: &str) -> ShellScan {
                     enter = Some(Double { open: i });
                     i += 1;
                 }
-                b'$' | b'`' => (i, enter) = shell_expansion(s, i, *in_double),
+                b'$' | b'`' => (i, enter) = shell_expansion(s, &closers, i, *in_double),
                 _ => i += 1,
             },
             Commands {
@@ -1966,7 +1968,7 @@ fn scan_shell(command: &str) -> ShellScan {
                         enter = Some(Double { open: i });
                         i += 1;
                     }
-                    b'$' | b'`' => (i, enter) = shell_expansion(s, i, false),
+                    b'$' | b'`' => (i, enter) = shell_expansion(s, &closers, i, false),
                     b'#' if first => {
                         let from = i + 1;
                         i = line_end(s, i);
@@ -1983,6 +1985,7 @@ fn scan_shell(command: &str) -> ShellScan {
                         None => i += 2,
                     },
                     b'<' | b'>' if next == Some(b'(') => {
+                        *word_start = false;
                         enter = Some(ShellFrameKind::commands(Some(b')')));
                         i += 2;
                     }
@@ -1994,7 +1997,7 @@ fn scan_shell(command: &str) -> ShellScan {
                             i = after;
                         }
                     }
-                    b'(' => match arithmetic_end(s, i) {
+                    b'(' => match arithmetic_end(s, &closers, i) {
                         Some(after) => i = after,
                         None => {
                             *depth += 1;
@@ -2057,11 +2060,16 @@ fn leave_shell_frame(frames: &mut Vec<ShellFrame>) {
 
 /// Step over the `$` or the backtick at `at`: the byte to read next, and the construct that starts
 /// there, if one does.
-fn shell_expansion(s: &[u8], at: usize, in_double: bool) -> (usize, Option<ShellFrameKind>) {
+fn shell_expansion(
+    s: &[u8],
+    closers: &[Option<usize>],
+    at: usize,
+    in_double: bool,
+) -> (usize, Option<ShellFrameKind>) {
     if s[at] == b'`' {
         return (at + 1, Some(ShellFrameKind::commands(Some(b'`'))));
     }
-    if let Some(after) = arithmetic_end(s, at + 1) {
+    if let Some(after) = arithmetic_end(s, closers, at + 1) {
         return (after, None);
     }
     match s.get(at + 1) {
@@ -2077,33 +2085,49 @@ fn shell_expansion(s: &[u8], at: usize, in_double: bool) -> (usize, Option<Shell
             };
             (at + 2, Some(kind))
         }
+        // `$$` is the process id, so its second `$` expands nothing.
+        Some(b'$') => (at + 2, None),
         _ => (at + 1, None),
     }
 }
 
-/// The byte after the arithmetic whose `((` or `[` stands at `at`. `((` is arithmetic only when the
-/// `)` of its inner parenthesis is followed at once by the second one.
-fn arithmetic_end(s: &[u8], at: usize) -> Option<usize> {
-    let (open, close, inner) = match s.get(at..)? {
-        [b'[', ..] => (b'[', b']', at),
-        [b'(', b'(', ..] => (b'(', b')', at + 1),
-        _ => return None,
-    };
-    let mut depth = 0;
-    for (i, &byte) in s.iter().enumerate().skip(inner) {
-        if byte == open {
-            depth += 1;
-        } else if byte == close {
-            depth -= 1;
-            if depth == 0 {
-                return match open {
-                    b'[' => Some(i + 1),
-                    _ => (s.get(i + 1) == Some(&b')')).then_some(i + 2),
-                };
+/// For each `(` and each `[` of `s`, the byte of the `)` or `]` that balances it, quotes not read. One
+/// pass, so that a text with many open ones does not make the scan quadratic.
+fn balancing_closers(s: &[u8]) -> Vec<Option<usize>> {
+    let mut closers = vec![None; s.len()];
+    let (mut parens, mut brackets) = (Vec::new(), Vec::new());
+    for (i, &byte) in s.iter().enumerate() {
+        let opened = match byte {
+            b'(' => {
+                parens.push(i);
+                None
             }
+            b'[' => {
+                brackets.push(i);
+                None
+            }
+            b')' => parens.pop(),
+            b']' => brackets.pop(),
+            _ => None,
+        };
+        if let Some(open) = opened {
+            closers[open] = Some(i);
         }
     }
-    None
+    closers
+}
+
+/// The byte after the arithmetic whose `((` or `[` stands at `at`. `((` is arithmetic only when the
+/// `)` of its inner parenthesis is followed at once by the second one.
+fn arithmetic_end(s: &[u8], closers: &[Option<usize>], at: usize) -> Option<usize> {
+    match s.get(at..)? {
+        [b'[', ..] => closers[at].filter(|&close| close < s.len()).map(|c| c + 1),
+        [b'(', b'(', ..] => closers[at + 1]
+            .map(|close| close + 1)
+            .filter(|&outer| s.get(outer) == Some(&b')'))
+            .map(|outer| outer + 1),
+        _ => None,
+    }
 }
 
 /// The byte of the next `quote` from `from` on, or the end of `s`. With `escapes`, a backslash
@@ -2181,7 +2205,7 @@ fn heredoc_end(s: &[u8], from: usize, opener: &HeredocOpener, in_substitution: b
         let (start, end) = loop {
             let end = line_end(s, i);
             line.extend(&s[i..end]);
-            let escaped = line.iter().rev().take_while(|&&b| b == b'\\').count() % 2 == 1;
+            let escaped = s[i..end].iter().rev().take_while(|&&b| b == b'\\').count() % 2 == 1;
             if !(opener.expands && escaped && end < s.len()) {
                 break (i, end);
             }
@@ -2356,7 +2380,8 @@ fn door_invocations_in(command: &str, scan: &ShellScan) -> DoorInvocations {
     };
     for cap in door_invocation().captures_iter(command) {
         let Some(word) = cap.get(1) else { continue };
-        if !scan.code[word.start()] {
+        // Its last byte, because a path prefix may be quoted or start with a `$`: `$HOME/bin/codescout`.
+        if !scan.code[word.end() - 1] {
             continue;
         }
         if cap.get(4).is_some() {
@@ -2377,17 +2402,22 @@ pub fn door_invocations(command: &str) -> DoorInvocations {
 }
 
 /// True when `s[..quote]` ends in `--body ` or `--body=` (the flag as a whole word), so the
-/// double quote at `quote` opens the body word.
+/// double quote at `quote` opens the body word. A backslash-newline may stand between them.
 fn quote_follows_body_flag(s: &str, quote: usize) -> bool {
     let before = &s[..quote];
     let flag = if let Some(eq) = before.strip_suffix('=') {
         eq
     } else {
         let trimmed = before.trim_end();
-        if trimmed.len() == before.len() {
+        let gap = &before[trimmed.len()..];
+        if gap.is_empty() {
             return false;
         }
-        trimmed
+        // `--body \` with the quote on the next line.
+        match trimmed.strip_suffix('\\') {
+            Some(head) if gap.starts_with('\n') => head.trim_end(),
+            _ => trimmed,
+        }
     };
     flag.strip_suffix("--body")
         .is_some_and(|head| head.chars().next_back().is_none_or(char::is_whitespace))
@@ -2417,7 +2447,8 @@ fn quote_follows_body_flag(s: &str, quote: usize) -> bool {
 ///   [`DoorShellHazard::DoubleQuotedBody`]. `--body -` (stdin) and `--body '…'` pass.
 ///
 /// **Not checked:** any other argument (`--project "$PWD"` or `--title "$X"` may expand on
-/// purpose), `codescout doc get|find|…`, and anything inside single quotes, an apostrophe in a
+/// purpose), a JSON word that starts in single quotes and takes a value in double quotes
+/// (`'{"id":"'"$ID"'"}'`), `codescout doc get|find|…`, and anything inside single quotes, an apostrophe in a
 /// single-quoted body included. [`scan_shell`] decides what is quoted, a comment or a body.
 pub fn door_shell_hazard(command: &str) -> Option<DoorShellHazard> {
     let scan = scan_shell(command);
@@ -12043,7 +12074,7 @@ EOF"#;
     }
 
     /// What the shell reads as an opener: quotes, comments, `$(…)`, arithmetic and the delimiter
-    /// word, each checked in bash 5.3. The companion guard carries the same rows.
+    /// word, each checked in bash 5.3.
     #[test]
     fn door_shell_hazard_reads_quotes_comments_and_delimiters_as_the_shell_does() {
         use DoorShellHazard::UnquotedHeredoc;
@@ -12141,6 +12172,12 @@ EOF"#;
                 "codescout box b add --text body - <<'EOF' --title $(echo a\necho b)\nit's `id`\nEOF\ntrue".into(),
                 None,
             ),
+            // the path prefix of the door may be quoted or hold a variable
+            (live.replacen("codescout", "$HOME/bin/codescout", 1), Some("EOF")),
+            (live.replacen("codescout", "\"$HOME\"/bin/codescout", 1), Some("EOF")),
+            (live.replacen("codescout", "'/usr/bin'/codescout", 1), Some("EOF")),
+            (format!("cat <(~/bin/{live}\n)"), Some("EOF")),
+            (quoted.replacen("codescout", "$HOME/bin/codescout", 1), None),
             // a shift is no opener
             (
                 format!("x=$((1<<2)) y=\"$((1<<3))\"; ((z=1<<4)); echo $[a[0]<<5]\n{quoted}"),
@@ -12176,6 +12213,18 @@ EOF"#;
                 "DoubleQuotedBody",
             ),
             ("x=\"$(codescout call doc \"{`id`}\")\"", "DoubleQuotedJson"),
+            (
+                "$HOME/bin/codescout call doc \"{`id`}\"",
+                "DoubleQuotedJson",
+            ),
+            (
+                "codescout doc update ID --body \\\n  \"`id`\"",
+                "DoubleQuotedBody",
+            ),
+            (
+                "echo \"$${\"\ncodescout doc update ID --body \"`id`\"",
+                "DoubleQuotedBody",
+            ),
         ] {
             let got = door_shell_refusal(cmd).map(|(hazard, _)| format!("{hazard:?}"));
             assert!(
@@ -12202,7 +12251,11 @@ EOF"#;
                 door_shell_refusal(&format!("codescout box list; {cut}"));
             }
         }
-        door_shell_refusal(&format!("codescout box list {}", "\"$(".repeat(100_000)));
+        // Quadratic work on these takes minutes in a test build.
+        for part in ["\"$(", "((", "$[", "`", "\\\n"] {
+            door_shell_refusal(&format!("codescout box list {}", part.repeat(100_000)));
+            mask_heredoc_bodies(&format!("cat <<EOF\n{}", part.repeat(100_000)));
+        }
     }
 
     /// The hint names the live text: from the hazard on, cut at the first line break and at 40
@@ -12593,6 +12646,56 @@ EOF"##,
             ("cat <<-A\né|\n\tA\nls", "cat <<-A\nls"),
             ("echo $((1<<2))\nls\n2\nls", "echo $((1<<2))\nls\n2\nls"),
             ("x=\"$(cat <<A\né\"\nA\n)\"\nls", "x=\"$(cat <<A\n)\"\nls"),
+            // `#` inside a word, also after a substitution, starts no comment
+            ("echo a#'\n# <<X'\nls", "echo a#'\n# <<X'\nls"),
+            ("echo a# <<X\né\nX\nls", "echo a# <<X\nls"),
+            ("cat <(ls)# <<X\né\nX\nls", "cat <(ls)# <<X\nls"),
+            // `<<-` strips tabs only
+            ("cat <<-A\né\n A\n\tA\nls", "cat <<-A\nls"),
+            // the `$` of `$'…'` is no part of the delimiter
+            ("cat <<$'A'\né\n$A\nA\nls", "cat <<$'A'\nls"),
+            // arithmetic, and two subshells that only look like it
+            ("((z=1<<A))\né\nA\nls", "((z=1<<A))\né\nA\nls"),
+            ("echo $[a[0]<<A]\né\nA\nls", "echo $[a[0]<<A]\né\nA\nls"),
+            ("((ls); (cat <<A\né\nA\n))\nls", "((ls); (cat <<A\n))\nls"),
+            // `)` of an inner subshell does not close the substitution
+            (
+                "x=\"$( (ls); cat <<A\né\"\nA\n)\"\nls",
+                "x=\"$( (ls); cat <<A\n)\"\nls",
+            ),
+            // a heredoc of a closed substitution goes before the one that waits outside
+            (
+                "cat <<A - <(cat <<B)\nA\nB\nb\nA\nls",
+                "cat <<A - <(cat <<B)\nls",
+            ),
+            (
+                "ls > >(cat <<A\né\nA\n) <<B\né\nB\nls",
+                "ls > >(cat <<A\n) <<B\nls",
+            ),
+            // `EOF)` ends a body in a substitution only
+            ("(cat <<A\nA)\nA\n)\nls", "(cat <<A\n)\nls"),
+            ("x=$(cat <<A\nA)\nls", "x=$(cat <<A\n)\nls"),
+            // an even count of backslashes joins no lines, an odd one does
+            ("cat <<A\né\\\\\nA\nls", "cat <<A\nls"),
+            ("cat <<A\né\\\\\\\nA\nA\nls", "cat <<A\nls"),
+            // `${…}`: quotes in a pattern, text in a word, `$'…'`, and the same rules one level down
+            (
+                "echo \"${x/'\"'/}\" <<A\né\nA\nls",
+                "echo \"${x/'\"'/}\" <<A\nls",
+            ),
+            (
+                "echo \"${x:-${y:-it's}}\" <<A\né\nA\nls",
+                "echo \"${x:-${y:-it's}}\" <<A\nls",
+            ),
+            (
+                "echo ${x:-$'\\''} <<A\né\nA\nls",
+                "echo ${x:-$'\\''} <<A\nls",
+            ),
+            // an escaped backtick does not close the backticks
+            (
+                "echo `echo \\`it\\`\"` <<A\né\nA\nls",
+                "echo `echo \\`it\\`\"` <<A\nls",
+            ),
         ] {
             assert_eq!(strip_heredoc_bodies(cmd), stripped, "command {cmd:?}");
             let masked = mask_heredoc_bodies(cmd);
@@ -12602,7 +12705,9 @@ EOF"##,
                 .split_inclusive('\n')
                 .filter(|line| !line.trim().is_empty())
                 .collect();
-            assert_eq!(outside, stripped, "command {cmd:?}");
+            // `A)` in `$(…)`: the masked `A` leaves a space in front of the `)`.
+            let words = |text: &str| text.replace(' ', "");
+            assert_eq!(words(&outside), words(stripped), "command {cmd:?}");
         }
     }
 
