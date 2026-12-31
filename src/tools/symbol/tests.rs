@@ -10451,6 +10451,107 @@ async fn a_total_from_a_project_walk_cut_at_the_pool_cap_is_a_floor() {
     );
 }
 
+/// A project-wide search whose per-file pass ran out of its time budget holds a part of the matches.
+/// It said so only for a zero.
+// mutation: drop the flag of the per-file pass, or say it only when the result is paged.
+#[tokio::test]
+async fn a_project_wide_search_cut_by_its_budget_says_so_with_matches() {
+    use crate::lsp::mock::{MockLspClient, MockLspProvider};
+
+    let dir = tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join(".codescout")).unwrap();
+    let root = std::fs::canonicalize(dir.path()).unwrap();
+    let mut client = MockLspClient::new().with_workspace_symbols_error("Method not found");
+    for name in ["a.css", "b.css"] {
+        let file = root.join(name);
+        std::fs::write(&file, ".card-1 {}\n.card-2 {}\n").unwrap();
+        let rule = |line: u32| crate::symbol_model::SymbolInfo {
+            name: format!(".card-{}", line + 1),
+            name_path: format!(".card-{}", line + 1),
+            kind: crate::symbol_model::SymbolKind::Class,
+            file: file.clone(),
+            start_line: line,
+            end_line: line,
+            start_col: 0,
+            children: vec![],
+            range_start_line: None,
+            detail: None,
+        };
+        client = client.with_symbols(&file, vec![rule(0), rule(1)]);
+    }
+    let ctx = path_scoped_ctx(dir.path(), MockLspProvider::with_client(client)).await;
+    let search = |limit: usize| {
+        let ctx = &ctx;
+        async move {
+            Symbols
+                .call(json!({ "name": "card", "limit": limit }), ctx)
+                .await
+                .unwrap()
+        }
+    };
+
+    // The control: within its budget the count is exact.
+    let whole = search(1).await;
+    assert_eq!(whole["total"], 4, "{whole}");
+    assert!(
+        whole["overflow"].get("total_is_lower_bound").is_none(),
+        "{whole}"
+    );
+    assert!(whole.get("completeness_warning").is_none(), "{whole}");
+
+    // A budget of 0 searches exactly one file.
+    super::symbols::PER_FILE_PASS_BUDGET_MS.set(Some(0));
+    for (limit, paged) in [(1, true), (50, false)] {
+        let cut = search(limit).await;
+        assert_eq!(cut["total"], 2, "limit={limit}: {cut}");
+        assert_eq!(
+            cut["overflow"]["total_is_lower_bound"] == true,
+            paged,
+            "limit={limit}: {cut}"
+        );
+        let text = Symbols.format_compact(&cut).unwrap();
+        assert!(
+            text.contains("ran out of its time budget") && text.contains("more matches"),
+            "limit={limit}: {text}"
+        );
+    }
+}
+
+/// The pointer after a zero counts the same pool, so its counts are floors too.
+// mutation: drop the flag in `found_elsewhere`, or print it without the mark.
+#[tokio::test]
+async fn the_counts_of_a_pointer_elsewhere_are_floors_when_the_pool_is_cut() {
+    let dir = tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join(".codescout")).unwrap();
+    write_probe_functions(&dir.path().join("src"), 4);
+    std::fs::create_dir_all(dir.path().join("other")).unwrap();
+    std::fs::write(dir.path().join("other/o.rs"), "fn beta() {}\n").unwrap();
+    let client = crate::lsp::mock::MockLspClient::new();
+    let ctx = path_scoped_ctx(
+        dir.path(),
+        crate::lsp::mock::MockLspProvider::with_client(client),
+    )
+    .await;
+    for (limit, floor) in [(2, true), (119, false)] {
+        let result = Symbols
+            .call(
+                json!({ "name": "probe", "path": "other", "limit": limit }),
+                &ctx,
+            )
+            .await
+            .unwrap();
+        assert_eq!(result["total"], 0, "{result}");
+        let text = Symbols.format_compact(&result).unwrap();
+        assert_eq!(text.contains("(30+)"), floor, "limit={limit}: {text}");
+        assert_eq!(text.contains("(30)"), !floor, "limit={limit}: {text}");
+        assert_eq!(
+            text.contains("maybe others"),
+            floor,
+            "limit={limit}: {text}"
+        );
+    }
+}
+
 /// The library walk has its own stop at twice the pool cap.
 // mutation: drop the flag of the library walk.
 #[tokio::test]

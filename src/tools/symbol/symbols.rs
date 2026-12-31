@@ -71,6 +71,23 @@ const BY_FILE_CAP: usize = 15;
 // cap-class: RESULT_CAP symbols.restricted_search_budget — probed
 const DEFAULT_RESTRICTED_SEARCH_BUDGET_MS: u64 = 20_000;
 
+#[cfg(test)]
+thread_local! {
+    /// Test-only override of the budget of the per-file pass in a project-wide search, in
+    /// milliseconds. Sound because `#[tokio::test]` polls that search on one thread.
+    pub(super) static PER_FILE_PASS_BUDGET_MS: std::cell::Cell<Option<u64>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// The budget of the per-file pass in a project-wide search.
+fn per_file_pass_budget() -> std::time::Duration {
+    #[cfg(test)]
+    if let Some(ms) = PER_FILE_PASS_BUDGET_MS.get() {
+        return std::time::Duration::from_millis(ms);
+    }
+    std::time::Duration::from_millis(DEFAULT_RESTRICTED_SEARCH_BUDGET_MS)
+}
+
 /// Build a per-file distribution from a list of symbol JSON objects.
 /// Returns (entries sorted by count desc, number of files omitted by cap).
 pub(super) fn build_by_file(matches: &[Value]) -> (Vec<(String, usize)>, usize) {
@@ -359,7 +376,7 @@ impl Tool for Symbols {
         let mut unread_by_lsp: Vec<Unread> = Vec::new();
         // Branch A's counterpart to the walk errors of `audit`.
         let mut unread_by_walk: Option<String> = None;
-        // Branch A's cut notice, when its wall-clock budget ran out.
+        // The cut notice of the search, when its wall-clock budget ran out.
         let mut search_cut: Option<String> = None;
         // Whether this search was confined to a path or glob: only then can a zero be a true
         // answer about the path and a wrong guess about where the name lives.
@@ -428,13 +445,16 @@ impl Tool for Symbols {
             include_body_explicit,
             &input,
             pattern,
-            library_pool_cut || audit.as_ref().is_some_and(|a| a.pool_cut),
+            library_pool_cut || audit.as_ref().is_some_and(WalkAudit::count_is_floor),
         );
         // A zero that cannot be trusted has to say so in the RESPONSE, not only in
         // `tracing`. The harm in the originating bug was never the retry — it was an
         // agent concluding "this symbol does not exist" from an answer that actually
         // meant "the walk never saw the file". A search cut by its budget says so with or
         // without matches: a partial result that reads as complete is the same failure.
+        if result["total"].as_u64() != Some(0) && audit.as_ref().is_some_and(|a| a.cut) {
+            search_cut = Some(PER_FILE_PASS_CUT.to_string());
+        }
         let walk_warning = if result["total"].as_u64() == Some(0) {
             audit
                 .as_ref()
@@ -867,6 +887,7 @@ async fn found_elsewhere(
             .map(|(file, count)| json!({ "file": file, "count": count }))
             .collect::<Vec<_>>(),
         "files_omitted": omitted,
+        "total_is_lower_bound": audit.count_is_floor(),
     }))
 }
 
@@ -942,7 +963,19 @@ struct WalkAudit {
     pool_cut: bool,
 }
 
+/// The notice of a project-wide search with matches whose per-file pass was cut
+/// ([`WalkAudit::cut`]). A zero gets [`WalkAudit::completeness_warning`] instead.
+const PER_FILE_PASS_CUT: &str =
+    "the per-file pass over the languages that `workspace/symbol` does \
+     not cover ran out of its time budget, so there can be more matches in files of those \
+     languages. Search them with a `path`.";
+
 impl WalkAudit {
+    /// Whether the search left files unread, so that the count of its matches is a floor.
+    fn count_is_floor(&self) -> bool {
+        self.pool_cut || self.cut
+    }
+
     /// The warning to attach to a zero-match search, or `None` when the zero is
     /// trustworthy.
     ///
@@ -1601,7 +1634,7 @@ async fn search_project_symbols(
             include_body,
             depth,
             kind_filter,
-            std::time::Duration::from_millis(DEFAULT_RESTRICTED_SEARCH_BUDGET_MS),
+            per_file_pass_budget(),
             &mut found,
         )
         .await;
@@ -1821,7 +1854,7 @@ fn relevance_rank(name: &str, pattern: &str) -> u8 {
 /// name matches first, build the `by_file` distribution before truncation,
 /// apply the output-guard cap, strip bodies past `BODY_CAP`, focus/auto-inline
 /// small bodies, attach docstrings, and hoist a shared file when every match
-/// shares one. `pool_cut`: a walk stopped at the pool cap, so every count is a floor.
+/// shares one. `count_is_floor`: a walk stopped at the pool cap or its time budget.
 #[allow(clippy::too_many_arguments)]
 fn finalize_search_results(
     mut matches: Vec<Value>,
@@ -1831,7 +1864,7 @@ fn finalize_search_results(
     include_body_explicit: Option<bool>,
     input: &Value,
     pattern: &str,
-    pool_cut: bool,
+    count_is_floor: bool,
 ) -> Value {
     // Exact name matches lead. This is what keeps the `symbol` -> `name`
     // collapse near-lossless: `symbols(symbol="Tool")` used to be an exact
@@ -1935,7 +1968,7 @@ fn finalize_search_results(
     }
     if let Some(ov) = overflow {
         result["overflow"] = OutputGuard::overflow_json(&ov);
-        if pool_cut {
+        if count_is_floor {
             result["overflow"]["total_is_lower_bound"] = json!(true);
         }
     }

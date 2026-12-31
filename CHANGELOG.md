@@ -27,7 +27,7 @@ All notable changes to codescout are documented here.
 ### Fixed — a count from a search that stopped at its cap says so
 
 - **The defect.** `symbols(name=…)` stops once it holds enough matches, and printed the number it held as the total: `limit=2` said 55 matches where `limit=500` said 1378. A `tree` listing said `200 of 201` for any longer listing, and `grep` with `context_lines` gave a bare count per file.
-- **The fix.** Such a count now reads `showing 2 of at least 55` and `55 matches (capped)`, and a count per file in the `grep` hint ends in `+`. The JSON has `overflow.total_is_lower_bound`, as `grep` already did.
+- **The fix.** Such a count now reads `showing 2 of at least 55` and `55 matches (capped)`, and a count per file in the `grep` hint ends in `+`, as do the counts of the "name matches in …" note after a zero under a path. A project-wide `symbols` that ran out of its time budget says so with matches too, not only for a zero. The JSON has `overflow.total_is_lower_bound`, as `grep` already did.
 
 ### Added — a cap on the `rust-analyzer` servers of the whole machine
 

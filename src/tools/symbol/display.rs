@@ -126,11 +126,14 @@ pub fn format_search_symbols(val: &Value) -> String {
         let mut out = "0 matches".to_string();
         // A zero that is true for the path, with the name found elsewhere in the project.
         if let Some(files) = val["found_elsewhere"]["files"].as_array() {
+            // The search stopped early: each count is a floor, and a file can be missing.
+            let floor = val["found_elsewhere"]["total_is_lower_bound"] == true;
+            let plus = if floor { "+" } else { "" };
             let list = files
                 .iter()
                 .filter_map(|f| {
                     Some(format!(
-                        "{} ({})",
+                        "{} ({}{plus})",
                         f["file"].as_str()?,
                         f["count"].as_u64()?
                     ))
@@ -140,10 +143,10 @@ pub fn format_search_symbols(val: &Value) -> String {
             let more = val["found_elsewhere"]["files_omitted"]
                 .as_u64()
                 .unwrap_or(0);
-            let more = if more > 0 {
-                format!(" and {more} more")
-            } else {
-                String::new()
+            let more = match (more, floor) {
+                (0, false) => String::new(),
+                (0, true) => " and maybe others".to_string(),
+                (n, _) => format!(" and {n}{plus} more"),
             };
             out.push_str(&format!(
                 "\n\nnote: nothing under this path, but the name matches in {list}{more}. \
